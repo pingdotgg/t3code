@@ -636,7 +636,12 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
-              return Effect.succeed(hydrateCachedProvider(correlation));
+              return Effect.succeed(
+                hydrateCachedProvider({
+                  ...correlation,
+                  runtimeModesConfirmedByCheck: bootInstances[index]?.runtimeModesConfirmedByCheck,
+                }),
+              );
             }),
           );
         }),

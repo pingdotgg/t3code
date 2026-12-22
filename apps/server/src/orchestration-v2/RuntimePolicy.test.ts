@@ -80,14 +80,23 @@ const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArra
   [grokInstanceId, ["approval-required", "auto", "full-access"]],
   [antigravityInstanceId, ["approval-required", "auto-accept-edits", "full-access"]],
 ]);
-const providerInstanceFor = (instanceId: ProviderInstanceId) =>
-  ({
+// Only its check says whether the installed CLI has Full access.
+const checkedInstanceId = ProviderInstanceId.make("checked");
+supportedRuntimeModesByInstance.set(checkedInstanceId, ["approval-required", "auto"]);
+let checkedInstanceAwaitsFirstCheck = true;
+const providerInstanceFor = (instanceId: ProviderInstanceId): ProviderInstance => {
+  const instance = {
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
       } as ServerProvider),
+      isAwaitingFirstCheck: Effect.sync(() => checkedInstanceAwaitsFirstCheck),
     },
-  }) as ProviderInstance;
+  } as ProviderInstance;
+  return instanceId === checkedInstanceId
+    ? { ...instance, runtimeModesConfirmedByCheck: ["full-access"] }
+    : instance;
+};
 
 const noWorkspace = { folders: [], extraRoots: [] };
 const trackedWorkspace = {
@@ -297,6 +306,13 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(grokInstanceId, "auto"), "auto");
       assert.equal(yield* modeFor(grokInstanceId, "full-access"), "full-access");
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
+
+      // A thread keeps a mode only the check can confirm until that check has answered.
+      assert.equal(yield* modeFor(checkedInstanceId, "full-access"), "full-access");
+      assert.equal(yield* modeFor(checkedInstanceId, "auto-accept-edits"), "approval-required");
+      assert.equal(yield* modeFor(grokInstanceId, "auto-accept-edits"), "approval-required");
+      checkedInstanceAwaitsFirstCheck = false;
+      assert.equal(yield* modeFor(checkedInstanceId, "full-access"), "approval-required");
     }),
   );
 });

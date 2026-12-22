@@ -15,11 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import { FxSettings } from "../settings.ts";
-import {
-  buildInitialFxProviderSnapshot,
-  checkFxProviderStatus,
-  readFxDefaultChoice,
-} from "./status.ts";
+import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
@@ -342,15 +338,6 @@ describe("checkFxProviderStatus", () => {
         "auto",
         "full-access",
       ]);
-    }),
-  );
-
-  it.effect("lists Full access until the first check has answered", () =>
-    Effect.gen(function* () {
-      const pending = yield* buildInitialFxProviderSnapshot(settings);
-      assert.deepEqual(pending.supportedRuntimeModes, ["approval-required", "auto", "full-access"]);
-      const disabled = yield* buildInitialFxProviderSnapshot({ ...settings, enabled: false });
-      assert.deepEqual(disabled.supportedRuntimeModes, ["approval-required", "auto"]);
     }),
   );
 

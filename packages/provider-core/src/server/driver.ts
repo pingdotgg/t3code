@@ -9,6 +9,7 @@ import type {
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
   ProviderRuntimeModeLimit,
+  RuntimeMode,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
@@ -52,6 +53,12 @@ export interface ProviderInstance {
   readonly snapshotForCwd?: (
     cwd: string,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
+  /**
+   * Modes only this instance's check can confirm, which its pre-check snapshot leaves out. Until the
+   * first check answers, clients list the ones the last check found and a thread already on one
+   * keeps it, so the adapter must run a session that lacks the mode Supervised.
+   */
+  readonly runtimeModesConfirmedByCheck?: ReadonlyArray<RuntimeMode>;
   /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
   readonly listsWorkspaceModels?: boolean;
   /**

@@ -101,4 +101,34 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       },
     );
   });
+
+  it("restores only the modes a driver leaves to its check, when the cached check found them", () => {
+    const modesAfter = (
+      cached: ServerProvider["supportedRuntimeModes"],
+      declared: ServerProvider["supportedRuntimeModes"],
+      runtimeModesConfirmedByCheck?: ReadonlyArray<"full-access">,
+    ) =>
+      hydrateCachedProvider({
+        cachedProvider: makeProvider(CODEX_DRIVER, { supportedRuntimeModes: cached }),
+        fallbackProvider: makeProvider(CODEX_DRIVER, { supportedRuntimeModes: declared }),
+        runtimeModesConfirmedByCheck,
+      }).supportedRuntimeModes;
+    const withFullAccess = ["approval-required", "auto", "full-access"] as const;
+    const withoutFullAccess = ["approval-required", "auto"] as const;
+
+    assert.deepStrictEqual(
+      modesAfter(withFullAccess, withoutFullAccess, ["full-access"]),
+      withFullAccess,
+    );
+    assert.deepStrictEqual(
+      modesAfter(withoutFullAccess, withoutFullAccess, ["full-access"]),
+      withoutFullAccess,
+    );
+    // A fixed list that gained Auto since the cache was written stays as this build declares it.
+    assert.deepStrictEqual(
+      modesAfter(["approval-required", "full-access"], withFullAccess),
+      withFullAccess,
+    );
+    assert.deepStrictEqual(modesAfter(withFullAccess, withoutFullAccess), withoutFullAccess);
+  });
 });

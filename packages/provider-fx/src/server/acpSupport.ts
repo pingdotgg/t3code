@@ -120,18 +120,14 @@ export function fxSessionModeForPolicy(
  * prompt reaches the user. Full access answers by the shared ACP policy.
  */
 /**
- * Where a Full access policy runs Supervised because the installed fx has no
- * such mode. A subagent's prompt carries its own session id, so one from a
- * session never configured here follows the session configured last.
+ * Counts the live fx processes that were asked for Full access and have no such mode. While any
+ * is live, a Full access policy answers prompts as Supervised: a prompt does not say which
+ * process it came from, and a subagent's names a session of its own.
  */
 export interface FxSupervisedFallback {
-  readonly sessions: Set<string>;
-  latest: boolean;
+  runtimes: number;
 }
-export const makeFxSupervisedFallback = (): FxSupervisedFallback => ({
-  sessions: new Set(),
-  latest: false,
-});
+export const makeFxSupervisedFallback = (): FxSupervisedFallback => ({ runtimes: 0 });
 
 export function fxPermissionDisposition(
   policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -140,9 +136,7 @@ export function fxPermissionDisposition(
 ): AcpPermissionDisposition {
   const mode = fxSessionModeForPolicy(policy);
   if (mode === "auto") return "ask";
-  const supervised =
-    fallback !== undefined && (fallback.latest || fallback.sessions.has(request.sessionId));
-  return mode === FX_FULL_ACCESS_MODE_ID && !supervised
+  return mode === FX_FULL_ACCESS_MODE_ID && !fallback?.runtimes
     ? acpPermissionDisposition(policy, request)
     : acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
 }
@@ -169,24 +163,28 @@ function fxModeId(requested: string, advertised: ReadonlyArray<string>): string 
  * sent, except Full access, which a thread can ask for before `fx status` says this fx has it:
  * that session runs `ask` and `fallback` keeps T3 from answering its prompts itself.
  */
-export function withFxSessionMode(
+export const withFxSessionMode = Effect.fn("withFxSessionMode")(function* (
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
   fallback = makeFxSupervisedFallback(),
-): AcpSessionRuntime.AcpSessionRuntime["Service"] {
-  let sessionId: string | undefined;
+) {
   let pendingSessionId: string | undefined;
+  let counted = false;
+  const count = (supervised: boolean) => {
+    if (supervised !== counted) fallback.runtimes += supervised ? 1 : -1;
+    counted = supervised;
+  };
+  yield* Effect.addFinalizer(() => Effect.sync(() => count(false)));
   const activated = <E, R>(
     effect: Effect.Effect<AcpSessionRuntime.AcpSessionRuntimeStartResult, E, R>,
   ) =>
     effect.pipe(
       Effect.tap((result) =>
         Effect.sync(() => {
-          sessionId = result.sessionId;
           pendingSessionId = result.sessionId;
         }),
       ),
     );
-  return {
+  const wrapped: AcpSessionRuntime.AcpSessionRuntime["Service"] = {
     ...runtime,
     start: () => activated(runtime.start()),
     newSession: (options) => activated(runtime.newSession(options)),
@@ -200,11 +198,7 @@ export function withFxSessionMode(
         requested === FX_FULL_ACCESS_MODE_ID &&
         !advertised.includes(FX_FULL_ACCESS_MODE_ID) &&
         advertised.includes("ask");
-      fallback.latest = supervised;
-      if (sessionId !== undefined) {
-        if (supervised) fallback.sessions.add(sessionId);
-        else fallback.sessions.delete(sessionId);
-      }
+      count(supervised);
       const target = fxModeId(supervised ? "ask" : requested, advertised);
       if (target === undefined) {
         return yield* new EffectAcpErrors.AcpRequestError({
@@ -232,7 +226,8 @@ export function withFxSessionMode(
       return {};
     }),
   };
-}
+  return wrapped;
+});
 
 /** A slug without a known backend is a model id for the session's current backend. */
 function parseFxModelSlug(slug: string, backends: ReadonlyArray<string>): FxModelChoice {

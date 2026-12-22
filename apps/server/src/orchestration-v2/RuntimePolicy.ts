@@ -157,6 +157,10 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        // The pre-check snapshot cannot list such a mode yet; the adapter settles it with the session.
+        const awaitsConfirmation =
+          instance?.runtimeModesConfirmedByCheck?.includes(input.thread.runtimeMode) === true &&
+          (yield* instance.snapshot.isAwaitingFirstCheck ?? Effect.succeed(false));
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -183,7 +187,9 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           ));
         const policy = {
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode: awaitsConfirmation
+            ? input.thread.runtimeMode
+            : providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),

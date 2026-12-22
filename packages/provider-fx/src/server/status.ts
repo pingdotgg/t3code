@@ -148,31 +148,19 @@ const snapshot = (
   supportsTextGeneration: false,
 });
 
-/**
- * Only `fx status` says whether the installed fx has Full access. Until the
- * first check answers, the mode is listed so a thread on it is not resolved
- * to Supervised for good; a session whose fx lacks it runs Supervised.
- */
 export const buildInitialFxProviderSnapshot = (
   settings: FxSettings,
 ): Effect.Effect<ServerProviderDraft> =>
   Effect.map(DateTime.now, (now) =>
-    snapshot(
-      settings,
-      DateTime.formatIso(now),
-      {
-        installed: false,
-        version: null,
-        status: "warning",
-        auth: { status: "unknown" },
-        message: settings.enabled
-          ? "Checking fx CLI availability..."
-          : "fx is disabled in T3 Code settings.",
-      },
-      undefined,
-      [],
-      settings.enabled,
-    ),
+    snapshot(settings, DateTime.formatIso(now), {
+      installed: false,
+      version: null,
+      status: "warning",
+      auth: { status: "unknown" },
+      message: settings.enabled
+        ? "Checking fx CLI availability..."
+        : "fx is disabled in T3 Code settings.",
+    }),
   );
 
 const runFxCli = Effect.fn("runFxCli")(function* (

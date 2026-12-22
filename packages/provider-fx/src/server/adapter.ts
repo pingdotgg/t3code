@@ -228,7 +228,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterOptions): AcpAdapterFlavor {
     deferMcpTools: "proxy",
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
-        Effect.map((runtime) => withFxSessionMode(runtime, supervisedFallback)),
+        Effect.flatMap((runtime) => withFxSessionMode(runtime, supervisedFallback)),
         Effect.tap((runtime) => Effect.sync(() => runtimeCwds.set(runtime, input.cwd))),
       ),
     applyModelSelection: ({ runtime, modelSelection }) => {

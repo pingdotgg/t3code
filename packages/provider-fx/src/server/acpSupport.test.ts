@@ -83,31 +83,36 @@ describe("fx Full access on an fx without it", () => {
     Effect.gen(function* () {
       const written: Array<string> = [];
       const fallback = makeFxSupervisedFallback();
-      const runtime = withFxSessionMode(
-        {
-          start: () => Effect.succeed({ sessionId: editRequest.sessionId }),
-          getModeState: Effect.succeed({
-            currentModeId: "code",
-            availableModes: row.modes.map((id) => ({ id, name: id })),
-          }),
-          setMode: (mode: string) => Effect.sync(() => void written.push(mode)).pipe(Effect.as({})),
-        } as unknown as Parameters<typeof withFxSessionMode>[0],
-        fallback,
-      );
       const policy = ProviderAdapterRuntimePolicy.make({
         runtimeMode: "full-access",
         interactionMode: "default",
         cwd: "/work",
       });
-      yield* runtime.start();
-      yield* runtime.setMode(fxSessionModeForPolicy(policy));
-      assert.deepEqual(written, [row.written]);
-      assert.equal(fxPermissionDisposition(policy, editRequest, fallback), row.disposition);
-      // A subagent's prompt names its own session.
-      assert.equal(
-        fxPermissionDisposition(policy, { ...editRequest, sessionId: "fx-child" }, fallback),
-        row.disposition,
-      );
+      yield* Effect.gen(function* () {
+        const runtime = yield* withFxSessionMode(
+          {
+            start: () => Effect.succeed({ sessionId: editRequest.sessionId }),
+            getModeState: Effect.succeed({
+              currentModeId: "code",
+              availableModes: row.modes.map((id) => ({ id, name: id })),
+            }),
+            setMode: (mode: string) =>
+              Effect.sync(() => void written.push(mode)).pipe(Effect.as({})),
+          } as unknown as Parameters<typeof withFxSessionMode>[0],
+          fallback,
+        );
+        yield* runtime.start();
+        yield* runtime.setMode(fxSessionModeForPolicy(policy));
+        assert.deepEqual(written, [row.written]);
+        assert.equal(fxPermissionDisposition(policy, editRequest, fallback), row.disposition);
+        // A subagent's prompt names its own session.
+        assert.equal(
+          fxPermissionDisposition(policy, { ...editRequest, sessionId: "fx-child" }, fallback),
+          row.disposition,
+        );
+      }).pipe(Effect.scoped);
+      // The fx process is gone, so nothing is left to hold other sessions back.
+      assert.equal(fallback.runtimes, 0);
     }),
   );
 });

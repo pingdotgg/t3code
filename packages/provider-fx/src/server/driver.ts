@@ -200,6 +200,8 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       accentColor,
       enabled,
       snapshot,
+      // `fx status` lists it from fx 0.0.14; `withFxSessionMode` runs `ask` where a session lacks it.
+      runtimeModesConfirmedByCheck: ["full-access"],
       snapshotForCwd: (cwd) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot

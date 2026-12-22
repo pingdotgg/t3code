@@ -1,5 +1,6 @@
 import {
   type ProviderInstanceId,
+  type RuntimeMode,
   type ServerProvider,
   ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts";
@@ -63,6 +64,8 @@ export const isCachedProviderCorrelated = (input: {
 export const hydrateCachedProvider = (input: {
   readonly cachedProvider: ServerProvider;
   readonly fallbackProvider: ServerProvider;
+  /** `ProviderInstance.runtimeModesConfirmedByCheck`: restored when the cached check found them. */
+  readonly runtimeModesConfirmedByCheck?: ReadonlyArray<RuntimeMode> | undefined;
 }): ServerProvider => {
   if (!isCachedProviderCorrelated(input)) {
     return input.fallbackProvider;
@@ -79,8 +82,17 @@ export const hydrateCachedProvider = (input: {
 
   const { message: _fallbackMessage, ...fallbackWithoutMessage } = input.fallbackProvider;
   const models = mergeProviderModels(input.fallbackProvider.models, input.cachedProvider.models);
+  const declaredModes = input.fallbackProvider.supportedRuntimeModes;
+  const confirmedModes = (input.runtimeModesConfirmedByCheck ?? []).filter(
+    (mode) =>
+      input.cachedProvider.supportedRuntimeModes?.includes(mode) === true &&
+      declaredModes?.includes(mode) === false,
+  );
   const hydratedProvider: ServerProvider = {
     ...fallbackWithoutMessage,
+    ...(declaredModes !== undefined && confirmedModes.length > 0
+      ? { supportedRuntimeModes: [...declaredModes, ...confirmedModes] }
+      : {}),
     models: input.fallbackProvider.auth.subscriptionSharing
       ? models.map((model) =>
           model.supportsAudioInput ? { ...model, supportsAudioInput: false } : model,
