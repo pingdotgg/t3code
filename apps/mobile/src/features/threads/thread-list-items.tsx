@@ -40,7 +40,7 @@ import {
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { issueChoiceLabel } from "@t3tools/client-runtime/issue-presentation";
+import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
@@ -1706,10 +1706,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         }),
       );
     if (issues.length === 1) return openIssue(firstIssue);
+    const labels = issueChoiceLabels(issues);
     void Dialog.choose(
       issueBadgeLabel,
-      issues.map((issue) => ({
-        text: issueChoiceLabel(issue),
+      issues.map((issue, index) => ({
+        text: labels[index]!,
         onPress: () => openIssue(issue),
       })),
     );

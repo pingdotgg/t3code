@@ -1,6 +1,6 @@
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { issueChoiceLabel } from "@t3tools/client-runtime/issue-presentation";
+import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
@@ -1607,10 +1607,7 @@ function ThreadListRowView(props: ThreadRowData) {
           if (issues.length === 1) return openIssue(firstIssue);
           void chooseOption(
             thread.title,
-            issues.map((issue) => ({
-              title: issueChoiceLabel(issue),
-              selected: false,
-            })),
+            issueChoiceLabels(issues).map((title) => ({ title, selected: false })),
           ).then((index) => {
             const issue = issues[index];
             if (issue) openIssue(issue);

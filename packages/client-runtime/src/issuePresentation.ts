@@ -13,8 +13,12 @@ export function issueDisplayKey(issue: IssueKeyFields) {
   return issueKeyIncludesScope(issue) ? issue.displayKey : `${issue.scope} ${issue.displayKey}`;
 }
 
-export function issueChoiceLabel(issue: ThreadIssueLink) {
-  return `${issueDisplayKey(issue)} · ${issue.title}`;
+/** iOS fits a choice on one line, so the repository shows only when the issues are from several. */
+export function issueChoiceLabels(issues: ReadonlyArray<ThreadIssueLink>) {
+  const sameScope = issues.every((issue) => issue.scope === issues[0]?.scope);
+  return issues.map(
+    (issue) => `${sameScope ? issue.displayKey : issueDisplayKey(issue)} · ${issue.title}`,
+  );
 }
 
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */
