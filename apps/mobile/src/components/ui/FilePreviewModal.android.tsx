@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import {
   type FaviconColorScheme,
   resolveSvgColorScheme,
@@ -17,7 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
 import { readSvgXml } from "../../lib/readSvgXml";
-import { INLINE_SVG_DATA_URL, nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
@@ -225,7 +226,7 @@ const previewUrisAtom = Atom.family(
   }) =>
     Atom.make((get) =>
       source.uris.map((uri) =>
-        uri && (INLINE_SVG_DATA_URL.test(uri) || /\.svg(?:[?#]|$)/i.test(uri))
+        uri && mediaMimeType(uri) === "image/svg+xml"
           ? AsyncResult.getOrElse(
               get(svgPreviewUriAtom({ uri, scheme: source.scheme })),
               () => undefined,

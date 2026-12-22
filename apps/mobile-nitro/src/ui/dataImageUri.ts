@@ -1,3 +1,5 @@
+import { mediaMimeType } from "@t3tools/shared/mediaPreview";
+
 const INLINE_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
 const DATA_URL = /^data:([^,]*),(.*)$/is;
 const BASE64_PARAM = /;base64(?:;|$)/i;
@@ -15,7 +17,7 @@ export function isInlineSvgDataUrl(url: string): boolean {
 }
 
 export function isSvgUrl(url: string): boolean {
-  return isInlineSvgDataUrl(url) || /\.svg(?:[?#]|$)/i.test(url);
+  return mediaMimeType(url) === "image/svg+xml";
 }
 
 /** Pure JS base64 decoder that works identically on Hermes (iOS/Android) and Node. */

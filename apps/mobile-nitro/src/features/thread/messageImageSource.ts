@@ -9,7 +9,6 @@ import {
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { fileBasename } from "@t3tools/shared/path";
 
-import { isSvgUrl } from "../../ui/dataImageUri.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";
 import type { MarkdownImage } from "../markdown/markdownDocument.ts";
@@ -138,7 +137,7 @@ export function resolveMessageMedia(
     return {
       kind: "direct-image",
       uri,
-      svg: isSvgUrl(uri),
+      svg: media.mimeType === "image/svg+xml",
       title,
       alt,
       ...("resource" in forge ? { forgeResource: forge.resource } : {}),
@@ -180,7 +179,7 @@ export function resolveMessageMedia(
     kind: "environment-image",
     resource,
     srcFragment: media.srcFragment,
-    svg: isSvgUrl(resource.path),
+    svg: media.mimeType === "image/svg+xml",
     title,
     alt,
   };
