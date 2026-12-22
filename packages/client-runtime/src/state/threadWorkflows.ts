@@ -2,6 +2,7 @@ import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
+  parseGoalCommand,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -40,7 +41,11 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
-  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
+  /**
+   * The server would refuse to promote this message into the running turn: a fresh session, a
+   * requested result, or the head of the queue when it is a command or the turn declines it.
+   * It may still skip compaction.
+   */
   readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
@@ -216,13 +221,25 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const runningProviderTurnId =
+    activeRun === null || activeRun.activeAttemptId === null
+      ? undefined
+      : projection.providerTurns.find(
+          (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
+        )?.id;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    // Promoting either of these only moves it first, so the server refuses it for the head of
+    // the queue. A goal command is left out: promoting one can stop the turn instead.
+    const runsNext =
+      (message !== undefined && isSlashCommand(message) && parseGoalCommand(message) === null) ||
+      (run.steerDeclinedByProviderTurnId !== undefined &&
+        run.steerDeclinedByProviderTurnId === runningProviderTurnId);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
@@ -230,7 +247,8 @@ export function deriveThreadQueueWorkflowState(
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      startsOwnTurn:
+        run.freshContext === true || run.outputSchema !== undefined || (index === 0 && runsNext),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };

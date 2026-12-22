@@ -365,6 +365,90 @@ describe("Spec: Steering & Completion Races", () => {
   );
 
   it.effect(
+    "marks a queued message against the turn that declines it and re-checks it at each turn start",
+    () => {
+      let skillInstalled = true;
+      const skillStory = Story.make({
+        name: "steer-declined-by-turn",
+        providers: {
+          codex: {
+            driver: "codex",
+            needsOwnTurn: ({ text }) =>
+              Effect.sync(() => skillInstalled && text.includes("$review")),
+          },
+        },
+      });
+      const t1 = Thread.ref("steer-declined-by-turn");
+      const marks = (projection: Parameters<Parameters<typeof Story.projection>[1]>[0]) => ({
+        running: projection.providerTurns.find((turn) => turn.status === "running")?.id,
+        queued: projection.runs
+          .filter((run) => run.status === "queued")
+          .map((run) => run.steerDeclinedByProviderTurnId),
+      });
+      let firstTurn: ReturnType<typeof marks>["running"];
+      return skillStory(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "ordinary")),
+        Story.when(Thread.queue(t1, "another")),
+        Story.when(Thread.queue(t1, "check this with $review")),
+        Story.projection(t1, (projection) => {
+          const { running, queued } = marks(projection);
+          assert.isDefined(running);
+          assert.deepStrictEqual(queued, [undefined, undefined, running]);
+          firstTurn = running;
+        }),
+
+        // The skill is still there when the next turn loads its list, so the mark follows that turn.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "ordinary"),
+        Story.projection(t1, (projection) => {
+          const { running, queued } = marks(projection);
+          assert.notStrictEqual(running, firstTurn);
+          assert.deepStrictEqual(queued, [undefined, running]);
+          skillInstalled = false;
+        }),
+
+        // The skill is gone by the turn after, so the message is ordinary text and steers.
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "another"),
+        Story.projection(t1, (projection) =>
+          assert.deepStrictEqual(marks(projection).queued, [undefined]),
+        ),
+        Story.when(Thread.promoteQueued(t1, 0)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "check this with $review" }),
+        Story.succeed(Provider.steerTurn),
+      );
+    },
+  );
+
+  it.effect(
+    "re-marks a queued message when an edit changes whether the running turn declines it",
+    () => {
+      const skillStory = Story.make({
+        name: "steer-declined-edit",
+        providers: {
+          codex: {
+            driver: "codex",
+            needsOwnTurn: ({ text }) => Effect.succeed(text.includes("$review")),
+          },
+        },
+      });
+      const t1 = Thread.ref("steer-declined-edit");
+      const mark = (projection: Parameters<Parameters<typeof Story.projection>[1]>[0]) =>
+        projection.runs.find((run) => run.status === "queued")?.steerDeclinedByProviderTurnId;
+      return skillStory(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.queue(t1, "check this")),
+        Story.projection(t1, (projection) => assert.isUndefined(mark(projection))),
+        Story.when(Thread.editQueued(t1, 0, { text: "check this with $review" })),
+        Story.projection(t1, (projection) => assert.isDefined(mark(projection))),
+        Story.when(Thread.editQueued(t1, 0, { text: "check this by hand" })),
+        Story.projection(t1, (projection) => assert.isUndefined(mark(projection))),
+      );
+    },
+  );
+
+  it.effect(
     "delivers approval decline with feedback to the provider and rejects responses to expired requests",
     () => {
       const t1 = Thread.ref("runtime-request-respond");

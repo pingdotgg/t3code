@@ -984,6 +984,8 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The sender asked for a separate turn; it holds back later auto sends only once it has waited a while. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
+  /** The provider turn that would decline this queued message as a steer. It says nothing about any other turn. */
+  steerDeclinedByProviderTurnId: Schema.optional(ProviderTurnId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -4393,6 +4395,12 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
+  }),
+  /** A provider turn began, so each queued message is checked against what that turn can take. */
+  Schema.Struct({
+    type: Schema.Literal("queued-runs.steer-check"),
+    commandId: CommandId,
+    threadId: ThreadId,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.background-work.settle"),
