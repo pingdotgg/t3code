@@ -1,9 +1,24 @@
 import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
-import { describe, expect, it } from "vite-plus/test";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
   isServerNetworkAccessible,
+  parsePairingUrlFields,
   resolveLocalVersionStatusLabel,
 } from "./ConnectionsSettings.logic";
+
+describe("parsePairingUrlFields", () => {
+  it("splits a pasted CLI pairing app link into host and pairing code", () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.t3.codes" } });
+    try {
+      expect(
+        parsePairingUrlFields(buildPairingAppLink("http://127.0.0.1:3773/pair#token=demo")),
+      ).toEqual({ host: "http://127.0.0.1:3773", pairingCode: "demo" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("isServerNetworkAccessible", () => {
   const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net:8443/" }] as const;
