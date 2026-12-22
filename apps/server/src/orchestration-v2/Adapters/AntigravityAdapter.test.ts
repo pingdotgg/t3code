@@ -2586,6 +2586,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         false,
       ],
       [
+        "folds a concise answer, the cost of the long-answer bar",
+        "Use AV1 for this recording. It keeps small screen text sharp at a much lower bitrate than H.264, and every browser you target can play it. The encode is still running.",
+        "The encode finished without errors.",
+        false,
+      ],
+      [
         "keeps a long plain answer",
         `Use AV1 for this recording. ${"It keeps small screen text sharp at a much lower bitrate than H.264, and every browser you target can play it. ".repeat(4)}The encode is still running.`,
         ENCODE_REPORT,
@@ -2667,14 +2673,23 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         const turn = yield* agy.thread.startTurn("Run the job in the background");
         yield* turn.awaitTerminal();
 
-        const texts = agy.harness
+        const messages = agy.harness
           .events()
           .flatMap((e) =>
             e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
-              ? [e.turnItem.text]
+              ? [e.turnItem]
               : [],
           );
-        assert.include(texts, closing);
+        const noteEmissions = messages.filter((item) => item.text === WAITING_NOTE);
+        // One completed emission, already final: nothing is rewritten when the turn settles.
+        assert.deepStrictEqual(
+          noteEmissions.filter((item) => item.status === "completed").map((item) => item.phase),
+          ["final_answer"],
+        );
+        assert.include(
+          messages.map((item) => item.text),
+          closing,
+        );
       }).pipe(Effect.provide(layerSession)),
     );
 

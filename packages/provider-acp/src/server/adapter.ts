@@ -1957,6 +1957,8 @@ interface ActiveTextSegment {
   // Text changed since the last emission; a delayed flush is scheduled.
   dirty: boolean;
   finalAnswer?: boolean;
+  // The agent moved on from this reply; it becomes an answer only if more text follows directly.
+  stepEnded?: boolean;
 }
 
 interface ActiveTextStream {
@@ -4358,9 +4360,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const kind = reply === null ? "narration" : classifyFinishedReply(reply);
             if (reply !== null && kind === "answer") {
               yield* finalizePreSteerReply(context, reply);
-            } else if (kind === "note") {
-              // Ends the note without calling it an answer, so later text starts a new reply.
-              yield* closeTextStreams(context);
+            } else if (reply !== null && kind === "note") {
+              reply.stepEnded = true;
             }
           }
         });
@@ -4465,6 +4466,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           messageId?: string | null,
         ) {
           if (text.length === 0) return;
+          const endedReply = context.assistant.current;
+          if (kind !== "user" && endedReply?.stepEnded === true) {
+            // No tool call came between, so this is a reply the agent continued past.
+            yield* finalizePreSteerReply(context, endedReply);
+          }
           for (const other of ["user", "reasoning", "assistant"] as const) {
             if (other !== kind) yield* closeTextStream(context, other);
           }
