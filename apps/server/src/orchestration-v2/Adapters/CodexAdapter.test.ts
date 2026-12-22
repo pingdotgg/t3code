@@ -45,7 +45,10 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -7871,5 +7874,43 @@ describe("CodexAdapter file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});
+
+describe("CodexAdapter app-server launch", () => {
+  // regression: #63269 the app-server started in T3's own folder, whichever workspace it was for
+  it.effect("starts the app-server in the workspace of the thread that opens it", () =>
+    Effect.gen(function* () {
+      const cwds: Array<string | undefined> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")) {
+          cwds.push(command.options.cwd);
+        }
+        return Effect.fail(
+          PlatformError.systemError({ _tag: "NotFound", module: "ChildProcess", method: "spawn" }),
+        );
+      });
+      yield* CodexAdapter.openCodexAppServerClient({
+        instanceId: CODEX_DEFAULT_INSTANCE_ID,
+        threadId: ThreadId.make("thread-workspace"),
+        providerSessionId: ProviderSessionId.make("session-workspace"),
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/work/project-a",
+        },
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: {},
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provide(PortScanner.layerTest),
+        Effect.provideService(
+          ProviderEventLoggers.ProviderEventLoggers,
+          ProviderEventLoggers.NoOpProviderEventLoggers,
+        ),
+        Effect.exit,
+      );
+      assert.deepEqual(cwds, ["/work/project-a"]);
+    }).pipe(Effect.scoped),
   );
 });
