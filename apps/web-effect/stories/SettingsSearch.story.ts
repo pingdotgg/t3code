@@ -37,7 +37,7 @@ it.effect(
 );
 
 it.effect(
-  "Labs asks first, then its switches save server settings and the rail and search follow them",
+  "Labs asks first, then its switches save server settings and the rail and search follow them [#52992]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

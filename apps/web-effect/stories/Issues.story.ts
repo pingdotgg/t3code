@@ -46,7 +46,7 @@ const issuesApp = Layer.mergeAll(
 const issue98 = HtmlLocator.role("button", { name: /^#98 / });
 
 it.effect(
-  "an issue shows its activity and changes state, labels, comments and reactions, and links to a thread",
+  "an issue shows its activity and changes state, labels, comments and reactions, and links to a thread [#52548]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

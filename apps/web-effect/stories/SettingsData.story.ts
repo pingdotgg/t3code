@@ -164,7 +164,7 @@ it.effect("a project's worktree reset clears its override instead of pinning the
 );
 
 it.effect(
-  "maintenance holds a rule's stepped age until it is left, runs cleanup, saves background and feedback settings, and opens diagnostics",
+  "maintenance holds a rule's stepped age until it is left, runs cleanup, saves background and feedback settings, and opens diagnostics [#59839]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

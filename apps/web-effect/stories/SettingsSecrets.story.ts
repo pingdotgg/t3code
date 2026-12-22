@@ -25,7 +25,7 @@ const dialogAdd = Locator.inside(
 );
 
 it.effect(
-  "a 1Password provider is added once its account is given, named from its title or generically, and removed",
+  "a 1Password provider is added once its account is given, named from its title or generically, and removed [#47240]",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
