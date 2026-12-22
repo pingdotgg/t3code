@@ -295,6 +295,10 @@ const PLAIN_TEXT_ATTR = /^(?:title|alt|placeholder|aria-label|aria-description)$
 const CODE_ELEMENT = /^(?:script|style)$/;
 const TEXT_ELEMENT = /^(?:textarea|title|xmp|iframe|noembed|noframes|noscript)$/;
 const FOREIGN_ELEMENT = /^(?:svg|math)$/;
+// Elements inside SVG/MathML whose children browsers parse as HTML again.
+const HTML_INTEGRATION_POINT = /^(?:foreignobject|desc|mi|mo|mn|ms|mtext)$/;
+const HTML_ANNOTATION =
+  /^<annotation-xml(?=[\s/])[^>]*?[\s"'/]encoding\s*=\s*["']?(?:text\/html|application\/xhtml\+xml)["'\s>]/i;
 const blank = (source: string) => source.replace(/[^\r\n]+/g, (run) => " ".repeat(run.length));
 const blankPlainTextAttrs = (tag: string) =>
   tag.replace(HTML_TAG_ATTR, (attr, name: string, value: string | undefined) =>
@@ -317,29 +321,40 @@ const findLocalImages = (html: string) => {
   };
   // Inside SVG/MathML `<x/>` closes itself and `</svg>` ends an unclosed `title`. Script and style
   // still end only at their own close tag, since SVG script bodies may quote markup in CDATA.
-  let foreignDepth = 0;
+  // One entry per open `<svg>`/`<math>`: the HTML integration point open in it, or "" for none.
+  const foreignRoots: Array<string> = [];
   const tokens = new RegExp(HTML_TOKEN);
   for (let token = tokens.exec(html); token; token = tokens.exec(html)) {
     const [source, closing, rawName] = token;
     const name = rawName?.toLowerCase();
     if (!name) continue;
     if (closing) {
-      if (foreignDepth > 0 && FOREIGN_ELEMENT.test(name)) foreignDepth -= 1;
+      if (FOREIGN_ELEMENT.test(name)) foreignRoots.pop();
+      else if (foreignRoots.at(-1) === name) foreignRoots[foreignRoots.length - 1] = "";
       continue;
     }
     scan(token.index, blankPlainTextAttrs(source), true);
     // Unquoted values keep a trailing `/` (`data-base=/assets/>`), so drop attributes first.
     const selfClosing = source.replace(HTML_TAG_ATTR, "").endsWith("/>");
     if (FOREIGN_ELEMENT.test(name)) {
-      if (!selfClosing) foreignDepth += 1;
+      if (!selfClosing) foreignRoots.push("");
       continue;
     }
-    if (foreignDepth === 0 && name === "plaintext") break;
+    const foreign = foreignRoots.at(-1) === "";
+    if (
+      foreign &&
+      !selfClosing &&
+      (HTML_INTEGRATION_POINT.test(name) || HTML_ANNOTATION.test(source))
+    ) {
+      foreignRoots[foreignRoots.length - 1] = name;
+      continue;
+    }
+    if (!foreign && name === "plaintext") break;
     const code = CODE_ELEMENT.test(name);
-    if ((!code && !TEXT_ELEMENT.test(name)) || (foreignDepth > 0 && selfClosing)) continue;
+    if ((!code && !TEXT_ELEMENT.test(name)) || (foreign && selfClosing)) continue;
     const bodyStart = token.index + source.length;
     const close = new RegExp(
-      String.raw`</(${name}${foreignDepth > 0 && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
+      String.raw`</(${name}${foreign && !code ? "|svg|math" : ""})(?=[\s/>])${HTML_TAG_END}`,
       "gi",
     );
     close.lastIndex = bodyStart;
