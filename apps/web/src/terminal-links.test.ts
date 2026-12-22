@@ -54,6 +54,8 @@ describe("extractTerminalLinks", () => {
     ["    at main (/repo/a.js:2:9)", "/repo/a.js:2:9"],
     ["    at file:///repo/a%20b.mjs:2:9", "file:///repo/a%20b.mjs#L2C9"],
     ["    at f (file:///repo/(home)/a.mjs:2:9)", "file:///repo/(home)/a.mjs#L2C9"],
+    ["file:///repo/a.cs(3,7): error", "file:///repo/a.cs#L3C7"],
+    ["file:///repo/report(1): done", "file:///repo/report(1)"],
     ['  File "main.py", line 12, in f', "main.py:12"],
     ["./run.sh: line 3: foo", "./run.sh:3"],
     ["run.sh: line 3: foo", "run.sh:3"],
@@ -70,8 +72,7 @@ describe("extractTerminalLinks", () => {
       [String.raw`C:\My App\a.ts:3`, String.raw`C:\My`, String.raw`App\a.ts:3`],
     ],
     ["cp /bin/foo src/b.ts", ["/bin/foo src/b.ts", "/bin/foo", "src/b.ts"]],
-    ["file:///repo/a.cs(3,7): error", ["file:///repo/a.cs(3,7)", "file:///repo/a.cs#L3C7"]],
-  ])("offers the longest reading of %j before the shorter ones", (line, paths) => {
+  ])("offers the spaced path in %j before the paths inside it", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
 

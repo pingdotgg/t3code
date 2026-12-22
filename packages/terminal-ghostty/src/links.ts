@@ -37,6 +37,8 @@ const URL_PATTERN = new RegExp(
   "giu",
 );
 const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s"'`<>()]*\))+(?<![.,:;!?*])/giu;
+// In a file name, `(3,7)` after the extension is not part of it; `(1)` in `report(1)` is.
+const GROUP_AFTER_FILE_PATTERN = /(?<=\.\p{L}\w*(?:[:#]\w+)*)\([^()]*\)(?::.*)?$/u;
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
@@ -64,32 +66,30 @@ const POSITION_AFTER_PATH_PATTERN =
 /** The links on a line. Matches may overlap; the first one that names a file is the link. */
 export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   const links: TerminalLinkMatch[] = [];
-  const withPosition = (path: string, end: number) => {
-    const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
-    const row = position?.[1] ?? position?.[3];
-    const column = position?.[2];
-    return `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
-  };
   for (const { 0: text, index: start } of line.matchAll(URL_PATTERN))
     links.push({ kind: "url", text, start, end: start + text.length });
   for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
-    // A closing `(3,7)` may belong to the name or be a position after it, so offer both.
     const name = url.lastIndexOf("/") + 1;
-    const at = url.slice(name).search(/\([^()]*\)(?::.*)?$/u);
-    for (const part of at > 0 ? [url, url.slice(0, name + at)] : [url]) {
-      const end = start + part.length;
-      const text = withPosition(part, end).replace(
+    const group = url.slice(name).search(GROUP_AFTER_FILE_PATTERN);
+    const path = group < 0 ? url : url.slice(0, name + group);
+    const [, givenRow, givenColumn] =
+      (!/[:#]\w+$/u.test(path) && POSITION_AFTER_PATH_PATTERN.exec(url.slice(path.length))) || [];
+    const text =
+      `${path}${givenRow ? `:${givenRow}` : ""}${givenColumn ? `:${givenColumn}` : ""}`.replace(
         /:(\d+)(?::(\d+))?$/u,
         (_, row: string, column?: string) => (column ? `#L${row}C${column}` : `#L${row}`),
       );
-      links.push({ kind: "path", text, start, end });
-    }
+    links.push({ kind: "path", text, start, end: start + path.length });
   }
   const urls = [...links];
   const addPath = (path: string, start: number) => {
     const end = start + path.length;
     if (urls.some((url) => start < url.end && url.start < end)) return;
-    links.push({ kind: "path", text: withPosition(path, end), start, end });
+    const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
+    const row = position?.[1] ?? position?.[3];
+    const column = position?.[2];
+    const text = `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
+    links.push({ kind: "path", text, start, end });
   };
   // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
