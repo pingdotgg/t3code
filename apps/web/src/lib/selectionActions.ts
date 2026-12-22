@@ -1,6 +1,8 @@
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
-const SELECTION_SCROLL_SETTLE_MS = 150;
+const SELECTION_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
+// Clears the native selection handles, which hang past the selected text.
+const SELECTION_TOUCH_GAP = 24;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor lands inside the toolbar: on its first action, past the border and padding.
 const RELEASE_INSET = { x: 16, y: 14 };
@@ -29,10 +31,11 @@ export function resolveSelectionToolbarPosition(
     selection: { top: number; bottom: number };
     anchorLeft: number;
     release?: SelectionPoint | null;
+    touch?: boolean;
     size: { width: number; height: number };
   },
 ) {
-  const { bounds, selection, anchorLeft, release, size, viewport } = options;
+  const { bounds, selection, anchorLeft, release, touch, size, viewport } = options;
   const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
   const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
@@ -51,12 +54,16 @@ export function resolveSelectionToolbarPosition(
     // A drag can let go over the composer or above the timeline.
     return { x, y: Math.max(minTop, Math.min(below <= maxTop ? below : above, maxTop)) };
   }
-  const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
-  const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
+  // iOS draws its Copy / Look Up menu above a touch selection, so the toolbar prefers below it.
+  const gap = touch ? SELECTION_TOUCH_GAP : SELECTION_TOOLBAR_GAP;
+  const above = Math.max(selection.top, bounds.top) - gap - size.height;
+  const below = Math.min(selection.bottom, bounds.bottom) + gap;
+  const fitsAbove = above >= minTop;
+  const fitsBelow = below <= maxTop;
   return {
     x,
     // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
-    y: above >= minTop ? above : below <= maxTop ? below : minTop,
+    y: (touch ? !fitsBelow && fitsAbove : fitsAbove) ? above : fitsBelow ? below : minTop,
   };
 }
 
@@ -106,6 +113,7 @@ export function observeSelectionActions({
   let timer: number | null = null;
   let frame: number | null = null;
   let touch = false;
+  let unsettled = false;
 
   const isActionTarget = (target: EventTarget | null) =>
     target !== null && (getActionElement?.()?.contains(target as Node) ?? false);
@@ -139,6 +147,29 @@ export function observeSelectionActions({
         onSelection(point);
       });
     }, delay);
+  };
+  // iOS ends neither a long press nor a handle drag with mouseup, and a handle drag not even with
+  // pointerup, so a touch selection shows once it stops changing. One timer spans a burst of
+  // selection changes and scrolls instead of restarting on each.
+  const settle = () => {
+    if (timer !== null) {
+      unsettled = true;
+      return;
+    }
+    cancelPending();
+    restorable = true;
+    unsettled = false;
+    timer = view.setTimeout(() => {
+      timer = null;
+      if (unsettled) {
+        settle();
+        return;
+      }
+      frame = view.requestAnimationFrame(() => {
+        frame = null;
+        onSelection(null);
+      });
+    }, SELECTION_SETTLE_MS);
   };
   const onPointerDown = (event: PointerEvent) => {
     if (!event.isPrimary) return;
@@ -191,7 +222,7 @@ export function observeSelectionActions({
       dismiss();
     } else if (!pointerDown) {
       cancelPending();
-      gestureActive = false;
+      gestureActive = touch = false;
       dismissed = false;
     }
   };
@@ -200,11 +231,16 @@ export function observeSelectionActions({
     else if (!pointerDown && getActionElement?.()) dismiss();
   };
   const onScroll = () => {
-    cancelPending();
-    // Autoscroll during a drag must not cancel that gesture's eventual release.
-    if (!pointerDown) {
-      if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
-      else dismissed = true;
+    if (touch && gestureActive) {
+      // No release follows a touch selection, so a scroll must not drop its pending show.
+      if (timer !== null || frame !== null || (restoreAfterScroll && restorable)) settle();
+    } else {
+      cancelPending();
+      // Autoscroll during a drag must not cancel that gesture's eventual release.
+      if (!pointerDown) {
+        if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SETTLE_MS);
+        else dismissed = true;
+      }
     }
     onDismiss("cancel");
   };
@@ -226,10 +262,17 @@ export function observeSelectionActions({
     get pending() {
       return timer !== null || frame !== null;
     },
+    /** Whether a finger made the selection, so the native selection menu is on screen too. */
+    get touch() {
+      return touch;
+    },
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
-      if (pointerDown || gestureActive) {
+      if (touch && gestureActive) {
+        if (pointerDown) onDismiss("cancel");
+        settle();
+      } else if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
         schedule(0);

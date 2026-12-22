@@ -91,6 +91,9 @@ describe("observeSelectionActions", () => {
       new PointerEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true }),
     );
     actions.selectionChanged();
+    // The pane can still scroll under a handle held at its edge, after the last selection change.
+    element.dispatchEvent(new Event("scroll"));
+    expect(actions.pending).toBe(true);
     vi.advanceTimersByTime(1_000);
     expect(onSelection).toHaveBeenCalled();
   });
