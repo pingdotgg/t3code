@@ -1533,8 +1533,9 @@ const make = Effect.gen(function* () {
         );
         // Turns that ended from the snapshot on, during that sweep included, still settle.
         const ended = Option.match(snapshot, {
-          onNone: () => threads.streamDomainEvents,
-          onSome: ({ snapshotSequence }) => threads.streamDomainEventsFrom(snapshotSequence),
+          onNone: () => threads.streamReactorEvents("lifecycle"),
+          onSome: ({ snapshotSequence }) =>
+            threads.streamReactorEvents("lifecycle", snapshotSequence),
         });
         yield* ended.pipe(
           Stream.filter(

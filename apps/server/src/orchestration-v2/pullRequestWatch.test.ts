@@ -938,6 +938,52 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("records Codex progress without waking the agent and reports findings", () => {
+    const codexSummary = (
+      status: "running" | "completed",
+      findings: boolean | null,
+      heading: string,
+    ): PullRequestComment => {
+      const state = JSON.stringify({
+        code_review: {
+          commit_sha: "aaaaaaaaaa",
+          has_any_findings: findings,
+          has_unresolved_findings: findings,
+          status,
+        },
+        security_review: {
+          commit_sha: null,
+          has_any_findings: null,
+          has_unresolved_findings: null,
+          status: null,
+        },
+      });
+      return {
+        ...remark(
+          "chatgpt-codex-connector[bot]",
+          "2026-10-02T12:05:00Z",
+          `<!-- codex-pull-request-review-summary -->
+<!-- codex-review-state:v1 ${state} -->
+
+<details>
+<summary><strong>Codex Review Summary</strong>: ${heading}</summary>`,
+        ),
+        kind: "issue-comment",
+        path: null,
+      };
+    };
+    const first = evaluatePullRequestWatch(watch(), detail(), [
+      codexSummary("running", null, "🔄 Running"),
+    ]);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.wakes, 0);
+
+    const finding = codexSummary("running", true, "🔄 Running");
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [finding]).changes, [
+      { kind: "remarks", remarks: [finding] },
+    ]);
+  });
+
   it.each([
     [
       "a bot's leading badge",

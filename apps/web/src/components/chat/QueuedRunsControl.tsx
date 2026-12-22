@@ -20,6 +20,7 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -69,6 +70,7 @@ import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ModelMentionChip } from "./ModelMentionChip";
 export interface EditQueuedRunRequest {
   readonly runId: RunId;
   readonly messageId: MessageId;
@@ -525,7 +527,9 @@ export function QueuedRunsControl({
                               />
                             }
                           >
-                            {previewText}
+                            {queuedMessageParts(previewText, props.environmentId, {
+                              citations: false,
+                            })}
                           </TooltipTrigger>
                           <TooltipPopup
                             side="top"
@@ -696,17 +700,48 @@ export function QueuedRunsControl({
   );
 }
 
-function QueuedMessageText({ text }: { readonly text: string }) {
+function queuedMessageParts(
+  text: string,
+  environmentId: EnvironmentId,
+  options: { readonly citations: boolean },
+): ReactNode[] {
+  const chips: Array<{ start: number; end: number; node: ReactNode }> = [];
+  if (options.citations) {
+    for (const { citation, start, end } of collectAssistantCitations(text)) {
+      chips.push({ start, end, node: <AssistantCitationChip key={start} citation={citation} /> });
+    }
+  }
+  for (const mention of collectComposerModelMentions(text)) {
+    chips.push({
+      start: mention.start,
+      end: mention.end,
+      node: (
+        <ModelMentionChip
+          key={mention.start}
+          environmentId={environmentId}
+          instanceId={mention.instanceId}
+          model={mention.model}
+          source={mention.source}
+        />
+      ),
+    });
+  }
   const parts: ReactNode[] = [];
   let cursor = 0;
-  for (const { citation, start, end } of collectAssistantCitations(text)) {
-    parts.push(
-      text.slice(cursor, start),
-      <AssistantCitationChip key={start} citation={citation} />,
-    );
-    cursor = end;
+  for (const chip of chips.toSorted((left, right) => left.start - right.start)) {
+    if (chip.start < cursor) continue;
+    parts.push(text.slice(cursor, chip.start), chip.node);
+    cursor = chip.end;
   }
   parts.push(text.slice(cursor));
+  return parts;
+}
+
+function QueuedMessageText(props: {
+  readonly text: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const parts = queuedMessageParts(props.text, props.environmentId, { citations: true });
   const prose = parts.filter((part) => typeof part === "string").join(" ");
   return (
     <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
@@ -824,7 +859,9 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
+            ) : null}
           </div>
         ) : null}
       </div>

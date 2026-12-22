@@ -5,6 +5,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { makeQueuedRunsAtom } from "@t3tools/client-runtime/queued-run-edit";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -48,6 +49,7 @@ import { useAssetUrl } from "../../state/assets";
 import { useEnvironmentScope } from "../../state/session";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { useModelMentions } from "../../state/model-mentions";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -172,6 +174,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       translation.setValue(0);
     }
   }, [order, translation]);
+  const mentionedModels = useModelMentions(
+    target.environmentId,
+    queuedRuns.map(({ text }) => text).join("\n"),
+  );
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closes the native queue sheet after its last queued message is delivered or removed.
   useEffect(() => {
@@ -519,7 +525,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           text: withoutVoiceReferences(text, context, attachments),
         });
         const title =
-          controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+          composerModelMentionsToPlainText(
+            controls.displayText,
+            (source) => mentionedModels.find((model) => model.source === source)?.label,
+          ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
           <QueueShiftedRow
             key={run.id}

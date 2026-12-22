@@ -203,7 +203,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const environmentMenu = useSettingsEnvironmentMenu();
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
   const projectSelected = selectedProjectKey !== null;
@@ -321,9 +322,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       >
         {!hasConnectedSelection || reference === null ? (
           <Text className="px-2 text-base text-foreground-muted">
-            {projectSelected
-              ? gt`Select a project with a checkout on a connected environment.`
-              : gt`Use the filter above to select a connected environment.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : projectSelected
+                ? gt`Select a project with a checkout on a connected environment.`
+                : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (
           <>
@@ -411,6 +414,21 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="text.bubble"
+                      label={gt`Suggest next prompt`}
+                      subtitle={managedSubtitle(
+                        "promptSuggestionsEnabled",
+                        gt`Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.`,
+                      )}
+                      value={uniform("promptSuggestionsEnabled")}
+                      disabled={disabledFor("promptSuggestionsEnabled")}
+                      onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                    />
+                  </SettingsSection>
+                )}
                 <SettingsSection title={gt`Preview browser`}>
                   <SettingsSwitchRow
                     icon="globe"

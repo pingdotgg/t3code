@@ -46,6 +46,9 @@ vi.mock("../state/environments", () => ({
   useConnectedEnvironmentIds: () => ["environment-1", "environment-2"],
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({ useNewThreadHandler: () => state.startDraft }));
+vi.mock("../lib/newThreadProject", () => ({
+  readNewThreadProjectRef: <T,>(projectRef: T) => projectRef,
+}));
 vi.mock("../components/Sidebar.logic", () => ({
   sortScopedProjectsForSidebar: () => state.projects,
 }));
