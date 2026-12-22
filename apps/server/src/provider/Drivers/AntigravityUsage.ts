@@ -81,11 +81,15 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const current = yield* readFile(cachePath);
       const legacy = yield* readFile(legacyPath);
-      const changes = current === undefined ? undefined : yield* readFile(changesPath);
-      if (current !== undefined) {
-        const document = Option.getOrUndefined(decodeCacheFile(current));
+      const changes = yield* readFile(changesPath);
+      const overlayDatabases = (document: unknown) => {
         const databases = decodeAntigravityUsageCache(document);
         for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
+        return databases;
+      };
+      if (current !== undefined) {
+        const document = Option.getOrUndefined(decodeCacheFile(current));
+        const databases = overlayDatabases(document);
         if (
           Predicate.isObject(document) &&
           document.version === ANTIGRAVITY_CACHE_VERSION &&
@@ -95,14 +99,14 @@ const make = Effect.gen(function* () {
         }
       }
       const removed = new Set<string>();
-      if (base !== undefined && changes !== undefined) {
+      if (changes !== undefined) {
         const patch = Option.getOrUndefined(decodeCacheFile(changes));
-        if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
+        if (base === undefined) {
+          if (Predicate.isObject(patch)) overlayDatabases(patch);
+        } else if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
           base = undefined;
         } else if (patch.baseId === base.id) {
-          for (const [canonical, entry] of decodeAntigravityUsageCache(patch)) {
-            cache.databases.set(canonical, entry);
-          }
+          overlayDatabases(patch);
           if (Array.isArray(patch.removed)) {
             for (const canonical of patch.removed) {
               if (typeof canonical !== "string") {
@@ -117,7 +121,8 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      if (current !== undefined && base === undefined) cache.dirty = true;
+      if (base === undefined && (current !== undefined || changes !== undefined))
+        cache.dirty = true;
       if (legacy !== undefined) {
         const databases = decodeAntigravityUsageCache(
           Option.getOrUndefined(decodeCacheFile(legacy)),

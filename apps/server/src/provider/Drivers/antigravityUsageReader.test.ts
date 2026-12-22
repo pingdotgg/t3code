@@ -809,6 +809,9 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
     assert.isFalse(yield* fs.exists(changes));
     yield* fs.writeFileString(changes, JSON.stringify({ ...delta, removed: [file(11)] }));
     assert.deepStrictEqual(yield* restart(), compacted);
+    yield* fs.remove(base);
+    assert.deepStrictEqual(yield* restart(), ["antigravity:11:updated-11"]);
+    assert.isFalse(yield* fs.exists(changes));
   }).pipe(Effect.provide(hostLayer)),
 );
 
@@ -843,11 +846,11 @@ it.effect("retries unreadable cache files before allowing writes", () =>
     yield* fs.makeDirectory(changes);
     yield* Effect.gen(function* () {
       yield* TestClock.setTime(1);
+      yield* writeStep(12);
       yield* scan(1002, "partial");
       assert.strictEqual(yield* fs.readFileString(base), snapshot);
       yield* fs.remove(changes, { recursive: true });
       yield* fs.rename(`${changes}.saved`, changes);
-      yield* writeStep(12);
       assert.sameMembers(yield* scan(), [...saved, "antigravity:11:updated-12"]);
     }).pipe(Effect.provide(AntigravityUsage.layer));
   }).pipe(Effect.provide(hostLayer)),
