@@ -530,6 +530,30 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("links the merge request URL an older self-managed GitLab returns", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          project: makeProject({
+            canonicalKey: "git.example.test/group/project",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "http://git.example.test/group/project.git",
+            },
+            provider: SourceControlProviderKind.make("gitlab"),
+            displayName: "group/project",
+          }),
+        });
+        const url = "http://git.example.test/group/project/merge_requests/183";
+        expect(yield* harness.call("link_pull_request", { url })).toMatchObject({
+          host: "git.example.test",
+          repository: "group/project",
+          number: 183,
+          url,
+        });
+      }),
+    );
+
     it.effect("builds the URL in the project host's own shape", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({

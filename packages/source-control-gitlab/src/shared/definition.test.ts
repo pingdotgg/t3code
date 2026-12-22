@@ -48,6 +48,14 @@ describe("GitLab change request URLs", () => {
     }
   });
 
+  it.each([
+    ["http://git.example.test/group/project/merge_requests/183", "group/project"],
+    ["http://git.example.test/group/sub/project/merge_requests/183/diffs", "group/sub/project"],
+  ])("reads %s, the shape GitLab 12.5 returns", (url, repository) => {
+    expect(definition.isChangeRequestReference(url)).toBe(true);
+    expect(parse(url)).toMatchObject({ host: "git.example.test", repository, number: 183 });
+  });
+
   it("builds merge request URLs below the repository", () => {
     expect(
       definition.changeRequestUrl({
