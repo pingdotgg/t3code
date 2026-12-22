@@ -55,6 +55,7 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
+import { isExpiredSnoozeRestoreFailure } from "../state/threadUndo.ts";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -141,6 +142,8 @@ export interface ReorderActiveThreadInput extends ThreadCommandInput {
 
 export interface SnoozeThreadInput extends ThreadCommandInput {
   readonly snoozedUntil: string;
+  /** Wakes the thread when the server says this time has passed, instead of failing. */
+  readonly wakeIfPassed?: boolean;
 }
 
 export interface UnsnoozeThreadInput extends ThreadCommandInput {
@@ -781,12 +784,21 @@ export const unsettleThread = Effect.fn("EnvironmentCommands.unsettleThread")(fu
 export const snoozeThread = Effect.fn("EnvironmentCommands.snoozeThread")(function* (
   input: SnoozeThreadInput,
 ) {
-  return yield* dispatch({
+  const snooze = dispatch({
     type: "thread.snooze",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     snoozedUntil: input.snoozedUntil,
   });
+  if (!input.wakeIfPassed) return yield* snooze;
+  // Part of the same command, so a newer snooze is sent after the wake and wins. The wake has its
+  // own id, because the server has already refused this one.
+  return yield* snooze.pipe(
+    Effect.catchIf(
+      (error) => isExpiredSnoozeRestoreFailure(error, input.snoozedUntil),
+      () => unsnoozeThread({ threadId: input.threadId, reason: "user" }),
+    ),
+  );
 });
 
 export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(function* (

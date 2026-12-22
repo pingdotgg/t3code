@@ -403,6 +403,7 @@ describe("thread action undo", () => {
     expect(state.requests[3]?.input).toEqual({
       threadId: thread.id,
       snoozedUntil: thread.snoozedUntil,
+      wakeIfPassed: true,
     });
     expect(readThreadUndoNotice()).toBeNull();
   });
@@ -664,7 +665,7 @@ describe("bulk thread actions", () => {
       expect.arrayContaining([
         expect.objectContaining({
           action: "snooze",
-          input: { threadId: resnoozed.id, snoozedUntil: priorSnooze },
+          input: { threadId: resnoozed.id, snoozedUntil: priorSnooze, wakeIfPassed: true },
         }),
         expect.objectContaining({
           action: "unsnooze",
@@ -672,27 +673,6 @@ describe("bulk thread actions", () => {
         }),
       ]),
     );
-  });
-
-  it("falls back to unsnooze when restoring a prior snooze fails as no longer in the future", async () => {
-    const actions = useThreadListActions();
-    const priorSnooze = "2099-01-01T08:00:00.000Z";
-    const resnoozed = makeThread({
-      id: ThreadId.make("expiring-snooze"),
-      snoozedUntil: priorSnooze,
-    });
-
-    expect(await actions.snoozeThreads([resnoozed], "2099-01-02T09:00:00.000Z")).toBe(1);
-    state.requests = [];
-    state.failedAction = "snooze";
-    state.failedMessage = `Thread ${resnoozed.id} snooze wake time ${priorSnooze} is not in the future.`;
-    await readThreadUndoNotice()!.undo();
-
-    expect(state.requests.map(({ action, input }) => `${action}:${input.threadId}`)).toEqual([
-      "snooze:expiring-snooze",
-      "unsnooze:expiring-snooze",
-    ]);
-    expect(state.alerts).toEqual([]);
   });
 
   it("skips already-unpinned live rows in unpinThreads and already-settled live rows in settleThreads", async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -96,6 +96,9 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
     },
   ],
 };
+
+const wakeTimePassed = (snoozedUntil: string) =>
+  new Error(`Thread ${THREAD_ID} snooze wake time ${snoozedUntil} is not in the future.`);
 
 let randomCalls = 0;
 
@@ -465,6 +468,39 @@ describe("remote thread lifecycle commands", () => {
     }),
   );
 
+  // Undo puts an earlier wake time back, and the user can snooze again before the server answers.
+  it.effect("wakes the thread for a time that has passed before sending a newer snooze", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const snooze = (snoozedUntil: string, wakeIfPassed: boolean) =>
+        Effect.forkChild(
+          h.commands.snooze.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { threadId: THREAD_ID, snoozedUntil, wakeIfPassed },
+          }),
+          { startImmediately: true },
+        );
+      const passed = "2098-01-01T00:00:00.000Z";
+      const newTime = "2099-01-01T00:00:00.000Z";
+      const undo = yield* snooze(passed, true);
+      const newer = yield* snooze(newTime, false);
+
+      const refused = yield* Queue.take(h.requests);
+      expect(refused.command).toMatchObject({ type: "thread.snooze", snoozedUntil: passed });
+      yield* Deferred.fail(refused.reply, wakeTimePassed(passed));
+      const wake = yield* Queue.take(h.requests);
+      expect(wake.command).toMatchObject({ type: "thread.unsnooze", threadId: THREAD_ID });
+      yield* Deferred.succeed(wake.reply, { sequence: 2 });
+      yield* Fiber.join(undo);
+
+      const last = yield* Queue.take(h.requests);
+      expect(last.command).toMatchObject({ type: "thread.snooze", snoozedUntil: newTime });
+      yield* Deferred.succeed(last.reply, { sequence: 3 });
+      yield* Fiber.join(newer);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({ snoozedUntil: FUTURE });
+    }),
+  );
+
   it.effect.each(["resume"])("shows restored placement after %s", (when) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -680,6 +716,44 @@ describe("settle and snooze while the environment is offline", () => {
       expect(request.command).toMatchObject({ type: "thread.snooze", ...snooze.input });
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
+      yield* expectNothingSent(h);
+    }),
+  );
+
+  // The server refuses a wake time that has passed, and would keep the thread asleep for longer.
+  it.effect.each([
+    ["on this device too", "2098-06-01T00:00:00.000Z"],
+    ["only on the server", "2097-12-31T23:59:00.000Z"],
+  ] as const)("wakes the thread when a queued wake time has passed %s", ([, reconnectedAt]) =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: NOW }],
+      });
+      const snoozedUntil = "2098-01-01T00:00:00.000Z";
+      yield* h.commands.snooze.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: { threadId: THREAD_ID, snoozedUntil },
+      });
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.setSystemTime(reconnectedAt)),
+        () => Effect.sync(() => vi.useRealTimers()),
+      );
+      yield* h.reconnect();
+      const refused = yield* Queue.take(h.requests);
+      expect(refused.command).toMatchObject({ type: "thread.snooze", snoozedUntil });
+      yield* Deferred.fail(refused.reply, wakeTimePassed(snoozedUntil));
+      const wake = yield* Queue.take(h.requests);
+      expect(wake.command).toMatchObject({ type: "thread.unsnooze", threadId: THREAD_ID });
+      // The server answers each command id only once, and it has refused this one.
+      expect(wake.command.commandId).not.toBe(refused.command.commandId);
+      yield* Deferred.succeed(wake.reply, { sequence: 2 });
+      yield* nothingPending(h);
+      // Until the shell reports the wake, the row must not go back to the later time.
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({
+        snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
+      });
       yield* expectNothingSent(h);
     }),
   );

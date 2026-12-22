@@ -15,7 +15,12 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
-import { isExpiredSnoozeRestoreFailure, planThreadUndo } from "./threadUndo.ts";
+import {
+  executeThreadUndo,
+  isExpiredSnoozeRestoreFailure,
+  planThreadUndo,
+  type ThreadUndoStep,
+} from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -302,7 +307,7 @@ it("dismisses a wake at its timestamp without hiding a later wake", () => {
 });
 
 describe("planThreadUndo snooze restoration", () => {
-  it("unsnoozes instead of restoring snooze when a snoozed thread woke early on a question or failure", () => {
+  it("unsnoozes instead of restoring snooze when a snoozed thread woke early on a question or failure", async () => {
     const newQuestion = makeShell({
       snoozedUntil: FUTURE_WAKE,
       snoozedAt: SNOOZED_AT,
@@ -348,6 +353,10 @@ describe("planThreadUndo snooze restoration", () => {
 
     const expired = makeShell({ snoozedUntil: PAST_WAKE, snoozedAt: SNOOZED_AT });
     expect(planThreadUndo("snooze", expired, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+    // The earlier wake time can also pass after the snooze, before Undo runs.
+    const run = vi.fn(async (_step: ThreadUndoStep) => undefined);
+    await executeThreadUndo([{ action: "snooze", snoozedUntil: PAST_WAKE }], run, () => true);
+    expect(run).toHaveBeenCalledExactlyOnceWith({ action: "unsnooze" });
   });
 
   it("restores a pinned thread's active order before its pin when undoing settle", () => {

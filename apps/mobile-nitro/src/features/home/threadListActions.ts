@@ -232,9 +232,6 @@ async function runUndoPlan(
           return true;
         }
         case "snooze": {
-          if (Date.parse(step.snoozedUntil) <= Date.now()) {
-            return action === "Snoozed" ? unsnoozeThread(thread) : true;
-          }
           const title =
             action === "Snoozed"
               ? m(msg("Could not restore snooze"))
@@ -247,15 +244,15 @@ async function runUndoPlan(
             threadEnvironment.snooze,
             {
               environmentId: thread.environmentId,
-              input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+              input: {
+                threadId: thread.id,
+                snoozedUntil: step.snoozedUntil,
+                wakeIfPassed: true,
+              },
             },
             { reportFailure: false },
           );
           if (result._tag === "Failure") {
-            const error = Cause.squash(result.cause);
-            if (ThreadUndo.isExpiredSnoozeRestoreFailure(error, step.snoozedUntil)) {
-              return action === "Snoozed" ? unsnoozeThread(thread) : true;
-            }
             alert(
               m(msg("Could not restore snooze")),
               failureText(result.cause, m(msg("The thread could not be snoozed."))),

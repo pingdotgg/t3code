@@ -192,11 +192,14 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
             return "restart" as const;
           }
           const thread = find(family?.value ?? current);
+          const now = yield* DateTime.now;
           if (
             thread !== undefined &&
             // A change stored before order keys were compared has none, so it matches without them.
             (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
-            applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
+            // A wake time that has passed still has to wake a thread that sleeps for longer.
+            (applyQueuedTriage(thread, entry.action, now) !== thread ||
+              (thread.snoozedUntil != null && DateTime.isGreaterThan(thread.snoozedUntil, now)))
           ) {
             let present = false;
             yield* update((currentStored) => {

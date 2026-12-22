@@ -145,12 +145,14 @@ export async function executeThreadUndo<Result>(
   execute: (step: ThreadUndoStep) => Promise<Result>,
   succeeded: (result: Result) => boolean,
 ): Promise<Result> {
-  let result = await execute(plan[0]);
-  for (const step of plan.slice(1)) {
-    if (!succeeded(result)) return result;
+  const expired = (step: ThreadUndoStep) =>
     // A snooze can expire before Undo runs, and the server rejects an expired restore.
     // oxlint-disable-next-line effecttsgo/global-date
-    if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
+    step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now();
+  let result = await execute(expired(plan[0]) ? { action: "unsnooze" } : plan[0]);
+  for (const step of plan.slice(1)) {
+    if (!succeeded(result)) return result;
+    if (expired(step)) continue;
     result = await execute(step);
   }
   return result;
