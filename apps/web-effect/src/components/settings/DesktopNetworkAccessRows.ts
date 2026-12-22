@@ -187,7 +187,8 @@ function networkDescription(
 ): View.Input<Msg> {
   if (access === null) return m(msg("Loading…"));
   const { exposure, endpoints } = access;
-  if (exposure.mode !== "network-accessible") return m(msg("Limited to this machine."));
+  if (exposure.mode !== "network-accessible")
+    return m(msg("Only this machine can connect, plus your own devices when T3 Connect is on."));
   const endpoint =
     endpoints.find(
       (entry) =>
