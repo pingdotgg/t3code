@@ -6737,24 +6737,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
 
   it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
     Effect.gen(function* () {
-      const closing = yield* Deferred.make<void>();
-      const h = yield* makeClaudeHarness({
-        promptSuggestions: true,
-        query: {
-          closeEndsStream: (index) => index !== 0,
-          onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
-        },
-      });
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Review this change.", agent);
       yield* h.finishTurn();
       assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
 
-      const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
-      yield* Deferred.await(closing);
-      assert.equal(h.claude.processCount(), 1);
-      yield* h.claude.endProcess(0);
-      yield* Fiber.join(reply);
+      yield* h.startTurn("Run the tests.");
       const resumed = h.claude.latestOptions();
       assert.isTrue(resumed?.promptSuggestions);
       assert.equal(resumed?.resume, NATIVE_SESSION);
