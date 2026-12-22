@@ -73,6 +73,7 @@ const COMMENT_LINE = new RegExp(
   String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
 );
 const REQUIRE_RESOLVE = /^require\s*\./;
+const JSDOC_LINE = /^\s*\*\s/;
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
@@ -86,76 +87,101 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
-type LexicalMode = "code" | "lineComment" | "blockComment" | "template" | '"' | "'";
+// A `/` after one of these starts a regular expression; after a name, a number or a closing
+// bracket it divides.
+const BEFORE_REGEX = /[(,=:[!&|?{};+\-*%<>~^]/;
 
-// Answers whether a position in one side of a file is code, not a comment, a string or the text of
-// a template literal left open by an earlier line. Positions must be asked for in order: each
-// character is read once, and nothing is read until the first question. A hunk starts in code
-// because the lines before it are not in the diff.
-function codePositions(
-  file: OrderableDiffFile,
+interface ResolveCall {
+  readonly line: number;
+  readonly column: number;
+  readonly target: string;
+}
+
+type LexicalMode =
+  | "code"
+  | "lineComment"
+  | "blockComment"
+  | "template"
+  | "regex"
+  | "regexClass"
+  | '"'
+  | "'";
+
+// The targets of the calls (in reading order) that one hunk shows to be code. A hunk may begin
+// inside a comment or template literal opened above it, and no token rule is exact without a
+// parser. Either leaves a `*/` with no opening or the hunk ending outside code; then none of its
+// calls is trusted.
+function targetsCalledInCode(
   lines: ReadonlyArray<string>,
-  hunkStart: "additionLineIndex" | "deletionLineIndex",
-): (line: number, column: number) => boolean {
-  let hunkStarts: ReadonlySet<number> | undefined;
-  let line = 0;
-  let column = 0;
+  start: number,
+  end: number,
+  calls: ReadonlyArray<ResolveCall>,
+): ReadonlyArray<string> {
+  const targets: Array<string> = [];
   let mode: LexicalMode = "code";
+  let previous = "";
   // Brace depth of each `${` expression that is open around the current position.
   const expressions: Array<number> = [];
-  return (targetLine, targetColumn) => {
-    hunkStarts ??= new Set(file.hunks?.map((hunk) => hunk[hunkStart]));
-    while (line < targetLine || (line === targetLine && column < targetColumn)) {
-      const text = lines[line]!;
-      if (column >= text.length) {
-        line++;
-        column = 0;
-        if (mode === "lineComment" || mode === '"' || mode === "'") mode = "code";
-        if (hunkStarts.has(line)) {
-          mode = "code";
-          expressions.length = 0;
-        }
-        continue;
+  let next = 0;
+  for (let index = start; index < end; index++) {
+    const text = lines[index]!;
+    for (let column = 0; column < text.length; column++) {
+      for (
+        let call = calls[next];
+        call !== undefined && call.line === index && call.column <= column;
+        call = calls[++next]
+      ) {
+        if (mode === "code") targets.push(call.target);
       }
       const char = text[column]!;
-      const pair = char + (text[column + 1] ?? "");
-      column++;
+      const after = text[column + 1];
       if (mode === "lineComment") {
-        column = text.length;
+        continue;
       } else if (mode === "blockComment") {
-        if (pair === "*/") {
+        if (char === "*" && after === "/") {
           mode = "code";
           column++;
         }
+      } else if (mode === "regex" || mode === "regexClass") {
+        if (char === "\\") column++;
+        else if (char === "[") mode = "regexClass";
+        else if (char === "]") mode = "regex";
+        else if (char === "/" && mode === "regex") mode = "code";
       } else if (mode !== "code") {
         if (char === "\\") column++;
-        else if (mode === "template" && pair === "${") {
+        else if (mode === "template" && char === "$" && after === "{") {
           expressions.push(0);
           mode = "code";
+          previous = "{";
           column++;
         } else if (char === (mode === "template" ? "`" : mode)) mode = "code";
-      } else if (pair === "//") {
+      } else if (char === "/" && after === "/") {
         mode = "lineComment";
-      } else if (pair === "/*") {
+      } else if (char === "/" && after === "*") {
         mode = "blockComment";
         column++;
+      } else if (char === "*" && after === "/") {
+        return [];
+      } else if (char === "/" && (previous === "" || BEFORE_REGEX.test(previous))) {
+        mode = "regex";
       } else if (char === '"' || char === "'") {
         mode = char;
       } else if (char === "`") {
         mode = "template";
-      } else if (expressions.length > 0 && char === "{") {
-        expressions[expressions.length - 1]!++;
-      } else if (expressions.length > 0 && char === "}") {
-        if (expressions.at(-1) === 0) {
-          expressions.pop();
-          mode = "template";
-        } else {
-          expressions[expressions.length - 1]!--;
-        }
+      } else if (expressions.length > 0 && char === "}" && expressions.at(-1) === 0) {
+        expressions.pop();
+        mode = "template";
+      } else if (expressions.length > 0 && (char === "{" || char === "}")) {
+        expressions[expressions.length - 1]! += char === "{" ? 1 : -1;
+      }
+      if (mode !== "lineComment" && mode !== "blockComment" && char !== " " && char !== "\t") {
+        previous = char;
       }
     }
-    return mode === "code";
-  };
+    // A line comment, a quoted string and a regular expression end with their line.
+    if (mode !== "blockComment" && mode !== "template") mode = "code";
+  }
+  return mode === "code" && expressions.length === 0 ? targets : [];
 }
 
 function importedPaths(
@@ -166,13 +192,7 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  // `column` is where `line` starts in the diff line at `index`: negative for a rewritten line.
-  const scan = (
-    line: string,
-    index: number,
-    column: number,
-    isCode: (line: number, column: number) => boolean,
-  ) => {
+  const scan = (line: string, onResolveCall: (column: number, target: string) => void) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
@@ -181,11 +201,10 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
-      // Followed only as a call on a relative path: a package name, or example code in a comment,
-      // a string or a template literal, would invent a dependency.
-      if (REQUIRE_RESOLVE.test(match[0]) && !(isRelative && isCode(index, column + match.index))) {
-        continue;
-      }
+      const isResolve = REQUIRE_RESOLVE.test(match[0]);
+      // A package name is not followed, and neither is a line of a block comment whose opening
+      // may lie before the hunk.
+      if (isResolve && (!isRelative || JSDOC_LINE.test(line))) continue;
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
@@ -212,7 +231,9 @@ function importedPaths(
             byModulePath.get(resolved) ??
             byModulePath.get(`${resolved}/index`) ??
             (isRelative ? undefined : byModuleName.get(moduleName(resolved)))));
-      if (target !== undefined && target !== path) imported.add(target);
+      if (target === undefined || target === path) continue;
+      if (isResolve) onResolveCall(match.index, target);
+      else imported.add(target);
     }
   };
   // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
@@ -222,7 +243,7 @@ function importedPaths(
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
-    const isCode = codePositions(file, lines, hunkStart);
+    const calls: Array<ResolveCall> = [];
     lines.forEach((line, index) => {
       const continuesImport =
         index > 0 &&
@@ -230,8 +251,31 @@ function importedPaths(
         DANGLING_IMPORT.test(lines[index - 1]!) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
       const scanned = continuesImport ? `import ${line.trimStart()}` : line;
-      scan(scanned, index, line.length - scanned.length, isCode);
+      scan(scanned, (column, target) => {
+        calls.push({ line: index, column: column + line.length - scanned.length, target });
+      });
     });
+    // Example code in a comment, a string or a template literal would invent a dependency, so a
+    // `require.resolve` call is followed only where its hunk shows it to be code. Only a hunk
+    // holding such a call to another changed file is read for that.
+    if (calls.length === 0) return;
+    const hunkStarts = (file.hunks ?? [])
+      .map((hunk) => hunk[hunkStart])
+      .filter((start) => start > 0)
+      .sort((left, right) => left - right);
+    let from = 0;
+    let start = 0;
+    for (const end of [...hunkStarts, lines.length]) {
+      let to = from;
+      while (to < calls.length && calls[to]!.line < end) to++;
+      if (to > from) {
+        for (const target of targetsCalledInCode(lines, start, end, calls.slice(from, to))) {
+          imported.add(target);
+        }
+      }
+      from = to;
+      start = end;
+    }
   };
   for (const file of files) {
     scanSide(file, file.additionLines, "additionLineIndex");

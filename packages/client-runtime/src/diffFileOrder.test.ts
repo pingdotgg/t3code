@@ -199,6 +199,7 @@ describe("orderDiffFilesForReview", () => {
       'const p = require.resolve("./z.js");',
       "new Worker(require.resolve('./z'))",
       "const s = `${[1].map((n) => `${n}`)}`; require.resolve('./z');",
+      "const ticks = /[`/]/g; require.resolve('./z');",
     ]) {
       expect(order([file("src/a.js", [line]), file("src/z.js")]), line).toEqual([
         "src/z.js",
@@ -211,12 +212,29 @@ describe("orderDiffFilesForReview", () => {
       ["/*", "require.resolve('./a')", "*/"],
       ["const s = \"require.resolve('./a')\";"],
       ["run(); // require.resolve('./a')"],
+      ["const ticks = /`/g;", "const example = `", "require.resolve('./a')", "`;"],
+      [
+        "const open = /`/;",
+        "const example = `",
+        "require.resolve('./a')",
+        "`;",
+        "const close = /`/;",
+      ],
+      // Hunks that begin inside a comment or a template literal opened above them.
+      [" * @example", " * const p = require.resolve('./a');", " * z(p, 1);"],
+      ["  require.resolve('./a')", "*/"],
+      ["require.resolve('./a')", "`;"],
     ]) {
       expect(order([caller, file("src/z.js", lines)]), lines.join("\n")).toEqual([
         "src/z.js",
         "src/a.js",
       ]);
     }
+    const secondHunk = {
+      ...file("src/a.js", ["const cut = `", "require.resolve('./z');"]),
+      hunks: [0, 1].map((line) => ({ additionLineIndex: line, deletionLineIndex: 0 })),
+    };
+    expect(order([secondHunk, file("src/z.js")])).toEqual(["src/z.js", "src/a.js"]);
     expect(order([file("src/a.js", ['require.resolve("z");']), file("src/z.js")])).toEqual([
       "src/a.js",
       "src/z.js",
