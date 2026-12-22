@@ -17,27 +17,9 @@ import { I18n } from "./i18n/I18n.ts";
 import * as CloudAuth from "./services/CloudAuth.ts";
 import * as T3Connect from "./services/T3Connect.ts";
 import { Toast } from "./ui/index.ts";
-import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import { serverConfig } from "../testkit/fixtures/ServerConfig.ts";
-import * as layersFixtures from "./services/layers.test-fixtures.ts";
-
-// The opt-out is read from `window.localStorage` directly, so this test gives it one, for its
-// own scope only.
-const browserStorage = Effect.acquireRelease(
-  Effect.sync(() => {
-    const storage = new Map<string, string>();
-    Reflect.set(globalThis, "window", {
-      location: new URL("http://localhost/"),
-      localStorage: {
-        getItem: (key: string) => storage.get(key) ?? null,
-        setItem: (key: string, value: string) => void storage.set(key, value),
-        removeItem: (key: string) => void storage.delete(key),
-      },
-    });
-    return storage;
-  }),
-  () => Effect.sync(() => Reflect.deleteProperty(globalThis, "window")),
-);
+import { storedLocally } from "../testkit/FakeBrowser.ts";
+import { makePlayApp } from "../testkit/PlayApp.ts";
 
 const SIGNED_OUT: CloudAuth.CloudAuthState = { status: "signed-out", account: null };
 const signedIn = (accountId: string): CloudAuth.CloudAuthState => ({
@@ -57,7 +39,8 @@ const cloudAuthFrom = (state: SubscriptionRef.SubscriptionRef<CloudAuth.CloudAut
     ),
   );
 
-// This session may manage the relay, so the wizard starts on the publish step.
+// This session may manage the relay, so the wizard starts on the publish step. It lists no
+// published machines, so no cloud session is needed.
 const RelayManager = Layer.effect(
   T3Connect.T3Connect,
   Effect.map(Effect.service(T3Connect.T3Connect), (connect) =>
@@ -80,13 +63,19 @@ const RelayManager = Layer.effect(
           publishAgentActivity: false,
         }),
       discovery: Stream.never,
+      refreshDiscovery: Effect.void,
     }),
   ),
 );
 
-const approvalOff = ServerConfigFixtures.makeMemory(
-  serverConfig({ settings: { requireConnectDeviceApproval: false } }),
-);
+/** The page over a server that lets new devices in without approval. */
+const approvalOff = makePlayApp({
+  primary: {
+    serverConfig: {
+      settings: serverConfig({ settings: { requireConnectDeviceApproval: false } }).settings,
+    },
+  },
+});
 
 const Hosted = Html.component({
   name: "HostedConnectOnboarding",
@@ -105,7 +94,6 @@ const Hosted = Html.component({
 
 it.effect("opens after a fresh sign-in and stays closed once dismissed for good", () =>
   Effect.gen(function* () {
-    const storage = yield* browserStorage;
     const auth = yield* SubscriptionRef.make(SIGNED_OUT);
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Hosted, {});
@@ -122,8 +110,9 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
       yield* play.click(HtmlLocator.role("checkbox", { name: "Don't show this again" }));
       yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(title).toBeAbsent();
+      const { local } = yield* storedLocally;
       assert.deepStrictEqual(
-        JSON.parse(storage.get("t3code:connect-onboarding-opt-out:v1") ?? "null"),
+        JSON.parse(local?.["t3code:connect-onboarding-opt-out:v1"] ?? "null"),
         { optOutAccounts: ["user_1"] },
       );
 
@@ -137,10 +126,7 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
       yield* play.expect(title).toExist();
     }).pipe(
       Effect.provide(
-        layersFixtures.makeTestWith(
-          {},
-          Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff),
-        ),
+        Layer.merge(cloudAuthFrom(auth), RelayManager).pipe(Layer.provideMerge(approvalOff)),
       ),
     );
   }),
@@ -171,13 +157,8 @@ it.effect("a link state the sign-in could not read is read again, and its error 
       yield* play.expect(Locator.text("Publish agent activity")).toExist();
     }).pipe(
       Effect.provide(
-        layersFixtures.makeTestWith(
-          {},
-          Layer.mergeAll(
-            cloudAuthFrom(auth),
-            FlakyLink.pipe(Layer.provide(RelayManager)),
-            approvalOff,
-          ),
+        Layer.merge(cloudAuthFrom(auth), FlakyLink.pipe(Layer.provide(RelayManager))).pipe(
+          Layer.provideMerge(approvalOff),
         ),
       ),
     );
@@ -225,6 +206,6 @@ it.effect("Connect devices waits for the first list before saying none are publi
       yield* play.expect(none).toBeAbsent();
       yield* Deferred.succeed(listed, undefined);
       yield* play.expect(none).toExist();
-    }).pipe(Effect.provide(layersFixtures.makeTestWith({}, SlowDiscovery)));
+    }).pipe(Effect.provide(SlowDiscovery.pipe(Layer.provideMerge(makePlayApp()))));
   }),
 );
