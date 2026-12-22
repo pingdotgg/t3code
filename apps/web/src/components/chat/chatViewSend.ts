@@ -2,6 +2,8 @@ import {
   CommandId,
   type EnvironmentId,
   type ModelSelection,
+  type ProviderInteractionMode,
+  type RuntimeMode,
   type ScopedThreadRef,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -62,6 +64,14 @@ import {
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+
+export type PersistThreadSettingsForNextTurn = (input: {
+  threadId: ThreadId;
+  createdAt: string;
+  branch?: string;
+  runtimeMode: RuntimeMode;
+  interactionMode: ProviderInteractionMode;
+}) => Promise<AtomCommandResult<void, unknown>> | undefined;
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.

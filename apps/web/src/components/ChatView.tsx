@@ -115,9 +115,7 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type ThreadId,
-  ProviderInteractionMode,
   resolveIdleCompaction,
-  RuntimeMode,
 } from "@t3tools/contracts";
 import {
   canResumeThread,
@@ -193,7 +191,6 @@ import { shallow } from "zustand/vanilla/shallow";
 import { useShallow } from "zustand/react/shallow";
 import {
   isAtomCommandInterrupted,
-  mapAtomCommandResult,
   runAtomCommand,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -489,7 +486,11 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import {
+  draftFanoutSelectionsAtom,
+  draftSendState,
+  type PersistThreadSettingsForNextTurn,
+} from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -2598,70 +2599,51 @@ export default function ChatView(props: ChatViewProps) {
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;
-  const persistThreadSettingsForNextTurn = async (input: {
-    threadId: ThreadId;
-    createdAt: string;
-    branch?: string;
-    runtimeMode: RuntimeMode;
-    interactionMode: ProviderInteractionMode;
-  }): Promise<AtomCommandResult<void, unknown>> => {
-    if (!serverThread) {
-      return AsyncResult.success(undefined);
-    }
-
-    let result: AtomCommandResult<void, unknown> = AsyncResult.success(undefined);
+  const persistThreadSettingsForNextTurn: PersistThreadSettingsForNextTurn = (input) => {
+    if (!serverThread) return;
     const metadataUpdate = resolveThreadMetadataUpdateForNextTurn({
       currentModelSelection: serverThread.modelSelection,
       currentBranch: serverThread.branch,
       ...(input.branch ? { nextBranch: input.branch } : {}),
     });
-    if (metadataUpdate) {
-      result = mapAtomCommandResult(
-        await updateThreadMetadata({
-          environmentId,
-          input: {
-            threadId: input.threadId,
-            ...metadataUpdate,
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        return result;
-      }
-    }
+    const runtimeChanged = input.runtimeMode !== serverThread.runtimeMode;
+    const interactionChanged = input.interactionMode !== serverThread.interactionMode;
+    // Awaiting an empty update lets React render the optimistic message before the RPC leaves.
+    if (!metadataUpdate && !runtimeChanged && !interactionChanged) return;
 
-    if (input.runtimeMode !== serverThread.runtimeMode) {
-      result = mapAtomCommandResult(
-        await setThreadRuntimeMode({
+    const persistChanges = async (): Promise<AtomCommandResult<void, unknown>> => {
+      if (metadataUpdate) {
+        const result = await updateThreadMetadata({
+          environmentId,
+          input: { threadId: input.threadId, ...metadataUpdate },
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+      }
+      if (runtimeChanged) {
+        const result = await setThreadRuntimeMode({
           environmentId,
           input: {
             threadId: input.threadId,
             runtimeMode: input.runtimeMode,
             createdAt: input.createdAt,
           },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        return result;
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
       }
-    }
-
-    if (input.interactionMode !== serverThread.interactionMode) {
-      result = mapAtomCommandResult(
-        await setThreadInteractionMode({
+      if (interactionChanged) {
+        const result = await setThreadInteractionMode({
           environmentId,
           input: {
             threadId: input.threadId,
             interactionMode: input.interactionMode,
             createdAt: input.createdAt,
           },
-        }),
-        () => undefined,
-      );
-    }
-    return result;
+        });
+        if (result._tag === "Failure") return AsyncResult.failure(result.cause);
+      }
+      return AsyncResult.success(undefined);
+    };
+    return persistChanges();
   };
 
   const {

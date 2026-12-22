@@ -36,8 +36,6 @@ import {
   type ResponseContextRecord,
   type ScopedThreadRef,
   type ThreadContextRecord,
-  type ThreadId,
-  ProviderInteractionMode,
   RuntimeMode,
 } from "@t3tools/contracts";
 import { wasBootstrapThreadDeleted, wasLaunchThreadIdTaken } from "@t3tools/client-runtime/errors";
@@ -166,7 +164,9 @@ import {
   resolveMultipleModelTargets,
   prepareTurnAttachments,
   restoreComposerDraft,
+  type PersistThreadSettingsForNextTurn,
 } from "./chatViewSend";
+import { AsyncResult } from "effect/reactivity";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -323,13 +323,7 @@ interface ComposerSendInput {
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
-  readonly persistThreadSettingsForNextTurn: (input: {
-    threadId: ThreadId;
-    createdAt: string;
-    branch?: string;
-    runtimeMode: RuntimeMode;
-    interactionMode: ProviderInteractionMode;
-  }) => Promise<AtomCommandResult<void, unknown>>;
+  readonly persistThreadSettingsForNextTurn: PersistThreadSettingsForNextTurn;
   /** Links a checked-out pull request to its thread; best effort, failures only logged. */
   readonly linkCheckoutPullRequest: (threadRef: ScopedThreadRef, url: string) => void;
 }
@@ -1519,12 +1513,15 @@ export function useComposerSend(input: ComposerSendInput) {
       );
     }
 
-    const turnAttachmentsPromise = prepareTurnAttachments({
-      environmentId,
-      attachments: composerAttachmentsSnapshot,
-      usesAttachmentUploads: turnUsesAttachmentUploads,
-      draftTarget: composerDraftTarget,
-    });
+    const turnAttachmentsPromise =
+      composerAttachmentsSnapshot.length === 0
+        ? null
+        : prepareTurnAttachments({
+            environmentId,
+            attachments: composerAttachmentsSnapshot,
+            usesAttachmentUploads: turnUsesAttachmentUploads,
+            draftTarget: composerDraftTarget,
+          });
     if (multipleModelSelections !== null) {
       await sendToMultipleModels({
         threadId: threadIdForSend,
@@ -1534,7 +1531,7 @@ export function useComposerSend(input: ComposerSendInput) {
         targets: multipleTargets,
         sendSnapshot,
         createdAt: messageCreatedAt,
-        attachmentsPromise: turnAttachmentsPromise,
+        attachmentsPromise: turnAttachmentsPromise ?? Promise.resolve([]),
         usesAttachmentUploads: turnUsesAttachmentUploads,
         readFileBlockReason: () => readLiveAttachmentCapabilities().fileBlockReason,
         buildOutgoingMessageContext,
@@ -1607,8 +1604,8 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
-    if (failure === null && isServerThread) {
-      const settingsResult = await persistThreadSettingsForNextTurn({
+    if (isServerThread) {
+      const settings = persistThreadSettingsForNextTurn({
         threadId: threadIdForSend,
         createdAt: messageCreatedAt,
         ...(localCheckoutBranchMismatch
@@ -1617,19 +1614,21 @@ export function useComposerSend(input: ComposerSendInput) {
         runtimeMode,
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
-      if (settingsResult._tag === "Failure") {
-        failure = settingsResult;
-      }
+      const settingsResult = settings && (await settings);
+      if (settingsResult?._tag === "Failure") failure = settingsResult;
     }
 
-    const turnAttachmentsResult = await settlePromise(async () => {
-      const turnAttachments = await turnAttachmentsPromise;
-      const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
-      if (liveFileBlockReason !== null) {
-        throw new Error(liveFileBlockReason);
-      }
-      return turnAttachments;
-    });
+    const turnAttachmentsResult =
+      turnAttachmentsPromise === null
+        ? AsyncResult.success([])
+        : await settlePromise(async () => {
+            const turnAttachments = await turnAttachmentsPromise;
+            const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
+            if (liveFileBlockReason !== null) {
+              throw new Error(liveFileBlockReason);
+            }
+            return turnAttachments;
+          });
     if (failure === null && turnAttachmentsResult._tag === "Failure") {
       failure = turnAttachmentsResult;
     }
