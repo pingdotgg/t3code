@@ -457,6 +457,7 @@ export function usePendingThreadRequests(input: {
           setThreadError(
             activeThreadId,
             m(msg("Answer changed while preparing attachments. Review it and send again.")),
+            requestId,
           );
           return;
         }
@@ -465,6 +466,7 @@ export function usePendingThreadRequests(input: {
           setThreadError(
             activeThreadId,
             m(msg("Wait for attachments to finish uploading, or remove failed uploads.")),
+            requestId,
           );
           return;
         }
@@ -484,6 +486,7 @@ export function usePendingThreadRequests(input: {
         setThreadError(
           activeThreadId,
           m(msg("Answer changed while preparing attachments. Review it and send again.")),
+          requestId,
         );
         return;
       }
