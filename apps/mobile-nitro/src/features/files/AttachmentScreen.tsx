@@ -21,7 +21,7 @@ import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useShownAssetUrl } from "../../state/assets.ts";
 import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -175,7 +175,7 @@ function AttachmentContent(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const { attachment } = props;
-  const asset = useAssetUrlState(
+  const { state: asset, refused } = useShownAssetUrl(
     props.environmentId,
     "id" in attachment
       ? {
@@ -188,8 +188,9 @@ function AttachmentContent(props: {
       : null,
   );
   const url = asset._tag === "Success" ? asset.url : null;
-  // The host refused the file (deleted, or unreachable): say so instead of loading forever.
-  const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
+  // The host refused the file (deleted, or unreachable): say so instead of loading forever. A
+  // dropped connection is not that, and must not close a viewer that is already open.
+  const unavailable = refused && !props.localAudioUrl;
   const viewer = attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
   const subtitle =
