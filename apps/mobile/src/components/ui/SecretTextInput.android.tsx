@@ -47,6 +47,10 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
   const theme = useUniwindTheme();
   const surface = theme["--color-input"];
   const [revealed, setRevealed] = useState(false);
+  const clamp = (value: string) =>
+    props.maxLength !== undefined && value.length > props.maxLength
+      ? value.slice(0, props.maxLength)
+      : value;
   return (
     <View
       className={cn(
@@ -66,7 +70,7 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
                 )
         }
         inputLabel={props.accessibilityLabel}
-        value={props.value}
+        value={clamp(props.value)}
         placeholder={props.placeholder}
         textColor={nativeColor(flattenThemeColor(theme["--color-foreground"], surface))}
         placeholderColor={nativeColor(flattenThemeColor(theme["--color-placeholder"], surface))}
@@ -75,8 +79,8 @@ export function SecretTextInput({ onMount, secret = true, ...props }: SecretText
         editable={props.editable}
         revealed={!secret || revealed}
         returnKey={props.returnKeyType ?? "done"}
-        onChangeText={(event) => props.onChangeText(event.nativeEvent.value)}
-        onSubmit={(event) => props.onSubmitEditing(event.nativeEvent.value)}
+        onChangeText={(event) => props.onChangeText(clamp(event.nativeEvent.value))}
+        onSubmit={(event) => props.onSubmitEditing(clamp(event.nativeEvent.value))}
         style={{ flex: 1, height: LINE_HEIGHT }}
       />
       {secret ? (

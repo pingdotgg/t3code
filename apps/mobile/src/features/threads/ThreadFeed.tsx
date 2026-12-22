@@ -412,8 +412,6 @@ import {
   findLatestTurnChangingFile,
   type ThreadCheckpointSummary,
 } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { getReviewSectionIdForCheckpoint } from "../review/reviewModel";
-import { setReviewSelectedSectionIdForThread } from "../review/reviewState";
 import { mediaLibraryKind } from "../../lib/saveToMediaLibrary";
 import { useFileChipShare } from "./useFileChipShare";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -4325,7 +4323,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           if (!found || !ref) return;
           markdownLinkRequest.current?.abort();
           void Haptics.selectionAsync();
-          setReviewSelectedSectionIdForThread(ref, getReviewSectionIdForCheckpoint(found.summary));
           navigation.navigate("ThreadReview", {
             ...ref,
             turnCount: found.summary.checkpointTurnCount,

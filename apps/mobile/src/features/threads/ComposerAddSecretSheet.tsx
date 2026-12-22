@@ -96,7 +96,7 @@ export function ComposerAddSecretSheet(props: {
     setSaving(true);
     setError(null);
     // iOS offers to save a masked field that leaves the screen with text in it as a password.
-    setValue("");
+    if (parsed === undefined) setValue("");
     const result = await storeKey({
       environmentId: props.environmentId,
       input:
@@ -113,7 +113,7 @@ export function ComposerAddSecretSheet(props: {
       props.onClose();
       return;
     }
-    setValue(typed);
+    if (parsed === undefined) setValue(typed);
     if (isAtomCommandInterrupted(result)) return;
     setError(
       parsed === undefined
@@ -168,6 +168,7 @@ export function ComposerAddSecretSheet(props: {
             <SecretTextInput
               accessibilityLabel={gt({ context: "noun, the secret's value" })`Value`}
               placeholder={gt`Paste the secret`}
+              maxLength={4096}
               value={value}
               onChangeText={(next) => {
                 setValue(next);

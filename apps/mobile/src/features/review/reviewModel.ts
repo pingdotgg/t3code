@@ -692,6 +692,17 @@ export function reviewDefaultSectionFor(
  * working tree went clean) the default shows, and the pick returns once the section does: the
  * thread-feed entry relies on this, as it selects a section before the sections have loaded.
  */
+export function resolvePreferredReviewSectionId(input: {
+  readonly initialSectionId: string | null;
+  readonly overriddenInitialSectionId: string | null;
+  readonly storedSectionId: string | null;
+}): string | null {
+  return input.initialSectionId !== null &&
+    input.overriddenInitialSectionId !== input.initialSectionId
+    ? input.initialSectionId
+    : input.storedSectionId;
+}
+
 export function resolveReviewSelectedSectionId(
   sections: ReadonlyArray<ReviewSectionItem>,
   storedSectionId: string | null,

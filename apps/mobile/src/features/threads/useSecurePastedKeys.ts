@@ -87,9 +87,15 @@ export function useSecurePastedKeys(input: {
       setComposerContextImporting(draftKey, false);
       operation.finish();
     });
-    if (operation.signal.aborted) return;
     const currentEnvironmentId = getComposerDraftSnapshot(draftKey).project?.environmentId;
-    if (currentEnvironmentId !== undefined && currentEnvironmentId !== input.environmentId) return;
+    if (currentEnvironmentId !== undefined && currentEnvironmentId !== input.environmentId) {
+      Dialog.alert(
+        gt`Could not save the secret. Try again.`,
+        gt`The key was taken out of your draft. Paste it again to retry.`,
+      );
+      return;
+    }
+    if (operation.signal.aborted) return;
     if (references.length > 0) {
       const before = removed[caret - 1];
       const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";

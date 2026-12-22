@@ -5,7 +5,7 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -28,6 +28,7 @@ import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
+  resolvePreferredReviewSectionId,
   resolveReviewSelectedSectionId,
   reviewDefaultSectionFor,
   reviewTurnDiffsBySectionId,
@@ -50,8 +51,11 @@ export function useReviewSections(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
   readonly reviewCache: ReviewCacheForThread;
+  readonly initialSectionId?: string | null;
 }) {
   const { environmentId, reviewCache, threadId } = input;
+  const initialSectionId = input.initialSectionId ?? null;
+  const [overriddenInitialSectionId, setOverriddenInitialSectionId] = useState<string | null>(null);
   const messages = useMessages();
   const enabled = input.enabled ?? true;
   const preferences = useAtomValue(mobilePreferencesAtom);
@@ -149,7 +153,11 @@ export function useReviewSections(input: {
   });
   const selectedSectionId = resolveReviewSelectedSectionId(
     cachedSections,
-    reviewCache.selectedSectionId,
+    resolvePreferredReviewSectionId({
+      initialSectionId,
+      overriddenInitialSectionId,
+      storedSectionId: reviewCache.selectedSectionId,
+    }),
     defaultSection,
   );
 
@@ -234,6 +242,9 @@ export function useReviewSections(input: {
   };
 
   const selectSection = (sectionId: string) => {
+    if (initialSectionId !== null) {
+      setOverriddenInitialSectionId(initialSectionId);
+    }
     if (reviewCache.threadKey) {
       setReviewSelectedSectionId(reviewCache.threadKey, sectionId);
     }

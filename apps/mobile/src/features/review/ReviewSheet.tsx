@@ -517,6 +517,10 @@ export function ReviewSheet(props: ReviewSheetProps) {
   const topContentInset = useContentTopInset();
   const bottomContentInset = useSheetContentBottomInset();
 
+  const initialSectionId =
+    initialTurnCount === undefined
+      ? null
+      : getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount });
   const {
     error,
     reviewSections,
@@ -529,6 +533,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
     environmentId,
     threadId,
     reviewCache,
+    initialSectionId,
   });
   useReviewDiffPrewarming({
     threadKey: reviewCache.threadKey,
@@ -546,11 +551,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
       : null;
   // A file link's Open diff names a file of one turn; it stays shown even as a hidden test file.
   const initialFilePath =
-    initialTurnCount !== undefined &&
-    selectedSection?.id ===
-      getReviewSectionIdForCheckpoint({ checkpointTurnCount: initialTurnCount })
-      ? initialPath
-      : undefined;
+    initialSectionId !== null && selectedSection?.id === initialSectionId ? initialPath : undefined;
   const {
     headerDiffSummary,
     nativeReviewDiffData,
