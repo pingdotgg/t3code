@@ -62,6 +62,11 @@ describe("markdownWithNativeAutolinks", () => {
     );
     expect(preparedMarkdown("See https://a.com.", false)).toBe("See https://a.com.");
   });
+
+  it("prepares text nested deeper than the parser's stack", () => {
+    const text = `https://a.com，\n${"> ".repeat(6000)}[`;
+    expect(() => preparedMarkdown(text, false)).not.toThrow();
+  });
 });
 
 describe("markdownParts", () => {

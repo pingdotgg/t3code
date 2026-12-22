@@ -103,21 +103,39 @@ interface NativeAutolinkEdit {
 
 const HTTP_SCHEME = /https?:\/\//i;
 
+/** The parsed `source`, or an empty document when its nesting exhausts the parser's stack. */
+function parsedForAutolinks(source: string): Root {
+  try {
+    return autolinkParser.runSync(autolinkParser.parse(source), source);
+  } catch (error) {
+    if (error instanceof RangeError) return { type: "root", children: [] };
+    throw error;
+  }
+}
+
 /** The parsed `source` and its `<url>` edits, in document order. */
 function nativeAutolinkEdits(source: string) {
   const edits: NativeAutolinkEdit[] = [];
-  const visit = (node: Root | RootContent) => {
-    if (mayHoldNativeMath(node, source)) return;
-    if (node.type === "link" || node.type === "linkReference" || !("children" in node)) return;
-    node.children.forEach((child, index) => {
-      const edit =
-        child.type === "link" ? nativeAutolinkEdit(child, node.children[index + 1], source) : null;
+  const tree = parsedForAutolinks(source);
+  // A stack of its own, since a message can nest quotes deeper than calls can.
+  const pending: Array<readonly [node: Root | RootContent, next: RootContent | undefined]> = [
+    [tree, undefined],
+  ];
+  for (let entry = pending.pop(); entry; entry = pending.pop()) {
+    const [node, next] = entry;
+    if (node.type === "link") {
+      const edit = nativeAutolinkEdit(node, next, source);
       if (edit) edits.push(edit);
-      else visit(child);
-    });
-  };
-  const tree = autolinkParser.runSync(autolinkParser.parse(source), source);
-  visit(tree);
+    } else if (
+      node.type !== "linkReference" &&
+      "children" in node &&
+      !mayHoldNativeMath(node, source)
+    ) {
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push([node.children[index]!, node.children[index + 1]]);
+      }
+    }
+  }
   return { tree, edits };
 }
 
