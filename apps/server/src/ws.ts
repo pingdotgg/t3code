@@ -194,7 +194,7 @@ import {
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
   loadSubscriberShellSnapshot,
-  makeStreamingShellFilter,
+  makeHeldThreadShells,
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
@@ -1904,10 +1904,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
 
     const projectShellItems = Effect.fn("ws.orchestrationV2.projectShellItems")(function* (
       events: ReadonlyArray<ShellApplicationEvent>,
+      heldShells?: ReturnType<typeof makeHeldThreadShells>,
     ) {
+      const held = heldShells?.(events, yield* Clock.currentTimeMillis);
       const coalesced = coalesceShellApplicationEvents(events);
       const missing = coalesced.flatMap((stored) =>
-        "event" in stored && !shellReads.has(stored.event) ? [stored.event] : [],
+        "event" in stored && !held?.has(stored.event.threadId) && !shellReads.has(stored.event)
+          ? [stored.event]
+          : [],
       );
       // Share work only for this exact commit. Each socket still filters and
       // coalesces independently, and a new commit gets its own read immediately.
@@ -1949,7 +1953,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             if ("aggregateKind" in stored) {
               return yield* projectItem(stored);
             }
-            const shell = yield* shellReads.get(stored.event)!;
+            const shell =
+              held?.get(stored.event.threadId) ?? (yield* shellReads.get(stored.event)!);
             return shellStreamItemFromThreadShell({ stored, shell });
           }),
         { concurrency: 8 },
@@ -1957,19 +1962,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     });
 
     const sentShells: SentThreadShells = new Map();
-    const dropStreamingRepeats =
-      input.acceptShellDeltas === true ? makeStreamingShellFilter(sentShells) : undefined;
+    const heldShells =
+      input.acceptShellDeltas === true ? makeHeldThreadShells(sentShells) : undefined;
     const toShellStream = <E, R>(
       stream: Stream.Stream<ShellApplicationEvent, E, R>,
-      select?: typeof dropStreamingRepeats,
+      held?: typeof heldShells,
     ) =>
       stream.pipe(
         Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
-        Stream.mapEffect((events) =>
-          Effect.map(Clock.currentTimeMillis, (now) => select?.(events, now) ?? events),
-        ),
-        Stream.filter((events) => events.length > 0),
-        Stream.mapEffect(projectShellItems),
+        Stream.mapEffect((events) => projectShellItems(Array.from(events), held)),
         Stream.flatMap(Stream.fromIterable),
       );
 
@@ -1981,7 +1982,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             project: projectLiveShellEvent,
             filter: filterSubagentTranscript,
           }),
-          dropStreamingRepeats,
+          heldShells,
         ),
       );
 

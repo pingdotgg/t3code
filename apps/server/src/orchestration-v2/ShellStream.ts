@@ -585,11 +585,15 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
   },
 );
 
-/** A running reply or reasoning item. Updating it again changes only its thread's `updatedAt`. */
-interface StreamingShellItem {
-  readonly id: TurnItemId;
+/**
+ * Progress of a running reply. Updating the same item again, or the assistant message most
+ * providers commit beside it, changes only the thread's `updatedAt`.
+ */
+interface ShellReplyProgress {
   readonly runId: RunId;
-  readonly type: "assistant_message" | "reasoning";
+  readonly occurredAt: DateTime.Utc;
+  /** Absent for the message, which no shell field counts. */
+  readonly item?: { readonly id: TurnItemId; readonly type: "assistant_message" | "reasoning" };
 }
 
 export type ShellApplicationEvent =
@@ -601,7 +605,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
-      readonly streamingItem?: StreamingShellItem;
+      readonly replyProgress?: ShellReplyProgress;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -660,16 +664,23 @@ export function shouldPublishShellApplicationEvent(
   return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
 }
 
-function streamingShellItem(
+function shellReplyProgress(
   event: OrchestrationV2StoredEvent["event"],
-): StreamingShellItem | undefined {
+): ShellReplyProgress | undefined {
+  // Cleanup events leave `updatedAt` alone.
+  if (event.cleanup === true) return undefined;
+  const { occurredAt } = event;
+  if (event.type === "message.updated") {
+    const { role, streaming, runId } = event.payload;
+    return role === "assistant" && streaming && runId !== null ? { runId, occurredAt } : undefined;
+  }
   if (event.type !== "turn-item.updated") return undefined;
   const item = event.payload;
   return (item.type === "assistant_message" || item.type === "reasoning") &&
     item.streaming &&
     item.status === "running" &&
     item.runId !== null
-    ? { id: item.id, runId: item.runId, type: item.type }
+    ? { runId: item.runId, occurredAt, item: { id: item.id, type: item.type } }
     : undefined;
 }
 
@@ -683,12 +694,12 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
       sequence: stored.sequence,
     };
   }
-  const streamingItem = streamingShellItem(stored.event);
+  const replyProgress = shellReplyProgress(stored.event);
   return {
     sequence: stored.sequence,
     event: { threadId: stored.event.threadId },
     ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
-    ...(streamingItem !== undefined && { streamingItem }),
+    ...(replyProgress !== undefined && { replyProgress }),
   };
 }
 
@@ -971,52 +982,69 @@ interface TrackedShellEntry {
 export type SentThreadShells = Map<ThreadId, TrackedShellEntry>;
 
 /**
- * Drops live events that only extend a reply whose row the subscriber already holds, before that
- * row is read again. Any other event may change any row (threads share provider sessions), so it
- * restarts every thread. An undelivered row, a removal, an eviction or a due resend reads too.
+ * Returns the held row of each thread whose reply only grew, so it is not read again. Delivery
+ * still gets the row: only it knows whether a resend is due once a slow client asks for more. Any
+ * other event may change any row (threads share provider sessions), so it restarts every thread.
  */
-export function makeStreamingShellFilter(sentShells: SentThreadShells) {
+export function makeHeldThreadShells(sentShells: SentThreadShells) {
   const lastRead = new Map<
     ThreadId,
-    { readonly item: StreamingShellItem; readonly sequence: number }
+    {
+      readonly runId: RunId;
+      readonly item: NonNullable<ShellReplyProgress["item"]>;
+      readonly sequence: number;
+    }
   >();
-  const isRepeat = (threadId: ThreadId, item: StreamingShellItem, now: number) => {
+  const heldRow = (threadId: ThreadId, { runId, item }: ShellReplyProgress, now: number) => {
     const read = lastRead.get(threadId);
     const sent = sentShells.get(threadId);
-    return (
-      read !== undefined &&
-      read.item.id === item.id &&
-      read.item.runId === item.runId &&
-      read.item.type === item.type &&
+    return read !== undefined &&
+      read.runId === runId &&
+      (item === undefined || (read.item.id === item.id && read.item.type === item.type)) &&
       sent !== undefined &&
       sent.sequence >= read.sequence &&
-      sent.thread.activeRunId === item.runId &&
+      sent.thread.activeRunId === runId &&
       // A fork also counts items of the thread it came from, which can still be running.
       sent.thread.visibleItemCount === sent.thread.itemCount &&
       now - sent.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS - THREAD_SHELL_RESEND_READ_LEAD_MS
-    );
+      ? sent.thread
+      : undefined;
   };
   return (
     events: ReadonlyArray<ShellApplicationEvent>,
     now: number,
-  ): ReadonlyArray<ShellApplicationEvent> => {
+  ): ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> => {
     const changed = new Set<ThreadId>();
-    const mixed = events.some((stored) => "event" in stored && stored.streamingItem === undefined);
+    const held = new Map<
+      ThreadId,
+      { readonly thread: OrchestrationV2ThreadShell; readonly updatedAt: DateTime.Utc }
+    >();
+    const mixed = events.some((stored) => "event" in stored && stored.replyProgress === undefined);
     if (mixed) lastRead.clear();
     for (const stored of events) {
       if (!("event" in stored)) continue;
       const { threadId } = stored.event;
-      const item = stored.streamingItem;
-      if (item === undefined) {
+      const progress = stored.replyProgress;
+      if (progress === undefined) {
         // An earlier thread in this batch may share a read that started before this commit.
         lastRead.clear();
         changed.add(threadId);
-      } else if (!isRepeat(threadId, item, now)) {
-        lastRead.set(threadId, { item, sequence: stored.sequence });
-        changed.add(threadId);
+        continue;
       }
+      const thread = heldRow(threadId, progress, now);
+      if (thread !== undefined) {
+        held.set(threadId, { thread, updatedAt: progress.occurredAt });
+        continue;
+      }
+      changed.add(threadId);
+      const { runId, item } = progress;
+      if (item !== undefined) lastRead.set(threadId, { runId, item, sequence: stored.sequence });
     }
-    return events.filter((stored) => !("event" in stored) || changed.has(stored.event.threadId));
+    const rows = new Map<ThreadId, OrchestrationV2ThreadShell>();
+    for (const [threadId, { thread, updatedAt }] of held) {
+      if (!changed.has(threadId)) rows.set(threadId, { ...thread, updatedAt });
+    }
+    return rows;
   };
 }
 
@@ -1038,7 +1066,7 @@ interface ShellStreamWireOptions {
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
   readonly acceptShellDeltas?: boolean;
-  /** Where delta delivery records what it sent, for `makeStreamingShellFilter`. */
+  /** Where delta delivery records what it sent, for `makeHeldThreadShells`. */
   readonly sentShells?: SentThreadShells;
 }
 

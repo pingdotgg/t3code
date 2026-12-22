@@ -80,6 +80,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -1442,37 +1443,49 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-/** Streams a running thread to a delta client, one full batch per `commit`, and counts row reads. */
+/**
+ * Streams running threads to a delta client, one full batch per `commit`, and counts row reads.
+ * Closing `ack` withholds the client's next pull.
+ */
 const openLiveShell = Effect.gen(function* () {
   const threadId = ThreadId.make("thread:streaming");
+  const besideId = ThreadId.make("thread:streaming-beside");
   const runId = RunId.make("run:streaming");
   const project = makeTestProjectShell({ id: ProjectId.make("project:streaming") });
   const live = yield* Queue.unbounded<ApplicationStoredEvent>();
   const received = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+  const projected = yield* Queue.unbounded<void>();
+  const ack = yield* Latch.make(true);
   const enrichments = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
   const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-  let row = makeTestThreadShell({ id: threadId, activeRunId: runId, status: "running" });
+  let rows = [threadId, besideId].map((id) =>
+    makeTestThreadShell({ id, activeRunId: runId, status: "running" }),
+  );
   let sequence = 0;
   let reads = 0;
-  const readRow = Effect.sync(() => (reads++, row));
+  const readRows = (threadIds: ReadonlyArray<ThreadId> = []) =>
+    Effect.sync(() => {
+      reads++;
+      return rows.filter((row) => threadIds.includes(row.id));
+    });
   const stream = yield* subscribeOrchestrationV2Shell({
     afterSequence: 0,
     acceptShellDeltas: true,
   }).pipe(
     provideServiceOverride(ThreadManagement.ThreadManagementService, {
       listActiveSubagentThreadIds: () => Effect.succeed([]),
-      getThreadShell: () => readRow,
-      getShellSnapshot: () =>
-        Effect.map(readRow, (thread) => ({
+      getThreadShell: (id) => Effect.map(readRows([id]), ([row]) => row ?? null),
+      getShellSnapshot: (options) =>
+        Effect.map(readRows(options?.threadIds), (threads) => ({
           schemaVersion: 1,
           snapshotSequence: sequence,
-          threads: [thread],
+          threads,
           archivedThreads: [],
         })),
     }),
     provideServiceOverride(ProjectStore.ProjectStoreV2, { listShells: () => Effect.succeed([]) }),
     provideServiceOverride(ProjectService.ProjectService, {
-      getShell: () => Effect.succeedSome(project),
+      getShell: () => Queue.offer(projected, undefined).pipe(Effect.as(Option.some(project))),
     }),
     provideServiceOverride(ProjectEnrichment.ProjectEnrichmentService, {
       subscribeChanges: PubSub.subscribe(enrichments),
@@ -1487,33 +1500,50 @@ const openLiveShell = Effect.gen(function* () {
     }),
   );
   yield* stream.pipe(
-    Stream.runForEach((item) => Queue.offer(received, item)),
+    Stream.runForEach((item) => Queue.offer(received, item).pipe(Effect.andThen(ack.await))),
     Effect.forkScoped,
   );
-  const update = (item: string, status: "running" | "completed" = "running") =>
-    turnItemUpdatedEvent(
-      `event:streaming:${item}`,
-      makeTurnItem(threadId, TurnItemId.make(item), TEST_DEFAULT_DATE, {
-        type: "assistant_message",
-        messageId: MessageId.make(item),
-        text: "Working",
-        runId,
-        status,
-        streaming: status === "running",
-      }),
-    );
+  // Most providers commit an assistant message and its turn item for each update.
+  const update = (
+    item: string,
+    status: "running" | "completed" = "running",
+    thread = threadId,
+  ): ReadonlyArray<OrchestrationV2DomainEvent> => {
+    const messageId = MessageId.make(item);
+    const reply = { text: "Working", runId, streaming: status === "running" };
+    return [
+      messageUpdatedEvent(
+        `event:streaming:message:${item}`,
+        makeMessage(thread, messageId, TEST_DEFAULT_DATE, reply),
+      ),
+      turnItemUpdatedEvent(
+        `event:streaming:${item}`,
+        makeTurnItem(thread, TurnItemId.make(item), TEST_DEFAULT_DATE, {
+          ...reply,
+          type: "assistant_message",
+          messageId,
+          status,
+        }),
+      ),
+    ];
+  };
   // A full batch flushes without a timer. Its project update marks the end of the batch's output.
-  const commit = Effect.fnUntraced(function* (
+  const send = Effect.fnUntraced(function* (
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
     change: Partial<OrchestrationV2ThreadShell> = {},
   ) {
-    row = { ...row, updatedAt: yield* DateTime.now, ...change };
+    const now = yield* DateTime.now;
+    rows = rows.map((row) => ({ ...row, updatedAt: now, ...(row.id === threadId && change) }));
     const padding = Array.from(
       { length: SHELL_EVENT_BATCH_SIZE - 1 - events.length },
       () => events[0]!,
     );
     for (const event of [...padding, ...events]) {
-      yield* Queue.offer(live, { sequence: ++sequence, commandId: null, event });
+      yield* Queue.offer(live, {
+        sequence: ++sequence,
+        commandId: null,
+        event: { ...event, occurredAt: now },
+      });
     }
     const { id: projectId, updatedAt: occurredAt } = project;
     yield* Queue.offer(live, {
@@ -1529,32 +1559,38 @@ const openLiveShell = Effect.gen(function* () {
       type: "project.meta-updated",
       payload: { projectId, updatedAt: occurredAt },
     });
-    const items = yield* Stream.fromQueue(received).pipe(
-      Stream.takeUntil((item) => item.kind === "project.updated"),
-      Stream.runCollect,
-    );
-    return items.flatMap((item) =>
-      item.kind === "thread.patched"
-        ? [Object.keys(item.patch).sort().join()]
-        : item.kind === "project.updated"
-          ? []
-          : [item.kind],
-    );
+    yield* Queue.take(projected);
   });
-  return { threadId, update, commit, reads: () => reads };
+  const receive = Stream.fromQueue(received).pipe(
+    Stream.takeUntil((item) => item.kind === "project.updated"),
+    Stream.runCollect,
+    Effect.map((items) =>
+      items.flatMap((item) =>
+        item.kind === "thread.patched"
+          ? [Object.keys(item.patch).sort().join()]
+          : item.kind === "project.updated"
+            ? []
+            : [item.kind],
+      ),
+    ),
+  );
+  const commit = (...input: Parameters<typeof send>) =>
+    send(...input).pipe(Effect.andThen(receive));
+  return { threadId, besideId, update, send, receive, commit, ack, reads: () => reads };
 });
 
 it.effect("a streaming reply rereads its sidebar row only when the row can change", () =>
   Effect.gen(function* () {
-    const { update, commit, reads } = yield* openLiveShell;
-    for (let index = 0; index < 10; index++) yield* commit([update("reply")]);
+    const { besideId, update, commit, reads } = yield* openLiveShell;
+    const replies = [...update("reply"), ...update("reply beside it", "running", besideId)];
+    for (let index = 0; index < 10; index++) yield* commit(replies);
     assert.equal(reads(), 1, "redundant sidebar row reads while a reply streams");
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
 it.effect("a streaming reply still delivers every sidebar change and the 5 s heartbeat", () =>
   Effect.gen(function* () {
-    const { threadId, update, commit } = yield* openLiveShell;
+    const { threadId, update, send, receive, commit, ack } = yield* openLiveShell;
     const unpinned = (id: ThreadId): OrchestrationV2DomainEvent => ({
       id: EventId.make(`event:streaming:unpinned:${id}`),
       type: "thread.unpinned",
@@ -1563,28 +1599,36 @@ it.effect("a streaming reply still delivers every sidebar change and the 5 s hea
       payload: makeThread(id, TEST_DEFAULT_DATE),
     });
     const otherThread = unpinned(ThreadId.make("thread:other"));
-    assert.deepEqual(yield* commit([update("reply")]), ["thread.updated"]);
-    assert.deepEqual(yield* commit([update("reply")]), []);
+    assert.deepEqual(yield* commit(update("reply")), ["thread.updated"]);
+    assert.deepEqual(yield* commit(update("reply")), []);
     // The next item counts, alone or behind updates of the one before it.
     const counted = { itemCount: 1, visibleItemCount: 1 };
-    assert.deepEqual(yield* commit([update("reply"), update("next")], counted), [
+    assert.deepEqual(yield* commit([...update("reply"), ...update("next")], counted), [
       "itemCount,visibleItemCount",
     ]);
     // A no-op command still acknowledges, although text follows it in the batch.
-    assert.deepEqual(yield* commit([unpinned(threadId), update("next")]), ["cursor"]);
-    assert.deepEqual(yield* commit([update("next")]), []);
+    assert.deepEqual(yield* commit([unpinned(threadId), ...update("next")]), ["cursor"]);
+    assert.deepEqual(yield* commit(update("next")), []);
     // Threads share provider sessions, so another thread's event can change this row.
-    assert.deepEqual(yield* commit([update("next"), otherThread], { lastError: "Disconnected" }), [
-      "lastError",
-      "thread.removed",
-    ]);
-    assert.deepEqual(yield* commit([update("next")]), []);
+    assert.deepEqual(
+      yield* commit([...update("next"), otherThread], { lastError: "Disconnected" }),
+      ["lastError", "thread.removed"],
+    );
+    assert.deepEqual(yield* commit(update("next")), []);
     yield* TestClock.adjust("4900 millis");
-    assert.deepEqual(yield* commit([update("next")]), []);
+    assert.deepEqual(yield* commit(update("next")), []);
     yield* TestClock.adjust("100 millis");
-    assert.deepEqual(yield* commit([update("next")]), ["updatedAt"]);
-    assert.deepEqual(yield* commit([update("next", "completed")], { status: "completed" }), [
-      "status",
+    assert.deepEqual(yield* commit(update("next")), ["updatedAt"]);
+    // A client that stops asking for more gets the last update's heartbeat when it resumes.
+    yield* ack.close;
+    assert.deepEqual(yield* commit(update("next")), []);
+    yield* TestClock.adjust("4 seconds");
+    yield* send(update("next"));
+    yield* TestClock.adjust("2 seconds");
+    yield* ack.open;
+    assert.deepEqual(yield* receive, ["updatedAt"]);
+    assert.deepEqual(yield* commit(update("next", "completed"), { status: "completed" }), [
+      "status,updatedAt",
     ]);
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
