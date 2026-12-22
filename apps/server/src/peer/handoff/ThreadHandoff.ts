@@ -11,6 +11,7 @@ import {
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ConversationMessage,
+  RUN_STOPPED_TO_MOVE_REASON,
   type OrchestrationV2Run,
   type RunId,
   type OrchestrationV2ThreadHandoff,
@@ -50,6 +51,7 @@ import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
@@ -70,10 +72,11 @@ import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { placementProfileOfTags } from "@t3tools/shared/placement";
 
-/** Marks a stop as Auto's own. A user's Stop on the same run replaces it, and then nothing resumes. */
-const STOPPED_TO_MOVE = "Moving to another machine";
+const isToolCall = (type: string) =>
+  Orchestrator.TOOL_CALL_ITEM_TYPES.some((tool) => tool === type);
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -1230,7 +1233,8 @@ const make = Effect.gen(function* () {
           label: handoff.label,
           lastError: result.failure.message,
         },
-        handoff.autoPlaced === true && handoff.idle !== true,
+        // A retry confirms an import that may have landed, so the agent may already go on there.
+        handoff.autoPlaced === true && handoff.idle !== true && handoff.confirmingImport !== true,
       );
       stopRecovering();
       yield* resumeQueue(threadId, handoff.handoffId);
@@ -1597,9 +1601,7 @@ const make = Effect.gen(function* () {
           event.type !== "turn-item.updated" ||
           event.payload.runId !== runId ||
           event.payload.completedAt === null ||
-          event.payload.type === "assistant_message" ||
-          event.payload.type === "reasoning" ||
-          event.payload.type === "user_message"
+          !isToolCall(event.payload.type)
         ) {
           return Effect.succeed(false);
         }
@@ -1611,7 +1613,7 @@ const make = Effect.gen(function* () {
             ),
             threadId,
             runId,
-            reason: STOPPED_TO_MOVE,
+            reason: RUN_STOPPED_TO_MOVE_REASON,
             forMove: handoffId,
           })
           .pipe(
@@ -1640,7 +1642,7 @@ const make = Effect.gen(function* () {
                 (item) =>
                   item.type === "run_interrupt_request" &&
                   item.status === "completed" &&
-                  item.message === STOPPED_TO_MOVE,
+                  item.message === RUN_STOPPED_TO_MOVE_REASON,
               ),
             ),
           );
@@ -1917,13 +1919,30 @@ const make = Effect.gen(function* () {
           heldByWork.set(threadId, null);
           return;
         }
+        // The turn ended before the agent read a message sent into it. The queue takes it next, or
+        // the agent is told it was dropped, and only then can it go along.
+        const { turnItems: unread } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["user_message"],
+          turnItemStatuses: ["pending"],
+          messageRoles: [],
+        });
+        if (
+          unread.some(
+            (item) =>
+              item.type === "user_message" &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+          )
+        ) {
+          heldByWork.set(threadId, null);
+          return;
+        }
         if (yield* waitsOnWork(threadId)) return;
         const { acceptedAt: _accepted, idle, ...moving } = handoff;
         // Queued messages go along and start the next turn there themselves.
         const goesOn =
           handoff.autoPlaced === true &&
           !records.runs.some((run) => run.status === "queued") &&
-          (yield* stoppedToMove(threadId, records.runs.at(-1)));
+          (yield* stoppedToMove(threadId, latestExecutedRun(records.runs) ?? undefined));
         yield* setHandoff(
           threadId,
           "pending",

@@ -90,6 +90,7 @@ import {
   type ProviderDriverKind,
   RunId,
   RUN_STOPPED_BY_USER_REASON,
+  RUN_STOPPED_TO_MOVE_REASON,
   RuntimeMode,
   RuntimeRequestId,
   ThreadLinkedPullRequest,
@@ -487,6 +488,16 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorSteerBlockedByQuestionError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
+
+/** The turn items that are tool calls, whose end is a point a mid-turn move can stop at. */
+export const TOOL_CALL_ITEM_TYPES = [
+  "command_execution",
+  "file_change",
+  "file_search",
+  "web_search",
+  "dynamic_tool",
+  "subagent",
+] as const;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
@@ -11933,6 +11944,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : `This thread's move is ${current}, not ${command.expected ?? "absent"}.`,
         );
       }
+      if (
+        (current === null || current === "failed") &&
+        command.handoff !== null &&
+        "autoPlaced" in command.handoff &&
+        command.handoff.autoPlaced === true &&
+        thread.autoPlaced !== true
+      ) {
+        return yield* reject("Auto machine selection no longer manages this thread.");
+      }
       const next = command.handoff?.state ?? null;
       // The user's own move takes the queue along; nothing queued starts while a move is on.
       if (
@@ -15449,9 +15469,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       event.type === "turn-item.updated" ? [event.payload] : [],
     );
     if (
-      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request") ||
-      (yield* stopReachedRun(command, thread.id, run.id))
+      pendingItems.some((item) => item.runId === run.id && item.type === "run_interrupt_request")
     ) {
+      return;
+    }
+    if (yield* stopReachedRun(command, thread.id, run.id)) {
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(thread.id, ["turnItems"], {
+          turnItemTypes: ["run_interrupt_request"],
+          turnItemRunIds: [run.id],
+        })
+        .pipe(mapDispatchError(command));
+      const autoStop = turnItems.find(
+        (item) =>
+          item.type === "run_interrupt_request" && item.message === RUN_STOPPED_TO_MOVE_REASON,
+      );
+      if (autoStop?.type !== "run_interrupt_request") return;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...autoStop,
+          message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
+          updatedAt: now,
+        },
+      });
       return;
     }
     yield* emit(
@@ -16028,18 +16077,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const requireRunFreeToMove = Effect.fn("Orchestrator.requireRunFreeToMove")(function* (
     command: RunInterruptCommand,
   ) {
-    const open = yield* loadProjectionForCommand(command, ["runs", "turnItems", "subagents"], {
-      turnItemTypes: [
-        "command_execution",
-        "file_change",
-        "file_search",
-        "web_search",
-        "dynamic_tool",
-        "subagent",
-        "user_message",
-      ],
-      turnItemStatuses: ["pending", "running", "waiting"],
-    });
+    const open = yield* loadProjectionForCommand(
+      command,
+      ["runs", "turnItems", "subagents", "providerThreads"],
+      {
+        turnItemTypes: [...TOOL_CALL_ITEM_TYPES, "user_message"],
+        turnItemStatuses: ["pending", "running", "waiting"],
+      },
+    );
     const { turnItems: stops } = yield* loadProjectionForCommand(command, ["turnItems"], {
       turnItemTypes: ["run_interrupt_request"],
       turnItemRunIds: [command.runId],
@@ -16052,6 +16097,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       open.runs.some((run) => run.status === "queued") ||
       open.turnItems.length > 0 ||
       open.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
+      open.providerThreads.some((owner) => (owner.pendingBackgroundTasks ?? []).length > 0) ||
+      open.thread.autoPlaced !== true ||
       stops.some((item) => item.status !== "cancelled")
     ) {
       return yield* new OrchestratorDispatchError({
