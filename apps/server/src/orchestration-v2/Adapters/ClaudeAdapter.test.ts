@@ -43,6 +43,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -371,6 +372,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
       readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly scheduledTaskId?: ScheduledTaskId;
       readonly requeuedIfUnread?: boolean;
     } = {},
   ) =>
@@ -386,6 +388,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       message: {
         createdBy: "user",
         creationSource: opts.creationSource ?? "web",
+        ...(opts.scheduledTaskId === undefined ? {} : { scheduledTaskId: opts.scheduledTaskId }),
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -4179,6 +4182,11 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     },
     {
       readBy: "none",
+      scheduledTaskId: ScheduledTaskId.make("scheduled-task:web"),
+      title: "keeps the grace period for a scheduled steer created on the web",
+    },
+    {
+      readBy: "none",
       requeuedIfUnread: true,
       title: "asks nobody to resend an unread steer the orchestrator requeues",
     },
@@ -4217,11 +4225,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       );
       yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
         ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
+        ...("scheduledTaskId" in row ? { scheduledTaskId: row.scheduledTaskId } : {}),
         ...(requeued ? { requeuedIfUnread: true, creationSource: "server" as const } : {}),
       });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
-      if ("creationSource" in row) {
+      if ("creationSource" in row || "scheduledTaskId" in row) {
         yield* TestClock.adjust("1 second");
         assert.deepEqual(moves, []);
         yield* h.steerTurn(turn, "Please answer now.", { creationSource: "mobile" });

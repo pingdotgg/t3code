@@ -17251,6 +17251,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               text: turnInput.message.text,
               requeuedIfUnread,
               direct:
+                turnInput.message.scheduledTaskId === undefined &&
                 turnInput.message.createdBy === "user" &&
                 (turnInput.message.creationSource === "web" ||
                   turnInput.message.creationSource === "mobile"),
