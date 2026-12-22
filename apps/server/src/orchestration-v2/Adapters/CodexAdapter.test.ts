@@ -4621,6 +4621,60 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "keeps an expired snapshot resetAt instead of rounding same-minute error text into the future",
+    () =>
+      Effect.gen(function* () {
+        const zone = DateTime.zoneMakeLocal();
+        const expiredReset = DateTime.makeZonedUnsafe(
+          { year: 2026, month: 12, day: 22, hour: 0, minute: 17, second: 46 },
+          { timeZone: zone, adjustForTimeZone: true },
+        );
+        const failedAt = DateTime.makeZonedUnsafe(
+          { year: 2026, month: 12, day: 22, hour: 0, minute: 17, second: 57 },
+          { timeZone: zone, adjustForTimeZone: true },
+        );
+        yield* TestClock.setTime(DateTime.toEpochMillis(failedAt));
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "expired-same-minute-snapshot",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller.emitNotification("turn/completed", {
+                threadId,
+                turn: {
+                  id: turnId,
+                  items: [],
+                  itemsView: "notLoaded",
+                  status: "failed",
+                  error: {
+                    message: "You’ve hit your usage limit. Try again at 12:17 AM.",
+                    codexErrorInfo: "usageLimitExceeded",
+                  },
+                  startedAt: Math.floor(DateTime.toEpochMillis(failedAt) / 1000) - 2,
+                  completedAt: Math.floor(DateTime.toEpochMillis(failedAt) / 1000),
+                  durationMs: 2_000,
+                },
+              }),
+          },
+        });
+        yield* controller.emitNotification("account/rateLimits/updated", {
+          rateLimits: {
+            limitId: "codex",
+            primary: {
+              usedPercent: 100,
+              resetsAt: Math.floor(DateTime.toEpochMillis(expiredReset) / 1000),
+              windowDurationMins: 300,
+            },
+          },
+        });
+        const { terminal } = yield* thread.turn("Continue.");
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.resetAt, DateTime.formatIso(expiredReset));
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
   it.effect("decodes and fails a turn when Codex reports an unlisted codexErrorInfo", () =>
     Effect.gen(function* () {

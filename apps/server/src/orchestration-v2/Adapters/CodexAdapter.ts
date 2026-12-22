@@ -43,7 +43,6 @@ import {
 import {
   codexRateLimitsToUpdate,
   mergeCodexRateLimits,
-  codexMessageResetAt,
   codexTimeZone,
   codexUsageLimitResetAt,
   activeCodexUsageLimit,
@@ -1542,9 +1541,9 @@ function failureResetAt(
 ) {
   // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
   if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
-  return (
-    activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt ??
-    (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
+  return codexUsageLimitResetAt(
+    snapshot,
+    text === undefined ? undefined : { message: failure.message, ...text },
   );
 }
 

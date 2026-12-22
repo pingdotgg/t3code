@@ -208,8 +208,27 @@ export function activeCodexUsageLimit(
 
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  text?: {
+    readonly message: string;
+    readonly failedAt: DateTime.Utc;
+    readonly zone: DateTime.TimeZone;
+  },
 ): string | null {
-  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  if (text === undefined) return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  const active = activeCodexUsageLimit(snapshot, text.failedAt)?.resetAt;
+  if (active != null) return active;
+  const fromMessage = codexMessageResetAt(text.message, text.failedAt, text.zone);
+  if (fromMessage === null) return null;
+  const candidateMs = Date.parse(fromMessage);
+  // Error text drops seconds and rounds up a minute; don't let that revive an expired snapshot.
+  const matchesExpiredSnapshot =
+    snapshot !== undefined &&
+    planUsageWindows("codex", codexRateLimitsToWindows(snapshot)).some((window) => {
+      if (window.usedPercent < 100 || !window.resetsAt) return false;
+      const resetMs = Date.parse(window.resetsAt);
+      return resetMs >= candidateMs - 60_000 && resetMs < candidateMs;
+    });
+  return matchesExpiredSnapshot ? null : fromMessage;
 }
 
 const CODEX_RESET_TEXT =
