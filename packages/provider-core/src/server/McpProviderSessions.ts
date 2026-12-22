@@ -456,13 +456,32 @@ const make = Effect.gen(function* () {
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
-    clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(store, (current) => ({
+    clear: Effect.fn("McpProviderSessions.clear")(function* (threadId) {
+      const { sessions } = yield* Ref.updateAndGet(store, (current) => ({
         sessions: withoutThread(current.sessions, threadId),
         htmlRenders: withoutThread(current.htmlRenders, threadId),
         toolResultState: clearThreadToolResults(current.toolResultState, threadId),
         approvalRequests: withoutThread(current.approvalRequests, threadId),
       }));
+      // With nobody left to take the row over it stays: a stopped process is not a recovery.
+      yield* SubscriptionRef.updateSome(failures, (current) => {
+        let changed = false;
+        const next = current.map((row) => {
+          const waiting = waitingThreads.get(row);
+          if (
+            waiting?.shownBy !== threadId ||
+            !waiting.threads
+              .keys()
+              .some((other) => sessions.get(other)?.providerInstanceId === row.instanceId)
+          ) {
+            return row;
+          }
+          const shown = shownFailure(row, waiting, sessions) ?? row;
+          changed ||= shown !== row;
+          return shown;
+        });
+        return changed ? Option.some(next) : Option.none();
+      });
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {

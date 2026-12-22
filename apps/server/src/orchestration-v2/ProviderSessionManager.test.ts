@@ -2505,6 +2505,94 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
   }),
 );
 
+it.effect("a sign-in through an archived thread gets that thread's MCP session back", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const unloads = yield* Queue.unbounded<string>();
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+    const signInSessions: Array<ThreadId | undefined> = [];
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const archived = ThreadId.make("thread-mcp-sign-in-archived");
+      const open = ThreadId.make("thread-mcp-sign-in-open");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: archived, now }),
+          yield* makeThreadCreatedEvent({ idAllocator, threadId: open, now }),
+        ],
+      });
+      yield* manager.open({
+        threadId: archived,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const runtime = yield* manager.open({
+        threadId: open,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      // Keeps the shared process alive past the archived thread's own unload.
+      yield* (yield* ThreadViewers.ThreadViewers).view(open);
+      yield* runtime.resumeThread({
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: open,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-open",
+        }),
+      });
+      yield* manager.detach({ providerSessionId, threadId: archived, revokeMcpCredential: true });
+      assert.isUndefined(yield* mcpSessions.read(archived));
+
+      yield* runtime.mcpSignIn!.start({
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId: archived,
+          providerSessionId,
+          now,
+          nativeThreadId: "native-archived",
+        }),
+        server: "docs",
+      });
+      assert.deepEqual(signInSessions, [archived]);
+
+      // The thread it loaded does not stay loaded.
+      yield* TestClock.adjust("2 minutes");
+      assert.equal(yield* Queue.take(unloads), "unload:native-archived");
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          unloads,
+          runtime: {
+            mcpSignIn: {
+              start: ({ providerThread }) =>
+                mcpSessions.read(providerThread.appThreadId!).pipe(
+                  Effect.map((session) => {
+                    signInSessions.push(session?.threadId);
+                    return { authorizationUrl: "https://docs.example/authorize" };
+                  }),
+                ),
+              complete: () => Effect.void,
+            },
+          },
+        }),
+      ),
+      Effect.scoped,
+    );
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
 it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {

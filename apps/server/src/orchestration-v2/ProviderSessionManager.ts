@@ -2956,6 +2956,7 @@ export const layerWithOptions = (
         const prepareCompaction = runtime.prepareCompaction;
         const applyPreparedCompaction = runtime.applyPreparedCompaction;
         const discardPreparedCompaction = runtime.discardPreparedCompaction;
+        const mcpSignIn = runtime.mcpSignIn;
         const releaseReadyCompaction = (
           prepared: ProviderAdapter.ProviderAdapterPreparedCompaction,
         ) =>
@@ -3230,6 +3231,35 @@ export const layerWithOptions = (
                   discardPreparedCompaction(prepared).pipe(
                     Effect.ensuring(releaseReadyCompaction(prepared)),
                   ),
+              }),
+          ...(mcpSignIn === undefined
+            ? {}
+            : {
+                mcpSignIn: {
+                  ...mcpSignIn,
+                  // Without its MCP session the adapter would load the thread without T3's servers.
+                  start: Effect.fnUntraced(function* (input) {
+                    const { providerThread } = input;
+                    const threadId = providerThread.appThreadId;
+                    if (threadId === null || (yield* mcpSessions.read(threadId)) !== undefined) {
+                      return yield* mcpSignIn.start(input);
+                    }
+                    yield* observeActivity(
+                      providerSessionId,
+                      ensureThreadAttached({
+                        providerSessionId,
+                        threadId,
+                        providerInstanceId: runtime.instanceId,
+                      }),
+                    );
+                    yield* holdThreadLoaded({ providerSessionId, threadId, providerThread });
+                    return yield* mcpSignIn
+                      .start(input)
+                      .pipe(
+                        Effect.ensuring(scheduleThreadUnload(providerSessionId, providerThread.id)),
+                      );
+                  }),
+                },
               }),
           steerTurn: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
