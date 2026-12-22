@@ -22,9 +22,7 @@ import {
 import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
-import { GroupedSection } from "../../ui/Grouped.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
-import { ChoiceRow } from "./controls.tsx";
 import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
@@ -67,11 +65,6 @@ const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.withLabel("nitro:settings-project-key"),
 );
 
-const chosenEnvironmentAtom = Atom.make<EnvironmentId | null>(null).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:settings-environment"),
-);
-
 export function selectSettingsProject(projectKey: string | null): void {
   appAtomRegistry.set(selectedSettingsProjectKeyAtom, projectKey);
 }
@@ -93,7 +86,6 @@ export function toggleSettingsScopeEnvironment(
     Array.from(presentations.values(), (presentation) => presentation.entry.target),
   );
   appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
-  appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
 }
 
 /** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
@@ -164,17 +156,6 @@ export function useSettingsScopeFilter() {
     toggleEnvironment: (environmentId: EnvironmentId) =>
       toggleSettingsScopeEnvironment(environmentId, availableTargets),
   };
-}
-
-/** The environment single-target pages edit: the one picked last, else the first connected. */
-export function useSettingsTarget(): {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly target: SettingsTarget | null;
-} {
-  const targets = useAtomValue(settingsTargetsAtom);
-  const chosen = useAtomValue(chosenEnvironmentAtom);
-  const target = targets.find((entry) => entry.environmentId === chosen) ?? targets[0] ?? null;
-  return { targets, target };
 }
 
 /**
@@ -283,25 +264,4 @@ export function useSettingsEnvironmentMenu(): {
             },
           },
   };
-}
-
-/** Lists the connected environments when there is more than one to pick from. */
-export function EnvironmentPicker(props: {
-  readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly selected: SettingsTarget | null;
-}) {
-  const m = useMessages();
-  if (props.targets.length < 2) return null;
-  return (
-    <GroupedSection title={m(msg("Environment"))}>
-      {props.targets.map((target) => (
-        <ChoiceRow
-          key={target.environmentId}
-          title={target.label}
-          selected={target.environmentId === props.selected?.environmentId}
-          onPress={() => appAtomRegistry.set(chosenEnvironmentAtom, target.environmentId)}
-        />
-      ))}
-    </GroupedSection>
-  );
 }

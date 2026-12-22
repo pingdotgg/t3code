@@ -6,13 +6,14 @@
  */
 export function pickTriageEnvironment<Id extends string>(input: {
   readonly onScreen: Id | null;
-  readonly primary: Id | null;
+  /** The web app's own machine. The mobile apps have none. */
+  readonly primary?: Id | null;
   readonly connected: ReadonlyArray<Id>;
   readonly supportsTriage: (environmentId: Id) => boolean;
 }): Id | null {
   if (input.onScreen !== null) return input.onScreen;
   if (
-    input.primary !== null &&
+    input.primary != null &&
     input.connected.includes(input.primary) &&
     input.supportsTriage(input.primary)
   ) {
