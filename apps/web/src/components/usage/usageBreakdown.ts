@@ -4,6 +4,7 @@ import {
   splitOutputTokens,
   type CategoryCost,
   type ModelTotals,
+  type ProviderTotals,
   type SpeedCost,
 } from "@t3tools/shared/usageMerge";
 import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageFormat";
@@ -43,13 +44,13 @@ export function modelShare(model: ModelTotals, metric: "cost" | "tokens"): numbe
 }
 
 /** Returns null without input; cache writes count as misses because input was fully processed. */
-export function cacheHitRate({ tokens }: ModelTotals): number | null {
+export function cacheHitRate({ tokens }: ModelTotals | ProviderTotals): number | null {
   const input = tokens.uncachedInputTokens + tokens.cachedInputTokens + tokens.cacheCreationTokens;
   return input === 0 ? null : tokens.cachedInputTokens / input;
 }
 
 /** Effective USD per million priced tokens, or `null` when none were priced. */
-export function costPerMillionTokens(model: ModelTotals): number | null {
+export function costPerMillionTokens(model: ModelTotals | ProviderTotals): number | null {
   const pricedTokens = model.totalTokens - model.unpricedTokens;
   return pricedTokens <= 0 || isModelCostUnknown(model)
     ? null

@@ -149,7 +149,10 @@ function usageLoading(
   };
 }
 
-/** Keep dialog selection outside UsagePage so opening/closing rerenders only its host. */
+/**
+ * Keep dialog selection outside UsagePage so opening/closing rerenders only its host.
+ * Holds `provider:model` for one model, or a bare provider for all of its usage.
+ */
 const selectedUsageModelKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("usage:selected-model-key"),
@@ -160,28 +163,27 @@ function selectUsageModel(key: string | null): void {
 }
 
 function UsageModelDialogHost({
-  models,
+  merged,
   onSetPrice,
   ...dialogProps
-}: Omit<Parameters<typeof UsageModelDialog>[0], "model" | "onSetPrice" | "onClose"> & {
-  readonly models: MergedUsage["models"];
+}: Omit<Parameters<typeof UsageModelDialog>[0], "totals" | "onSetPrice" | "onClose"> & {
+  readonly merged: MergedUsage;
   readonly onSetPrice: (model: string) => void;
 }) {
   const selectedKey = useAtomValue(selectedUsageModelKeyAtom);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared selected-model atom on unmount
   useEffect(() => () => selectUsageModel(null), []);
-  const model =
-    selectedKey === null
-      ? undefined
-      : models.find((candidate) => `${candidate.provider}:${candidate.model}` === selectedKey);
-  if (model === undefined) return null;
+  const totals =
+    merged.providers.find(({ provider }) => provider === selectedKey) ??
+    merged.models.find(({ provider, model }) => `${provider}:${model}` === selectedKey);
+  if (totals === undefined) return null;
   return (
     <UsageModelDialog
       {...dialogProps}
-      model={model}
-      onSetPrice={() => {
+      totals={totals}
+      onSetPrice={(model) => {
         selectUsageModel(null);
-        onSetPrice(model.model);
+        onSetPrice(model);
       }}
       onClose={() => selectUsageModel(null)}
     />
@@ -598,7 +600,7 @@ export function UsagePage() {
       </div>
       {showingLimits ? null : (
         <UsageModelDialogHost
-          models={merged.models}
+          merged={merged}
           environments={shown?.environments ?? selectedEnvironments}
           metric={metric === "tokens" ? "tokens" : "cost"}
           chartWindow={{
@@ -770,7 +772,10 @@ function UsageOverview({
             const providerLoading = loadingProviders.has(provider);
             const awaitingData = providerLoading && !providersWithData.has(provider);
             return (
-              <div key={provider} className="flex flex-col gap-1">
+              <div
+                key={provider}
+                className="relative -mx-2 -my-1.5 flex flex-col gap-1 rounded-md px-2 py-1.5 transition-colors has-enabled:hover:bg-muted/50 has-focus-visible:bg-muted/50"
+              >
                 <dl className="flex items-baseline justify-between gap-4">
                   <dt className="flex min-w-0 items-center gap-2 text-sm text-foreground">
                     <span
@@ -782,7 +787,14 @@ function UsageOverview({
                     />
                     <ProviderMark provider={provider} className="size-4" />
                     <span className="flex min-w-0 items-baseline gap-1.5">
-                      <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
+                      <button
+                        type="button"
+                        disabled={!providersWithData.has(provider)}
+                        onClick={() => onSelectModel(provider)}
+                        className="truncate text-left outline-none after:absolute after:inset-0"
+                      >
+                        {PROVIDER_PRESENTATION[provider].label}
+                      </button>
                       <span
                         className={cn(
                           "shrink-0 whitespace-nowrap text-2xs text-muted-foreground tabular-nums",

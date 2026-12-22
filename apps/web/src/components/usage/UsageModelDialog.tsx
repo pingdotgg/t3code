@@ -1,6 +1,10 @@
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
-import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
+import {
+  isModelCostUnknown,
+  type ModelTotals,
+  type ProviderTotals,
+} from "@t3tools/shared/usageMerge";
 
 import {
   mergeAnsweredUsage,
@@ -37,35 +41,37 @@ export interface UsageChartWindow {
   readonly hour12: boolean;
 }
 
+/** Details for one model, or for everything a provider ran when given provider totals. */
 export function UsageModelDialog({
-  model,
+  totals,
   environments,
   metric,
   chartWindow,
   onSetPrice,
   onClose,
 }: {
-  readonly model: ModelTotals;
+  readonly totals: ModelTotals | ProviderTotals;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly metric: UsageChartMetric;
   readonly chartWindow: UsageChartWindow;
-  readonly onSetPrice: () => void;
+  readonly onSetPrice: (model: string) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
+  const model = "model" in totals ? totals.model : null;
   const usage = mergeAnsweredUsage(
     environments,
-    (bucket) => bucket.provider === model.provider && bucket.model === model.model,
+    (bucket) => bucket.provider === totals.provider && (model === null || bucket.model === model),
   );
-  const providers = [model.provider];
-  const presentation = PROVIDER_PRESENTATION[model.provider];
-  const costUnknown = isModelCostUnknown(model);
-  const hitRate = cacheHitRate(model);
-  const perMillion = costPerMillionTokens(model);
+  const providers = [totals.provider];
+  const presentation = PROVIDER_PRESENTATION[totals.provider];
+  const costUnknown = isModelCostUnknown(totals);
+  const hitRate = cacheHitRate(totals);
+  const perMillion = costPerMillionTokens(totals);
   const stats = [
-    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(model.costUsd, locale) },
-    { label: gt`Tokens`, value: formatTokens(model.totalTokens, locale) },
+    { label: gt`Cost`, value: costUnknown ? gt`Unpriced` : formatUsd(totals.costUsd, locale) },
+    { label: gt`Tokens`, value: formatTokens(totals.totalTokens, locale) },
     perMillion === null ? null : { label: gt`Per 1M tokens`, value: formatUsd(perMillion, locale) },
     hitRate === null
       ? null
@@ -87,13 +93,17 @@ export function UsageModelDialog({
               displayName={presentation.label}
               iconClassName="size-5"
             />
-            <DialogTitle>{model.model}</DialogTitle>
+            <DialogTitle>{model ?? presentation.label}</DialogTitle>
           </div>
           <DialogDescription>
-            {presentation.label}
-            {costUnknown
-              ? ""
-              : ` · ${gt`${{ share: formatPercent(model.costShare, undefined, locale) }} of cost`}`}
+            {[
+              model === null ? null : presentation.label,
+              costUnknown
+                ? null
+                : gt`${{ share: formatPercent(totals.costShare, undefined, locale) }} of cost`,
+            ]
+              .filter((text) => text !== null)
+              .join(" · ")}
           </DialogDescription>
         </DialogHeader>
         <DialogPanel>
@@ -131,7 +141,7 @@ export function UsageModelDialog({
               )}
               <UsageShareBar
                 label={gt`Tokens by type`}
-                segments={tokenTypeSegments(model.tokens)}
+                segments={tokenTypeSegments(totals.tokens)}
                 format={(value) => formatTokens(value, locale)}
               />
               {usage.speedCost.fast + usage.speedCost.ultrafast > 0 ? (
@@ -145,20 +155,22 @@ export function UsageModelDialog({
             </div>
           </div>
         </DialogPanel>
-        {model.unpricedTokens > 0 ? (
+        {totals.unpricedTokens > 0 ? (
           <DialogFooter variant="bare" className="items-center sm:justify-between">
             <span className="text-xs text-muted-foreground sm:flex-1">
               {gt`${plural(
-                { n: Math.round(model.unpricedTokens) },
+                { n: Math.round(totals.unpricedTokens) },
                 {
-                  one: part`${{ tokens: formatTokens(model.unpricedTokens, locale) }} token has no known price`,
-                  other: part`${{ tokens: formatTokens(model.unpricedTokens, locale) }} tokens have no known price`,
+                  one: part`${{ tokens: formatTokens(totals.unpricedTokens, locale) }} token has no known price`,
+                  other: part`${{ tokens: formatTokens(totals.unpricedTokens, locale) }} tokens have no known price`,
                 },
               )}`}
             </span>
-            <Button onClick={onSetPrice}>
-              <T>Set price</T>
-            </Button>
+            {model === null ? null : (
+              <Button onClick={() => onSetPrice(model)}>
+                <T>Set price</T>
+              </Button>
+            )}
           </DialogFooter>
         ) : null}
       </DialogPopup>
