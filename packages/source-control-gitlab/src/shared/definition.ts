@@ -32,7 +32,7 @@ const REPOSITORY_PAGE_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+?)\/-\//u;
 
 // `+` after the number shows the title, and `+s` the title with assignees and milestone.
 const REFERENCE_FORMAT =
-  /(?<=^https?:\/\/[^?#]+\/-\/(?:issues(?:\/incident)?|work_items|epics|merge_requests)\/\d+)\+s?(?=$|[/?#])/u;
+  /(?<=^(?:https?:)?\/\/[^?#]+\/-\/(?:issues(?:\/incident)?|work_items|epics|merge_requests)\/\d+)\+s?(?=$|[/?#])/u;
 
 const KIND = SourceControlProviderKind.make("gitlab");
 
