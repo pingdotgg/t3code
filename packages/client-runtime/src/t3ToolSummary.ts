@@ -163,22 +163,30 @@ export function summarizeT3ToolCalls(
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
   // Results drop the PR or issue they name, so calls are told apart by their input,
-  // ignoring case as the server does.
-  const targetIds = (target: (input: Record<string, unknown>) => ReadonlyArray<unknown>) =>
-    selected.map(({ input }) =>
-      input === undefined
-        ? undefined
-        : (id(input.url) ?? JSON.stringify(target(input))).toLowerCase(),
-    );
-  const pullRequestIds = targetIds(({ environmentId, host, repository, number, threadId }) => [
-    environmentId,
-    host,
-    repository,
-    number,
-    // The thread's project fills in a missing host or repository.
-    host === undefined || repository === undefined ? threadId : undefined,
-  ]);
-  const issueIds = targetIds(({ projectId, key }) => [projectId, key]);
+  // ignoring case as the server does. A call that names no target counts on its own.
+  const targetIds = (
+    target: (input: Record<string, unknown>) => ReadonlyArray<unknown> | undefined,
+  ) =>
+    selected.map(({ input }) => {
+      const named = input && (id(input.url) ?? target(input));
+      return named && JSON.stringify(named).toLowerCase();
+    });
+  const pullRequestIds = targetIds((input) =>
+    // The server cuts a long input down to a summary without the number.
+    input.truncated === true
+      ? undefined
+      : [
+          input.environmentId,
+          input.host,
+          input.repository,
+          input.number,
+          // The thread's project fills in a missing host or repository.
+          input.host === undefined || input.repository === undefined ? input.threadId : undefined,
+        ],
+  );
+  const issueIds = targetIds(({ projectId, key }) =>
+    key === undefined ? undefined : [projectId, key],
+  );
   let label: string;
   switch (action) {
     case "delegate": {
