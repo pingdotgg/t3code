@@ -952,25 +952,40 @@ export function deriveThreadPendingBackgroundTasks(
   const liveRunIds = new Set(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
-  const foregroundTaskIds = new Set<string>();
-  for (const item of projection.turnItems) {
-    if (item.runId === null || !liveRunIds.has(item.runId)) continue;
-    if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
-  }
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
+  let { turnItems, providerThreads } = projection;
+  // With no earlier run, only pull request watches can remain. Avoid scanning every
+  // item in a streaming first run or indexing native ids when there is no roster.
+  if (latestRun !== null && liveRunIds.size > 0) {
+    const foregroundTaskIds = providerThreads.some(
+      (thread) => thread.pendingBackgroundTasks?.length,
+    )
+      ? new Set<string>()
+      : null;
+    turnItems = turnItems.filter((item) => {
+      if (item.runId !== null && liveRunIds.has(item.runId)) {
+        if (foregroundTaskIds && item.nativeItemRef?.nativeId) {
+          foregroundTaskIds.add(item.nativeItemRef.nativeId);
+        }
+        return false;
+      }
+      return isOrchestrationV2WorkActive(item.status);
+    });
+    if (foregroundTaskIds?.size) {
+      providerThreads = providerThreads.map((thread) => ({
+        ...thread,
+        pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
+          (task) => !foregroundTaskIds.has(task.taskId),
+        ),
+      }));
+    }
+  }
   return derivePendingBackgroundWork({
     latestRun,
-    providerThreads: projection.providerThreads.map((thread) => ({
-      ...thread,
-      pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter(
-        (task) => !foregroundTaskIds.has(task.taskId),
-      ),
-    })),
-    turnItems: projection.turnItems.filter(
-      (item) => item.runId === null || !liveRunIds.has(item.runId),
-    ),
+    providerThreads,
+    turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     hasActiveRun: false,
     runs: projection.runs,
