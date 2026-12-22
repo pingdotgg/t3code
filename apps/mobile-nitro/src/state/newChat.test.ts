@@ -1,5 +1,11 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  type ServerConfig,
+  ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
@@ -58,9 +64,6 @@ vi.mock("./composerAttachments.ts", () => ({
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({
-  offeredSelection: (_config: unknown, selection: unknown) => selection,
-}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
@@ -96,6 +99,7 @@ import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
   newChatDraftAtom,
+  newChatModelSelection,
   newChatSent,
   pendingTasksAtom,
   resetNewChat,
@@ -238,4 +242,33 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
   const failing = sendNewChat(sent.threadId, () => Promise.reject(new Error("disk full")));
   await newChatSent(sent.threadId);
   await expect(failing).rejects.toThrow("disk full");
+});
+
+it("starts an untouched new chat on the project folder's default model, as its composer shows", () => {
+  const model = (slug: string, isDefault: boolean) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    ...(isDefault ? { isDefault } : {}),
+  });
+  const config = {
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [model("a", true), model("b", false)],
+        workspaceSnapshots: [{ cwd: "/repo", models: [model("a", false), model("b", true)] }],
+      },
+    ],
+    settings: { ...DEFAULT_SERVER_SETTINGS, providerInstances: {}, projectSettingsOverrides: {} },
+  } as unknown as ServerConfig;
+  const project = (workspaceRoot: string) =>
+    ({ id: "project", title: "Project", workspaceRoot, scripts: [] }) as never;
+
+  expect(newChatModelSelection(config, project("/repo"), undefined)?.model).toBe("b");
+  expect(newChatModelSelection(config, project("/elsewhere"), undefined)?.model).toBe("a");
 });

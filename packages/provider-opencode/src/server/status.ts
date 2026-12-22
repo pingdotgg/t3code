@@ -924,16 +924,17 @@ const OPENCODE_2_PRESENTATION = {
   supportedRuntimeModes: ["approval-required", "auto-accept-edits", "auto", "full-access"],
 } as const;
 
-/** Plan is a choice like on OpenCode 1, but never the default: the adapter runs it as plan mode. */
+/** Without plan on every client: the plan agent is what plan mode runs, with T3's edit rules. */
 function openCode2AgentDescriptors(
   agents: OpenCode2Catalog["agents"],
 ): ReadonlyArray<ProviderOptionDescriptor> {
-  const initial = agents.find((agent) => agent.id !== "plan")?.id;
-  const options = agents.map((agent) => ({
-    id: agent.id,
-    label: agent.name === agent.id ? titleCaseSlug(agent.id) : agent.name,
-    ...(agent.id === initial ? { isDefault: true as const } : {}),
-  }));
+  const options = agents
+    .filter((agent) => agent.id !== "plan")
+    .map((agent, index) => ({
+      id: agent.id,
+      label: agent.name === agent.id ? titleCaseSlug(agent.id) : agent.name,
+      ...(index === 0 ? { isDefault: true as const } : {}),
+    }));
   return options.length === 0 ? [] : [{ id: "agent", label: "Agent", type: "select", options }];
 }
 

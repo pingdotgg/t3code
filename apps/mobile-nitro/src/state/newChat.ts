@@ -332,6 +332,21 @@ export function defaultWorkspaceMode(
  * delivers a new task. Resolves once it is saved: why it could not be, else whether it waits for
  * its environment (`queued`) rather than starting now.
  */
+/**
+ * The model a new chat in `project` starts on, as its composer shows it: the pick, else the
+ * default, from the project folder's catalog. The pick outlives a change of project, whose models
+ * can offer other options.
+ */
+export function newChatModelSelection(
+  config: ServerConfig | null,
+  project: EnvironmentProject,
+  picked: ModelSelection | undefined,
+): ModelSelection | null {
+  const scoped = serverConfigForCwd(config, project.workspaceRoot || null);
+  const selection = picked ?? defaultNewThreadModel(scoped, project);
+  return selection && offeredSelection(scoped, selection, project.id);
+}
+
 export async function startNewChat(input: {
   readonly draft: NewChatDraft;
   readonly text: string;
@@ -360,16 +375,10 @@ export async function startNewChat(input: {
   const settings = appAtomRegistry.get(
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
-  const picked = settings.modelSelection ?? defaultNewThreadModel(config, project);
-  if (picked === null) {
+  const modelSelection = newChatModelSelection(config, project, settings.modelSelection);
+  if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
-  // The composer's pick outlives a change of project, whose models can offer other options.
-  const modelSelection = offeredSelection(
-    serverConfigForCwd(config, project.workspaceRoot || null),
-    picked,
-    project.id,
-  );
   const runtimeMode =
     settings.runtimeMode !== undefined &&
     managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined

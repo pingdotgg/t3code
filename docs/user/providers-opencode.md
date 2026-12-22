@@ -12,7 +12,7 @@ T3 Code detects your installed version automatically. OpenCode 1.x has **Limited
 
 ## Agents
 
-On OpenCode 2, choose which of your primary agents runs the thread from the model options, next to **Reasoning**. You can switch agents between turns. Without a choice, T3 Code leaves it to OpenCode, which uses your `default_agent`. Plan mode always runs OpenCode's `plan` agent, and choosing **Plan** as the agent is the same as plan mode. If a chosen agent no longer exists, the thread runs the default one.
+On OpenCode 2, choose which of your primary agents runs the thread from the model options, next to **Reasoning**. You can switch agents between turns. Without a choice, T3 Code leaves it to OpenCode, which uses your `default_agent`. Plan mode always runs OpenCode's `plan` agent, which is not in the list. If a chosen agent no longer exists, the thread runs the default one.
 
 ## Local or external server
 

@@ -902,7 +902,7 @@ it("marks a default OpenCode 2 model so clients do not take the alphabetically f
   NodeAssert.ok(models.some((model) => model.isDefault));
 });
 
-it("offers OpenCode 2 agents, defaulting to the first listed that is not plan", () => {
+it("offers OpenCode 2 agents without plan, defaulting to the first listed", () => {
   const agentOptions = (agents: OpenCode2Catalog["agents"]) => {
     const [first] = openCode2ProviderModels(
       { customModels: [] },
@@ -918,7 +918,6 @@ it("offers OpenCode 2 agents, defaulting to the first listed that is not plan", 
       { id: "security-researcher", name: "security-researcher" },
     ]),
     [
-      { id: "plan", label: "Plan" },
       { id: "orchestrator", label: "Orchestrator", isDefault: true },
       { id: "security-researcher", label: "Security Researcher" },
     ],
@@ -929,9 +928,6 @@ it("offers OpenCode 2 agents, defaulting to the first listed that is not plan", 
       { id: "build", name: "Build" },
       { id: "plan", name: "Plan" },
     ]),
-    [
-      { id: "build", label: "Build", isDefault: true },
-      { id: "plan", label: "Plan" },
-    ],
+    [{ id: "build", label: "Build", isDefault: true }],
   );
 });
