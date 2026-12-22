@@ -1781,10 +1781,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const assistiveFocus = (_event: unknown, signal?: unknown): void => {
       const host = wc.hostWebContents;
       if (!host || host.isDestroyed() || !host.isFocused() || holdsKeyboardFocus(wc)) return;
-      // An agent's script activates the page as a screen reader does, with no input event, and
-      // the page's own scripts move focus in answer to what an agent did.
-      if (signal === "activation" && browserHost.agentJustRan(wc)) return;
-      if (signal === "moved" && browserHost.agentLedPage(wc)) return;
+      // An agent's script activates the page as a screen reader does, with no input event.
+      if (signal !== "focus" && browserHost.agentJustRan(wc)) return;
       // A screen reader keeps browse mode letters to itself, so letters that reached the host mean
       // the person is typing in the app, unless they only began as the report was on its way.
       const now = performance.now();

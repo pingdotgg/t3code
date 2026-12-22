@@ -15,42 +15,43 @@ import {
 const POLL_MS = 100;
 // Screen readers focus each new document themselves, which activates it as its scripts autofocus.
 const LOAD_MS = 1_000;
+// How long Chromium keeps a page activated after the input that activated it.
+const ACTIVATION_MS = 5_000;
 
 let watching = false;
 // Background tabs stay mounted and report themselves visible, so the app says which one is shown.
 let shown = false;
 let timer: ReturnType<typeof setInterval> | undefined;
 let wasActivated = false;
-let lastFocused: Element | null = null;
-// The element that had focus when the keyboard left the page, while its focus is taken away.
-let parked: HTMLElement | null = null;
+// Until then an activation may be one the person's own input left behind.
+let staleUntil = 0;
 let inputSinceCheck = false;
 let inputInFlight = false;
 let scriptOnStack = true;
 
 const settled = (): boolean => performance.now() >= LOAD_MS;
 
-// A page without focus fires no focus events, so nothing but a timer can see a screen reader
-// enter it. The entry gives the page an activation, which a script's focus() does not, and an
-// agent's input arrives as input events. While an earlier activation lasts, only the focus having
-// moved shows the entry, which a script can do as well: the main process weighs that one.
+const focusedElement = (): boolean => (document.activeElement ?? document.body) !== document.body;
+
+// A page without focus fires no focus events. A screen reader's entry still gives it an
+// activation, which a script's focus() does not, and an agent's input arrives as input events.
+// Entering a text field also moves the selection, which says so at once.
+const reportSelection = (): void => {
+  if (document.hasFocus() || !navigator.userActivation.isActive) return;
+  const now = performance.now();
+  if (now < staleUntil || !settled() || !focusedElement()) return;
+  staleUntil = now + ACTIVATION_MS;
+  ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, "activation");
+};
+// The field that already has focus, a list or a button moves no selection and fires nothing, so
+// nothing but a timer can see the activation begin there.
 const check = (): void => {
   const activated = navigator.userActivation.isActive;
-  const focused = document.activeElement;
-  const signal =
-    !activated || inputSinceCheck
-      ? null
-      : !wasActivated
-        ? "activation"
-        : focused !== lastFocused && !document.hasFocus()
-          ? "moved"
-          : null;
+  const entered = activated && !wasActivated && !inputSinceCheck;
   wasActivated = activated;
-  lastFocused = focused;
   inputSinceCheck = false;
-  if (signal === null || !settled()) return;
-  if (focused === null || focused === document.body) return;
-  ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, signal);
+  if (entered && settled() && focusedElement())
+    ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, "activation");
 };
 
 const syncPolling = (): void => {
@@ -60,7 +61,6 @@ const syncPolling = (): void => {
   timer = undefined;
   if (!poll) return;
   wasActivated = navigator.userActivation.isActive;
-  lastFocused = document.activeElement;
   inputSinceCheck = false;
   timer = setInterval(check, POLL_MS);
 };
@@ -71,32 +71,18 @@ const markInFlight = (): void => {
 };
 const markInput = (event: Event): void => {
   if (!event.isTrusted) return;
+  staleUntil = performance.now() + ACTIVATION_MS;
   inputSinceCheck = true;
   markInFlight();
 };
 // The page gaining focus as a whole repeats the focus events of its focused element.
 const pageFocused = (event: FocusEvent): void => {
-  if (event.target !== window) return;
-  markInFlight();
-  const element = parked;
-  parked = null;
-  // After this event, so the page gets the element's focus event once.
-  setTimeout(() => {
-    if (element?.isConnected && (document.activeElement ?? document.body) === document.body)
-      element.focus({ preventScroll: true });
-  });
+  if (event.target === window) markInFlight();
 };
-// Focusing the element that already has focus changes nothing a page can see. So while the
-// keyboard is away the element gives its focus up, which a page without focus gets no event for,
-// and has it back when the keyboard returns by any way other than a screen reader's entry.
+// Input inside a frame activates the page without an event here.
 const pageBlurred = (event: FocusEvent): void => {
-  if (event.target !== window) return;
-  const element = document.activeElement;
-  if (!(element instanceof HTMLElement) || element === document.body) return;
-  element.blur();
-  if (document.activeElement === element) return;
-  parked = element;
-  lastFocused = document.activeElement;
+  if (event.target === window && navigator.userActivation.isActive)
+    staleUntil = performance.now() + ACTIVATION_MS;
 };
 // Microtasks run between two listeners only when no page script is on the stack.
 const markScript = (): void => {
@@ -132,8 +118,14 @@ ipcRenderer.on(ASSISTIVE_FOCUS_WATCH_CHANNEL, (_event, enabled: unknown) => {
     if (watching) window.addEventListener(type, listener as EventListener, true);
     else window.removeEventListener(type, listener as EventListener, true);
   }
-  if (watching) document.addEventListener("visibilitychange", syncPolling);
-  else document.removeEventListener("visibilitychange", syncPolling);
+  for (const [type, listener] of [
+    ["visibilitychange", syncPolling],
+    ["selectionchange", reportSelection],
+  ] as const) {
+    if (watching) document.addEventListener(type, listener);
+    else document.removeEventListener(type, listener);
+  }
+  if (watching && navigator.userActivation.isActive) staleUntil = performance.now() + ACTIVATION_MS;
   if (watching) ipcRenderer.sendToHost(ASSISTIVE_FOCUS_SHOWN_CHANNEL);
   syncPolling();
 });
