@@ -6,6 +6,7 @@ import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
 import React, { startTransition, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { connectPairing } from "../../connection/onboarding";
+import { offerToReplaceEnvironment } from "../../connection/replaceEnvironment";
 import {
   peekPairingTokenFromUrl,
   stripPairingTokenFromUrl,
@@ -13,6 +14,7 @@ import {
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
+import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
@@ -205,6 +207,7 @@ export function HostedPairingRouteSurface() {
       pairingCode: request.token,
     });
     if (result._tag === "Success") {
+      void offerToReplaceEnvironment(result.value);
       setStatus("paired");
       setMessage(
         request.label
@@ -291,6 +294,8 @@ export function HostedPairingRouteSurface() {
           </Button>
         ) : null}
       </div>
+      {/* This page renders outside the app shell, which holds the usual host. */}
+      <ConfirmDialogHost />
     </StandalonePage>
   );
 }

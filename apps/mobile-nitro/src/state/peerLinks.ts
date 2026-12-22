@@ -28,6 +28,7 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { offerToReplaceEnvironment } from "./replaceEnvironment.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
@@ -125,6 +126,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           },
           quiet,
         );
+        if (result._tag === "Success") await offerToReplaceEnvironment(result.value);
         return result._tag === "Success";
       },
     });

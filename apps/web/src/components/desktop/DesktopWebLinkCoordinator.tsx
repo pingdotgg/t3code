@@ -20,6 +20,7 @@ import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPre
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { connectPairing } from "../../connection/onboarding";
+import { offerToReplaceEnvironment } from "../../connection/replaceEnvironment";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -145,6 +146,7 @@ export function DesktopWebLinkCoordinator() {
       return;
     }
     pairedUrlsRef.current.add(pairingUrl);
+    void offerToReplaceEnvironment(result.value);
     toastManager.add({
       type: "success",
       title: gt`Backend added`,

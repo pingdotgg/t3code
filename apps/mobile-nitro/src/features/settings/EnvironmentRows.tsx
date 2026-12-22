@@ -5,6 +5,7 @@ import {
   type ConnectionDiagnosis,
   type EnvironmentConnectionPhase,
   type EnvironmentPresentation,
+  environmentDisplayLabel,
   hasRelayRoute,
   hasSavedBearerRoute,
   hostFreezeNotice,
@@ -105,7 +106,12 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     environmentPresentations.presentationAtom(environmentId),
   );
   if (presentation === null) return false;
-  const name = presentation.entry.target.label;
+  const replaced = appAtomRegistry.get(environmentPresentations.replacedEnvironmentsAtom);
+  const name = environmentDisplayLabel(
+    presentation.entry.target.label,
+    replaced.has(environmentId),
+    mNow,
+  );
   let removeIndex = 1;
   let choice: number;
   if (hasRelayRoute(presentation.entry)) {
@@ -330,7 +336,9 @@ export function ConnectionEnvironmentRow(props: {
   const { presentation } = props;
   const entry = presentation.entry;
   const environmentId = entry.target.environmentId;
-  const label = entry.target.label;
+  const label = useAtomValue(environmentPresentations.replacedEnvironmentsAtom, (replaced) =>
+    environmentDisplayLabel(entry.target.label, replaced.has(environmentId), m),
+  );
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
   const [urlInput, setUrlInput] = useState(displayUrl);
@@ -622,6 +630,7 @@ function ConnectedCloudRow(props: {
   const m = useMessages();
   const { presentation } = props;
   const environmentId = presentation.entry.target.environmentId;
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const live = status.enabled || status.unsupported;
@@ -640,7 +649,11 @@ function ConnectedCloudRow(props: {
   const open = props.onOpen;
   return (
     <CloudRowShell
-      label={presentation.entry.target.label}
+      label={environmentDisplayLabel(
+        presentation.entry.target.label,
+        replaced.has(environmentId),
+        m,
+      )}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
       phase={live ? connection.phase : "available"}
       statusText={statusText}

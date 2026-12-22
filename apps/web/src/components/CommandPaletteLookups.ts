@@ -10,12 +10,13 @@ import { useGT, useMessages } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useClientSettings } from "../hooks/useSettings";
+import { environmentDisplayLabel } from "@t3tools/client-runtime/connection";
 import {
   getProjectOrderKey,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { usePrimaryEnvironmentId, useReplacedEnvironments } from "../state/environments";
 import { environmentPresentations } from "../state/presentation";
 import { projectIconFallbacksByKeyAtom } from "../state/projects";
 import { sortLogicalProjectsByRanks, useProjectSortRanks } from "../hooks/useSidebarProjectGroups";
@@ -76,7 +77,12 @@ const environmentLocationSourcesAtom = Atom.make((get) =>
 // compiler then treats it as a plain function and caches nothing.
 export function useEnvironmentLookups() {
   const gt = useGT();
-  const sources = useAtomValue(environmentLocationSourcesAtom);
+  const m = useMessages();
+  const replaced = useReplacedEnvironments();
+  const sources = useAtomValue(environmentLocationSourcesAtom).map((source) => ({
+    ...source,
+    label: environmentDisplayLabel(source.label, replaced.has(source.environmentId), m),
+  }));
   const environmentLabelById = new Map(
     sources.map((source) => [source.environmentId, source.label] as const),
   );

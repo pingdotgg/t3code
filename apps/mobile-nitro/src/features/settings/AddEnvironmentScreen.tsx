@@ -14,6 +14,7 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { offerToReplaceEnvironment } from "../../state/replaceEnvironment.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -129,7 +130,8 @@ export function AddEnvironmentScreen() {
     setConnecting(true);
     setError(null);
     void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
+      async (result) => {
+        if (result._tag === "Success") await offerToReplaceEnvironment(result.value);
         if (!mountedRef.current) return;
         setConnecting(false);
         if (result._tag !== "Success") {

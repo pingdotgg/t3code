@@ -1,3 +1,4 @@
+import { environmentDisplayLabel } from "@t3tools/client-runtime/connection";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -305,6 +306,7 @@ function OpenCommandPaletteContent() {
   const now = useAtomValue(openedAtAtom);
   const activeRoute = useAtomValue(activeNavigationRouteAtom);
   const presentations = [...useAtomValue(environmentPresentations.presentationsAtom).values()];
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const threads = useAtomValue(paletteThreadShellsAtom);
   const draft = useAtomValue(newChatDraftAtom);
@@ -338,10 +340,14 @@ function OpenCommandPaletteContent() {
     () =>
       new Map(
         presentations.map(
-          (entry) => [entry.entry.target.environmentId, entry.entry.target.label] as const,
+          ({ entry: { target } }) =>
+            [
+              target.environmentId,
+              environmentDisplayLabel(target.label, replaced.has(target.environmentId), m),
+            ] as const,
         ),
       ),
-    [presentations],
+    [m, presentations, replaced],
   );
   const environmentLabels = useMemo(
     () =>

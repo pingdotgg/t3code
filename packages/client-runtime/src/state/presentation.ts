@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import type { M } from "gt-i18n";
 
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -20,6 +21,10 @@ import {
   type EnvironmentServerConfig,
 } from "../connection/presentation.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
+import {
+  environmentDisplayLabel,
+  findReplacedEnvironments,
+} from "../connection/replacedEnvironments.ts";
 import { hasRelayRoute } from "../connection/routes.ts";
 
 function mapsEqual<K, V>(left: ReadonlyMap<K, V>, right: ReadonlyMap<K, V>): boolean {
@@ -167,6 +172,16 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     Atom.make((get) => get(presentationAtom(environmentId))?.connection ?? null),
   );
 
+  /** Saved environments a reinstalled machine took over; see `findReplacedEnvironments`. */
+  const replacedEnvironmentsAtom = Atom.make((get) => {
+    const next = findReplacedEnvironments(
+      get(input.catalogValueAtom).entries,
+      (environmentId) => get(connectionPhaseAtom(environmentId)) === "connected",
+    );
+    const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, EnvironmentId>>());
+    return previous !== null && mapsEqual(previous, next) ? previous : next;
+  }).pipe(Atom.withLabel("environment-replaced"));
+
   let previous: ReadonlyMap<EnvironmentId, EnvironmentPresentation> = new Map();
   const presentationsAtom = Atom.make((get) => {
     const next = new Map<EnvironmentId, EnvironmentPresentation>();
@@ -244,6 +259,7 @@ export function createEnvironmentPresentationAtoms<E>(input: {
     presentationAtom,
     connectionAtom,
     connectionPhaseAtom,
+    replacedEnvironmentsAtom,
     presentationsAtom,
     serverConfigsAtom,
     providersByEnvironmentAtom,
@@ -291,6 +307,22 @@ export function projectEnvironmentConnectionSummary(
     isExpectedOffline: isExpectedOffline(environment),
     ...(environment.connection.awaitingApproval ? { awaitingApproval: true } : {}),
   };
+}
+
+export function withReplacedEnvironmentLabels(
+  environments: ReadonlyArray<EnvironmentConnectionSummary>,
+  replaced: ReadonlyMap<EnvironmentId, EnvironmentId>,
+  resolve: M,
+): ReadonlyArray<EnvironmentConnectionSummary> {
+  if (replaced.size === 0) return environments;
+  return environments.map((environment) =>
+    replaced.has(environment.environmentId)
+      ? {
+          ...environment,
+          environmentLabel: environmentDisplayLabel(environment.environmentLabel, true, resolve),
+        }
+      : environment,
+  );
 }
 
 function isExpectedOffline(environment: EnvironmentPresentation): boolean {

@@ -11,12 +11,14 @@ import {
 } from "./catalog.ts";
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
+import { findReplacedEnvironments } from "./replacedEnvironments.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabelText,
   credentialConnectionId,
   insertRoute,
+  entryWithLabel,
   entryWithRoutes,
   mergeLearnedRoutes,
   isDirectUploadConnection,
@@ -351,4 +353,44 @@ describe("learned routes", () => {
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
   });
+});
+
+it("finds the saved environment a reinstalled machine took over", () => {
+  const OLD = EnvironmentId.make("old");
+  const NEW = EnvironmentId.make("new");
+  const saved = (label: string, ...routes: ReadonlyArray<ConnectionRoute>) => {
+    const entry = { ...routes[0]!, enabled: true };
+    return entryWithLabel(entryWithRoutes(entry, routes), label);
+  };
+  const replaced = (
+    old: ConnectionCatalogEntry,
+    next: ConnectionCatalogEntry,
+    ...connected: ReadonlyArray<EnvironmentId>
+  ) => [
+    ...findReplacedEnvironments(
+      new Map([
+        [OLD, old],
+        [NEW, next],
+      ]),
+      (id) => connected.includes(id),
+    ),
+  ];
+  const old = saved("Desk", TAILNET);
+  const next = saved("Desk", TAILNET);
+
+  expect(replaced(old, next, NEW)).toEqual([[OLD, NEW]]);
+  // Offline, the one saved later is the replacement, so the mark does not wait for a connection.
+  expect(replaced(old, next)).toEqual([[OLD, NEW]]);
+  // The old install came back at its address.
+  expect(replaced(old, next, OLD)).toEqual([[NEW, OLD]]);
+  expect(replaced(old, next, OLD, NEW)).toEqual([]);
+
+  expect(replaced(old, saved("Laptop", TAILNET), NEW)).toEqual([]);
+  expect(replaced(old, saved("Desk", PUBLIC), NEW)).toEqual([]);
+  // One address still belongs to the old machine alone.
+  expect(replaced(saved("Desk", TAILNET, PUBLIC), next, NEW)).toEqual([]);
+  // DHCP hands a learned address to another machine; it neither proves nor rules out a replacement.
+  const lan = learned("learned-lan", "http://192.168.1.10:3773/");
+  expect(replaced(saved("Desk", TAILNET, lan), next, NEW)).toEqual([[OLD, NEW]]);
+  expect(replaced(saved("Desk", RELAY, lan), saved("Desk", LAN), NEW)).toEqual([]);
 });

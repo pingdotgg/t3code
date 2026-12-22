@@ -20,6 +20,7 @@ import {
   type ThreadListProjectFolders,
   type ThreadListThreadRow,
 } from "@t3tools/client-runtime/state/thread-list";
+import { withReplacedEnvironmentLabels } from "@t3tools/client-runtime/state/presentation";
 import { toggleThreadGroupCollapse } from "@t3tools/client-runtime/state/thread-groups";
 import { computeThreadMoveAvailability } from "@t3tools/client-runtime/state/thread-order";
 import {
@@ -117,6 +118,7 @@ import {
   pendingTasksAtom,
   selectNewChatProject,
 } from "../../state/newChat.ts";
+import { environmentPresentations } from "../../state/environments.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import {
   showMoreOlderSettled,
@@ -645,7 +647,18 @@ function ChatsContent() {
   const pendingOrder = useAtomValue(pendingThreadOrderAtom);
   const projects = useAtomValueWhileVisible(environmentProjects.projectsAtom, focused);
   const workspaceState = useAtomValue(workspaceStateAtom);
-  const environments = useAtomValueWhileVisible(workspaceConnections.environmentsAtom, focused);
+  const savedEnvironments = useAtomValueWhileVisible(
+    workspaceConnections.environmentsAtom,
+    focused,
+  );
+  const replacedEnvironments = useAtomValueWhileVisible(
+    environmentPresentations.replacedEnvironmentsAtom,
+    focused,
+  );
+  const environments = useMemo(
+    () => withReplacedEnvironmentLabels(savedEnvironments, replacedEnvironments, m),
+    [m, replacedEnvironments, savedEnvironments],
+  );
   const listEnvironments = useAtomValueWhileVisible(threadListEnvironmentsAtom, focused);
   const operateScopes = useAtomValueWhileVisible(environmentOperateScopesAtom, focused);
   const preferences = useAtomValueWhileVisible(preferencesAtom, focused);

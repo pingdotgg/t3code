@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import { withReplacedEnvironmentLabels } from "@t3tools/client-runtime/state/presentation";
 import { createEnvironmentShellSummaryAtom } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
+import { useMessages } from "gt-react-native";
+import { useMemo } from "react";
 
 import { environmentShell } from "./shell";
 import { isEnvironmentShellPending, projectWorkspaceState } from "./workspaceModel";
@@ -31,7 +34,13 @@ const hasSyncingConnectedEnvironmentAtom = Atom.make((get) =>
 ).pipe(Atom.withLabel("mobile:has-syncing-connected-environment"));
 
 export function useWorkspaceEnvironments() {
-  return useAtomValue(workspaceConnections.environmentsAtom);
+  const m = useMessages();
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+  return useMemo(
+    () => withReplacedEnvironmentLabels(environments, replaced, m),
+    [environments, m, replaced],
+  );
 }
 
 export function useWorkspaceConnectionState() {

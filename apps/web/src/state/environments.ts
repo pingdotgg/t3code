@@ -1,12 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
+  environmentDisplayLabel,
   hasRelayRoute,
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { type M, useMessages } from "gt-react";
 import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
@@ -36,23 +38,31 @@ export interface EnvironmentPresentation extends BaseEnvironmentPresentation {
 function projectEnvironmentPresentation(
   environmentId: EnvironmentId,
   presentation: BaseEnvironmentPresentation,
+  replaced = false,
+  m?: M,
 ): EnvironmentPresentation {
   return {
     ...presentation,
     environmentId,
-    label: presentation.entry.target.label,
+    label: environmentDisplayLabel(presentation.entry.target.label, replaced, m),
     displayUrl: connectionCatalogDisplayUrl(presentation.entry),
     relayManaged: hasRelayRoute(presentation.entry),
     pinned: presentation.entry.pinned === true,
   };
 }
 
+export function useReplacedEnvironments() {
+  return useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+}
+
 export function useEnvironments() {
+  const m = useMessages();
+  const replaced = useReplacedEnvironments();
   const isReady = useEnvironmentCatalogReady();
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
-    projectEnvironmentPresentation(environmentId, presentation),
+    projectEnvironmentPresentation(environmentId, presentation, replaced.has(environmentId), m),
   );
 
   return {
@@ -102,10 +112,12 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
+  const m = useMessages();
+  const replaced = useReplacedEnvironments();
   const { presentation } = useEnvironmentPresentation(environmentId);
   return environmentId === null || presentation === null
     ? null
-    : projectEnvironmentPresentation(environmentId, presentation);
+    : projectEnvironmentPresentation(environmentId, presentation, replaced.has(environmentId), m);
 }
 
 const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
@@ -122,13 +134,18 @@ export function useEnvironmentSaved(environmentId: EnvironmentId | null): boolea
 
 /** The environment's label, or null when this client has no such environment. Connection changes do not re-render. */
 export function useEnvironmentLabel(environmentId: EnvironmentId | null): string | null {
-  return useAtomValue(
+  const m = useMessages();
+  const replaced = useReplacedEnvironments();
+  const label = useAtomValue(
     environmentId === null ? NO_ENVIRONMENT_CATALOG_ATOM : environmentCatalog.catalogValueAtom,
     (catalog) =>
       environmentId === null || catalog === null
         ? null
         : (catalog.entries.get(environmentId)?.target.label ?? null),
   );
+  return environmentId === null || label === null
+    ? null
+    : environmentDisplayLabel(label, replaced.has(environmentId), m);
 }
 
 /** Whether `environmentId` is connected. Unrelated config updates do not re-render. */
@@ -192,7 +209,14 @@ export function useEnvironmentCatalogReady() {
 }
 
 export function useEnvironmentIdentities() {
-  return useAtomValue(environmentSummaries.identitiesAtom);
+  const m = useMessages();
+  const replaced = useReplacedEnvironments();
+  const identities = useAtomValue(environmentSummaries.identitiesAtom);
+  if (replaced.size === 0) return identities;
+  return identities.map(({ environmentId, label }) => ({
+    environmentId,
+    label: environmentDisplayLabel(label, replaced.has(environmentId), m),
+  }));
 }
 
 export function usePullRequestsSupported() {

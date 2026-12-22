@@ -1,12 +1,18 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import type { M } from "gt-i18n";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
 import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import {
+  findReplacedEnvironments,
+  replaceEnvironmentQuestion,
+} from "../connection/replacedEnvironments.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   PullRequestRoutingPermissions,
@@ -18,6 +24,7 @@ import {
   createRuntimeCommand,
   environmentSessionGenerationAtom,
   followStreamInEnvironment,
+  runAtomCommand,
 } from "./runtime.ts";
 
 export interface EnvironmentCatalogState {
@@ -171,6 +178,25 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.remove(environmentId)),
       ),
   });
+  /** The saved environments that `environmentId`, which was just paired, replaces. */
+  const listReplacedBy = createRuntimeCommand(runtime, {
+    label: "environment-catalog:list-replaced-by",
+    execute: Effect.fn(function* (environmentId: EnvironmentIdType) {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const entries = yield* SubscriptionRef.get(registry.entries);
+      const connected = new Set([environmentId]);
+      for (const id of entries.keys()) {
+        const state = yield* registry.state(id).pipe(Effect.option);
+        if (Option.isSome(state) && state.value.phase === "connected") connected.add(id);
+      }
+      const replaced = findReplacedEnvironments(entries, (id) => connected.has(id));
+      return [...replaced].flatMap(([id, by]) =>
+        by === environmentId
+          ? [{ environmentId: id, label: entries.get(id)?.target.label ?? id }]
+          : [],
+      );
+    }),
+  });
   const removeRelayEnvironments = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-relay-environments",
     scheduler: commandScheduler,
@@ -241,6 +267,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     sessionGenerationAtom,
     register,
     remove,
+    listReplacedBy,
     removeRoute,
     reorderRoutes,
     removeRelayEnvironments,
@@ -249,4 +276,26 @@ export function createEnvironmentCatalogAtoms<R, E>(
     setEnabled,
     setPinned,
   };
+}
+
+/** After pairing `environmentId`: asks whether it replaces an old install, and forgets that one if so. */
+export async function offerToReplaceEnvironments<E>(
+  registry: AtomRegistry.AtomRegistry,
+  catalog: Pick<
+    ReturnType<typeof createEnvironmentCatalogAtoms<unknown, E>>,
+    "listReplacedBy" | "remove"
+  >,
+  environmentId: EnvironmentIdType,
+  confirm: (question: ReturnType<typeof replaceEnvironmentQuestion>) => Promise<boolean>,
+  resolve: M,
+): Promise<void> {
+  const listed = await runAtomCommand(registry, catalog.listReplacedBy, environmentId);
+  if (listed._tag === "Failure") return;
+  const [first] = listed.value;
+  if (first === undefined) return;
+  // They all carry the same name, so one question covers them.
+  if (!(await confirm(replaceEnvironmentQuestion(first.label, resolve)))) return;
+  for (const old of listed.value) {
+    await runAtomCommand(registry, catalog.remove, old.environmentId);
+  }
 }

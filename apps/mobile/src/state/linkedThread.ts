@@ -8,6 +8,7 @@ import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding";
+import { offerToReplaceEnvironment } from "../connection/replaceEnvironment";
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
 import { environmentPresentations } from "./presentation";
@@ -93,6 +94,7 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           pairingUrl: buildPairingUrl(host, pairingCode),
           expectedEnvironmentId: target.environmentId,
         });
+        if (result._tag === "Success") await offerToReplaceEnvironment(result.value);
         return result._tag === "Success";
       },
     });

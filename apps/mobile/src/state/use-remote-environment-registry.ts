@@ -1,11 +1,13 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
+import { environmentDisplayLabel } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { getMessages, useMessages, msg, type Msg, type M } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo } from "react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 
 import { hasCloudPublicConfig } from "../features/cloud/publicConfig";
@@ -26,6 +28,7 @@ import {
 import { serverEnvironment } from "./server";
 import { relayEnvironmentDiscovery } from "./relay";
 import { connectPairingUrl as connectPairingUrlCommand } from "../connection/onboarding";
+import { offerToReplaceEnvironment } from "../connection/replaceEnvironment";
 import { openAccount as openAccountSheet } from "../features/layout/account-presentation";
 
 const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
@@ -69,6 +72,8 @@ export async function pairEnvironment(
   );
   if (AsyncResult.isSuccess(result)) {
     appAtomRegistry.set(connectionPairingUrlAtom, "");
+    // Answered before the caller leaves its sheet: iOS drops an alert shown while one closes.
+    await offerToReplaceEnvironment(result.value);
     return { ok: true, error: null };
   }
   const error = Cause.squash(result.cause);
@@ -112,7 +117,18 @@ export const savedEnvironmentLabelsAtom = createSavedEnvironmentLabelsAtom(
 );
 
 export function useSavedEnvironmentLabels(): ReadonlyMap<EnvironmentId, string> {
-  return useAtomValue(savedEnvironmentLabelsAtom);
+  const m = useMessages();
+  const labels = useAtomValue(savedEnvironmentLabelsAtom);
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+  return useMemo(() => {
+    if (replaced.size === 0) return labels;
+    return new Map(
+      Array.from(labels, ([environmentId, label]) => [
+        environmentId,
+        environmentDisplayLabel(label, replaced.has(environmentId), m),
+      ]),
+    );
+  }, [labels, m, replaced]);
 }
 
 export const savedConnectionsByIdAtom = Atom.make((get) => {
@@ -127,7 +143,22 @@ export const savedConnectionsByIdAtom = Atom.make((get) => {
 
 export function useSavedRemoteConnections() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const savedConnectionsById = useAtomValue(savedConnectionsByIdAtom);
+  const m = useMessages();
+  const connections = useAtomValue(savedConnectionsByIdAtom);
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+  const savedConnectionsById = useMemo(() => {
+    if (replaced.size === 0) return connections;
+    const marked = { ...connections };
+    for (const environmentId of replaced.keys()) {
+      const connection = connections[environmentId];
+      if (connection === undefined) continue;
+      marked[environmentId] = {
+        ...connection,
+        environmentLabel: environmentDisplayLabel(connection.environmentLabel, true, m),
+      };
+    }
+    return marked;
+  }, [connections, m, replaced]);
 
   return {
     isLoadingSavedConnection: !catalog.isReady,
@@ -138,10 +169,25 @@ export function useSavedRemoteConnections() {
 export function useSavedRemoteConnection(
   environmentId: EnvironmentId | null,
 ): SavedRemoteConnection | null {
-  return useAtomValue(
+  const m = useMessages();
+  const connection = useAtomValue(
     environmentId === null
       ? EMPTY_SAVED_CONNECTION_ATOM
       : remoteEnvironmentProjections.savedConnectionAtom(environmentId),
+  );
+  const isReplaced = useAtomValue(
+    environmentPresentations.replacedEnvironmentsAtom,
+    (replaced) => environmentId !== null && replaced.has(environmentId),
+  );
+  return useMemo(
+    () =>
+      connection === null || !isReplaced
+        ? connection
+        : {
+            ...connection,
+            environmentLabel: environmentDisplayLabel(connection.environmentLabel, true, m),
+          },
+    [connection, isReplaced, m],
   );
 }
 

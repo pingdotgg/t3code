@@ -48,6 +48,7 @@ import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
+import { offerToReplaceEnvironment } from "~/connection/replaceEnvironment";
 import { useEnvironmentQuery } from "~/state/query";
 import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
@@ -191,6 +192,7 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    void offerToReplaceEnvironment(result.value);
     if (session !== savedBackendSessionRef.current) {
       setIsAddingSavedBackend(false);
       return;
@@ -281,6 +283,7 @@ export function AddEnvironmentDialog({
       return;
     }
 
+    void offerToReplaceEnvironment(result.value);
     if (session !== savedBackendSessionRef.current) {
       setIsAddingSavedBackend(false);
       return;

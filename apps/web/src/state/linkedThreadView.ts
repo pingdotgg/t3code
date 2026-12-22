@@ -17,6 +17,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
+import { offerToReplaceEnvironment } from "../connection/replaceEnvironment";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -288,6 +289,7 @@ export function useConnectLinkedEnvironment(
           pairingCode,
           expectedEnvironmentId: surface.environmentId,
         });
+        if (result._tag === "Success") void offerToReplaceEnvironment(result.value);
         return result._tag === "Success";
       },
     }).finally(stopWatchingTab);

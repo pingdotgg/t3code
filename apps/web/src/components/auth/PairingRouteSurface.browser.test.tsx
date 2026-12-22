@@ -6,6 +6,9 @@ import { render } from "../../../test/render";
 const state = vi.hoisted(() => ({ connect: vi.fn() }));
 
 vi.mock("../../connection/onboarding", () => ({ connectPairing: {} }));
+vi.mock("../../connection/replaceEnvironment", () => ({
+  offerToReplaceEnvironment: () => Promise.resolve(),
+}));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.connect }));
 vi.mock("../../environments/primary", () => ({
   peekPairingTokenFromUrl: () => null,
