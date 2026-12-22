@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { createQueuedDraftSnapshot } from "@t3tools/client-runtime/queued-draft-snapshot";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   type ComposerContextRecord,
@@ -105,6 +106,7 @@ const unsentMessages = new Set<{
 let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
+const queuedDebouncedSave = createQueuedDraftSnapshot();
 
 function load() {
   loading ??= t3Platform()
@@ -148,11 +150,12 @@ function load() {
   return loading;
 }
 
-function save() {
+function save(release?: () => void) {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
     .then(load)
     .then(() => {
+      release?.();
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -186,14 +189,15 @@ function save() {
       return t3Platform().writeCacheFile(DRAFTS_FILE, encodeDocument({ version: 1, drafts }));
     })
     // A failed write leaves the draft in memory; the next edit writes again.
-    .catch(() => undefined);
+    .catch(() => release?.());
 }
 
 function scheduleSave() {
   clearTimeout(timer);
   timer = setTimeout(() => {
     timer = undefined;
-    save();
+    const release = queuedDebouncedSave.reserve();
+    if (release !== null) save(release);
   }, SAVE_DELAY_MS);
 }
 
@@ -202,6 +206,7 @@ export function flushComposerDrafts(): Promise<void> {
   if (timer !== undefined) {
     clearTimeout(timer);
     timer = undefined;
+    queuedDebouncedSave.separate();
     save();
   }
   return writes;

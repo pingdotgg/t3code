@@ -110,6 +110,91 @@ it("writes an edit at once when the app leaves the foreground", async () => {
   expect(writeCacheFile.mock.lastCall?.[1]).toContain("Pasted just now");
 });
 
+it("coalesces debounced drafts queued behind a blocked write", async () => {
+  await flushComposerDrafts();
+  vi.useFakeTimers();
+  try {
+    writeCacheFile.mockClear();
+    const barrier = Promise.withResolvers<void>();
+    writeCacheFile.mockImplementationOnce(async () => barrier.promise);
+    setComposerDraftText("env:coalescing", "A");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:coalescing", "B");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:coalescing", "C");
+    await vi.advanceTimersByTimeAsync(300);
+    barrier.resolve();
+    await flushComposerDrafts();
+    expect(
+      writeCacheFile.mock.calls.map(([, raw]) => JSON.parse(raw).drafts["env:coalescing"].text),
+    ).toEqual(["A", "C"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("persists edits made during a coalesced write", async () => {
+  await flushComposerDrafts();
+  vi.useFakeTimers();
+  try {
+    writeCacheFile.mockClear();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    writeCacheFile
+      .mockImplementationOnce(async () => first.promise)
+      .mockImplementationOnce(async () => {
+        secondStarted.resolve();
+        await second.promise;
+      });
+    setComposerDraftText("env:during-write", "A");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:during-write", "B");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:during-write", "C");
+    await vi.advanceTimersByTimeAsync(300);
+    first.resolve();
+    await secondStarted.promise;
+    setComposerDraftText("env:during-write", "D");
+    await vi.advanceTimersByTimeAsync(300);
+    second.resolve();
+    await flushComposerDrafts();
+    expect(
+      writeCacheFile.mock.calls.map(([, raw]) => JSON.parse(raw).drafts["env:during-write"].text),
+    ).toEqual(["A", "C", "D"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps an explicit flush between queued debounced writes", async () => {
+  await flushComposerDrafts();
+  vi.useFakeTimers();
+  try {
+    writeCacheFile.mockClear();
+    const first = Promise.withResolvers<void>();
+    writeCacheFile.mockImplementationOnce(async () => first.promise);
+    setComposerDraftText("env:flush-boundary", "A");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:flush-boundary", "B");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:flush-boundary", "C");
+    const flush = flushComposerDrafts();
+    setComposerDraftText("env:flush-boundary", "D");
+    await vi.advanceTimersByTimeAsync(300);
+    setComposerDraftText("env:flush-boundary", "E");
+    await vi.advanceTimersByTimeAsync(300);
+    first.resolve();
+    await flush;
+    await flushComposerDrafts();
+    expect(
+      writeCacheFile.mock.calls.map(([, raw]) => JSON.parse(raw).drafts["env:flush-boundary"].text),
+    ).toEqual(["A", "E", "E", "E"]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
   const savedText = async () => {
     await flushComposerDrafts();
