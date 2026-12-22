@@ -9,7 +9,8 @@
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
+  <a href="#tauri-2-on-macos"><strong>Run this fork</strong></a> ·
+  <a href="https://t3.codes/download">Upstream download</a> ·
   <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
   <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
   <a href="https://app.t3.codes">Web</a> ·
@@ -39,7 +40,27 @@ It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, M
 
 ## Install
 
-### Desktop app
+### Tauri 2 on macOS
+
+This fork builds **T3 Code Tauri** from source. The upstream download opens the Electron app. After installing [Vite+](./docs/operations/00_development.md#first-checkout), Rust 1.95 or newer and the [macOS prerequisites](https://v2.tauri.app/start/prerequisites/), run these commands from the repository root:
+
+```sh
+vp i
+vp run dev:tauri
+```
+
+Development uses `.t3/tauri` inside this checkout. To build and open the standalone app with its own persistent profile, run:
+
+```sh
+vp run build:tauri --bundles app
+open "apps/desktop-tauri/target/release/bundle/macos/T3 Code Tauri.app"
+```
+
+The two profiles start empty and leave your Electron history in place. If **T3 Code (Beta)** reports an incompatible migration history, open **T3 Code Tauri** using the commands above. To access the old history, use the build that last wrote that profile. Editing migration records can skip required schema changes.
+
+See [Tauri desktop setup](./docs/operations/00_development.md#tauri-2-desktop) for storage locations and native feature support.
+
+### Upstream desktop app
 
 [Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
 
