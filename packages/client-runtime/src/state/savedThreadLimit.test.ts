@@ -20,7 +20,7 @@ function setup(
   const pages = new Map([busy, quiet].map((environmentId) => [environmentId, new Set<ThreadId>()]));
   const uses = new Map<string, string>();
   const held = new Set<ThreadId>();
-  const state = { registered: true };
+  const state = { registered: true, connected: true };
   const cache = {
     removeThread: (environmentId: EnvironmentId, threadId: ThreadId) =>
       Effect.sync(() => void pages.get(environmentId)!.delete(threadId)),
@@ -43,15 +43,18 @@ function setup(
     save: (environmentId: EnvironmentId, key: string, payload: string) =>
       Effect.sync(() => void uses.set(`${environmentId} ${key}`, payload)),
   };
-  const make = makeSavedThreadLimit((environmentId) =>
-    state.registered ? (environmentId === busy ? held : new Set()) : null,
-  ).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
+  const make = makeSavedThreadLimit({
+    held: (environmentId) =>
+      state.registered ? (environmentId === busy ? held : new Set()) : null,
+    isConnected: () => Effect.sync(() => state.connected),
+  }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
   return {
     pages,
     uses,
     held,
     state,
     make,
+
     provide: Effect.provideService(EnvironmentQueryStore, store),
   };
 }
@@ -118,6 +121,29 @@ describe("makeSavedThreadLimit", () => {
       expect([...uses.values()].join()).toMatch(/"t1090":18000000\d+/);
     }).pipe(Effect.scoped, provide);
   });
+
+  it.effect(
+    "stops removing pages once the machine goes off, and goes on after its next save",
+    () => {
+      const { pages, state, make, provide } = setup();
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(1_800_000_000_000);
+        const use = yield* make;
+        for (const threadId of range(0, 300)) pages.get(busy)!.add(threadId);
+        yield* use({ environmentId: busy, threadId: id(299) }, "save");
+        yield* TestClock.adjust("32 seconds");
+        state.connected = false;
+        const left = pages.get(busy)!.size;
+        expect(left).toBeGreaterThan(250);
+        yield* TestClock.adjust("5 minutes");
+        expect(pages.get(busy)!.size).toBeGreaterThanOrEqual(left - 1);
+        state.connected = true;
+        yield* use({ environmentId: busy, threadId: id(299) }, "save");
+        yield* TestClock.adjust("5 minutes");
+        expect(pages.get(busy)!.size).toBe(200);
+      }).pipe(Effect.scoped, provide);
+    },
+  );
 
   it.effect("starts from the thread list where files cannot be listed", () => {
     const { pages, make, provide } = setup({ listing: false, shell: range(1000, 1300) });

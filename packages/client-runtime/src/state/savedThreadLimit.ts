@@ -24,11 +24,15 @@ const lastUses = persistQuery(LastUses);
 /**
  * Removes the saved pages of the threads least recently saved or opened, past the newest 200 of
  * an environment. Opening one never removes any, so an environment that is off keeps every page.
- * `held` names the threads whose page must stay, or null once the environment was removed.
  */
-export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function* (
-  held: (environmentId: EnvironmentId) => ReadonlySet<ThreadId> | null,
-) {
+export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function* ({
+  held,
+  isConnected,
+}: {
+  /** The threads whose page must stay, or null once the environment was removed. */
+  readonly held: (environmentId: EnvironmentId) => ReadonlySet<ThreadId> | null;
+  readonly isConnected: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+}) {
   const cache = yield* Persistence.EnvironmentCacheStore;
   const passes = yield* FiberMap.make<EnvironmentId>();
   const records = yield* FiberMap.make<EnvironmentId>();
@@ -82,6 +86,7 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       const latest = (yield* load(environmentId)).uses[id] ?? 0;
       const kept = held(environmentId);
       if (kept === null) return;
+      if (!(yield* isConnected(environmentId))) break;
       // Used since the pass began, here or in another tab.
       if (latest > usedAt(id) || kept.has(threadId) || recent.get(environmentId)?.has(id)) continue;
       yield* cache.removeThread(environmentId, threadId);

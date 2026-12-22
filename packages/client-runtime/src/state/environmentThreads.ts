@@ -1977,16 +1977,29 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   // Made before `resumes`, whose release uses it, so that it closes after them.
-  const useSavedThread = yield* makeSavedThreadLimit((environmentId) =>
-    SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
-      ? new Set(
-          Array.from(
-            activeResumes.get(environmentId)?.keys() ?? [],
-            (key) => parseThreadKey(key).threadId,
+  const useSavedThread = yield* makeSavedThreadLimit({
+    held: (environmentId) =>
+      SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
+        ? new Set(
+            Array.from(
+              activeResumes.get(environmentId)?.keys() ?? [],
+              (key) => parseThreadKey(key).threadId,
+            ),
+          )
+        : null,
+    isConnected: (environmentId) =>
+      registry
+        .run(
+          environmentId,
+          Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
+            SubscriptionRef.get(session),
           ),
         )
-      : null,
-  );
+        .pipe(
+          Effect.map(Option.isSome),
+          Effect.orElseSucceed(() => false),
+        ),
+  });
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
