@@ -133,7 +133,15 @@ export function observeSelectionActions({
     cancel();
     onDismiss("cancel");
   };
+  // A browser taking a touch over for native selection sends contextmenu and pointercancel, Android
+  // Chrome before the first selectionchange, so neither ends a touch selection. A pan sends
+  // pointercancel too, but it changes no selection and so shows nothing.
+  const onPointerCancel = () => {
+    if (touch && gestureActive) pointerDown = false;
+    else dismiss();
+  };
   const onContextMenu = () => {
+    if (touch && gestureActive) return;
     cancel();
     onDismiss("interaction");
   };
@@ -244,19 +252,24 @@ export function observeSelectionActions({
     }
     onDismiss("cancel");
   };
+  // The on-screen keyboard closing under a touch selection resizes the window.
+  const onResize = () => {
+    if (touch && gestureActive) onScroll();
+    else dismiss();
+  };
 
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
-  view.addEventListener("pointercancel", dismiss);
+  view.addEventListener("pointercancel", onPointerCancel);
   element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
   element.addEventListener("scroll", onScroll, true);
   view.addEventListener("blur", dismiss);
-  view.addEventListener("resize", dismiss);
+  view.addEventListener("resize", onResize);
 
   return {
     get pending() {
@@ -284,14 +297,14 @@ export function observeSelectionActions({
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
-      view.removeEventListener("pointercancel", dismiss);
+      view.removeEventListener("pointercancel", onPointerCancel);
       element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);
       element.removeEventListener("scroll", onScroll, true);
       view.removeEventListener("blur", dismiss);
-      view.removeEventListener("resize", dismiss);
+      view.removeEventListener("resize", onResize);
     },
   };
 }

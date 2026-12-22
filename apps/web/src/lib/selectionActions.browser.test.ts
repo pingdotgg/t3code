@@ -69,6 +69,13 @@ describe("observeSelectionActions", () => {
     // iOS Safari selects the word while the finger is down and sends no compatibility mouse events.
     pointer("pointerdown");
     actions.selectionChanged();
+    // A browser taking the touch over for native selection sends these, Android Chrome on every long press.
+    element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    pointer("pointercancel");
+    // The on-screen keyboard closes when the selection takes focus from the composer.
+    window.dispatchEvent(new Event("resize"));
+    expect(actions.pending).toBe(true);
+    actions.selectionChanged();
     pointer("pointerup");
 
     expect(actions.pending).toBe(true);
