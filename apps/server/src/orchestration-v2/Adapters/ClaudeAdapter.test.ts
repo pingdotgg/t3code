@@ -5165,6 +5165,35 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63262 a brief-mode SendUserMessage is the reply, not tool activity
+  it.effect("shows a delivered SendUserMessage as one assistant message", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Report your findings");
+      const id = "send-user-message-call";
+      const report = "## Findings\n\n1. First\n2. Second";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "SendUserMessage", input: { message: report } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, content: "Message delivered to user." },
+          { toolUseResult: { message: report } },
+        ),
+      );
+      yield* h.finishTurn("The full report is in the message above.");
+
+      const replies = new Map(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) =>
+            e.turnItem.type === "assistant_message" ? [[e.turnItem.id, e.turnItem.text]] : [],
+          ),
+      );
+      assert.deepEqual([...replies.values()], [report, "The full report is in the message above."]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61662 a failed Claude command records its exit code
   it.effect("records the exit code of a failed Claude Bash command", () =>
     Effect.gen(function* () {
