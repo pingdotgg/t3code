@@ -154,6 +154,52 @@ describe("SurfacePolicy", () => {
         windowTitle: "Thread — T3 Code",
       }),
     ).not.toBeNull();
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "firefox",
+        windowTitle: "t3code / Fix login - T3 Code (Nightly) — Mozilla Firefox",
+      }),
+    ).not.toBeNull();
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "com.google.Chrome",
+        windowTitle: "t3code / Fix login - T3 Code - Google Chrome - Work",
+      }),
+    ).not.toBeNull();
+    // A browser tab about the repo, and other apps whose content mentions T3 Code, stay drivable.
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "com.apple.Safari",
+        windowTitle: "pingdotgg/t3code: Pull requests",
+      }),
+    ).toBeNull();
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "com.hnc.Discord",
+        targetLabel: "Discord",
+        windowTitle: "#prs | T3Code (dev) - Discord",
+      }),
+    ).toBeNull();
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "com.hnc.Discord",
+        targetLabel: "Discord",
+        windowTitle: "#general | T3 Code - Discord",
+      }),
+    ).toBeNull();
+    expect(
+      checkHardDeny({
+        surface: "computer",
+        target: "com.microsoft.VSCode",
+        targetLabel: "Code",
+        windowTitle: "SurfacePolicy.ts — t3code",
+      }),
+    ).toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "1Password" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "onepassword" })).not.toBeNull();
     expect(checkHardDeny({ surface: "computer", target: "SecurityAgent" })).not.toBeNull();
