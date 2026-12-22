@@ -50,11 +50,18 @@ const runningReview = Schema.Struct({
   has_any_findings: Schema.NullOr(Schema.Literal(false)),
   has_unresolved_findings: Schema.NullOr(Schema.Literal(false)),
 });
+// The connector can send an all-null security review when only code review runs.
+const inactiveReview = Schema.Struct({
+  commit_sha: Schema.Null,
+  status: Schema.Null,
+  has_any_findings: Schema.Null,
+  has_unresolved_findings: Schema.Null,
+});
 const decodeCodexProgress = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       code_review: runningReview,
-      security_review: Schema.optional(Schema.NullOr(runningReview)),
+      security_review: Schema.optional(Schema.Union([Schema.Null, inactiveReview, runningReview])),
     }),
   ),
 );

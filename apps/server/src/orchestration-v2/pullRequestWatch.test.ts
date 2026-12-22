@@ -740,6 +740,13 @@ describe("evaluatePullRequestWatch", () => {
     assert.equal(first.next.remarksThrough, progress.createdAt);
     assert.deepEqual(first.next.remarkIds, [progress.id]);
 
+    const inactive = { ...review, commit_sha: null, status: null };
+    const codeOnly = {
+      ...progress,
+      body: body.replace(state, JSON.stringify({ code_review: review, security_review: inactive })),
+    };
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [codeOnly]).changes, []);
+
     const human = {
       ...remark("reviewer", progress.createdAt, body),
       kind: "issue-comment" as const,
