@@ -66,7 +66,7 @@ import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useSecondClock } from "../../lib/useSecondClock.ts";
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { currentFormattingLocale, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
@@ -625,9 +625,10 @@ function Duration(props: {
     active ? workingDurationShownMs(toServerClock(props.environmentId, nowMs) - startedAtMs) : 0,
   );
   if (!active) return null;
+  // Read at each tick: a hook would subscribe every row to a value that rarely changes.
   return (
     <Text fontSize={13} fontWeight="bold" color={props.color} style={props.style}>
-      {formatWorkingDurationLabel(shownMs, m)}
+      {formatWorkingDurationLabel(shownMs, m, currentFormattingLocale())}
     </Text>
   );
 }

@@ -27,10 +27,11 @@ const environmentId = EnvironmentId.make("environment-v2");
 describe("V2 client presentation", () => {
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
+    const label = (ms: number) => formatWorkingDurationLabel(ms, undefined, "en");
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {
       const shown = workingDurationShownMs(ms);
-      expect(formatWorkingDurationLabel(shown)).toBe(formatWorkingDurationLabel(ms));
-      const labelChanged = formatWorkingDurationLabel(ms) !== formatWorkingDurationLabel(ms - 250);
+      expect(label(shown)).toBe(label(ms));
+      const labelChanged = label(ms) !== label(ms - 250);
       expect(shown !== workingDurationShownMs(ms - 250)).toBe(labelChanged);
       if (labelChanged) changes++;
     }

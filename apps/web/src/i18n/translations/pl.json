@@ -6727,15 +6727,15 @@
   "749971a0806cfceb": "Brak zgromadzonych kredytów resetu",
   "aabca63ff16b7016": [["count"], " zgromadzone · wygasa za ", ["expires"]],
   "3ad4d91af683023d": [["count"], " zgromadzone"],
-  "b0c838db2850912e": [
+  "b9578add87a29e59": [
     [
       "count",
       "plural",
       {
-        "few": [["count"], " zgromadzone kredyty resetu · następny wygasa za ", ["expires"]],
-        "many": [["count"], " zgromadzonych kredytów resetu · następny wygasa za ", ["expires"]],
-        "one": [["count"], " zgromadzony kredyt resetu · następny wygasa za ", ["expires"]],
-        "other": [["count"], " zgromadzonych kredytów resetu · następny wygasa za ", ["expires"]]
+        "few": [["banked"], " zgromadzone kredyty resetu · następny wygasa za ", ["expires"]],
+        "many": [["banked"], " zgromadzonych kredytów resetu · następny wygasa za ", ["expires"]],
+        "one": [["banked"], " zgromadzony kredyt resetu · następny wygasa za ", ["expires"]],
+        "other": [["banked"], " zgromadzonych kredytów resetu · następny wygasa za ", ["expires"]]
       }
     ]
   ],

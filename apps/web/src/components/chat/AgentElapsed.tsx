@@ -6,7 +6,7 @@ import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { msg, useMessages } from "gt-react";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { getFormattingLocale } from "~/i18n/runtime";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickTextContent } from "~/lib/tickTextContent";
 
@@ -86,7 +86,6 @@ export function BackgroundWorkStatus({ label, timing }: { label: string; timing:
 
 export function AgentElapsed({ agent, compact = false }: { agent: Timing; compact?: boolean }) {
   const m = useMessages();
-  const locale = useFormattingLocale();
   const format = compact ? formatCompactElapsedSeconds : formatElapsedSeconds;
   const live = isOrchestrationV2WorkActive(agent.status);
   const { status, startedAt, completedAt } = agent;
@@ -97,7 +96,8 @@ export function AgentElapsed({ agent, compact = false }: { agent: Timing; compac
     <span
       ref={tickTextContent((nowMs) => {
         const elapsedMs = deriveSubagentElapsedMs({ status, startedAt, completedAt }, nowMs);
-        return elapsedMs === null ? "" : format(elapsedMs / 1000, m, locale);
+        // Read at each tick: a hook would subscribe every timer to a value that rarely changes.
+        return elapsedMs === null ? "" : format(elapsedMs / 1000, m, getFormattingLocale());
       }, live)}
       className="tabular-nums"
     />

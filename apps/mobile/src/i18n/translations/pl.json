@@ -11433,15 +11433,15 @@
   "749971a0806cfceb": "Brak odłożonych kredytów resetu",
   "aabca63ff16b7016": ["odłożono ", ["count"], " · wygasa za ", ["expires"]],
   "3ad4d91af683023d": ["odłożono ", ["count"]],
-  "b0c838db2850912e": [
+  "b9578add87a29e59": [
     [
       "count",
       "plural",
       {
-        "few": ["Odłożone kredyty resetu: ", ["count"], " · następny wygasa za ", ["expires"]],
-        "many": ["Odłożonych kredytów resetu: ", ["count"], " · następny wygasa za ", ["expires"]],
-        "one": ["Odłożony kredyt resetu: ", ["count"], " · następny wygasa za ", ["expires"]],
-        "other": ["Odłożonych kredytów resetu: ", ["count"], " · następny wygasa za ", ["expires"]]
+        "few": ["Odłożone kredyty resetu: ", ["banked"], " · następny wygasa za ", ["expires"]],
+        "many": ["Odłożonych kredytów resetu: ", ["banked"], " · następny wygasa za ", ["expires"]],
+        "one": ["Odłożony kredyt resetu: ", ["banked"], " · następny wygasa za ", ["expires"]],
+        "other": ["Odłożonych kredytów resetu: ", ["banked"], " · następny wygasa za ", ["expires"]]
       }
     ]
   ],

@@ -1,3 +1,4 @@
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
@@ -286,6 +287,7 @@ function ThreadListDuration(props: {
   readonly leadingSpace: boolean;
 }) {
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const startedAtMs = Date.parse(props.startedAt ?? "");
   const active = Number.isFinite(startedAtMs);
   const shownMs = useVisibleSecondClock(active, (nowMs) =>
@@ -296,7 +298,7 @@ function ThreadListDuration(props: {
     <>
       {props.leadingSpace ? " " : null}
       <RNText style={TABULAR_DURATION_STYLE}>
-        {formatWorkingDurationLabel(shownMs, messages)}
+        {formatWorkingDurationLabel(shownMs, messages, locale)}
       </RNText>
     </>
   );

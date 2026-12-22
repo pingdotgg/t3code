@@ -1,3 +1,5 @@
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -177,17 +179,19 @@ function SegmentPopover({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const resetsIn = formatResetsIn(window, now, m, "in");
+  const resetsIn = formatResetsIn(window, now, m, locale, "in");
   const where =
     account.environments.length > 0
       ? account.environments.map((environment) => environment.label).join(", ")
       : account.sourceLabel;
   const choices =
     redeem && account.redeem && account.limits.resetCredits?.availableCount
-      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m)
+      ? resetCreditChoices(account.limits.resetCredits, account.redeem.input, now, true, m, locale)
       : [];
   return (
     <div className="flex w-72 max-w-[calc(100vw-3rem)] flex-col gap-2.5 text-xs">
@@ -232,7 +236,7 @@ function SegmentPopover({
               : gt({ context: "remaining usage" })`Left`
           }
         >
-          {displayed}%
+          {number(displayed)}%
         </Row>
         {window.resetsAt ? (
           <Row label={gt({ context: "when the usage window resets" })`Resets`}>
@@ -243,13 +247,13 @@ function SegmentPopover({
         {timeLeft !== null ? (
           <Row label={gt`Even pace`}>
             {showUsed
-              ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`
-              : gt`${{ timeLeft }}% left by now`}
+              ? gt`${{ elapsed: number(usageLimitDisplayPercent(timeLeft, true)) }}% used by now`
+              : gt`${{ timeLeft: number(timeLeft) }}% left by now`}
           </Row>
         ) : null}
         {reset && reset.restoresPercent > 0 ? (
           <Row label={gt({ context: "a reset credit restores part of the pool" })`Restores`}>
-            {gt`+${{ percent: reset.restoresPercent }}% of pool`}
+            {gt`+${{ percent: number(reset.restoresPercent) }}% of pool`}
           </Row>
         ) : null}
       </dl>
@@ -417,18 +421,20 @@ function SegmentTriggers({
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
+  const resetsIn = formatResetsIn(window, now, m, locale);
+  const refillIn = formatResetsIn(window, now, m, locale, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   const name =
     account.displayName ?? (account.email ? accountInitials(account.email) : account.driver);
   const segmentLabel = [
     showUsed
-      ? gt`${{ name }}: ${{ used: displayed }}% used`
-      : gt`${{ name }}: ${{ remaining }}% left`,
+      ? gt`${{ name }}: ${{ used: number(displayed) }}% used`
+      : gt`${{ name }}: ${{ remaining: number(remaining) }}% left`,
     resetsIn,
-    timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+    timeLeft === null ? null : gt`${{ timeLeft: number(timeLeft) }}% of the window left`,
     credits
       ? gt`${plural(
           { count: credits },
@@ -519,7 +525,7 @@ function SegmentTriggers({
           {/* A single-account bar repeats the headline percentage. */}
           {showAccountName ? (
             <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {usageLimitDisplayPercent(remaining, showUsed)}%
+              {number(usageLimitDisplayPercent(remaining, showUsed))}%
             </span>
           ) : null}
           {resetsIn || credits ? (
@@ -563,7 +569,9 @@ function LegendRow({
   const { account, window } = payload;
   const remaining = remainingPercent(window);
   const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m, "refill");
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
+  const resetsIn = formatResetsIn(window, now, m, locale, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const gt = useGT();
   return (
@@ -585,7 +593,7 @@ function LegendRow({
       </span>
       <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
       <span className="shrink-0 font-semibold text-foreground tabular-nums">
-        {usageLimitDisplayPercent(remaining, showUsed)}%
+        {number(usageLimitDisplayPercent(remaining, showUsed))}%
       </span>
       <span className="ms-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums">
         {resetsIn ?? ""}
@@ -679,6 +687,8 @@ function PoolWindowCard({
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
@@ -688,7 +698,7 @@ function PoolWindowCard({
         ) : null}
         <span className="flex items-baseline gap-2">
           <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {usageLimitDisplayPercent(pool.remainingPercent, showUsed)}%
+            {number(usageLimitDisplayPercent(pool.remainingPercent, showUsed))}%
           </span>
           <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
             <span>
@@ -705,9 +715,9 @@ function PoolWindowCard({
           <span className="text-xs text-muted-foreground tabular-nums">
             <T context="usage limit refill">
               <span className="font-medium text-foreground">
-                ↻ +<Var>{nextRefill.restoresPercent}</Var>%
+                ↻ +<Var>{number(nextRefill.restoresPercent)}</Var>%
               </span>{" "}
-              in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
+              in <Var>{formatDuration(nextRefill.at - now, m, locale)}</Var>
             </T>
           </span>
         ) : null}
@@ -836,6 +846,8 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -888,7 +900,7 @@ export function UsageLimitsPooled({
               <h3 className="text-sm font-medium">{account.label}</h3>
               {account.windows.map((window) => {
                 const remaining = remainingPercent(window);
-                const reset = formatResetsIn(window, now, m);
+                const reset = formatResetsIn(window, now, m, locale);
                 return (
                   <div
                     key={window.id}
@@ -897,8 +909,8 @@ export function UsageLimitsPooled({
                     <span>{window.label}</span>
                     <span>
                       {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
+                        ? gt`${{ used: number(usageLimitDisplayPercent(remaining, true)) }}% used`
+                        : gt`${{ remaining: number(remaining) }}% left`}
                       {reset ? ` · ${reset}` : ""}
                     </span>
                   </div>

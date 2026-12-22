@@ -78,6 +78,7 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
+import { getFormattingLocale } from "../../i18n/runtime";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
@@ -249,7 +250,12 @@ function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: 
   const clock = visibleClock(secondTick, useOwnerWindow());
   const shownMs = useSyncExternalStore(clock.subscribe, readShownMs, readShownMs);
   const messages = useMessages();
-  return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
+  // Read at each tick: a hook would subscribe every working row to a value that rarely changes.
+  return (
+    <span className="tabular-nums">
+      {formatWorkingDurationLabel(shownMs, messages, getFormattingLocale())}
+    </span>
+  );
 }
 
 function terminalProcessLabel(count: number, resolve: MessageResolver): string {

@@ -16,6 +16,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { groupBy } from "effect/Array";
@@ -98,6 +99,8 @@ export function ThreadDetailsUsage({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const providers = resolveProvidersForCwd(
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     cwd,
@@ -249,7 +252,7 @@ export function ThreadDetailsUsage({
                     {summary.map(({ key, reading: { window, displayed, tone } }) => (
                       <span key={key} className={limitValueColor(tone)}>
                         {!weekly && <span className="sr-only">{window.label} </span>}
-                        {displayed}%
+                        {number(displayed)}%
                       </span>
                     ))}
                     {overflow > 0 ? (
@@ -361,6 +364,7 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
   const gt = useGT();
   const m = useMessages();
   const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const usedTokens = formatContextWindowTokens(usage.usedTokens, locale);
   return (
     <ThreadDetailsSection
@@ -381,12 +385,14 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
               ? `${usedTokens} / ${formatContextWindowTokens(maxTokens, locale)}`
               : usedTokens
           }
-          ariaValue={used !== null ? gt`${{ used }}% used` : gt`${{ usedTokens }} tokens used`}
+          ariaValue={
+            used !== null ? gt`${{ used: number(used) }}% used` : gt`${{ usedTokens }} tokens used`
+          }
           tooltip={
             <>
               <span className="text-foreground">
                 {used !== null
-                  ? gt`Context: ${{ used }}% used`
+                  ? gt`Context: ${{ used: number(used) }}% used`
                   : gt`Context: ${{ usedTokens }} tokens used`}
               </span>
               {maxTokens !== null ? (
@@ -472,6 +478,8 @@ function LimitRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const { window, pool, left, displayed, pace, timeLeft, next, ahead, tone } = reading;
   const accounts = pool?.members.length ?? 1;
@@ -488,17 +496,17 @@ function LimitRow({
   const reset =
     resetsAt && resetAt > now
       ? {
-          duration: formatDuration(resetAt - now, m),
+          duration: formatDuration(resetAt - now, m, locale),
           time: formatUpcomingTimestamp(resetsAt, timestampFormat, now, undefined, m),
         }
       : null;
   const timing = [
     pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
+      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft: number(timeLeft) }}% of the window left`}`
       : null,
     reset
       ? accounts > 1 && next
-        ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
+        ? gt`+${{ percent: number(next.restoresPercent) }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
         : gt`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
       : null,
     sourceLabels.length > 0 ? gt`From ${{ sources: sourceLabels.join(", ") }}` : null,
@@ -507,12 +515,14 @@ function LimitRow({
   const details = account ? [account, ...timing] : timing;
   const title = showUsed
     ? accounts > 1
-      ? gt`${{ label: window.label }}: ${{ used: displayed }}% used across ${{ accounts }} accounts`
-      : gt`${{ label: window.label }}: ${{ used: displayed }}% used`
+      ? gt`${{ label: window.label }}: ${{ used: number(displayed) }}% used across ${{ accounts }} accounts`
+      : gt`${{ label: window.label }}: ${{ used: number(displayed) }}% used`
     : accounts > 1
-      ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
-      : gt`${{ label: window.label }}: ${{ left }}% left`;
-  const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
+      ? gt`${{ label: window.label }}: ${{ left: number(left) }}% left across ${{ accounts }} accounts`
+      : gt`${{ label: window.label }}: ${{ left: number(left) }}% left`;
+  const ariaValue = showUsed
+    ? gt`${{ used: number(displayed) }}% used`
+    : gt`${{ left: number(left) }}% left`;
   const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
   return (
     <Tooltip>
@@ -572,7 +582,7 @@ function LimitRow({
           )}
         >
           {ahead ? <TrendingUpIcon className="size-3" aria-hidden /> : null}
-          {displayed}%
+          {number(displayed)}%
         </span>
       </TooltipTrigger>
       <TooltipPopup anchor={anchor} side="left" sideOffset={16}>

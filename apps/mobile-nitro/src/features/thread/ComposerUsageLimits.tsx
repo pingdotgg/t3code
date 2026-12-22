@@ -14,6 +14,7 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
@@ -21,7 +22,7 @@ import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -224,6 +225,8 @@ function WindowRow(props: {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
@@ -231,7 +234,7 @@ function WindowRow(props: {
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
   const pace = paceOf(window, now);
-  const resetsIn = resetLabels(window, now, m)?.full;
+  const resetsIn = resetLabels(window, now, m, locale)?.full;
   // apps/mobile's fixed bg-red-500 / bg-amber-500, the same in light and dark.
   const fill = remaining <= 10 ? "#fb2c36" : remaining <= 30 ? "#fe9a00" : props.color;
   return (
@@ -241,7 +244,9 @@ function WindowRow(props: {
           {window.label}
         </Text>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {showUsed ? m(msg`${{ used: displayed }}% used`) : m(msg`${{ remaining }}% left`)}
+          {showUsed
+            ? m(msg`${{ used: number(displayed) }}% used`)
+            : m(msg`${{ remaining: number(remaining) }}% left`)}
         </Text>
       </View>
       <View layout={{ height: 12, justifyContent: "center" }}>

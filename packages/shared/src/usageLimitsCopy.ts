@@ -17,6 +17,7 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+import { formatTimingNumber } from "./orchestrationTimingCopy.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -128,16 +129,21 @@ export function collectLimitNotices(
   return [...notices];
 }
 
-/** @public */
-export function formatDuration(ms: number, resolve: M = mSource): string {
+/** `locale` is the app's formatting locale; `undefined` follows the host's, like `Intl`. */
+export function formatDuration(
+  ms: number,
+  resolve: M = mSource,
+  locale: string | undefined,
+): string {
+  const format = (value: number) => formatTimingNumber(value, locale);
   const remaining = Math.max(0, ms);
   const days = Math.floor(remaining / DAY);
   const hours = Math.floor((remaining % DAY) / HOUR);
   const minutes = Math.floor((remaining % HOUR) / MINUTE);
-  if (days > 0) return resolve(msg`${{ days }}d ${{ hours }}h`);
-  if (hours > 0) return resolve(msg`${{ hours }}h ${{ minutes }}m`);
+  if (days > 0) return resolve(msg`${{ days: format(days) }}d ${{ hours: format(hours) }}h`);
+  if (hours > 0) return resolve(msg`${{ hours: format(hours) }}h ${{ minutes: format(minutes) }}m`);
   // Time still left under a minute counts as a minute, so a countdown never reads "0m" early.
-  return resolve(msg`${{ minutes: remaining > 0 ? Math.max(1, minutes) : 0 }}m`);
+  return resolve(msg`${{ minutes: format(remaining > 0 ? Math.max(1, minutes) : 0) }}m`);
 }
 
 /** @public */
@@ -147,13 +153,15 @@ export function resetCreditChoices(
   now: number,
   compact = false,
   resolve: M = mSource,
+  locale: string | undefined,
 ): ReadonlyArray<ResetCreditChoice> {
+  const format = (value: number) => formatTimingNumber(value, locale);
   const expiresIn = (at: string | undefined) =>
-    at ? formatDuration(Date.parse(at) - now, resolve) : null;
+    at ? formatDuration(Date.parse(at) - now, resolve, locale) : null;
   if (credits.options && "instanceId" in input) {
     return credits.options.map((option) => {
       const expires = expiresIn(option.expiresAt);
-      const values = { label: option.label, count: option.availableCount };
+      const values = { label: option.label, count: format(option.availableCount) };
       return {
         key: option.creditId,
         summary: expires
@@ -180,15 +188,15 @@ export function resetCreditChoices(
           ? resolve(msg("No reset credits banked"))
           : compact
             ? expires
-              ? resolve(msg`${{ count }} banked · expires in ${{ expires }}`)
-              : resolve(msg`${{ count }} banked`)
+              ? resolve(msg`${{ count: format(count) }} banked · expires in ${{ expires }}`)
+              : resolve(msg`${{ count: format(count) }} banked`)
             : expires
               ? resolve(
                   msg`${plural(
                     { count },
                     {
-                      one: part`${{ count }} reset credit banked · next expires in ${{ expires }}`,
-                      other: part`${{ count }} reset credits banked · next expires in ${{ expires }}`,
+                      one: part`${{ banked: format(count) }} reset credit banked · next expires in ${{ expires }}`,
+                      other: part`${{ banked: format(count) }} reset credits banked · next expires in ${{ expires }}`,
                     },
                   )}`,
                 )
@@ -221,13 +229,14 @@ export function formatResetsIn(
   window: ServerProviderUsageWindow,
   now: number,
   resolve: M = mSource,
+  locale: string | undefined,
   style: "full" | "in" | "refill" = "full",
 ): string | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") return resolve(msg("resets now"));
   if (countdown.kind === "momentarily") return resolve(msg("Resets momentarily"));
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   if (style === "in") {
     return resolve(msg({ context: "time until a usage window resets" })`in ${{ duration }}`);
   }

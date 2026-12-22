@@ -41,6 +41,8 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -133,6 +135,8 @@ function WindowBar({
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
@@ -140,7 +144,7 @@ function WindowBar({
   const [barRef, paceMark] = usePaceMark(
     timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
   );
-  const resetsIn = formatResetsIn(window, now, m);
+  const resetsIn = formatResetsIn(window, now, m, locale);
   const resetsAt = window.resetsAt
     ? formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m)
     : null;
@@ -148,18 +152,18 @@ function WindowBar({
   const summary = showUsed
     ? timeLeft === null
       ? resetsIn
-        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ used: displayed }}% used`
+        ? gt`${{ label }}: ${{ used: number(displayed) }}% used, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used: number(displayed) }}% used`
       : resetsIn
-        ? gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ used: displayed }}% used, ${{ timeLeft }}% of the window left`
+        ? gt`${{ label }}: ${{ used: number(displayed) }}% used, ${{ timeLeft: number(timeLeft) }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ used: number(displayed) }}% used, ${{ timeLeft: number(timeLeft) }}% of the window left`
     : timeLeft === null
       ? resetsIn
-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ remaining }}% left`
+        ? gt`${{ label }}: ${{ remaining: number(remaining) }}% left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining: number(remaining) }}% left`
       : resetsIn
-        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
-        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
+        ? gt`${{ label }}: ${{ remaining: number(remaining) }}% left, ${{ timeLeft: number(timeLeft) }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining: number(remaining) }}% left, ${{ timeLeft: number(timeLeft) }}% of the window left`;
 
   return (
     <SharedTooltipTrigger
@@ -178,11 +182,11 @@ function WindowBar({
             <span className="text-foreground">
               {showUsed
                 ? timeLeft !== null
-                  ? gt`${{ used: displayed }}% used · ${{ timeLeft }}% of the window left`
-                  : gt`${{ used: displayed }}% used`
+                  ? gt`${{ used: number(displayed) }}% used · ${{ timeLeft: number(timeLeft) }}% of the window left`
+                  : gt`${{ used: number(displayed) }}% used`
                 : timeLeft !== null
-                  ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-                  : gt`${{ remaining }}% left`}
+                  ? gt`${{ remaining: number(remaining) }}% left · ${{ timeLeft: number(timeLeft) }}% of the window left`
+                  : gt`${{ remaining: number(remaining) }}% left`}
             </span>
             {timeLeft !== null ? (
               <span className="text-muted-foreground">
@@ -238,6 +242,8 @@ export function LimitWindows({
   const color = normalizeProviderAccentColor(accentColor) ?? barColor(driver);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   return (
     <div
       className={
@@ -248,15 +254,15 @@ export function LimitWindows({
     >
       {windows.map((window) => {
         const pace = paceOf(window, now);
-        const resetsIn = formatResetsIn(window, now, m);
+        const resetsIn = formatResetsIn(window, now, m, locale);
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
               <span className="truncate text-muted-foreground">{window.label}</span>
               <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
                 {showUsed
-                  ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
-                  : gt`${{ remaining: remainingPercent(window) }}% left`}
+                  ? gt`${{ used: number(usageLimitDisplayPercent(remainingPercent(window), true)) }}% used`
+                  : gt`${{ remaining: number(remainingPercent(window)) }}% left`}
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
@@ -363,10 +369,11 @@ export function ResetCredits({
     useResetCredit(environmentId);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   if (credits.availableCount === 0 && status === null) return null;
   return (
     <div className="flex flex-col gap-1 text-xs text-muted-foreground">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {resetCreditChoices(credits, input, now, false, m, locale).map((choice) => (
         <div key={choice.key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="tabular-nums">{choice.summary}</span>
           {choice.availableCount > 0 ? (

@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,6 +8,7 @@ import {
   formatLiveDuration,
 } from "./orchestrationTimingCopy.ts";
 import "./testing/i18n.ts";
+import { resetCreditChoices } from "./usageLimitsCopy.ts";
 
 describe("formatDuration", () => {
   it.each([
@@ -53,5 +55,20 @@ describe("deriveSubagentElapsedMs", () => {
     expect(
       deriveSubagentElapsedMs({ status: "running", startedAt: null, completedAt: null }, now),
     ).toBeNull();
+  });
+});
+
+describe("resetCreditChoices", () => {
+  it("keeps the banked count in the same digits as the expiry", () => {
+    const now = Date.parse("2026-09-21T12:00:00.000Z");
+    const [choice] = resetCreditChoices(
+      { availableCount: 3, nextExpiresAt: "2026-09-23T17:00:00.000Z" },
+      { instanceId: ProviderInstanceId.make("codex") },
+      now,
+      false,
+      mSource,
+      "ar-EG",
+    );
+    expect(choice?.summary).toBe("٣ reset credits banked · next expires in ٢d ٥h");
   });
 });

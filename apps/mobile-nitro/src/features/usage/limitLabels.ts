@@ -1,4 +1,5 @@
 import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { resetCountdown } from "@t3tools/shared/usageLimits";
 import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
@@ -9,6 +10,7 @@ export function resetLabels(
   window: ServerProviderUsageWindow,
   now: number,
   resolve: MessageResolver,
+  locale: string,
 ): { readonly full: string; readonly compact: string } | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -20,7 +22,7 @@ export function resetLabels(
     const momentarily = resolve(msg("Resets momentarily"));
     return { full: momentarily, compact: momentarily };
   }
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
 }
 
@@ -29,19 +31,21 @@ export function refillLabel(
   now: number,
   percent: number,
   resolve: MessageResolver,
+  locale: string,
 ): string | null {
+  const number = (value: number) => formatTimingNumber(value, locale);
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") {
-    return resolve(msg({ context: "usage limit refill" })`+${{ percent }}% now`);
+    return resolve(msg({ context: "usage limit refill" })`+${{ percent: number(percent) }}% now`);
   }
   if (countdown.kind === "momentarily") {
-    return resolve(msg`+${{ percent }}% Resets momentarily`);
+    return resolve(msg`+${{ percent: number(percent) }}% Resets momentarily`);
   }
   return resolve(
     msg({
       context: "usage limit refill",
-    })`+${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    })`+${{ percent: number(percent) }}% in ${{ duration: formatDuration(countdown.ms, resolve, locale) }}`,
   );
 }
 

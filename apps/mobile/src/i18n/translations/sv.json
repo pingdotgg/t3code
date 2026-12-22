@@ -10563,13 +10563,13 @@
   "749971a0806cfceb": "Inga sparade återställningskrediter",
   "aabca63ff16b7016": [["count"], " sparade · går ut om ", ["expires"]],
   "3ad4d91af683023d": [["count"], " sparade"],
-  "b0c838db2850912e": [
+  "b9578add87a29e59": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " återställningskredit sparad · nästa går ut om ", ["expires"]],
-        "other": [["count"], " återställningskrediter sparade · nästa går ut om ", ["expires"]]
+        "one": [["banked"], " återställningskredit sparad · nästa går ut om ", ["expires"]],
+        "other": [["banked"], " återställningskrediter sparade · nästa går ut om ", ["expires"]]
       }
     ]
   ],

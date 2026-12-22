@@ -10685,18 +10685,18 @@
   "749971a0806cfceb": "Aucun crédit de réinitialisation en réserve",
   "aabca63ff16b7016": [["count"], " en réserve · expire dans ", ["expires"]],
   "3ad4d91af683023d": [["count"], " en réserve"],
-  "b0c838db2850912e": [
+  "b9578add87a29e59": [
     [
       "count",
       "plural",
       {
         "one": [
-          ["count"],
+          ["banked"],
           " crédit de réinitialisation en réserve · le prochain expire dans ",
           ["expires"]
         ],
         "other": [
-          ["count"],
+          ["banked"],
           " crédits de réinitialisation en réserve · le prochain expire dans ",
           ["expires"]
         ]

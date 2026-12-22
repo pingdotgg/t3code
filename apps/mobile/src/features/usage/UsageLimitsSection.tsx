@@ -20,6 +20,7 @@ import {
   usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -71,7 +73,9 @@ function WindowRow(props: {
   const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
-  const resetsIn = resetLabels(window, now, m)?.full;
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
+  const resetsIn = resetLabels(window, now, m, locale)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
     tick === null || barWidth < 6
@@ -105,11 +109,11 @@ function WindowRow(props: {
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
           {showUsed ? (
             <T>
-              <Var>{displayed}</Var>% used
+              <Var>{number(displayed)}</Var>% used
             </T>
           ) : (
             <T>
-              <Var>{remaining}</Var>% left
+              <Var>{number(remaining)}</Var>% left
             </T>
           )}
         </Text>
@@ -272,6 +276,7 @@ export function ResetCredits(props: {
   const [status, setStatus] = useState<string | null>(null);
   const gt = useGT();
   const m = useMessages();
+  const locale = useFormattingLocale();
   if (dense && credits.availableCount === 0 && status === null) return null;
 
   const redeem = async (choice: ResetCreditChoice) => {
@@ -297,7 +302,7 @@ export function ResetCredits(props: {
 
   return (
     <View className="gap-1">
-      {resetCreditChoices(credits, input, now, false, m).map((choice) => (
+      {resetCreditChoices(credits, input, now, false, m, locale).map((choice) => (
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
@@ -395,6 +400,7 @@ export function resetLabels(
   window: ServerProviderUsageWindow,
   now: number,
   resolve: MessageResolver,
+  locale: string,
 ): { readonly full: string; readonly compact: string } | null {
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
@@ -406,7 +412,7 @@ export function resetLabels(
     const momentarily = resolve(msg("Resets momentarily"));
     return { full: momentarily, compact: momentarily };
   }
-  const duration = formatDuration(countdown.ms, resolve);
+  const duration = formatDuration(countdown.ms, resolve, locale);
   return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
 }
 
@@ -415,18 +421,20 @@ export function refillLabel(
   now: number,
   percent: number,
   resolve: MessageResolver,
+  locale: string,
 ): string | null {
+  const number = (value: number) => formatTimingNumber(value, locale);
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") {
-    return resolve(msg({ context: "usage limit refill" })`↻ +${{ percent }}% now`);
+    return resolve(msg({ context: "usage limit refill" })`↻ +${{ percent: number(percent) }}% now`);
   }
   if (countdown.kind === "momentarily") {
-    return resolve(msg`↻ +${{ percent }}% Resets momentarily`);
+    return resolve(msg`↻ +${{ percent: number(percent) }}% Resets momentarily`);
   }
   return resolve(
     msg({
       context: "usage limit refill",
-    })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
+    })`↻ +${{ percent: number(percent) }}% in ${{ duration: formatDuration(countdown.ms, resolve, locale) }}`,
   );
 }

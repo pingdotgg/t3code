@@ -17,13 +17,14 @@ import {
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
+import { formatTimingNumber } from "@t3tools/shared/orchestrationTimingCopy";
 import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
@@ -92,6 +93,7 @@ export function ResetCredits(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const canManage = useAtomValue(
     environmentSession.sessionStateAtom(props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
@@ -121,7 +123,7 @@ export function ResetCredits(props: {
 
   return (
     <View layout={{ gap: 8 }}>
-      {resetCreditChoices(props.credits, props.input, props.now, false, m).map((choice) => (
+      {resetCreditChoices(props.credits, props.input, props.now, false, m, locale).map((choice) => (
         <View key={choice.key} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
             <Text fontSize={12} color={theme.tertiary} numberOfLines={0} layout={{ flexShrink: 1 }}>
@@ -173,6 +175,8 @@ export function UsageAccountScreen() {
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const number = (value: number) => formatTimingNumber(value, locale);
   const { accountKey, windowId, windowKind, environmentIds } = useRoute()
     .params as UsageRoutes["UsageAccount"];
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
@@ -232,9 +236,9 @@ export function UsageAccountScreen() {
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
               {showUsed
                 ? m(
-                    msg`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`,
+                    msg`${{ used: number(usageLimitDisplayPercent(remainingPercent(window), true)) }}% used`,
                   )
-                : m(msg`${{ remaining: remainingPercent(window) }}% left`)}
+                : m(msg`${{ remaining: number(remainingPercent(window)) }}% left`)}
             </Text>
             {window.resetsAt ? (
               <Text fontSize={14} color={theme.secondary}>
@@ -252,14 +256,14 @@ export function UsageAccountScreen() {
               <Text fontSize={14} color={theme.secondary}>
                 {showUsed
                   ? m(
-                      msg`Even pace: ${{ elapsed: usageLimitDisplayPercent(evenPace, true) }}% used by now`,
+                      msg`Even pace: ${{ elapsed: number(usageLimitDisplayPercent(evenPace, true)) }}% used by now`,
                     )
-                  : m(msg`Even pace: ${{ evenPace }}% left by now`)}
+                  : m(msg`Even pace: ${{ evenPace: number(evenPace) }}% left by now`)}
               </Text>
             )}
             {reset && reset.restoresPercent > 0 ? (
               <Text fontSize={14} color={theme.secondary}>
-                {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
+                {m(msg`Restores ${{ percent: number(reset.restoresPercent) }}% of the pool`)}
               </Text>
             ) : null}
           </Card>
