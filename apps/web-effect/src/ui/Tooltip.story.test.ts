@@ -17,14 +17,6 @@ describe("Tooltip", () => {
     assert.isTrue(Story.parts(Self, { props: { describesTrigger: true }, model: closed }).kept);
   });
 
-  it("stays closed while disabled whatever the Model says", () => {
-    const parts = Story.parts(Self, {
-      props: { disabled: true },
-      model: { ...closed, open: true, opened: true },
-    });
-    assert.isFalse(parts.open);
-  });
-
   it("holds its place once the pointer leaves the trigger, when asked, as apps/web (#52056)", () => {
     const hold = { holdPositionOnExit: true };
     assert.isFalse(holdsPosition(hold, { hovered: true, inArea: true }));

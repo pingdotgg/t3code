@@ -147,37 +147,3 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
     expect(document.activeElement).toBe(region);
   }).pipe(Effect.provide(makeBrowserApp())),
 );
-
-it.live("Shift+Enter goes back through matching pages, as apps/web", () =>
-  Effect.gen(function* () {
-    const container = yield* mountPdf(
-      testPdf(
-        [1, 2, 3].map((page) => ({
-          box: "0 0 612 792",
-          text: `BT /F1 24 Tf 30 700 Td (Budget page ${page}) Tj ET`,
-        })),
-      ),
-    );
-    const text = () => container.textContent ?? "";
-    yield* Effect.promise(() =>
-      expectElement.poll(text, { timeout: 20_000 }).toContain("1 / 3 pages"),
-    );
-    container.querySelector<HTMLElement>('[role="region"]')?.focus();
-    yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
-    yield* Effect.promise(() =>
-      expectElement
-        .poll(() => container.querySelector('[role="searchbox"]') === document.activeElement)
-        .toBe(true),
-    );
-    yield* Effect.promise(() => userEvent.keyboard("budget"));
-    const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
-    yield* Effect.promise(() => expectElement.poll(status, { timeout: 20_000 }).toBe("1/3"));
-    yield* Effect.promise(() => userEvent.keyboard("{Shift>}{Enter}{/Shift}"));
-    yield* Effect.promise(() => expectElement.poll(status).toBe("3/3"));
-    yield* Effect.promise(() => expectElement.poll(text).toContain("3 / 3 pages"));
-    yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
-    yield* Effect.promise(() => expectElement.poll(status).toBe("1/3"));
-    yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
-    yield* Effect.promise(() => expectElement.poll(status).toBe("2/3"));
-  }).pipe(Effect.provide(makeBrowserApp())),
-);

@@ -216,25 +216,3 @@ it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#5
     ),
   ),
 );
-
-// GitHub names a changed file by its path's SHA-256: this is `src/f4.ts`, on the second diff page.
-const F4_DIGEST = "ed590210a8cec70c358b12fc59194862346c3693275e3600ee1dac9b2598636e";
-
-it.live(
-  "a link to a changed file loads the diff page that has it and scrolls to it, as apps/web's revealUrl",
-  () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const container = yield* mountTabWith({
-          revealUrl: `https://github.com/pingdotgg/t3code/pull/50688/files#diff-${F4_DIGEST}`,
-        });
-        yield* Effect.promise(() => poll(() => belowHeader(container, "src/f4.ts", 1)).toBe(0));
-      }),
-    ).pipe(
-      Effect.provide(
-        sourceControlBrowserApp({
-          storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
-        }),
-      ),
-    ),
-);

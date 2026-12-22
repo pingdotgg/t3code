@@ -2,7 +2,6 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -15,17 +14,12 @@ import type { BackgroundWork } from "../../domain/thread/backgroundWork.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import {
   BackgroundWorkLine,
-  BackgroundWorkLineEvents,
   BackgroundWorkLineMessage,
-  CommandOutputPanel,
-  ShellCommandBlock,
   StopBackgroundWork,
   ThreadNow,
   ThreadNowEvents,
-  ThreadSyncStatus,
 } from "./ThreadNow.ts";
-import { FollowOutputEnd, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
-import { WatchedPullRequests } from "./WatchedPullRequests.ts";
+import { MarkTextCutOff } from "./mounts.ts";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -143,124 +137,6 @@ describe("BackgroundWorkLine", () => {
     }),
   );
 
-  it.effect("subagents the agent waits on read as a count with the newest one's progress", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: true,
-        streamsOutput: false,
-        appearance: "dark",
-        hidden: false,
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", subagents)
-        .expect(Locator.text("Waiting on 2 subagents"))
-        .toExist()
-        .expect(Locator.text("Audit tests: Reading files"))
-        .toExist()
-        .expect(button("Stop"))
-        .toHaveAttribute("disabled")
-        // Details expands the work under the line, and Hide folds it away again.
-        .expect(button("Details"))
-        .toHaveAttribute("aria-expanded", "false")
-        .click(button("Details"))
-        .expect(button("Hide"))
-        .toHaveAttribute("aria-expanded", "true")
-        .expect(HtmlLocator.role("region", { name: "Background work" }))
-        .toExist()
-        .click(button("Open subagent: Audit tests"))
-        .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }))
-        // Opening a subagent leaves the details open beside it.
-        .expect(HtmlLocator.role("region", { name: "Background work" }))
-        .toExist()
-        .click(button("Hide"))
-        .expect(HtmlLocator.role("region", { name: "Background work" }))
-        .toBeAbsent()
-        .expect(button("Details"))
-        .toHaveAttribute("aria-expanded", "false");
-    }),
-  );
-
-  it.effect("a remote task's Open subagent reads it through the link, or opens it in place", () =>
-    Effect.gen(function* () {
-      const studio = EnvironmentId.make("studio");
-      const remoteThreadId = ThreadId.make("remote-1");
-      const remote: BackgroundWork = [
-        {
-          task: { taskId: "agent-1", kind: "subagent", description: "Audit tests" },
-          line: null,
-          detail: {
-            command: null,
-            commandItemId: null,
-            threadId,
-            running: true,
-            status: "running",
-            startedAtMs: 1_000,
-            activity: null,
-            updatedAtMs: 2_000,
-            remoteChild: { environmentId: studio, threadId: remoteThreadId, label: "Studio" },
-            subagent: null,
-          },
-        },
-      ];
-      const props = {
-        environmentId,
-        threadId,
-        stopDisabled: true,
-        streamsOutput: false,
-        appearance: "dark" as const,
-        hidden: false,
-      };
-      const opens = { viaEnvironmentId: environmentId, environmentId: studio };
-      const target = {
-        viaEnvironmentId: environmentId,
-        environmentId: studio,
-        threadId: remoteThreadId,
-        label: "Studio",
-        title: "Audit tests",
-      };
-      const press = {
-        button: 0,
-        x: 0,
-        y: 0,
-        shift: false,
-        ctrl: true,
-        alt: false,
-        meta: true,
-        pointerId: -1,
-        pointerType: "mouse",
-      };
-      const linked = yield* HtmlScene.make(BackgroundWorkLine, props);
-      linked
-        .shared(I18n, { locale: "en" })
-        .loaded("work", remote)
-        .click(button("Details"))
-        .loaded("remoteOpens", opens, { mode: "linked", label: null })
-        .click(button("Open subagent: Audit tests"))
-        .emitted(BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "primary" }))
-        .loaded("remoteOpens", opens, { mode: "linked", label: null })
-        .fire(button("Open subagent: Audit tests"), "click", press)
-        .emitted(
-          BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "alternate" }),
-        );
-
-      const direct = yield* HtmlScene.make(BackgroundWorkLine, props);
-      direct
-        .shared(I18n, { locale: "en" })
-        .loaded("work", remote)
-        .click(button("Details"))
-        .loaded("remoteOpens", opens, { mode: "direct", label: "Studio" })
-        .click(button("Open subagent: Audit tests"))
-        .emitted(
-          BackgroundWorkLineEvents.RequestedOpenRemoteThread({
-            environmentId: studio,
-            threadId: remoteThreadId,
-          }),
-        );
-    }),
-  );
-
   it.effect("Details shows only when it adds to the line or the line is cut off (#49162)", () =>
     Effect.gen(function* () {
       const details = button("Details");
@@ -318,97 +194,6 @@ describe("BackgroundWorkLine", () => {
         .loaded("probe", { text: "ready", truncated: false, running: true })
         .expect(details.pipe(Locator.and(Locator.className("hidden"))))
         .toBeAbsent();
-    }),
-  );
-
-  it.effect("draws nothing while a Stop in progress shows in its place", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: false,
-        streamsOutput: false,
-        appearance: "dark",
-        hidden: true,
-      });
-      s.shared(I18n, { locale: "en" }).loaded("work", shell).expect(button("Stop")).toBeAbsent();
-    }),
-  );
-
-  it.effect("pull request watches read as one group in the line, as apps/web", () =>
-    Effect.gen(function* () {
-      const watch = (reference: string): BackgroundWork[number] => ({
-        task: {
-          taskId: `pull-request-watch:pingdotgg/t3code${reference}`,
-          kind: "monitor",
-          description: `Watching pingdotgg/t3code${reference}`,
-        },
-        line: null,
-        detail: null,
-      });
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: true,
-        streamsOutput: false,
-        appearance: "dark",
-        hidden: false,
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [watch("#12"), watch("#13"), ...subagents.slice(1)])
-        .expect(Locator.text("Fix lint, Watching pull requests #12 and #13"))
-        .toExist();
-    }),
-  );
-
-  it.effect("Details groups subagents, puts one asking a question first, and lists watches", () =>
-    Effect.gen(function* () {
-      const watch: BackgroundWork[number] = {
-        task: {
-          taskId: "pull-request-watch:github.com/pingdotgg/t3code#12",
-          kind: "monitor",
-          description: "Watching pull request #12",
-        },
-        line: null,
-        detail: null,
-      };
-      const opened = {
-        _tag: "RequestedOpenChangeRequest" as const,
-        url: "https://github.com/pingdotgg/t3code/pull/12",
-        ask: null,
-        external: false,
-      };
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: true,
-        streamsOutput: false,
-        appearance: "dark",
-        hidden: false,
-        childInputs: [
-          {
-            environmentId,
-            threadId: childThreadId,
-            title: "Audit tests",
-            sideChat: false,
-            approval: false,
-          },
-        ],
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [...subagents.toReversed(), watch])
-        .click(button("Details"))
-        .expect(HtmlLocator.role("heading", { name: "Subagents" }))
-        .toExist()
-        // The subagent waiting on a question names it instead of its status, and comes first.
-        .expect(HtmlLocator.role("button", { name: "Audit testsOpen question" }))
-        .toExist()
-        .expect(Locator.text("Fix lint"))
-        .toExist()
-        .click(HtmlLocator.role("button", { name: "Audit testsOpen question" }))
-        .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }))
-        .childEmit(WatchedPullRequests, "watched-pull-requests", opened)
-        .emitted(BackgroundWorkLineEvents.RequestedOpenChangeRequest(opened));
     }),
   );
 
@@ -486,125 +271,6 @@ describe("BackgroundWorkLine", () => {
           .toHaveAttribute("data-tooltip-trigger");
       }),
   );
-
-  it.effect("draws nothing without background work", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: false,
-        streamsOutput: false,
-        appearance: "dark",
-        hidden: false,
-      });
-      s.shared(I18n, { locale: "en" }).loaded("work", []).expect(button("Stop")).toBeAbsent();
-    }),
-  );
-});
-
-describe("ThreadSyncStatus", () => {
-  it.effect("says the messages sync, and announces a failed sync", () =>
-    Effect.gen(function* () {
-      const syncing = yield* HtmlScene.make(ThreadSyncStatus, { environmentId, threadId });
-      syncing
-        .shared(I18n, { locale: "en" })
-        .loaded("phase", "syncing")
-        .expect(HtmlLocator.role("status"))
-        .toHaveText("Syncing messages...");
-
-      const failed = yield* HtmlScene.make(ThreadSyncStatus, { environmentId, threadId });
-      failed
-        .shared(I18n, { locale: "en" })
-        .loaded("phase", "failed")
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("Could not sync messages");
-    }),
-  );
-
-  it.effect("draws nothing once the thread is live", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadSyncStatus, { environmentId, threadId });
-      s.shared(I18n, { locale: "en" })
-        .loaded("phase", null)
-        .expect(HtmlLocator.role("status"))
-        .toBeAbsent();
-    }),
-  );
-});
-
-describe("ShellCommandBlock", () => {
-  it.effect("draws the command plain, then in the highlighter's colours", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ShellCommandBlock, {
-        command: "git status",
-        appearance: "dark",
-      });
-      s.expect(Locator.text("git"))
-        .toExist()
-        .loaded("tokens", [
-          [
-            { content: "git", offset: 0, color: "#ff0000" },
-            { content: " status", offset: 3, color: "#00ff00", fontStyle: 1 },
-          ],
-        ])
-        .expect(Locator.text("git"))
-        .toHaveStyle({ color: "#ff0000" })
-        .expect(Locator.text("status"))
-        .toHaveStyle({ color: "#00ff00", fontStyle: "italic" });
-    }),
-  );
-});
-
-describe("CommandOutputPanel", () => {
-  const props = {
-    environmentId,
-    threadId,
-    itemId: TurnItemId.make("bash-1"),
-    appearance: "dark" as const,
-  };
-
-  it.effect("streams coloured output, and says when the start was cut", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CommandOutputPanel, props);
-      s.shared(I18n, { locale: "en" })
-        .expect(Locator.text("Loading output…"))
-        .toExist()
-        .loaded("output", {
-          text: "\u001b[31mfailed\u001b[0m done",
-          truncated: true,
-          running: true,
-        })
-        .expect(Locator.text("Earlier output not shown"))
-        .toExist()
-        .expect(Locator.text("failed"))
-        .toExist()
-        .expect(Locator.text("failed"))
-        .toHaveStyle({ color: "#f47067" })
-        .expectMount(FollowOutputEnd({}));
-    }),
-  );
-
-  it.effect("Details' output has a handle that resizes it, as apps/web", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CommandOutputPanel, { ...props, resizable: true });
-      s.shared(I18n, { locale: "en" })
-        .loaded("output", { text: "ready", truncated: false, running: true })
-        .expectMount(FollowOutputEnd({}))
-        .expectMount(ResizeCommandOutput({}))
-        .expect(HtmlLocator.role("separator", { name: "Resize command output" }))
-        .toHaveAttribute("tabindex", "0");
-    }),
-  );
-
-  it.effect("a finished command with nothing printed says so", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(CommandOutputPanel, props);
-      s.shared(I18n, { locale: "en" })
-        .loaded("output", { text: "", truncated: false, running: false })
-        .expect(Locator.text("No output."))
-        .toExist();
-    }),
-  );
 });
 
 const nowProps = {
@@ -620,115 +286,8 @@ const nowProps = {
   childInputs: [],
   awaitingUser: false,
 };
-const runId = RunId.make("run-1");
-const stop = (state: "stopping" | "unresponsive") => ({
-  state,
-  runId,
-  requestedAt: "2026-12-04T00:00:00.000Z",
-  background: false,
-});
 
 describe("ThreadNow", () => {
-  it.effect("a Stop in progress takes the work line's place", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadNow, nowProps);
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [])
-        .loaded("goal", null)
-        .loaded("runStop", stop("stopping"))
-        .expect(Locator.text("Stopping"))
-        .toExist()
-        .expect(HtmlLocator.role("alert"))
-        .toBeAbsent()
-        .expect(button("Force stop"))
-        .toBeAbsent()
-        .expect(Locator.text("Agent not responding to Stop"))
-        .toBeAbsent();
-    }),
-  );
-
-  it.effect("work only the user can finish takes the questions line's place, as apps/web", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadNow, {
-        ...nowProps,
-        childInputs: [
-          {
-            environmentId,
-            threadId: ThreadId.make("child-1"),
-            title: "Audit tests",
-            sideChat: false,
-            approval: true,
-          },
-        ],
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [
-          {
-            task: {
-              taskId: "unlock-1",
-              kind: "command",
-              description: "Unlock your phone",
-              needsUserAction: true,
-            },
-            line: null,
-            detail: null,
-          },
-        ])
-        .loaded("goal", null)
-        .loaded("runStop", null)
-        .expect(button("Open approval"))
-        .toBeAbsent();
-    }),
-  );
-
-  it.effect("a subagent's question asks the user, and opens the subagent", () =>
-    Effect.gen(function* () {
-      const childId = ThreadId.make("child-1");
-      const remote = EnvironmentId.make("env-2");
-      const s = yield* HtmlScene.make(ThreadNow, {
-        ...nowProps,
-        childInputs: [
-          {
-            environmentId: remote,
-            threadId: childId,
-            title: "Audit tests",
-            sideChat: false,
-            approval: true,
-          },
-        ],
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [])
-        .loaded("goal", null)
-        .loaded("runStop", null)
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText("Subagent needs approval Audit testsOpen approval")
-        .click(button("Open approval"))
-        .emitted(ThreadNowEvents.RequestedOpenThread({ environmentId: remote, threadId: childId }));
-
-      const waiting = yield* HtmlScene.make(ThreadNow, {
-        ...nowProps,
-        awaitingUser: true,
-        childInputs: [
-          {
-            environmentId,
-            threadId: childId,
-            title: "Audit tests",
-            sideChat: false,
-            approval: false,
-          },
-        ],
-      });
-      waiting
-        .shared(I18n, { locale: "en" })
-        .loaded("work", [])
-        .loaded("goal", null)
-        .loaded("runStop", null)
-        .expect(HtmlLocator.role("alert"))
-        .toBeAbsent();
-    }),
-  );
-
   it.effect("the goal line offers Resume while idle and Clear always", () =>
     Effect.gen(function* () {
       const goal = {

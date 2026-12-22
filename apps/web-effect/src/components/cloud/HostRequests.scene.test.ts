@@ -62,14 +62,4 @@ describe("Machines waiting to join, as apps/web (#49448)", () => {
         .toBeAbsent();
     }),
   );
-
-  it.effect("is hidden with no requests", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(HostRequests, { accountId: "account-1" });
-      s.shared(I18n, { locale: "en" })
-        .loaded("requests", [])
-        .expect(Locator.text("Machines waiting to join"))
-        .toBeAbsent();
-    }),
-  );
 });

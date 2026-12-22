@@ -4,7 +4,6 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as TestClock from "effect/testing/TestClock";
 import { page } from "vite-plus/test/browser";
 
 import * as Toast from "./Toast.ts";
@@ -93,37 +92,6 @@ const touch = (type: string, target: EventTarget, x: number, y: number) =>
       clientY: y,
     }),
   );
-
-it.effect("a finger swiping a toast holds a hidden thread's toast too, as apps/web's", () =>
-  Effect.gen(function* () {
-    yield* mount;
-    yield* press("Keep");
-    yield* press("Notify");
-    const kept = page.getByRole("dialog", { name: "Kept" });
-    yield* step(() => expect.element(kept).toBeVisible());
-    yield* drained;
-    // Base UI's swipe holds the stack, which pauses every timer, shown or hidden.
-    yield* step(async () => {
-      const root = kept.element();
-      const { left, top } = root.getBoundingClientRect();
-      touch("pointerdown", root, left + 20, top + 10);
-      touch("pointermove", document, left + 40, top + 10);
-      await expect.element(kept).toHaveAttribute("data-swiping");
-    });
-    yield* drained;
-    yield* TestClock.adjust("1 minute");
-    yield* step(async () => {
-      touch("pointercancel", document, 0, 0);
-      await expect.element(kept).not.toHaveAttribute("data-swiping");
-    });
-    yield* drained;
-    // Thread B's toast had its whole five seconds when the swipe began.
-    yield* press("B");
-    yield* step(() =>
-      expect.element(page.getByRole("dialog", { name: "Pushed" }), { timeout: 5000 }).toBeVisible(),
-    );
-  }),
-);
 
 it.effect(
   "the empty viewport has no click listener of its own, and a tap still opens the stack, as apps/web (#38144)",

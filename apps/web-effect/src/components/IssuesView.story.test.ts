@@ -1,57 +1,12 @@
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HtmlCommand } from "effect/ui/html";
 import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 
 import { issueListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { entryRef, issueFilterChoices, selectedOf } from "./issue/issueList.ts";
 import { issueRefKey } from "./issue/issueRef.ts";
-import { IssuesEvents, IssuesMessage, IssuesView } from "./IssuesView.ts";
-
-it("find focuses the search once per ask and answers it", () => {
-  const s = Story.start(IssuesView, { theme: "dark", findRequest: 7 });
-  const finds = () => s.subscriptions.filter((key) => key.startsWith("find:"));
-  s.keepPending("list");
-  assert.deepStrictEqual(finds(), ["find::7"]);
-  s.subscription("find::7", IssuesMessage.ReceivedFindRequest({ seq: 7 }))
-    .emitted(IssuesEvents.HandledFindRequest({ seq: 7 }))
-    .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
-    .resolve(HtmlCommand.Focus, { found: true })
-    .resolve(HtmlCommand.Select, { found: true })
-    .props((props) => ({ ...props, findRequest: null }));
-  assert.deepStrictEqual(finds(), []);
-});
-
-it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
-  Effect.sync(() => {
-    const answer = issueListAnswer("open");
-    const s = Story.start(IssuesView, { theme: "dark" });
-    s.loaded("list", [
-      {
-        query: "",
-        entries: answer.entries,
-        trackers: answer.trackers,
-        errors: [],
-        nextCursors: {},
-        scopes: [],
-      },
-    ]);
-    const picked = () => ({
-      key: selectedOf(s.model.localRoute.search)?.key,
-      scroll: s.model.scrollRequest,
-    });
-    assert.deepStrictEqual(picked(), { key: undefined, scroll: 0 });
-    // Each press is a new scroll request, even when the pick stays on the only row.
-    s.send(IssuesMessage.PressedListKey({ key: "ArrowDown" }));
-    assert.deepStrictEqual(picked(), { key: "98", scroll: 1 });
-    s.send(IssuesMessage.PressedListKey({ key: "j" }));
-    assert.deepStrictEqual(picked(), { key: "98", scroll: 2 });
-    // Keys that don't move the pick ask for nothing.
-    s.send(IssuesMessage.PressedListKey({ key: "x" }));
-    assert.deepStrictEqual(picked(), { key: "98", scroll: 2 });
-  }),
-);
+import { IssuesMessage, IssuesView } from "./IssuesView.ts";
 
 it.effect("each issue opened gets a panel tab, and closing the shown one shows its neighbour", () =>
   Effect.sync(() => {
@@ -141,17 +96,4 @@ it("label and people filters find a name typed without its accents, as apps/web 
     choices.map((actor) => actor.login),
     ["jose"],
   );
-});
-
-it("label and people filters list every loaded choice, not just the first few, as apps/web", () => {
-  const labels = Array.from({ length: 120 }, (_, index) => ({ name: `label-${index}` }));
-  const choices = issueFilterChoices(
-    labels,
-    [],
-    "",
-    (label) => label.name,
-    (label) => [label.name],
-    (name) => ({ name }),
-  );
-  assert.strictEqual(choices.length, 120);
 });

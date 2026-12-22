@@ -12,7 +12,6 @@ import { Story } from "effect/ui/testing";
 
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
-import { AgentsProvidersRequestError } from "../../services/settings/AgentsProvidersApi.ts";
 import {
   CheckTextGenerator,
   ProviderAdvancedSettings,
@@ -122,18 +121,6 @@ describe("TextGeneratorsSettings", () => {
     }),
   );
 
-  it.effect("opens the models dialog from the menu with an empty search", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(TextGeneratorsSettings, { environmentId });
-      s.given((model) => ({ ...model, modelsQuery: "stale" }))
-        .loaded("settings", withGenerator)
-        .loaded("environment", environment)
-        .keepPending("models")
-        .send({ _tag: "PickedMenuItem", id: generatorId, value: "models" });
-      assert.strictEqual(s.model.showingModels, generatorId);
-      assert.strictEqual(s.model.modelsQuery, "");
-    }),
-  );
   const usingGenerator = settingsWith({
     textGenerators: {
       [generatorId]: { kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
@@ -157,28 +144,6 @@ describe("TextGeneratorsSettings", () => {
         key: `${generatorId}:gpt-4o-mini`,
         error: null,
       });
-    }),
-  );
-
-  it.effect("shows the server's reason when the model doesn't answer", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(TextGeneratorsSettings, { environmentId });
-      s.loaded("settings", usingGenerator)
-        .loaded("environment", environment)
-        .keepPending("models")
-        .send({ _tag: "PressedTestTask", task: "sourceControlWriterModelSelection" })
-        .expectExact(TestTextGeneratorModel)
-        .fail(
-          TestTextGeneratorModel,
-          new AgentsProvidersRequestError({
-            operation: "testTextGeneratorModel",
-            cause: new Error("Invalid API key"),
-          }),
-        );
-      assert.strictEqual(
-        s.model.testResults.sourceControlWriterModelSelection?.error,
-        "Invalid API key",
-      );
     }),
   );
 

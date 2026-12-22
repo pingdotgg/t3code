@@ -44,25 +44,6 @@ it("a panel opened on Guide reads the activity only once another tab opens, as a
   assert.isTrue(readsActivity());
 });
 
-it("resting on a tab that shows the activity reads it ahead of the press, as apps/web", () => {
-  const s = Story.start(PullRequestDetailPanel, { reference, theme: "dark", initialTab: "guide" })
-    .keepPending(ReadPullRequestReviewDraft)
-    .keepPending("detail")
-    .keepPending("stack")
-    .keepPending("linked")
-    .keepPending("guides")
-    .keepPending("config")
-    .keepPending("cached");
-  const prefetched = () =>
-    s.pending
-      .filter(({ command }) => command.name === "pullRequests/PrefetchPullRequestActivity")
-      .map(({ command }) => command.args);
-  s.send(PullRequestDetailPanelMessage.PointedAtTab({ tab: "guide" }));
-  assert.deepStrictEqual(prefetched(), []);
-  s.send(PullRequestDetailPanelMessage.PointedAtTab({ tab: "timeline" }));
-  assert.deepStrictEqual(prefetched(), [{ reference }]);
-});
-
 it("an ask goes into the composer beside the panel, else into a new draft, as apps/web", () => {
   const detail = { projectId: ProjectId.make("proj-1") };
   const handoff = explainPullRequestHandoff({

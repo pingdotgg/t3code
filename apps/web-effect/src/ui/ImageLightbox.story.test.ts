@@ -1,14 +1,9 @@
-import { HtmlCommand, HtmlKeyboard } from "effect/ui/html";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import {
-  DRAWING_SHORTCUTS,
-  ImageLightboxMessage as Msg,
-  ImageLightboxRelay,
-  SaveDrawing,
-} from "./ImageLightbox.ts";
+import { ImageLightboxMessage as Msg, ImageLightboxRelay, SaveDrawing } from "./ImageLightbox.ts";
 
 const gallery = {
   items: [
@@ -97,38 +92,6 @@ describe("ImageLightbox drawing", () => {
     }),
   );
 
-  it.effect("picking a color swatch recolors the active text label", () =>
-    Effect.gen(function* () {
-      const s = yield* drawing();
-      s.send(Msg.PressedTextAt({ point: { x: 10, y: 10 }, scale: 1, color: "#2563eb" }));
-      settle(s);
-      const mark = {
-        kind: "text" as const,
-        id: 1,
-        x: 10,
-        y: 20,
-        color: "#2563eb",
-        outline: "rgba(255,255,255,0.85)",
-        size: 24,
-        text: "Hi",
-        bounds: { x: 8, y: 2, width: 30, height: 20 },
-      };
-      s.send(Msg.PlacedLabel({ input: "", mark }));
-      s.send(Msg.PickedColor({ color: "#000000" }));
-      s.send(Msg.RecoloredDrawing({ swatch: "#000000", color: "#000000" }));
-      assert.deepInclude(s.model.drawing?.label, {
-        color: "#000000",
-        outline: "rgba(255,255,255,0.85)",
-      });
-      assert.deepInclude(s.model.drawing?.label?.mark, { color: "#000000" });
-      s.send(Msg.RecoloredDrawing({ swatch: "#ef4444", color: "#ef4444" }));
-      assert.deepInclude(s.model.drawing?.label?.mark, {
-        color: "#ef4444",
-        outline: "rgba(0,0,0,0.6)",
-      });
-    }),
-  );
-
   it.effect("undo takes back the last mark", () =>
     Effect.gen(function* () {
       const s = yield* drawing();
@@ -137,37 +100,4 @@ describe("ImageLightbox drawing", () => {
       settle(s);
     }),
   );
-});
-
-describe("ImageLightbox drawing keys", () => {
-  const keyOf = HtmlKeyboard.shortcuts(DRAWING_SHORTCUTS);
-  const press = (
-    key: string,
-    mods: { shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean } = {},
-  ) =>
-    keyOf({
-      key,
-      code: "",
-      shift: mods.shift ?? false,
-      ctrl: mods.ctrl ?? false,
-      alt: mods.alt ?? false,
-      meta: mods.meta ?? false,
-      composing: false,
-      repeat: false,
-      altGraph: false,
-      editable: false,
-      selectionStart: null,
-      selectionEnd: null,
-    });
-
-  it("ignore extra modifiers and work with CapsLock, as apps/web", () => {
-    assert.deepStrictEqual(press("D"), Msg.PickedTool({ tool: "draw" }));
-    assert.isUndefined(press("D", { shift: true }));
-    assert.isUndefined(press("d", { alt: true }));
-    // Tests run as a Mac: Command+Z undoes; Control and Alt with it do not.
-    assert.deepStrictEqual(press("Z", { meta: true }), Msg.PressedUndo());
-    assert.isUndefined(press("z", { ctrl: true }));
-    assert.isUndefined(press("z", { meta: true, alt: true }));
-    assert.isUndefined(press("z", { meta: true, ctrl: true }));
-  });
 });

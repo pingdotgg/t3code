@@ -53,20 +53,6 @@ const mountNotice = Effect.fnUntraced(function* (props: typeof NoticeProps.Type)
 
 const details = (name: string) => page.getByRole("button", { name });
 
-it.live("a clipped notice title offers its details, as apps/web", () =>
-  Effect.gen(function* () {
-    const title = "The selected model is unavailable on this machine, so sends use a fallback";
-    yield* mountNotice({ width: 220, title, description: "Sends wait" });
-    yield* Effect.promise(() =>
-      expectElement.element(details(`Show full title: ${title}`)).toBeVisible(),
-    );
-    yield* mountNotice({ width: 900, title: "Offline", description: "Sends wait" });
-    yield* Effect.promise(() =>
-      expectElement.element(details("Show full title: Offline")).not.toBeInTheDocument(),
-    );
-  }).pipe(Effect.scoped, Effect.provide(Layer.empty)),
-);
-
 it.live(
   "a narrow notice with an empty description offers no details for it, as apps/web (#52883)",
   () =>

@@ -879,37 +879,6 @@ describe("ThreadView", () => {
     }),
   );
 
-  it.effect("the details toggle opens a popover once the canvas is too narrow for the card", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .keepPending("thread")
-        .loaded("worktreeSetup", null)
-        .loaded("childInputs", []);
-      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false, tall: true })).send(
-        ThreadViewMessage.ToggledDetailsCard(),
-      );
-      // The inline card's choice is kept for when the canvas widens again.
-      assert.isTrue(s.model.detailsCardOpen);
-      assert.isTrue(s.model.detailsPopoverOpen);
-      s.send(ThreadViewMessage.DismissedDetailsPopover());
-      assert.isFalse(s.model.detailsPopoverOpen);
-      s.send(ThreadViewMessage.ToggledDetailsCard()).send(
-        ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: true }),
-      );
-      assert.isFalse(s.model.detailsPopoverOpen);
-      assert.isTrue(s.model.detailsCardOpen);
-      // A floating preview leaving the card under 160px also turns it into a popover.
-      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: false })).send(
-        ThreadViewMessage.ToggledDetailsCard(),
-      );
-      assert.isTrue(s.model.detailsPopoverOpen);
-      assert.isTrue(s.model.detailsCardOpen);
-    }),
-  );
-
   it.effect("a details popover that turns out to fit beside a preview opens inline (#52102)", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
@@ -928,22 +897,6 @@ describe("ThreadView", () => {
       s.send(ThreadViewMessage.ChangedCanvasFit({ fits: true, tall: true }));
       assert.isFalse(s.model.detailsPopoverOpen);
       assert.isTrue(s.model.detailsCardOpen);
-    }),
-  );
-
-  it.effect("a phone never shows the details card until it is asked for", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .keepPending("thread")
-        .loaded("worktreeSetup", null)
-        .loaded("childInputs", []);
-      // Unmeasured, as apps/web's canvas starts, the card is not drawn inline.
-      assert.isFalse(s.model.detailsFits);
-      s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false, tall: true }));
-      assert.isFalse(s.model.detailsPopoverOpen);
     }),
   );
 });

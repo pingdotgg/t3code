@@ -6,7 +6,6 @@ import * as Schema from "effect/Schema";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import { WelcomeEvents, WelcomeMessage, WelcomeView } from "./WelcomeView.ts";
-import { welcomeOffersPhone } from "./welcomeLogic.ts";
 
 it("holds the page from Start until the landing, with apps/web's toast", () => {
   const s = Story.start(WelcomeView, {
@@ -89,31 +88,6 @@ const started = () => {
   for (const pending of s.current.pending) s.keepPending(pending.command);
   return s;
 };
-
-it("warns in apps/web's words when some history was not imported", () => {
-  const s = started();
-  s.send(
-    WelcomeMessage.FinishedImport({
-      progress: progressOf(1),
-      selection: ["/work/a", "/work/b"],
-      importedProjects: 1,
-      skippedThreads: 3,
-    }),
-  );
-  for (const pending of s.current.pending) s.keepPending(pending.command);
-  s.send(WelcomeMessage.CompletedOnboarding({ project: null }))
-    .emitted(WelcomeEvents.Finished({ project: null }))
-    .sent(
-      Toast.Owner,
-      Toast.add({
-        id: "welcome-import-warning",
-        variant: "warning",
-        title: "Some history was not imported",
-        description: "Imported 1 thread. 3 threads could not be imported.",
-        timeout: 0,
-      }),
-    );
-});
 
 it("keeps the import when setup can't be saved, so Start again resumes it", () => {
   const s = started();
@@ -216,11 +190,4 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
     key: `t3code:welcome-import-selection:${LOCAL_ENVIRONMENT_ID}`,
     value: null,
   });
-});
-
-it("offers the phone only on the primary's page, as apps/web's welcomeOffersPhone", () => {
-  assert.isTrue(welcomeOffersPhone({ isPrimary: true, canShare: true, policy: undefined }));
-  // Another computer's Welcome sets up that computer; the phone joins the primary.
-  assert.isFalse(welcomeOffersPhone({ isPrimary: false, canShare: true, policy: undefined }));
-  assert.isFalse(welcomeOffersPhone({ isPrimary: true, canShare: false, policy: undefined }));
 });

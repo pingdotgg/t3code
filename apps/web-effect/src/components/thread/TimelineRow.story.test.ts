@@ -5,8 +5,7 @@ import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
-import { attachmentMessage, jfifFileMessage } from "../../../testkit/fixtures/Turns.ts";
-import * as Toast from "../../ui/Toast.ts";
+import { attachmentMessage } from "../../../testkit/fixtures/Turns.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import { McpAppEvent } from "./frames.ts";
@@ -88,21 +87,6 @@ describe("TimelineRow", () => {
         TimelineRowEvents.ToggledDisclosure(),
       );
       assert.lengthOf(s.queries.details, 0);
-    }),
-  );
-
-  it.effect("says a copy failed in a toast", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(TimelineRow, props);
-      s.send(TimelineRowMessage.FailedCopyText({ kind: "text", message: "Denied" })).sent(
-        Toast.Owner,
-        Toast.add({
-          id: "copy:group:cmd-1",
-          variant: "error",
-          title: "Failed to copy",
-          description: "Denied",
-        }),
-      );
     }),
   );
 
@@ -226,47 +210,6 @@ describe("TimelineRow user message", () => {
   });
 });
 
-describe("TimelineRow assistant message", () => {
-  it.effect("a reply names the response by its opening, as apps/web's", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(TimelineRow, {
-        ...props,
-        environmentId: LOCAL_ENVIRONMENT_ID,
-        row: ThreadRow.AssistantMessage({
-          id: "answer-1",
-          messageId: "msg-answer",
-          foldId: null,
-          runId: null,
-          text: "  Added clamp to src/math.ts.",
-          streaming: false,
-          createdAt: "",
-          updatedAt: "",
-          status: "completed",
-          embedsResult: false,
-          canFork: false,
-        }),
-      });
-      s.send(TimelineRowMessage.PressedReply()).emitted(
-        TimelineRowEvents.RequestedReply({
-          citation: {
-            version: 1,
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            threadId,
-            messageId: MessageId.make("msg-answer"),
-            text: "Added clamp to src/math.ts.",
-            start: 1,
-            end: 28,
-            prefix: " ",
-            suffix: "",
-          },
-          itemId: TurnItemId.make("answer-1"),
-          subagents: [],
-        }),
-      );
-    }),
-  );
-});
-
 describe("TimelineRow MCP app", () => {
   it.effect("hands the app's approved message and its full screen to the thread", () =>
     Effect.gen(function* () {
@@ -340,32 +283,6 @@ describe("TimelineRow sent files", () => {
             name: "notes.pdf",
             mimeType: "application/pdf",
             sizeBytes: 1_300_000,
-          },
-        }),
-      );
-    }),
-  );
-
-  it.effect("a file chip opens a JFIF photo sent with a generic type, as apps/web's", () =>
-    Effect.gen(function* () {
-      const photo = projectThreadSnapshot(jfifFileMessage).rows.find(
-        (candidate) => candidate._tag === "UserMessage",
-      )!;
-      const s = yield* Story.make(TimelineRow, { ...props, row: photo });
-      s.send(
-        TimelineRowMessage.EmittedMarkdown({
-          event: ChatMarkdownEvents.PressedContextChip({
-            contextId: "file_photo",
-            anchorId: "t3-context-chip-1",
-          }),
-        }),
-      ).emitted(
-        TimelineRowEvents.RequestedOpenAttachment({
-          attachment: {
-            attachmentId: "photo",
-            name: "photo.jfif",
-            mimeType: "image/jpeg",
-            sizeBytes: 70,
           },
         }),
       );

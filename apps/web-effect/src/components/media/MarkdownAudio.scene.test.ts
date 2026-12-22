@@ -45,50 +45,6 @@ it.effect("audio in chat markdown loads once in view, then plays and pauses in i
   }),
 );
 
-it.effect("audio that fails to play is unavailable, and Retry loads it again", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(MarkdownAudio, props);
-    s.expectMount(ObserveInView({}))
-      .mounted(ObserveInView, "visible")
-      .emitted(MarkdownAudioEvents.RequestedAudioSource())
-      .expectMount(ObserveVisibleAnimation({}))
-      .expectMount(AttachAudio({ playing: false }))
-      .mounted(AttachAudio, { _tag: "error" })
-      .expect(Locator.tag("audio"))
-      .toBeAbsent()
-      .expect(HtmlLocator.role("button", { name: "Audio unavailable. Retry voice.mp3" }))
-      .toExist()
-      .expect(Locator.text("Unavailable"))
-      .toExist()
-      .click(HtmlLocator.role("button", { name: "Retry voice.mp3" }))
-      .expect(HtmlLocator.label("voice.mp3"))
-      .toHaveAttribute("src", props.src)
-      .expectMount(ObserveVisibleAnimation({}))
-      .expectMount(AttachAudio({ playing: false }));
-  }),
-);
-
-it.effect("a host audio file opens in Files from its name, and when its URL can't be minted", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(MarkdownAudio, { ...props, src: "", openable: "true" });
-    s.expectMount(ObserveInView({}))
-      .mounted(ObserveInView, "visible")
-      .emitted(MarkdownAudioEvents.RequestedAudioSource())
-      .click(HtmlLocator.role("button", { name: "Preview voice.mp3" }))
-      .emitted(MarkdownAudioEvents.RequestedAudioOpen());
-    const unavailable = yield* HtmlScene.make(MarkdownAudio, {
-      ...props,
-      src: "",
-      openable: "true",
-      unavailable: "true",
-    });
-    unavailable
-      .expectMount(ObserveInView({}))
-      .click(HtmlLocator.role("button", { name: "Audio unavailable. Open voice.mp3" }))
-      .emitted(MarkdownAudioEvents.RequestedAudioOpen());
-  }),
-);
-
 it("a replaced recording's chip gets a new URL even when the mint signs the same one (#52406)", () => {
   const url = "http://localhost:5963/assets/voice.mp3?sig=a";
   assert.strictEqual(

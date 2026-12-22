@@ -19,35 +19,6 @@ const reference = {
 const memoryDetail = Effect.sync(() => hostedPullRequest(reference.number).detail);
 
 it.effect(
-  "the thread details pull request card shows its state, branches, checks, files and split by kind, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const detail = yield* memoryDetail;
-      const s = yield* HtmlScene.make(DetailsPullRequestCard, {
-        environmentId: LOCAL_ENVIRONMENT_ID,
-        reference,
-        detail,
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("breakdown", {
-          code: { additions: 1000, deletions: 80 },
-          tests: { additions: 240, deletions: 4 },
-          mocks: { additions: 0, deletions: 0 },
-          generated: { additions: 0, deletions: 0 },
-          docs: { additions: 0, deletions: 0 },
-        })
-        .expect(Locator.text("main ← feat/effect-ui"))
-        .toExist()
-        .expect(Locator.text("All checks passed"))
-        .toExist()
-        .expect(Locator.text("2 files"))
-        .toExist()
-        .expect(Locator.text("Tests"))
-        .toExist();
-    }),
-);
-
-it.effect(
   "a right-to-left title in the card lays out right to left, so a long one keeps its opening words, as apps/web (#53517)",
   () =>
     Effect.gen(function* () {

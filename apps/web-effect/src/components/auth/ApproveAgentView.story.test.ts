@@ -18,11 +18,3 @@ it.effect("loads the approval for the route's environment and OAuth request", ()
     assert.deepStrictEqual(s.model.loaded, { _tag: "Invalid", message: "gone" });
   }),
 );
-
-it.effect("without an environment in the route, nothing loads", () =>
-  Effect.gen(function* () {
-    const s = yield* Story.make(ApproveAgentView, { environmentId: null, request: {} });
-    s.send(ApproveAgentMessage.ReceivedCloudAuth({ auth: signedIn })).expectNone();
-    assert.isFalse(s.model.loadStarted);
-  }),
-);

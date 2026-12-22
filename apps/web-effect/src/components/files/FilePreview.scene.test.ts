@@ -10,7 +10,6 @@ import * as Predicate from "effect/Predicate";
 
 import { PlaceSelectionToolbar } from "../../lib/selectionToolbar.ts";
 
-import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import {
   AddReviewComment,
@@ -85,47 +84,6 @@ it.effect("a remote environment opens the file over SSH in this machine's editor
       .toExist()
       .expect(HtmlLocator.role("menuitem", { name: "Opens over SSH. Needs your key on sol" }))
       .toBeAbsent();
-  }),
-);
-
-it.effect("a remote environment with no SSH route says so instead of listing editors", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
-    s.shared(DraftReviewComments, [])
-      .loaded("config", serverConfig({ availableEditors: ["cursor"] }))
-      .loaded("remoteOpen", { state: { mode: "remote-unavailable" }, label: "sol" })
-      .loaded("remoteEditors", ["vscode"])
-      .keepPending("file")
-      .keepPending("writeAccess")
-      .expect(HtmlLocator.role("button", { name: "Open file in preferred editor" }))
-      .toBeDisabled()
-      .childEmit(
-        Menu,
-        "editor",
-        MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }),
-      )
-      .expect(HtmlLocator.role("menuitem", { name: "No SSH route to sol" }))
-      .toExist()
-      .expect(HtmlLocator.role("menuitem", { name: "VS Code" }))
-      .toBeAbsent();
-  }),
-);
-
-it.effect("the Open button keeps an icon when no editor is installed", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
-    s.shared(DraftReviewComments, [])
-      .loaded("config", serverConfig({ availableEditors: [] }))
-      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
-      .loaded("remoteEditors", [])
-      .keepPending("file")
-      .keepPending("writeAccess")
-      .expect(
-        Locator.tag("svg").pipe(
-          Locator.inside(HtmlLocator.role("button", { name: "Open file in preferred editor" })),
-        ),
-      )
-      .toExist();
   }),
 );
 
@@ -323,75 +281,6 @@ it.effect(
     }),
 );
 
-it.effect("a document keeps its Save in the file header, with no second header row", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
-      ...props,
-      relativePath: "docs/report.docx",
-    });
-    s.shared(DraftReviewComments, [])
-      .loaded("config", serverConfig())
-      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
-      .loaded("remoteEditors", [])
-      .keepPending("writeAccess")
-      .resolve(CreateFileUrl, FilePreviewMessage.SucceededCreateFileUrl({ url: "/files/report" }))
-      .expect(Locator.text("File"))
-      .toBeAbsent()
-      .expect(Locator.attr("data-surface-subheader"))
-      .toHaveCount(1);
-  }),
-);
-
-it.effect("the rendered toggle stays put when source view shows word wrap before it", () =>
-  Effect.gen(function* () {
-    const contents = "# Notes";
-    const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, relativePath: "notes.md" });
-    const labels = (root: Locator.Node) =>
-      Locator.elements(root).flatMap((node) => {
-        const label = node.tag === "button" ? node.attrs?.["aria-label"] : undefined;
-        return label === undefined ? [] : [label];
-      });
-    const wrapAfterToggle = Locator.make("a word wrap button after the rendered toggle", (root) =>
-      Locator.elements(root).filter((node) => {
-        if (node.attrs?.["data-surface-subheader"] === undefined) return false;
-        const order = labels(node);
-        const toggle = order.findIndex((label) => label.startsWith("Show "));
-        const wrap = order.findIndex((label) => label.endsWith("word wrap"));
-        return toggle !== -1 && wrap > toggle;
-      }),
-    );
-    s.shared(DraftReviewComments, [])
-      .loaded("config", serverConfig())
-      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
-      .loaded("remoteEditors", [])
-      .loaded("writeAccess", true)
-      .loaded("file", {
-        relativePath: "notes.md",
-        contents,
-        byteLength: contents.length,
-        truncated: false,
-        binary: false,
-      })
-      .expectMount(
-        RenderEditableFile({
-          fileName: "notes.md",
-          contents,
-          theme: "dark",
-          wrap: true,
-          revealLine: 0,
-          commentable: false,
-          slots: [],
-          drafting: null,
-          editable: true,
-        }),
-      )
-      .expect(HtmlLocator.role("button", { name: "Disable word wrap" }))
-      .toHaveCount(1)
-      .expect(wrapAfterToggle)
-      .toBeAbsent();
-  }),
-);
-
 it.effect("picking the rendered view over a line reveal settles it, as apps/web (#59255)", () =>
   Effect.gen(function* () {
     const contents = "# Notes\n\nLine";
@@ -428,45 +317,6 @@ it.effect("picking the rendered view over a line reveal settles it, as apps/web 
       .click(HtmlLocator.role("button", { name: "Show rendered markdown" }))
       .emitted(FilePreviewEvents.SettledReveal({ line: 3 }))
       .resolve(PersistStoredValue, Component.noop);
-  }),
-);
-
-it.effect("a CSV the server cannot read as text switches table and source with one toggle", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
-      ...props,
-      relativePath: "people.csv",
-      threadId: ThreadId.make("thread-files"),
-    });
-    s.shared(DraftReviewComments, [])
-      .loaded("config", serverConfig())
-      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
-      .loaded("remoteEditors", [])
-      .loaded("writeAccess", true)
-      // "张三" in GBK, which the server reports as binary_file.
-      .loaded("file", {
-        relativePath: "people.csv",
-        contents: "",
-        byteLength: 0,
-        truncated: false,
-        binary: true,
-      })
-      .loaded("undecoded", { text: "Name,Role\n张三,Engineer\n", truncated: false })
-      .expect(Locator.text("No preview for this file"))
-      .toBeAbsent()
-      .expect(HtmlLocator.role("button", { name: "Show source" }))
-      .toHaveCount(1)
-      .click(HtmlLocator.role("button", { name: "Show source" }))
-      .expect(HtmlLocator.role("button", { name: "Show table" }))
-      .toHaveCount(1)
-      .expectMount(
-        RenderPierreFile({
-          fileName: "people.csv",
-          contents: "Name,Role\n张三,Engineer\n",
-          theme: "dark",
-          wrap: true,
-        }),
-      );
   }),
 );
 

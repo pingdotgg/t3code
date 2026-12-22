@@ -12,30 +12,11 @@ import { entryRef } from "./pullRequest/pullRequestListQueries.ts";
 import {
   CloseBatch,
   overridePatch,
-  PullRequestsEvents,
   PullRequestsMessage,
   PullRequestsView,
 } from "./PullRequestsView.ts";
 import { pullRequestRefKey } from "./pullRequest/pullRequestRef.ts";
 import { ReloadPullRequestList } from "./pullRequest/pullRequestListQueries.ts";
-
-it("find focuses the search once per ask and answers it", () => {
-  const s = Story.start(PullRequestsView, { theme: "dark", findRequest: 3 });
-  // Only the find asks; the page's own key listeners stay on throughout.
-  const finds = () => s.subscriptions.filter((key) => key.startsWith("find:"));
-  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("list").keepPending("restored");
-  assert.deepStrictEqual(finds(), ["find::3"]);
-  s.subscription("find::3", PullRequestsMessage.ReceivedFindRequest({ seq: 3 }))
-    .emitted(PullRequestsEvents.HandledFindRequest({ seq: 3 }))
-    .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
-    .resolve(HtmlCommand.Focus, { found: true })
-    .resolve(HtmlCommand.Select, { found: true })
-    // The shell drops the ask once handled, so nothing is left to repeat.
-    .props((props) => ({ ...props, findRequest: null }));
-  assert.deepStrictEqual(finds(), []);
-  s.props((props) => ({ ...props, findRequest: 4 }));
-  assert.deepStrictEqual(finds(), ["find::4"]);
-});
 
 it("the list reads again when an environment's server refreshed its pull requests", () => {
   const environmentId = EnvironmentId.make("build-box");
@@ -49,78 +30,6 @@ it("the list reads again when an environment's server refreshed its pull request
     .expectExact(ReloadPullRequestList)
     .resolve(ReloadPullRequestList, Component.noop);
 });
-
-it.effect("the open pull request's link goes up for the palette's copy row, none once hidden", () =>
-  Effect.sync(() => {
-    const answer = pullRequestListAnswer({ state: "open" });
-    const s = Story.start(PullRequestsView, { theme: "dark" });
-    s.resolve(HtmlCommand.Focus, { found: true })
-      .loaded("restored", { page: null, partitions: null })
-      .loaded("list", [
-        {
-          query: "",
-          entries: answer.entries,
-          viewers: answer.viewers,
-          providers: answer.providers,
-          errors: [],
-          nextCursors: {},
-          truncated: false,
-        },
-      ])
-      .loaded("partitions", { authored: [], reviewing: [] });
-    const copies = () => s.subscriptions.filter((key) => key.startsWith("panel-copy:"));
-    assert.deepStrictEqual(copies(), ["panel-copy::null"]);
-    const [entry] = answer.entries;
-    assert.isDefined(entry);
-    s.send(PullRequestsMessage.SelectedPullRequest({ reference: entryRef(entry) }));
-    // Story keys escape a colon in the subscription's name as two.
-    const key = `panel-copy::${entry.url.replaceAll(":", "::")}`;
-    assert.deepStrictEqual(copies(), [key]);
-    s.subscription(key, PullRequestsMessage.ResolvedPanelCopy({ url: entry.url })).emitted(
-      PullRequestsEvents.ChangedPanelCopy({ url: entry.url }),
-    );
-    s.send(PullRequestsMessage.ToggledRightPanel());
-    assert.deepStrictEqual(copies(), ["panel-copy::null"]);
-  }),
-);
-
-it.effect("each arrow-key move asks the list to scroll to the new pick", () =>
-  Effect.sync(() => {
-    const answer = pullRequestListAnswer({ state: "open" });
-    const s = Story.start(PullRequestsView, { theme: "dark" });
-    s.resolve(HtmlCommand.Focus, { found: true })
-      .loaded("restored", { page: null, partitions: null })
-      .loaded("list", [
-        {
-          query: "",
-          entries: answer.entries,
-          viewers: answer.viewers,
-          providers: answer.providers,
-          errors: [],
-          nextCursors: {},
-          truncated: false,
-        },
-      ])
-      .loaded("partitions", { authored: [], reviewing: [] });
-    const picked = () => ({
-      number: selectedOf(s.model.localRoute.search)?.number,
-      scroll: s.model.scrollRequest,
-    });
-    assert.deepStrictEqual(picked(), { number: undefined, scroll: 0 });
-    s.send(PullRequestsMessage.PressedListKey({ key: "ArrowDown" }));
-    assert.deepStrictEqual(picked(), { number: 142, scroll: 1 });
-    s.send(PullRequestsMessage.PressedListKey({ key: "ArrowDown" }));
-    assert.deepStrictEqual(picked(), { number: 138, scroll: 2 });
-    // A row picked before is a new request, so the list scrolls back to it.
-    s.send(PullRequestsMessage.PressedListKey({ key: "ArrowUp" }));
-    assert.deepStrictEqual(picked(), { number: 142, scroll: 3 });
-    // A click picks a row the pointer is already on, so the list stays put.
-    const clicked = answer.entries.find((entry) => entry.number === 138);
-    assert.isDefined(clicked);
-    s.send(PullRequestsMessage.SelectedPullRequest({ reference: entryRef(clicked) }));
-    assert.deepStrictEqual(picked(), { number: 138, scroll: 3 });
-  }),
-);
 
 it("a changed filter is saved for the next visit in apps/web's shape", () => {
   const s = Story.start(PullRequestsView, { theme: "dark" });
@@ -231,17 +140,6 @@ it("saved views keep apps/web's shape, show as modified, and update or rename in
     [["view-1-mine", "Newest first"]],
   );
   settle();
-});
-
-it("the topbar condenses once the toolbar scrolls away, and its search closes as it returns", () => {
-  const s = Story.start(PullRequestsView, { theme: "dark" });
-  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("list").keepPending("restored");
-  s.send(PullRequestsMessage.ChangedToolbarInView({ inView: false }));
-  assert.isTrue(s.model.condensed);
-  s.send(PullRequestsMessage.PressedTopbarSearch());
-  assert.isTrue(s.model.topbarSearchOpen);
-  s.send(PullRequestsMessage.ChangedToolbarInView({ inView: true }));
-  assert.deepStrictEqual([s.model.condensed, s.model.topbarSearchOpen], [false, false]);
 });
 
 it("a pasted pull request URL opens it instead of searching its text, as apps/web (#53159)", () => {

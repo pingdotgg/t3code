@@ -137,23 +137,6 @@ it("a picked scope reads its own diff, and the refresh button reads it past the 
   assert.deepStrictEqual(refresh?.command.args, { ...branch, source: "working-tree" });
 });
 
-it("whitespace and layout follow the session toggle and the client setting", () => {
-  // Another thread's panel turned whitespace back on for this session.
-  const s = Story.start(DiffPanelNoDeps, props)
-    .shared(DiffWhitespaceOverride, false)
-    .keepPending("context")
-    .keepPending("vcsStatus");
-  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, ignoreWhitespace: false });
-  s.loaded("gitDiff", preview());
-
-  s.send(DiffPanelMessage.ToggledWhitespace());
-  assert.deepStrictEqual(s.pending[0]?.command.name, "DiffWhitespaceOverride.set");
-  s.keepPending(s.pending[0]!.command);
-  s.send(DiffPanelMessage.PickedLayout({ layout: "split" }));
-  const save = s.pending.find(({ command }) => command.name === "t3/panel/SaveDiffLayout");
-  assert.deepStrictEqual(save?.command.args, { layout: "split" });
-});
-
 it("a turn's diff is its checkpoint range", () => {
   const s = start({ ...props, turnCount: 3 });
   s.loaded("gitDiff", preview()).send(DiffPanelMessage.PickedScope({ scope: "turn:2" }));

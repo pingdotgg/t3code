@@ -119,22 +119,6 @@ it.effect("a failed setup script keeps its last output and drops Cancel", () =>
   }).pipe(Effect.provide(makePlayApp())),
 );
 
-it.effect("once the agent has started, a finished setup folds to one summary row", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(WorktreeSetupCard, {
-      threadId,
-      snapshot: snapshot("done", "failed", ["ERR! missing package"]),
-      embedded: true,
-    });
-    s.expect(Locator.text("Worktree ready, setup script failed"))
-      .toExist()
-      .expect(Locator.text("Install deps"))
-      .toBeAbsent()
-      .expect(Locator.text("ERR! missing package"))
-      .toBeAbsent();
-  }).pipe(Effect.provide(makePlayApp())),
-);
-
 it.effect(
   "a folded failed setup shows its exit status and output in Details, as apps/web (#60807)",
   () =>

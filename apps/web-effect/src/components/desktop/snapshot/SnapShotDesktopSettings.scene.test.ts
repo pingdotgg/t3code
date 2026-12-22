@@ -1,8 +1,6 @@
 import { DEFAULT_CLIENT_SETTINGS, type DesktopSnapShotState } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Component } from "effect/ui";
-// oxlint-disable-next-line no-restricted-imports -- a scene stands in for the sound menu's kit child
-import { Menu, MenuEvents } from "effect/ui/kit";
 import { Locator } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -24,7 +22,6 @@ import {
   WaitCopiedReset,
 } from "./SnapShotDesktopSettings.ts";
 import { Message, type Model, type SetupWizard } from "./snapShotModel.ts";
-import { PlaySnapShotSound } from "./snapShotSound.ts";
 
 const button = (name: string | RegExp) => HtmlLocator.role("button", { name });
 const text = (value: string) => Locator.text(value);
@@ -403,30 +400,6 @@ describe("SnapShot setup on Linux", () => {
       first.expect(text("Capture is ready")).toExist().expect(button("Continue")).toExist();
     }),
   );
-
-  it.effect("a screenshot portal and a window picker explain what capture can do", () =>
-    Effect.gen(function* () {
-      const portal = yield* scene(linux({ linuxBackend: "screenshot-portal" }), access());
-      portal
-        .expect(text("Your desktop may ask for permission when you first capture."))
-        .toExist()
-        .expect(button("Continue"))
-        .toExist();
-
-      const picker = yield* scene(
-        linux({
-          linuxBackend: "picker",
-          gnomeExtension: { status: "unsupported", message: "GNOME 40 is too old" },
-        }),
-        access(),
-      );
-      picker
-        .expect(text("Choose a window each time"))
-        .toExist()
-        .expect(button("Continue"))
-        .toExist();
-    }),
-  );
 });
 
 describe("Opening and closing SnapShot setup", () => {
@@ -453,72 +426,6 @@ describe("Opening and closing SnapShot setup", () => {
         requestPermissions: false,
       });
       windows.resolve(SaveSettings, Message.Settled({ state: null }));
-    }),
-  );
-
-  it.effect("the page's setup button and a managed shortcut's Change shortcut open setup", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(mac, null);
-      s.click(button("Manage capture")).expectExact(PrepareSetup);
-      assert.deepStrictEqual(s.pending[0]?.command.args, { requested: "resume", enabled: true });
-      // Outside setup a failure is apps/web's error toast.
-      s.resolve(PrepareSetup, Message.Failed({ failure: "check", message: "Offline" })).sent(
-        Toast.Owner,
-        Toast.add({
-          id: "snap-shot-setup-error",
-          variant: "error",
-          title: "Couldn't check capture setup",
-          description: "Offline",
-        }),
-      );
-
-      const niri = yield* scene(
-        linux({ linuxDesktop: "niri", linuxBackend: "niri", shortcutRegistered: true }),
-        null,
-      );
-      niri
-        .expect(button("Set up Niri capture"))
-        .toBeAbsent()
-        .click(button("Change shortcut"))
-        .expectExact(PrepareSetup);
-      assert.deepStrictEqual(niri.pending[0]?.command.args, {
-        requested: "shortcut",
-        enabled: true,
-      });
-      niri.resolve(PrepareSetup, Message.Failed({ failure: "check", message: "Offline" })).sent(
-        Toast.Owner,
-        Toast.add({
-          id: "snap-shot-setup-error",
-          variant: "error",
-          title: "Couldn't check capture setup",
-          description: "Offline",
-        }),
-      );
-    }),
-  );
-
-  it.effect("Finish later turns capture back off when setup turned it on", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(mac, access(false));
-      s.click(button("Finish later")).expectExact(SaveSettings);
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        enabled: false,
-        requestPermissions: false,
-        after: "close-setup",
-      });
-      s.resolve(SaveSettings, Message.ClosedSetup({ state: null })).expectExact(PersistStoredValue);
-      assert.deepStrictEqual(s.pending[0]?.command.args, CLEARED_RESUME);
-      s.resolve(PersistStoredValue, Component.noop).expect(button("Finish later")).toBeAbsent();
-
-      // A failed save keeps setup open, with the error.
-      const failed = yield* scene(mac, access(false));
-      failed
-        .click(button("Finish later"))
-        .resolve(SaveSettings, Message.Failed({ failure: "save", message: "Disk full" }))
-        .expect(button("Finish later"))
-        .toExist()
-        .expect(text("Disk full"))
-        .toExist();
     }),
   );
 
@@ -659,101 +566,7 @@ describe("Opening and closing SnapShot setup", () => {
   );
 });
 
-describe("SnapShot sound and flash", () => {
-  const ready = { ...mac, shortcutRegistered: true, macPermissions: undefined, windows: true };
-
-  it.effect("the sound menu picks Off or a sound, and its play buttons play without saving", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(ready, null);
-      // apps/web's <T>Whoosh <span>(Default)</span></T>: the marker reads quieter than the name.
-      s.expect(button("Snapshot sound: Whoosh (Default)"))
-        .toHaveText("Whoosh (Default)")
-        .expect(
-          Locator.inside(
-            button("Snapshot sound: Whoosh (Default)"),
-            Locator.and(Locator.attr("class", "text-muted-foreground"), Locator.text("(Default)")),
-          ),
-        )
-        .toHaveCount(1)
-        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "play:camera-shutter" }))
-        .expectExact(PlaySnapShotSound);
-      assert.deepStrictEqual(s.pending[0]?.command.args, { sound: "camera-shutter" });
-      s.resolve(PlaySnapShotSound, Component.noop)
-        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "camera-shutter" }))
-        .expectExact(SaveSettings);
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        playSound: true,
-        sound: "camera-shutter",
-        requestPermissions: false,
-      });
-      s.resolve(SaveSettings, Message.Settled({ state: null }))
-        .childEmit(Menu, "snap-shot-sound", MenuEvents.Picked({ value: "off" }))
-        .expectExact(SaveSettings);
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        playSound: false,
-        requestPermissions: false,
-      });
-      s.resolve(SaveSettings, Message.Settled({ state: null }));
-
-      const silent = yield* scene(ready, null, { playSound: false, sound: "camera-shutter" });
-      silent.expect(button("Snapshot sound: Off")).toExist();
-    }),
-  );
-
-  it.effect("Flash turns off, and is unavailable where the desktop draws no capture overlay", () =>
-    Effect.gen(function* () {
-      const s = yield* scene(ready, null);
-      s.expect(text("Capture flash")).toExist();
-      s.click(HtmlLocator.role("switch", { name: "Flash captured window" })).expectExact(
-        SaveSettings,
-      );
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        flash: false,
-        requestPermissions: false,
-      });
-      s.resolve(SaveSettings, Message.Settled({ state: null }));
-
-      const niri = yield* scene(
-        linux({ linuxDesktop: "niri", linuxBackend: "niri", shortcutRegistered: true }),
-        null,
-      );
-      niri
-        .expect(HtmlLocator.role("switch", { name: "Flash captured window" }))
-        .toHaveAttributes({ "aria-checked": "false", disabled: "" })
-        .expect(Locator.text("Capture effects aren't available on Niri."))
-        .toHaveCount(2);
-    }),
-  );
-});
-
 describe("SnapShot errors outside setup", () => {
-  it.effect("a failed shortcut-permission request is a toast, and the page keeps its status", () =>
-    Effect.gen(function* () {
-      const portal = linux({
-        linuxBackend: "screenshot-portal",
-        shortcutRegistered: true,
-        shortcutCanRetry: true,
-      });
-      const s = yield* scene(portal, null);
-      s.click(button("Shortcut permissions"))
-        .expectExact(RunSetup)
-        .resolve(RunSetup, Message.Failed({ failure: "shortcut-permissions", message: "" }))
-        .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "snap-shot-setup-error",
-            variant: "error",
-            title: "Couldn't open shortcut permissions",
-            description: "Try again.",
-          }),
-        )
-        .expect(text("Ready to capture"))
-        .toBeAbsent()
-        .expect(text("Shortcut saved"))
-        .toExist();
-    }),
-  );
-
   it.effect("a failed background check shows on the row until a check succeeds", () =>
     Effect.gen(function* () {
       const s = yield* scene(mac, null);

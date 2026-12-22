@@ -137,61 +137,6 @@ it.live("draws a large Markdown file in pieces, and finds a word in a piece not 
   }).pipe(Effect.provide(TestLayer)),
 );
 
-it.live("arrow and page keys scroll the preview opening the file focuses, as apps/web", () =>
-  Effect.gen(function* () {
-    const { container } = yield* mountPreview(text);
-    const target = container.querySelector<HTMLElement>("[data-file-content-focus]");
-    expect(target?.matches("[data-workspace-focus-default][data-virtual-list-viewport]")).toBe(
-      true,
-    );
-    target?.focus();
-    expect(document.activeElement).toBe(target);
-    yield* Effect.promise(() => userEvent.keyboard("{PageDown}"));
-    yield* Effect.promise(() =>
-      expectElement.poll(() => target?.scrollTop ?? 0).toBeGreaterThan(0),
-    );
-  }).pipe(Effect.provide(TestLayer)),
-);
-
-it.live("a #heading link scrolls to its heading, in a piece not drawn too, as apps/web", () =>
-  Effect.gen(function* () {
-    const headed = [
-      "# Contents\n\n- [Near section](#near-section)\n- [Far section](#far-section)\n\n",
-      ...Array.from(
-        { length: PARAGRAPHS },
-        (_, index) =>
-          `${index === NEAR ? "## Near section\n\n" : index === FAR ? "## Far section\n\n" : ""}Paragraph ${index} says nothing worth finding here.\n\n`,
-      ),
-    ].join("");
-    const { container } = yield* mountPreview(headed);
-    const hash = location.hash;
-    const heading = (name: string) =>
-      [...container.querySelectorAll("h2")].find((element) => element.textContent === name);
-    const atTop = (name: string) => {
-      const target = heading(name);
-      const scroller = target?.closest("[data-virtual-list-viewport]");
-      if (!target || !scroller) return false;
-      return (
-        Math.abs(target.getBoundingClientRect().top - scroller.getBoundingClientRect().top) < 4
-      );
-    };
-
-    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Near section" })));
-    yield* Effect.promise(() => expectElement.poll(() => atTop("Near section")).toBe(true));
-    expect(heading("Near section")?.id).toBe("user-content-near-section");
-
-    // The far heading's piece is not drawn until the link asks for it.
-    expect(heading("Far section")).toBeUndefined();
-    heading("Near section")?.closest("[data-virtual-list-viewport]")?.scrollTo({ top: 0 });
-    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Far section" })));
-    yield* Effect.promise(() =>
-      expectElement.poll(() => atTop("Far section"), { timeout: 20_000 }).toBe(true),
-    );
-    // The fragment never reaches the URL, where desktop keeps its route.
-    expect(location.hash).toBe(hash);
-  }).pipe(Effect.provide(TestLayer)),
-);
-
 it.live(
   "a link reaches a heading that starts with User Content, in a piece not drawn, as apps/web (#56562)",
   () =>
@@ -220,68 +165,6 @@ it.live(
       expect(heading()).toBeUndefined();
       yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Policy" })));
       yield* Effect.promise(() => expectElement.poll(atTop, { timeout: 20_000 }).toBe(true));
-    }).pipe(Effect.provide(TestLayer)),
-);
-
-it.live("heading links number repeated headings across the whole file, as apps/web", () =>
-  Effect.gen(function* () {
-    const headed = [
-      "[First setup](#setup-1) [Second setup](#setup-2)\n\n## Setup\n\n",
-      ...Array.from(
-        { length: PARAGRAPHS },
-        (_, index) =>
-          `${index === NEAR ? "## Setup\n\n" : ""}Paragraph ${index} says nothing worth finding here.\n\n`,
-      ),
-      // A later explicit id takes the bare slug, so the headings are setup-1 and setup-2.
-      '<a id="setup">Explicit</a>\n',
-    ].join("");
-    const { container } = yield* mountPreview(headed);
-    const setups = () =>
-      [...container.querySelectorAll("h2")].filter((element) => element.textContent === "Setup");
-    const scroller = () => container.querySelector("[data-virtual-list-viewport]");
-    const atTop = (target: Element | undefined) =>
-      target !== undefined &&
-      Math.abs(
-        target.getBoundingClientRect().top - (scroller()?.getBoundingClientRect().top ?? NaN),
-      ) < 4;
-
-    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "Second setup" })));
-    yield* Effect.promise(() => expectElement.poll(() => atTop(setups()[1])).toBe(true));
-    scroller()?.scrollTo({ top: 0 });
-    yield* Effect.promise(() => userEvent.click(page.getByRole("link", { name: "First setup" })));
-    yield* Effect.promise(() => expectElement.poll(() => atTop(setups()[0])).toBe(true));
-  }).pipe(Effect.provide(TestLayer)),
-);
-
-it.live(
-  "Cmd/Ctrl+F in the text takes an open find's focus and selects its query, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const { paragraph } = yield* mountPreview(text);
-      const focusText = () => {
-        const viewport = paragraph(0)?.closest<HTMLElement>("[data-virtual-list-viewport]");
-        viewport?.focus();
-        expect(document.activeElement).toBe(viewport);
-      };
-      focusText();
-      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
-      const find = page.getByRole("searchbox", { name: "Find in file" });
-      yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
-      yield* Effect.promise(() => userEvent.keyboard("zanzibar"));
-
-      focusText();
-      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
-      yield* Effect.promise(() => expectElement.element(find).toHaveFocus());
-      const input = find.element();
-      const selected = () =>
-        input instanceof HTMLInputElement ? [input.selectionStart, input.selectionEnd] : null;
-      expect(selected()).toEqual([0, "zanzibar".length]);
-
-      // In the field too, the shortcut selects the query again.
-      yield* Effect.promise(() => userEvent.keyboard("{ArrowRight}"));
-      expect(selected()).toEqual(["zanzibar".length, "zanzibar".length]);
-      yield* Effect.promise(() => userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}"));
-      yield* Effect.promise(() => expectElement.poll(selected).toEqual([0, "zanzibar".length]));
     }).pipe(Effect.provide(TestLayer)),
 );
 

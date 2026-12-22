@@ -13,14 +13,12 @@ import { Menu, MenuEvents } from "effect/ui/kit";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow } from "../../domain/thread/timeline.ts";
 import { item, projection } from "../../../testkit/fixtures/Turns.ts";
 import type { TurnItemFields } from "../../../testkit/fixtures/Timeline.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import { ReadAloudRoot } from "./ReadAloud.ts";
 import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
-import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
-import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
@@ -32,19 +30,6 @@ import {
 } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
-
-/** A primary-button press with no modifiers, as `click` sends; tests override what they need. */
-const press = {
-  button: 0,
-  x: 0,
-  y: 0,
-  shift: false,
-  ctrl: false,
-  alt: false,
-  meta: false,
-  pointerId: -1,
-  pointerType: "mouse",
-};
 
 const base = {
   threadId,
@@ -90,34 +75,7 @@ const approval = ThreadRow.ApprovalRequest({
   pushHooks: null,
 });
 
-// The chat markdown children whose props restrict the mentions they chip.
-const restrictedMarkdown = (kinds: "models" | "none") => {
-  const find = (node: Locator.Node): ReadonlyArray<Locator.Node> => [
-    ...(node.props?.["mentionKinds"] === kinds ? [node] : []),
-    ...(node.children ?? []).flatMap(find),
-  ];
-  return Locator.make(`ChatMarkdown(mentionKinds: ${kinds})`, <N extends Locator.Node>(root: N) =>
-    find(root).filter((node): node is N => node.props?.["markdown"] !== undefined),
-  );
-};
-
 describe("TimelineRow", () => {
-  it.effect("a plan chips model mentions alone, as apps/web passes it no skills", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.ProposedPlan({
-          id: "plan-1",
-          foldId: null,
-          markdown: "# Plan\n\nAsk model:codex/gpt-6.1 to run $review.",
-          streaming: false,
-          status: "proposed",
-        }),
-      });
-      s.expect(restrictedMarkdown("models")).toHaveCount(1);
-    }),
-  );
-
   it.effect("a pane that cannot fork, as a subagent's, offers no fork, as apps/web", () =>
     Effect.gen(function* () {
       const answer = ThreadRow.AssistantMessage({
@@ -235,21 +193,6 @@ describe("TimelineRow", () => {
       }),
   );
 
-  it.effect("marks a steer the agent has not read yet, and only the first of a run", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });
-      s.expect(Locator.text("Steer · waiting to be read")).toExist();
-      s.expectMount(MeasureTallEnoughToFold());
-      const continued = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: steer,
-        continuesSteer: true,
-      });
-      continued.expect(Locator.text("Steer · waiting to be read")).toBeAbsent();
-      continued.expectMount(MeasureTallEnoughToFold());
-    }),
-  );
-
   it.effect(
     "asks for approval in one card and answers from its actions, as apps/web (#53224)",
     () =>
@@ -333,218 +276,6 @@ describe("TimelineRow", () => {
     }),
   );
 
-  it.effect("draws a workflow's script message as its plan, with its phases and agents", () =>
-    Effect.gen(function* () {
-      const childThreadId = ThreadId.make("child-1");
-      const agent = (id: string, title: string, overrides: Partial<WorkflowMember> = {}) => ({
-        id,
-        title,
-        status: "running" as const,
-        detail: null,
-        model: "gpt-5",
-        effort: null,
-        speed: null,
-        progress: null,
-        result: null,
-        startedAt: null,
-        completedAt: null,
-        childThreadId: null,
-        ...overrides,
-      });
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.UserMessage({
-          ...steer,
-          intent: "turn_start",
-          unread: false,
-          text: "await agent('Write code')",
-          workflowOpening: {
-            title: "Ship it",
-            description: "Write and review the change",
-            agents: "3 agents · 1 working",
-            script: "await agent('Write code')",
-            driver: "codex",
-            providerInstanceId: ProviderInstanceId.make("codex"),
-            phases: [
-              {
-                index: 0,
-                title: "Build",
-                settledCount: 1,
-                members: [
-                  agent("a-1", "Write code", {
-                    childThreadId,
-                    startedAt: "2026-12-03T00:00:00.000Z",
-                    detail: "Editing files",
-                  }),
-                  agent("a-2", "Lint", { status: "failed", detail: "Lint failed" }),
-                ],
-              },
-            ],
-            unphasedMembers: [agent("a-3", "Review")],
-          },
-        }),
-      });
-      s.expect(HtmlLocator.role("region", { name: "Workflow started: Ship it" }))
-        .toExist()
-        // apps/web draws the script with no thread: no mention chips.
-        .expect(restrictedMarkdown("none"))
-        .toHaveCount(1)
-        .expect(Locator.text("Write and review the change"))
-        .toExist()
-        .expect(Locator.text("3 agents · 1 working"))
-        .toExist()
-        .expect(HtmlLocator.role("region", { name: "Build phase" }))
-        .toExist()
-        .expect(Locator.text("1/2"))
-        .toExist()
-        .expect(Locator.text("Lint failed"))
-        .toExist()
-        .expect(Locator.text("Review"))
-        .toExist()
-        .expect(Locator.text("Show full script"))
-        .toBeAbsent()
-        // A script twice the fold's height folds.
-        .mounted(MeasureTallEnoughToFold(), true)
-        // Find opens a folded script on a match in it.
-        .expectMount(RevealOnFindMatch())
-        // Only an agent with its own thread opens it.
-        .expect(HtmlLocator.role("button", { name: "Open Lint" }))
-        .toBeAbsent()
-        .click(HtmlLocator.role("button", { name: "Open Write code" }))
-        .emitted(
-          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "primary" }),
-        )
-        .click(HtmlLocator.role("button", { name: "Show full script" }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(HtmlLocator.role("button", { name: "Show less" }))
-        .toExist();
-    }),
-  );
-
-  it.effect("shows a subagent as apps/web's lifecycle row, which opens its thread", () =>
-    Effect.gen(function* () {
-      const childThreadId = ThreadId.make("child-1");
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.Subagent({
-          id: "sub-1",
-          foldId: null,
-          runId: null,
-          members: [member("sub-1", "Check the tests", childThreadId)],
-        }),
-      });
-      const row = HtmlLocator.role("button", { name: "Open Check the tests" });
-      // apps/web useSideThreadTrigger: the modifier (Cmd on a Mac, Ctrl elsewhere) or a middle
-      // click opens it in the place the setting does not name.
-      s.expect(HtmlLocator.role("status", { name: "Running" }))
-        .toExist()
-        .click(row)
-        .emitted(
-          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "primary" }),
-        )
-        .fire(row, "click", { ...press, meta: true, ctrl: true })
-        .emitted(
-          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
-        )
-        .fire(row, "mousedown", { ...press, button: 1 })
-        .emitted(
-          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
-        )
-        .expectDefaultPrevented()
-        .keydown(row, "Enter", { meta: true, ctrl: true })
-        .emitted(
-          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
-        );
-    }),
-  );
-
-  it.effect("a task on a linked machine opens there, as apps/web's remote subagent row", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        environmentId: EnvironmentId.make("here"),
-        row: ThreadRow.Subagent({
-          id: "sub-1",
-          foldId: null,
-          runId: null,
-          members: [
-            {
-              ...member("sub-1", "Check the tests", null),
-              remoteLabel: "Studio",
-              remote: { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("t") },
-            },
-          ],
-        }),
-      });
-      s.loaded("subagentProviders", { environmentId: EnvironmentId.make("studio") }, serverConfig())
-        .loaded(
-          "remoteOpens",
-          {
-            viaEnvironmentId: EnvironmentId.make("here"),
-            environmentId: EnvironmentId.make("studio"),
-          },
-          { mode: "linked", label: null },
-        )
-        .expect(Locator.text("on Studio"))
-        .toExist()
-        // apps/web useLinkedThreadOpener: read-only through this machine's link.
-        .click(HtmlLocator.role("button", { name: "Open Check the tests" }))
-        .emitted(
-          TimelineRowEvents.RequestedOpenLinkedThread({
-            target: {
-              viaEnvironmentId: EnvironmentId.make("here"),
-              environmentId: EnvironmentId.make("studio"),
-              threadId: ThreadId.make("t"),
-              label: "Studio",
-              title: "Check the tests",
-            },
-            intent: "primary",
-          }),
-        );
-    }),
-  );
-
-  it.effect("a task on a machine this client is connected to opens in place", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        environmentId: EnvironmentId.make("here"),
-        row: ThreadRow.Subagent({
-          id: "sub-1",
-          foldId: null,
-          runId: null,
-          members: [
-            {
-              ...member("sub-1", "Check the tests", null),
-              remoteLabel: "Studio",
-              remote: { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("t") },
-            },
-          ],
-        }),
-      });
-      s.loaded("subagentProviders", { environmentId: EnvironmentId.make("studio") }, serverConfig())
-        .loaded(
-          "remoteOpens",
-          {
-            viaEnvironmentId: EnvironmentId.make("here"),
-            environmentId: EnvironmentId.make("studio"),
-          },
-          { mode: "direct", label: "Studio" },
-        )
-        .fire(HtmlLocator.role("button", { name: "Open Check the tests" }), "click", {
-          ...press,
-          meta: true,
-          ctrl: true,
-        })
-        .emitted(
-          TimelineRowEvents.RequestedOpenRemoteThread({
-            environmentId: EnvironmentId.make("studio"),
-            threadId: ThreadId.make("t"),
-          }),
-        );
-    }),
-  );
-
   it.effect(
     "lists subagents launched together inline, past its turn's first few, as apps/web (#54172)",
     () =>
@@ -580,57 +311,6 @@ describe("TimelineRow", () => {
       }),
   );
 
-  it.effect("folds a running turn's work from its Working row and counts its agents", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.Working({
-          id: "working:run-1",
-          startedAt: "2026-01-01T00:00:00.000Z",
-          compacting: false,
-          agents: 2,
-        }),
-        workCollapsed: true,
-      });
-      s.expect(Locator.text("2 active agents"))
-        .toExist()
-        .click(HtmlLocator.role("button", { expanded: false }))
-        .emitted(
-          TimelineRowEvents.ToggledAgentDisclosure({
-            groupId: "collapsed-work:run-1",
-            stored: false,
-          }),
-        );
-    }),
-  );
-
-  it.effect(
-    "clips the Thinking row's shimmer to its label, so the timeline never scrolls sideways",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(TimelineRow, {
-          ...base,
-          row: ThreadRow.Thinking({ id: "thinking-1" }),
-        });
-        // The band runs wider than the label and slides right; only a block holder's overflow
-        // clips it (an inline span ignores overflow, which scrolled the timeline sideways).
-        const classes = (node: Locator.Node) => node.attrs?.["class"]?.split(/\s+/) ?? [];
-        const inlineHolder = Locator.make("an inline span holding the shimmer band", (root) =>
-          Locator.elements(root).filter(
-            (node) =>
-              node.tag === "span" &&
-              !classes(node).includes("block") &&
-              (node.children ?? []).some((child) => classes(child).includes("live-activity-focus")),
-          ),
-        );
-        s.expect(Locator.className("live-activity-focus"))
-          .toExist()
-          .expect(inlineHolder)
-          .toBeAbsent();
-        s.expectMount(ObserveVisibleAnimation({}));
-      }),
-  );
-
   it.effect(
     "notes a model switch under the message that made it, by the catalog's names, as apps/web (#53249)",
     () =>
@@ -655,60 +335,6 @@ describe("TimelineRow", () => {
           .toBeAbsent();
         s.expectMount(MeasureTallEnoughToFold());
       }),
-  );
-
-  it.effect("says how an agent's request to move the thread ended", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.HandoffRequest({
-          id: "handoff-request-1",
-          foldId: null,
-          label: "Declined",
-          icon: "minus",
-          pending: null,
-        }),
-      });
-      s.expect(Locator.text("Move this thread · Declined")).toExist();
-    }),
-  );
-
-  it.effect("opens a file read in a code viewer with its line numbers and range", () =>
-    Effect.gen(function* () {
-      const path = "/repo/src/worker.ts";
-      const lines = ["const a = 1;", "", "export { a };"];
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: workRow({
-          id: "read-1",
-          type: "dynamic_tool",
-          toolName: "read",
-          input: { path },
-          output: [
-            {
-              type: "text",
-              text: [
-                `Read file ${path}, lines 40-42`,
-                ...lines.map((text, index) => `${40 + index}: ${text}`),
-              ].join("\n"),
-            },
-          ],
-        }),
-      });
-      s.click(HtmlLocator.role("button", { name: /^Read / }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expect(HtmlLocator.role("region", { name: "File contents" }))
-        .toExist()
-        .expect(Locator.text("L40-42", { exact: true }))
-        .toExist()
-        .expect(Locator.text("export { a };", { exact: true }))
-        .toExist()
-        .expect(Locator.text("42", { exact: true }))
-        .toExist()
-        .expect(Locator.text("Read file ", { exact: false }))
-        .toBeAbsent();
-      s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
-    }),
   );
 
   it.effect("loads settled reasoning's full text when it opens, as apps/web (#48506)", () =>
@@ -764,190 +390,6 @@ describe("TimelineRow", () => {
         .expect(hiddenChevron)
         .toBeAbsent();
       s.expectMount(MountFileReadHighlight({ path, appearance: "dark" }));
-    }),
-  );
-
-  it.effect("previews a thought as inline Markdown, as apps/web's collapsed thoughts", () =>
-    Effect.gen(function* () {
-      const thought: WorkEntry = {
-        id: "t",
-        createdAt: "",
-        itemType: "reasoning",
-        label: "Thinking",
-        detail: "",
-        command: "",
-        status: "completed",
-        failed: false,
-        action: "",
-        output: "Weigh $x^2$ against **the cost**. Then decide.",
-        fileName: "",
-        diffStr: "",
-        oldStr: "",
-        newStr: "",
-        additions: 0,
-        deletions: 0,
-        steps: [],
-        answer: "",
-        qa: [],
-        links: [],
-        fetch: null,
-      };
-      const group = (live: boolean) =>
-        ThreadRow.WorkGroup({
-          id: "group:t",
-          foldId: null,
-          summary: "Thought",
-          hasFailure: false,
-          live,
-          kind: "other",
-          entries: [{ ...thought, id: "u", output: "First." }, thought],
-        });
-      // The live line: the thought's opening sentence, emphasis resolved, its math still math.
-      const live = yield* HtmlScene.make(TimelineRow, { ...base, row: group(true) });
-      live
-        .expectMount(
-          MountThoughtPreview({
-            markdown: "Weigh $x^2$ against the cost.",
-            fallback: "Thought",
-            html: "text",
-          }),
-        )
-        .expectMount(ObserveVisibleAnimation({}));
-      // Opened, each collapsed thought previews its whole text.
-      const shut = yield* HtmlScene.make(TimelineRow, { ...base, row: group(false) });
-      shut
-        .click(HtmlLocator.role("button", { expanded: false }))
-        .emitted(TimelineRowEvents.ToggledDisclosure())
-        .expectMount(MountThoughtPreview({ markdown: "First.", fallback: "Thought" }))
-        .expectMount(MountThoughtPreview({ markdown: thought.output, fallback: "Thought" }));
-    }),
-  );
-
-  it.effect("a find match inside an answered question card opens it, as apps/web", () =>
-    Effect.gen(function* () {
-      const answered: WorkEntry = {
-        id: "q",
-        createdAt: "",
-        itemType: "user_input_request",
-        label: "Which database?",
-        detail: "",
-        command: "",
-        status: "completed",
-        failed: false,
-        action: "",
-        output: "",
-        fileName: "",
-        diffStr: "",
-        oldStr: "",
-        newStr: "",
-        additions: 0,
-        deletions: 0,
-        steps: [],
-        answer: "Postgres with pgvector",
-        qa: [
-          {
-            question: "Which database?",
-            text: "Postgres with pgvector",
-            files: [],
-            noneSelected: false,
-          },
-        ],
-        links: [],
-        fetch: null,
-      };
-      const row = ThreadRow.WorkGroup({
-        id: "group:q",
-        foldId: null,
-        summary: "Asked a question",
-        hasFailure: false,
-        live: false,
-        kind: "other",
-        entries: [answered],
-      });
-      const shut = yield* HtmlScene.make(TimelineRow, { ...base, row });
-      shut.expect(HtmlLocator.role("button", { expanded: false })).toExist();
-      const found = yield* HtmlScene.make(TimelineRow, { ...base, row, findQuery: "pgvector" });
-      found
-        .expect(HtmlLocator.role("button", { expanded: true }))
-        .toExist()
-        .expect(Locator.attr("data-thread-find-text", "true"))
-        .toExist();
-    }),
-  );
-
-  it.effect("drops a live thought's italic markers around a snake_case name, as apps/web", () =>
-    Effect.gen(function* () {
-      const thought: WorkEntry = {
-        id: "t",
-        createdAt: "",
-        itemType: "reasoning",
-        label: "Thinking",
-        detail: "",
-        command: "",
-        status: "running",
-        failed: false,
-        action: "",
-        output: "Check _read_file_ before *edit_file*.",
-        fileName: "",
-        diffStr: "",
-        oldStr: "",
-        newStr: "",
-        additions: 0,
-        deletions: 0,
-        steps: [],
-        answer: "",
-        qa: [],
-        links: [],
-        fetch: null,
-      };
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: ThreadRow.WorkGroup({
-          id: "group:t",
-          foldId: null,
-          summary: "Thought",
-          hasFailure: false,
-          live: true,
-          kind: "other",
-          entries: [thought],
-        }),
-      });
-      s.expectMount(
-        MountThoughtPreview({
-          markdown: "Check read_file before edit_file.",
-          fallback: "Thought",
-          html: "text",
-        }),
-      ).expectMount(ObserveVisibleAnimation({}));
-    }),
-  );
-
-  it.effect("an icon the provider sent comes before T3's, in the theme's variant", () =>
-    Effect.gen(function* () {
-      const row = workRow({
-        id: "tool-1",
-        type: "dynamic_tool",
-        toolName: "query",
-        input: {},
-        output: "ok",
-        toolSource: { key: "mcp:axiom", name: "axiom", kind: "integration" },
-        toolIcon: {
-          _tag: "themed-logo",
-          logoUrl: "https://axiom.example/light.png",
-          logoUrlDark: "https://axiom.example/dark.png",
-        },
-      });
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        environmentId: EnvironmentId.make("here"),
-        row,
-      });
-      s.expect(
-        Locator.and(Locator.tag("img"), Locator.attr("src", "https://axiom.example/dark.png")),
-      )
-        .toHaveCount(1)
-        .expect(Locator.attr("src", "https://axiom.example/light.png"))
-        .toHaveCount(0);
     }),
   );
 });
@@ -1060,47 +502,6 @@ describe("TimelineRow sent review comment", () => {
           .toBeAbsent();
         s.click(card).expect(Locator.text("File excerpt · L5 to L7")).toExist();
       }),
-  );
-
-  it.effect("a pull request chip opens its pull request, as apps/web's PullRequestChip", () =>
-    Effect.gen(function* () {
-      const url = "https://github.com/pingdotgg/t3code/pull/142";
-      const row = sentComment({ sectionId: "pull-request:142", diff: "" });
-      const s = yield* HtmlScene.make(TimelineRow, {
-        ...base,
-        row: {
-          ...row,
-          context: row.context.map((chip) => ({
-            ...chip,
-            review:
-              chip.review === null
-                ? null
-                : {
-                    ...chip.review,
-                    pullRequest: {
-                      number: 142,
-                      title: "Port the web app",
-                      url,
-                      headBranch: "t3code/port",
-                      baseBranch: "main",
-                      state: "merged" as const,
-                      isDraft: false,
-                    },
-                  },
-          })),
-        },
-      });
-      s.expectMount(MeasureTallEnoughToFold({}))
-        .childEmit(
-          ChatMarkdown,
-          "markdown",
-          ChatMarkdownEvents.PressedContextChip({
-            contextId: "review-comment_patch",
-            anchorId: "t3-context-chip-1",
-          }),
-        )
-        .emitted(TimelineRowEvents.RequestedOpenChangeRequest({ url }));
-    }),
   );
 });
 

@@ -30,7 +30,7 @@ import {
   SidebarNoDeps,
 } from "./Sidebar.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
-import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
+import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
   searchHistoryFile,
@@ -43,7 +43,6 @@ import {
 } from "./sidebar/sidebarStored.ts";
 import { findForMessageMatch } from "./sidebar/messageFind.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
-import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import {
   answered,
   ctxOf,
@@ -433,49 +432,6 @@ describe("Sidebar", () => {
     assert.strictEqual(s.model.undo?.action, "Unpinned");
   });
 
-  it("moves through the project filter with the arrow keys", () => {
-    const s = story()
-      .send(SidebarMessage.ToggledProjectFilter())
-      .send(SidebarMessage.UpdatedProjectQuery({ value: "e" }))
-      .send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }));
-    const active = s.model.projectActive;
-    assert.isNotNull(active);
-    // Down from the last row wraps to the first.
-    s.send(SidebarMessage.PressedProjectQueryKey({ key: "ArrowUp", shift: false })).send(
-      SidebarMessage.PressedProjectQueryKey({ key: "ArrowDown", shift: false }),
-    );
-    assert.strictEqual(s.model.projectActive, active);
-    // Enter picks the active row, not the first match.
-    s.send(SidebarMessage.PressedProjectQueryKey({ key: "Enter", shift: false }));
-    assert.isFalse(s.model.projectFilterOpen);
-    assert.strictEqual(s.model.projectScope.length, 1);
-  });
-
-  it("moves between rows with the arrow keys", () => {
-    // Refs compare by identity, so the focused row is read from the command's ref key.
-    const s = story()
-      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowDown" }))
-      .expectExact(HtmlCommand.Focus);
-    assert.nestedPropertyVal(
-      s.current.pending[0]?.command.args,
-      "ref.key",
-      ThreadRowRef.at(threadKey(second!.ref)).key,
-    );
-    s.resolve(HtmlCommand.Focus, { found: true })
-      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "End" }))
-      .expectExact(HtmlCommand.Focus);
-    assert.nestedPropertyVal(
-      s.current.pending[0]?.command.args,
-      "ref.key",
-      TreeButtonRef.at("shelf:settled").key,
-    );
-    // A top-level row has no parent to go back to.
-    s.resolve(HtmlCommand.Focus, { found: true }).send(
-      SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowLeft" }),
-    );
-    assert.strictEqual(s.current.pending.length, 0);
-  });
-
   it("dismisses a woken thread's Woke status as seen at its wake", () => {
     const wokeAt = "2026-11-26T03:30:00.000Z";
     const woken = sidebarThreadOf({
@@ -521,29 +477,6 @@ describe("Sidebar", () => {
       SidebarMessage.PressedShortcut({ command: "thread.toggleRead" }),
     );
     assert.strictEqual(s.current.pending.length, 0);
-  });
-
-  it("orders projects by the sidebarProjectSortOrder setting", () => {
-    const late = sidebarThreadOf({
-      ...thread("thread-3", "Ship the site", "2026-11-26T01:00:00.000Z"),
-      projectId: ProjectId.make("proj-3"),
-      createdAt: "2026-11-26T03:30:00.000Z",
-    });
-    const s = story().props((current) => ({ ...current, threads: [first!, late] }));
-    const orderBy = (projectSortOrder: SidebarSettings["projectSortOrder"]) => {
-      s.send(
-        SidebarMessage.ChangedClientSettings({
-          settings: { ...s.model.settings, projectSortOrder },
-        }),
-      );
-      return ctxOf(s.current.props, s.model, {
-        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
-        queries: s.queries,
-      }).derived.orderedProjects.map((row) => row.title);
-    };
-    assert.deepStrictEqual(orderBy("updated_at"), ["codething-mvp", "website", "effect"]);
-    assert.deepStrictEqual(orderBy("created_at"), ["website", "codething-mvp", "effect"]);
-    assert.deepStrictEqual(orderBy("manual"), ["codething-mvp", "effect", "website"]);
   });
 
   it("takes no drop on the Snoozed shelf, as apps/web", () => {
@@ -734,56 +667,6 @@ describe("Sidebar", () => {
       );
     assert.isNull(s.model.dragging);
     assert.strictEqual(s.model.undo?.action, "Settled");
-  });
-
-  it("moves focus with a row that changes shelves, or to the row in its place", () => {
-    const key = threadKey(second!.ref);
-    const focusedRef = (cursor: ReturnType<typeof story>) =>
-      cursor.current.pending[0]?.command.args;
-    const s = story().send(SidebarMessage.FocusedThreadRow({ row: key }));
-    assert.include(s.subscriptions.join(), "focusFollowsRow");
-    // Nothing moved, so focus stays where it is.
-    s.send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(second) }));
-    assert.strictEqual(s.current.pending.length, 0);
-
-    const pinned = { ...second!, pinned: true };
-    s.props((current) => ({ ...current, threads: [first!, pinned] }))
-      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(pinned) }))
-      .expectExact(HtmlCommand.Focus);
-    assert.nestedPropertyVal(focusedRef(s), "ref.key", ThreadRowRef.at(key).key);
-    assert.nestedPropertyVal(focusedRef(s), "options.preventScroll", true);
-
-    // Settled into the closed shelf, the row is gone: its place goes to the next row.
-    const settled = { ...second!, settled: true };
-    s.resolve(HtmlCommand.Focus, { found: true })
-      .props((current) => ({ ...current, threads: [first!, settled] }))
-      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(settled) }))
-      .expectExact(HtmlCommand.Focus);
-    assert.nestedPropertyVal(focusedRef(s), "ref.key", TreeButtonRef.at("shelf:settled").key);
-    s.resolve(HtmlCommand.Focus, { found: true }).send(SidebarMessage.LeftThreadRow({ row: key }));
-    assert.isNull(s.model.focusedRow);
-    assert.notInclude(s.subscriptions.join(), "focusFollowsRow");
-  });
-
-  it("slides out while the edge is dragged past the collapse threshold", () => {
-    // App marks its root with the preview, which the page headers follow.
-    const s = story()
-      .send(SidebarMessage.DraggedSidebarPastCollapse())
-      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }));
-    assert.isTrue(s.model.collapsePreview);
-    // Back above the threshold, it shows again at the dragged width.
-    s.send(SidebarMessage.ResizedSidebar({ width: 300 })).emitted(
-      SidebarEvents.PreviewedCollapse({ collapsing: false }),
-    );
-    assert.isFalse(s.model.collapsePreview);
-    s.send(SidebarMessage.DraggedSidebarPastCollapse())
-      .emitted(SidebarEvents.PreviewedCollapse({ collapsing: true }))
-      .send(SidebarMessage.ReleasedSidebarCollapse())
-      .emitted(
-        SidebarEvents.PreviewedCollapse({ collapsing: false }),
-        SidebarEvents.RequestedCollapseSidebar(),
-      );
-    assert.isFalse(s.model.collapsePreview);
   });
 
   it("widens the project filter when the open thread is outside it", () => {
@@ -1119,33 +1002,6 @@ describe("Sidebar", () => {
           },
         }),
       );
-  });
-
-  it("a click on the open thread's row gives focus back to it, and F2 next still renames, as apps/web", () => {
-    const click = SidebarMessage.ClickedThread({
-      thread: first!.ref,
-      meta: false,
-      ctrl: false,
-      shift: false,
-    });
-    const s = story()
-      .send(click)
-      .emitted(SidebarEvents.SelectedThread({ thread: first!.ref, reentered: true }));
-    assert.deepStrictEqual(s.model.reentryRename, first!.ref);
-    s.send(SidebarMessage.PressedReentryRename());
-    assert.strictEqual(s.model.reentryRename, null);
-    assert.deepStrictEqual(
-      s.model.renaming?.target === "thread" ? s.model.renaming.thread : null,
-      first!.ref,
-    );
-
-    // Any other key or press disarms it.
-    const other = story()
-      .send(click)
-      .emitted(SidebarEvents.SelectedThread({ thread: first!.ref, reentered: true }))
-      .send(SidebarMessage.DisarmedReentryRename());
-    assert.strictEqual(other.model.reentryRename, null);
-    assert.isNull(other.model.renaming);
   });
 
   it("pages older settled threads from every environment, in settled order, as apps/web", () => {

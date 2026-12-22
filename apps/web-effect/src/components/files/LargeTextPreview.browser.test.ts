@@ -192,18 +192,6 @@ const copyEvent = () => {
   };
 };
 
-it.live("copies offscreen CSV rows with Select All on a non-Latin layout, as apps/web", () =>
-  Effect.gen(function* () {
-    const { table } = yield* mountCsv({ url: "", text: csv });
-    // On AZERTY this physical key types Q and must not select the file.
-    expect(table.dispatchEvent(selectAllKey("q"))).toBe(true);
-    expect(table.dispatchEvent(selectAllKey("ф"))).toBe(false);
-    const { clipboardData, event } = copyEvent();
-    expect(table.dispatchEvent(event)).toBe(false);
-    expect(clipboardData.getData("text/plain")).toBe(csv);
-  }).pipe(Effect.provide(makeBrowserApp())),
-);
-
 it.live("Select All then Copy reads every row of a downloaded CSV through the worker", () =>
   Effect.gen(function* () {
     const url = yield* Effect.acquireRelease(

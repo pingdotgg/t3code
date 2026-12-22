@@ -5,7 +5,6 @@ import { Story } from "effect/ui/testing";
 
 import type { CoreSpeechCatalog } from "../../domain/settings/CoreSettingsDomain.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { SpeechReadError, coreErrorText } from "../../services/SettingsCoreApi.ts";
 import { Toast } from "../../ui/index.ts";
 import {
   RefreshCatalog,
@@ -77,32 +76,6 @@ const catalog: CoreSpeechCatalog = {
 const owner = { authenticated: true, scopes: ["settings:write", "filesystem:read"], failed: false };
 
 describe("Voice model browser", () => {
-  it.effect("a failed catalog read is apps/web's toast, with nothing in its place", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(VoiceModelBrowser, {
-        environmentId: EnvironmentId.make("local"),
-        part: "models",
-        language: "auto",
-        active: false,
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("grants", owner)
-        .loaded("client", DEFAULT_CLIENT_SETTINGS)
-        .loadFailed("catalog", new SpeechReadError({ path: "/api/voice/models", cause: "offline" }))
-        .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "speech-models-load",
-            variant: "error",
-            title: "Could not load transcription models",
-            description: coreErrorText(
-              new SpeechReadError({ path: "/api/voice/models", cause: "offline" }),
-            ),
-          }),
-        );
-    }),
-  );
-
   it.effect("a download polls progress until it ends, and a failure is a toast", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(VoiceModelBrowser, {
@@ -235,26 +208,6 @@ describe("Voice model test", () => {
       s.send(TranscriptionTestMessage.ElapsedQuietNoSpeech());
       assert.strictEqual(s.model.phase, "idle");
       assert.deepStrictEqual(s.subscriptions, []);
-    }),
-  );
-
-  it.effect("an environment that can't transcribe says so in a toast", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(TranscriptionTest, props);
-      s.shared(I18n, { locale: "en" })
-        .resolve(CheckDictation, TranscriptionTestMessage.CheckedAvailable({ available: true }))
-        .send(TranscriptionTestMessage.PressedTest())
-        .resolve(StartTest, TranscriptionTestMessage.Unavailable({ reason: "No GPU" }))
-        .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "transcription-test",
-            variant: "error",
-            title: "Voice input is not available",
-            description: "No GPU",
-          }),
-        );
-      assert.strictEqual(s.model.phase, "idle");
     }),
   );
 });

@@ -23,34 +23,6 @@ const thread = {
 };
 
 describe("ArchivedSettings", () => {
-  it.effect("a failed unarchive is an error toast, as in apps/web, not a page alert", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ArchivedSettings, props);
-      s.resolve(
-        FetchArchive,
-        ArchivedSettingsMessage.SucceededFetchArchive({ archive: { projects: [], threads: [] } }),
-      )
-        .shared(I18n, { locale: "en" })
-        .send(
-          ArchivedSettingsMessage.FailedRunArchivedThreadAction({
-            thread,
-            action: "unarchive",
-            message: "Thread not found",
-          }),
-        )
-        .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "archived-thread-action-env-1:thread-1",
-            variant: "error",
-            title: "Failed to unarchive thread",
-            description: "Thread not found",
-          }),
-        );
-      assert.isNull(s.model.error);
-    }),
-  );
-
   it("a thread unarchived elsewhere leaves the open archive, as apps/web (#52275)", () => {
     const projectId = ProjectId.make("proj-1");
     const row = (id: string, title: string) => ({

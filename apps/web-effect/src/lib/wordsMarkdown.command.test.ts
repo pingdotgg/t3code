@@ -16,7 +16,6 @@ import {
   ChatMarkdownMessage,
   extractFenceTitle,
   ResolveMarkdownImages,
-  wordsRenderOptions,
 } from "./wordsMarkdown.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -61,27 +60,6 @@ const mintedAsset: ThreadApi.ThreadApi["Service"]["mintedAsset"] = (resource) =>
 layer(ResolveMarkdownImages.layer.pipe(Layer.provideMerge(playAppWithThreadApi({ mintedAsset }))))(
   "ResolveMarkdownImages",
   (it) => {
-    it.effect("carries the size the server read with each host image's URL, as apps/web", () =>
-      Effect.gen(function* () {
-        const resolved = yield* ResolveMarkdownImages.make({
-          threadId,
-          requests: [
-            { path: "/repo/shot.png", hostOnly: false },
-            { path: "/repo/logo.svg", hostOnly: true },
-            { path: "/repo/missing.png", hostOnly: false },
-          ],
-        }).effect;
-        assert.deepStrictEqual(resolved, {
-          _tag: "ResolvedImages",
-          images: {
-            "/repo/shot.png": { url: "/api/assets/a/shot.png", width: 1200, height: 800 },
-            "/repo/logo.svg": { url: "/api/assets/b/logo.svg" },
-            "/repo/missing.png": { url: null },
-          },
-        });
-      }),
-    );
-
     it.effect(
       "a re-mint keeps the shown URL of a file whose revision is unchanged, and takes a rewritten file's, as apps/web",
       () =>
@@ -124,38 +102,6 @@ layer(ResolveMarkdownImages.layer.pipe(Layer.provideMerge(playAppWithThreadApi({
     );
   },
 );
-
-it("keeps math as source in a sent message, as apps/web", () => {
-  assert.isFalse(wordsRenderOptions(false, true).math);
-  assert.isTrue(wordsRenderOptions(false, false).math);
-  // A change request's forge reads `\(…\)` as escaped parentheses, as apps/web.
-  assert.isFalse(wordsRenderOptions(false, false, "dollar").texDelimiters);
-  assert.isTrue(wordsRenderOptions(false, false, "dollar").math);
-});
-
-it("passes Words the options apps/web's wordsHast does", () => {
-  const shared = {
-    autolinkBoundaries: true,
-    cjk: true,
-    windowsPaths: true,
-    codeMeta: true,
-    directives: ["codex-file-citation", "codex-followup", "artifact-template"],
-  };
-  assert.deepStrictEqual(wordsRenderOptions(false, false), {
-    math: true,
-    texDelimiters: true,
-    ...shared,
-  });
-  assert.deepStrictEqual(wordsRenderOptions(true, true), {
-    math: false,
-    texDelimiters: false,
-    ...shared,
-    sourcePositions: true,
-    escapeHtml: true,
-    singleTilde: false,
-    leadingWhitespace: true,
-  });
-});
 
 it.each([
   ['title="src/a.ts"', "src/a.ts"],

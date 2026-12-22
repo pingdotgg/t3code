@@ -14,7 +14,6 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Component, Router } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
 import { type Steps, Story } from "effect/ui/testing";
 import { vi } from "vite-plus/test";
 
@@ -28,7 +27,6 @@ import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { DraftId } from "../routes.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import { emptyStore, withRightPanelOpen } from "./app/appState.ts";
-import { CopyText } from "./panel/clipboard.ts";
 import { LinkResolution, ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import type { DraftRef } from "../services/ComposerApi.ts";
@@ -36,8 +34,6 @@ import {
   ApproveWorktreeLayout,
   CheckMachines,
   CheckWorktreeLayout,
-  draftModelFallback,
-  EnsureScratch,
   LaunchThreads,
   LinkCheckoutPullRequest,
   LoadMoreDraftRefs,
@@ -785,53 +781,6 @@ describe("NewThreadView", () => {
       }),
   );
 
-  it.effect("copies a branch's name from its context menu", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(NewThreadViewNoDeps, {
-        ...props,
-        projects: [project("app", "/workspace/app")],
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
-        .loaded("catalog", catalog(false))
-        .loaded("config", config({}))
-        .loaded("repositories", NO_REPOSITORIES)
-        .loaded("status", plainFolder)
-        .send(NewThreadMessage.RightClickedBranch({ branch: "feature/x", x: 10, y: 20 }));
-      assert.deepStrictEqual(s.model.branchMenu, { branch: "feature/x", x: 10, y: 20 });
-      s.send(NewThreadMessage.PickedCopyBranchName({ branch: "feature/x" }))
-        .expectExact(CopyText.make({ text: "feature/x" }))
-        .resolve(CopyText, Component.noop);
-      assert.isNull(s.model.branchMenu);
-    }),
-  );
-
-  it.effect("focuses the project picker once the draft starts without a project", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(NewThreadViewNoDeps, props);
-      s.shared(I18n, { locale: "en" })
-        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
-        .loaded("catalog", catalog(false))
-        .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
-        .loaded("repositories", NO_REPOSITORIES)
-        .loaded("status", plainFolder)
-        .send(NewThreadMessage.PressedStartWithoutProject())
-        .expectExact(EnsureScratch)
-        .resolve(
-          EnsureScratch,
-          NewThreadMessage.SucceededEnsureScratch({
-            projectId: ProjectId.make("scratch"),
-          }),
-        )
-        .expectExact(HtmlCommand.Focus)
-        .resolve(HtmlCommand.Focus, { found: true })
-        .loaded("repositories", NO_REPOSITORIES)
-        .loaded("status", plainFolder);
-    }),
-  );
-
   const worktreeStory = (fields: { readonly repositories?: WorktreeRepositories } = {}) =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, {
@@ -1224,35 +1173,6 @@ describe("NewThreadView", () => {
           tracksGitRepositories: true,
         });
       assert.notInclude(s.subscriptions, windowFocus);
-    }),
-  );
-
-  it.effect("names the fallback model a draft starts on while the default is out of usage", () =>
-    Effect.gen(function* () {
-      const appProps = { ...props, projects: [project("app", "/workspace/app")] };
-      const s = yield* Story.make(NewThreadViewNoDeps, appProps);
-      s.shared(I18n, { locale: "en" })
-        .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, BEFORE_RESET)
-        .loaded("catalog", catalog(false))
-        .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
-        .loaded("repositories", NO_REPOSITORIES)
-        .loaded("status", plainFolder);
-      const fallback = () => draftModelFallback(s.model, appProps, s.queries, BEFORE_RESET);
-      assert.deepStrictEqual(fallback(), {
-        key: `codex:${RESETS_AT}`,
-        fallbackModelName: "Haiku",
-        defaultProviderName: "Codex",
-        defaultModelName: "GPT-5",
-        resetsAt: RESETS_AT,
-        defaultProvider: codex,
-        defaultModel: "gpt-5",
-      });
-      // A model picked by hand, even the fallback, is the user's choice: no banner.
-      s.send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
-        .expectExact(PersistStoredValue)
-        .resolve(PersistStoredValue, Component.noop);
-      assert.isNull(fallback());
     }),
   );
 

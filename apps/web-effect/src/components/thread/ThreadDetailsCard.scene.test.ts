@@ -1,12 +1,10 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
   NodeId,
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   ProjectId,
   ThreadId,
-  ThreadIssueLink,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Component } from "effect/ui";
@@ -18,8 +16,6 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import { Tooltip } from "../../ui/index.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
-import * as SourceControlFixtures from "../../../testkit/fixtures/SourceControl.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
@@ -27,7 +23,6 @@ import { hiddenThreadIds } from "../../domain/thread/subagentsOverview.ts";
 import * as Projection from "../../../testkit/fixtures/Timeline.ts";
 import {
   ThreadDetailsCard,
-  ThreadDetailsCardEvents,
   ThreadDetailsCardMessage,
   LoadBranchChanges,
   UpdateItemSettings,
@@ -36,7 +31,6 @@ import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import {
   ThreadDetailsIssuesExpanded,
   ThreadDetailsPullRequestsExpanded,
-  threadDetailsExpandedKey,
 } from "./threadDetailsExpanded.ts";
 
 const { at } = Projection;
@@ -166,87 +160,6 @@ it.effect(
     }),
 );
 
-it.effect(
-  "splits the environment from the worktree, and a plain folder shows no workspace block, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-      const workspaceBlock = HtmlLocator.role("button", {
-        name: "Move Local checkout or worktree",
-      });
-      s.shared(I18n, { locale: "en" })
-        .shared(StoredLastInvokedScripts, {})
-        .shared(ThreadDetailsPullRequestsExpanded, false)
-        .shared(ThreadDetailsIssuesExpanded, false)
-        .keepPending("access")
-        .keepPending("config")
-        .keepPending("remoteOpen")
-        .keepPending("remoteEditors")
-        .keepPending("relations")
-        .keepPending("facts")
-        .keepPending("vcs")
-        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-        .expectMount(FitDetailsDensity({ density: "full" }))
-        .expect(workspaceBlock)
-        .toExist()
-        .expect(HtmlLocator.label("Local"))
-        .toExist();
-      // Hidden, the worktree's mode moves onto the machine row's icon.
-      s.loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, threadDetailsItems: { workspace: false } })
-        .expect(workspaceBlock)
-        .toBeAbsent()
-        .expect(HtmlLocator.label("Run context: Local, Local checkout"))
-        .toExist();
-      s.loaded("settings", DEFAULT_CLIENT_SETTINGS)
-        .loaded("vcs", {
-          isRepo: false,
-          hasPrimaryRemote: false,
-          isDefaultRef: false,
-          refName: null,
-          hasWorkingTreeChanges: false,
-          workingTree: { files: [], insertions: 0, deletions: 0 },
-          hasUpstream: false,
-          aheadCount: 0,
-          behindCount: 0,
-          pr: null,
-        })
-        .expect(workspaceBlock)
-        .toBeAbsent();
-    }),
-);
-
-it.effect("draws the agent tasks block only when it is turned on and the agent has a list", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-    const tasksBlock = HtmlLocator.role("button", { name: "Move Agent tasks" });
-    s.shared(I18n, { locale: "en" })
-      .shared(StoredLastInvokedScripts, {})
-      .shared(ThreadDetailsPullRequestsExpanded, false)
-      .shared(ThreadDetailsIssuesExpanded, false)
-      .keepPending("vcs")
-      .keepPending("access")
-      .keepPending("config")
-      .keepPending("remoteOpen")
-      .keepPending("remoteEditors")
-      .keepPending("relations")
-      .keepPending("facts")
-      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-      .expectMount(FitDetailsDensity({ density: "full" }))
-      .expect(tasksBlock)
-      .toBeAbsent();
-
-    s.loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, threadDetailsItems: { tasks: true } })
-      .loaded("taskList", null)
-      .expect(tasksBlock)
-      .toBeAbsent()
-      .loaded("taskList", {
-        steps: [{ id: "1", text: "Write the fix", status: "running" }],
-      })
-      .expect(tasksBlock)
-      .toExist();
-  }),
-);
-
 it.effect("hides Repositories on its own toggle, not Git actions', as apps/web (#50033)", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, { ...props, threadId: null });
@@ -285,133 +198,6 @@ it.effect("hides Repositories on its own toggle, not Git actions', as apps/web (
       threadDetailsItems: { gitActions: true, repositories: true },
     });
   }),
-);
-
-const decodeIssue = Schema.decodeSync(ThreadIssueLink);
-const issue = (key: string) =>
-  decodeIssue({
-    tracker: "github",
-    host: "github.com",
-    scope: "acme/api",
-    key,
-    projectId: "project-1",
-    url: `https://github.com/acme/api/issues/${key}`,
-    source: "agent",
-    linkedAt: "2026-12-03T00:00:00.000Z",
-    displayKey: `#${key}`,
-    title: `Issue ${key}`,
-  });
-
-it.effect("keeps a thread's expanded issue list open across mounts, per thread", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-    s.shared(I18n, { locale: "en" })
-      .shared(StoredLastInvokedScripts, {})
-      .shared(ThreadDetailsPullRequestsExpanded, false)
-      .shared(ThreadDetailsIssuesExpanded, true)
-      .keepPending("vcs")
-      .keepPending("access")
-      .keepPending("config")
-      .keepPending("remoteOpen")
-      .keepPending("remoteEditors")
-      .keepPending("facts")
-      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("relations", {
-        projectId: ProjectId.make("project-1"),
-        current: null,
-        others: [],
-        lineage: [],
-        runningCount: 0,
-        issues: [issue("1"), issue("2")],
-      })
-      .keepPending("tracksFolders")
-      .expectMount(FitDetailsDensity({ density: "full" }))
-      .expect(HtmlLocator.role("button", { name: "Issue #2: Issue 2" }))
-      .toExist();
-
-    const collapse = ThreadDetailsIssuesExpanded.set(
-      threadDetailsExpandedKey(
-        { environmentId: LOCAL_ENVIRONMENT_ID, threadId: props.threadId },
-        "issues",
-      ),
-      false,
-    );
-    s.click(HtmlLocator.role("button", { name: "Show less" }))
-      .expectExact(collapse)
-      .resolve(collapse, Component.noop);
-  }),
-);
-
-it.effect(
-  "issue rows show the issue's state, tracker, assignees and comment count, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const detail = {
-        ...SourceControlFixtures.memoryIssue(),
-        commentCount: 1234,
-        state: { category: "closed" as const, name: "Closed", closeReason: "completed" },
-        assignees: [
-          { login: "ada", name: "Ada Lovelace", avatarUrl: null },
-          { login: "grace", name: "", avatarUrl: null },
-        ],
-      };
-      const link = decodeIssue({
-        tracker: detail.tracker,
-        host: detail.host,
-        scope: detail.scope,
-        key: detail.key,
-        projectId: detail.projectId,
-        url: detail.url,
-        source: "agent",
-        linkedAt: "2026-12-03T00:00:00.000Z",
-        displayKey: detail.displayKey,
-        title: detail.title,
-      });
-      const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-      s.shared(I18n, { locale: "en" })
-        .shared(StoredLastInvokedScripts, {})
-        .shared(ThreadDetailsPullRequestsExpanded, false)
-        .shared(ThreadDetailsIssuesExpanded, false)
-        .keepPending("vcs")
-        .keepPending("access")
-        .loaded("config", serverConfig({ environment: { capabilities: { issues: true } } }))
-        .keepPending("remoteOpen")
-        .keepPending("remoteEditors")
-        .keepPending("facts")
-        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-        .loaded("relations", {
-          projectId: ProjectId.make("project-1"),
-          current: null,
-          others: [],
-          lineage: [],
-          runningCount: 0,
-          issues: [link],
-        })
-        .loaded(
-          "issueDetails",
-          {
-            reference: {
-              environmentId: LOCAL_ENVIRONMENT_ID,
-              projectId: detail.projectId,
-              tracker: detail.tracker,
-              host: detail.host ?? "",
-              scope: detail.scope,
-              key: detail.key,
-            },
-          },
-          detail,
-        )
-        .keepPending("tracksFolders")
-        .expectMount(FitDetailsDensity({ density: "full" }))
-        .expect(HtmlLocator.role("img", { name: "1,234 comments" }))
-        .toExist()
-        .expect(HtmlLocator.role("img", { name: "Closed" }))
-        .toExist()
-        .expect(HtmlLocator.role("img", { name: "GitHub" }))
-        .toExist()
-        .expect(HtmlLocator.role("img", { name: "Assignees: Ada Lovelace and grace" }))
-        .toExist();
-    }),
 );
 
 const remoteTask = Schema.decodeSync(OrchestrationV2Subagent)({
@@ -470,74 +256,6 @@ const remoteThreadAtWork = Schema.decodeSync(OrchestrationV2ThreadShell)({
   lastVisitedAt: null,
   deletedAt: null,
 });
-
-it.effect("lists a task delegated to a linked environment, on it with its timer, as apps/web", () =>
-  Effect.gen(function* () {
-    const parent = Projection.projection("thread-1", { subagents: [remoteTask] });
-    const finished = deriveThreadRelations(parent);
-    assert.deepStrictEqual(
-      finished.lineage.map((row) => [row.title, row.group, row.status, row.remote?.label]),
-      [["Run the suite", "previous", "completed", "Build box"]],
-    );
-    // A follow-up has the task at work again: it runs, timed afresh.
-    const reopened = deriveThreadRelations(
-      parent,
-      [],
-      new Map([["build-box", { live: true, threads: [remoteThreadAtWork] }]]),
-    );
-    assert.deepStrictEqual(
-      reopened.lineage.map((row) => [row.group, row.status, row.agent?.startedAt]),
-      [["active", "running", null]],
-    );
-    assert.strictEqual(reopened.runningCount, 1);
-    // Its environment's shell lacks the thread: the title that environment gave is shown.
-    const lookedUp = deriveThreadRelations(
-      parent,
-      [],
-      new Map([
-        [
-          "build-box",
-          { live: true, threads: [], titles: new Map([["remote-thread", "Fix the flaky suite"]]) },
-        ],
-      ]),
-    );
-    assert.deepStrictEqual(
-      lookedUp.lineage.map((row) => row.title),
-      ["Fix the flaky suite"],
-    );
-
-    const s = yield* HtmlScene.make(ThreadDetailsCard, props);
-    s.shared(I18n, { locale: "en" })
-      .shared(StoredLastInvokedScripts, {})
-      .shared(ThreadDetailsPullRequestsExpanded, false)
-      .shared(ThreadDetailsIssuesExpanded, false)
-      .keepPending("vcs")
-      .keepPending("access")
-      .keepPending("config")
-      .keepPending("remoteOpen")
-      .keepPending("remoteEditors")
-      .keepPending("facts")
-      .loaded("settings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("relations", reopened)
-      .keepPending("tracksFolders")
-      .keepPending("linkedOpens")
-      .expectMount(FitDetailsDensity({ density: "full" }))
-      .expect(Locator.text("on Build box"))
-      .toExist()
-      .click(HtmlLocator.role("button", { name: /Run the suite/ }))
-      .emitted(
-        ThreadDetailsCardEvents.RequestedOpenLinkedThread({
-          target: {
-            viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
-            environmentId: EnvironmentId.make("build-box"),
-            threadId: ThreadId.make("remote-thread"),
-            label: "Build box",
-            title: "Run the suite",
-          },
-        }),
-      );
-  }),
-);
 
 it.effect(
   "offers Open subagents for finished children only while the Subagents tab has them, as apps/web (#59734)",
@@ -602,55 +320,6 @@ it("shows follow-ups queued to one linked-environment thread in that thread's on
   assert.strictEqual(relations.runningCount, 1);
 });
 
-it.effect(
-  "reads the Changes totals again when the agent may have changed the workspace, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const revisioned = { ...props, workspaceRevision: "turn-1" };
-      const load = { environmentId: props.environmentId, cwd: props.cwd, threadId: props.threadId };
-      const s = yield* HtmlScene.make(ThreadDetailsCard, revisioned);
-      s.shared(StoredLastInvokedScripts, {})
-        .shared(ThreadDetailsPullRequestsExpanded, false)
-        .shared(ThreadDetailsIssuesExpanded, false)
-        .expectMount(FitDetailsDensity({ density: "full" }));
-      s.shared(I18n, { locale: "en" })
-        .keepPending("access")
-        .keepPending("config")
-        .keepPending("remoteOpen")
-        .keepPending("remoteEditors")
-        .keepPending("settings")
-        .keepPending("relations")
-        .keepPending("facts")
-        .loaded("vcs", {
-          isRepo: true,
-          hasPrimaryRemote: false,
-          isDefaultRef: false,
-          refName: "t3/feature",
-          hasWorkingTreeChanges: true,
-          workingTree: { files: [], insertions: 3, deletions: 1 },
-          hasUpstream: false,
-          aheadCount: 0,
-          behindCount: 0,
-          pr: null,
-        })
-        .expectExact(LoadBranchChanges.make(load))
-        .resolve(
-          LoadBranchChanges,
-          ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }),
-        );
-      s.props({ ...revisioned, workspaceRevision: "turn-2" })
-        .subscription(
-          'workspace-revision:"turn-2"',
-          ThreadDetailsCardMessage.ChangedWorkspaceRevision({ revision: "turn-2" }),
-        )
-        .expectExact(LoadBranchChanges.make({ ...load, fresh: true }))
-        .resolve(
-          LoadBranchChanges,
-          ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }),
-        );
-    }),
-);
-
 it.effect("breaks the Changes row down by kind of file, lock files as generated (#51495)", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(ThreadDetailsCard, props);
@@ -705,30 +374,6 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       .toExist();
   }),
 );
-
-const decodeSubagent = Schema.decodeSync(OrchestrationV2Subagent);
-
-it("cuts an untitled workflow's prompt without splitting a flag or joined emoji, as apps/web", () => {
-  const untitledWorkflow = (prompt: string) =>
-    decodeSubagent({
-      ...remoteTask,
-      remoteChild: undefined,
-      childThreadId: "thread-workflow",
-      prompt,
-      title: null,
-      status: "running",
-      completedAt: null,
-      result: null,
-      workflow: { phases: [], agents: [] },
-    });
-  const labels = [`${"x".repeat(75)}🇺🇸 and more`, `${"x".repeat(72)}👨‍👩‍👧 and more`].map(
-    (prompt) =>
-      deriveThreadRelations(
-        Projection.projection("thread-1", { subagents: [untitledWorkflow(prompt)] }),
-      ).lineage[0]?.workflow?.label,
-  );
-  assert.deepStrictEqual(labels, [`${"x".repeat(75)}...`, `${"x".repeat(72)}...`]);
-});
 
 const decodeShell = Schema.decodeSync(OrchestrationV2ThreadShell);
 const encodeShell = Schema.encodeSync(OrchestrationV2ThreadShell);

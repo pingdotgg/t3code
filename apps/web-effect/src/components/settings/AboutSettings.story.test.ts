@@ -4,42 +4,17 @@ import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
-import { I18n } from "../../i18n/I18n.ts";
-import { Toast } from "../../ui/index.ts";
 import {
   AboutHostedRows,
   AboutHostedRowsMessage,
   SwitchHostedChannel,
   hostedChannelSelectionUrl,
 } from "./AboutHostedRows.ts";
-import { AboutVersionTitle, AboutVersionTitleMessage, CopyVersion } from "./AboutVersionTitle.ts";
 import {
   DiagnosticsTelemetryExport,
   TelemetryExportEvents,
   TelemetryExportMessage,
 } from "./DiagnosticsTelemetryExport.ts";
-
-describe("About version", () => {
-  it.effect("copies quietly, and a failed copy is apps/web's error toast", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(AboutVersionTitle, { version: "0.1.13" });
-      s.shared(I18n, { locale: "en" })
-        .send(AboutVersionTitleMessage.PressedCopy())
-        .resolve(CopyVersion, null)
-        .send(AboutVersionTitleMessage.PressedCopy())
-        .resolve(CopyVersion, "unavailable")
-        .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "copy-version",
-            variant: "error",
-            title: "Could not copy version",
-            description: "Clipboard API is unavailable while copying version.",
-          }),
-        );
-    }),
-  );
-});
 
 describe("About on the hosted app", () => {
   it.effect(

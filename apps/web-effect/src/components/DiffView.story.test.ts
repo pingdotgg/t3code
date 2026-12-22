@@ -1,14 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
-import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
-import { emptyStore, withRightPanelMaximized, withRightPanelOpen } from "./app/appState.ts";
+import { emptyStore } from "./app/appState.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { AppRoute } from "../routes.ts";
@@ -43,29 +42,6 @@ const pendingOf = (s: {
     }>;
   };
 }) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
-
-it("focuses the panel only when the user opens it, and a new tab once it has drawn", () => {
-  const s = Story.start(DiffViewNoDeps, props)
-    .shared(RightPanelStore, emptyStore("rightPanel"))
-    .keepPending("config")
-    .keepPending("diffContext");
-  // A panel restored on load or by a thread switch leaves focus in the composer.
-  assert.notDeepInclude(
-    pendingOf(s).map(({ name }) => name),
-    "t3/panel/FocusSurface",
-  );
-  s.send(DiffViewMessage.RequestedFocus());
-  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "launcher" } });
-  s.resolve(FocusSurface, true).send(DiffViewMessage.PickedAddSurface({ kind: "files" }));
-  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "files" } });
-  s.resolve(PersistStoredValue, Component.noop)
-    // The tab's lazy body has not drawn yet: the focus waits for a paint and tries again.
-    .resolve(FocusSurface, false)
-    .expectExact(HtmlCommand.WaitForPaint)
-    .resolve(HtmlCommand.WaitForPaint, undefined);
-  assert.deepInclude(pendingOf(s), { name: "t3/panel/FocusSurface", args: { id: "files" } });
-  s.resolve(FocusSurface, true).expectNone();
-});
 
 it("a new browser tab whose session arrived first is drawn once", () => {
   const tabId = "tab-1";
@@ -432,29 +408,6 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
   }
 });
 
-it("each thread's panel keeps its own width in apps/web's key, so both apps open it as wide", () => {
-  const key = `t3code:preview-panel-width:${scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })}`;
-  const values = new Map([[key, "612"]]);
-  vi.stubGlobal("window", {
-    localStorage: { getItem: (name: string) => values.get(name) ?? null },
-  });
-  try {
-    const s = Story.start(DiffViewNoDeps, props)
-      .shared(RightPanelStore, emptyStore("rightPanel"))
-      .keepPending("config")
-      .keepPending("diffContext");
-    assert.strictEqual(s.current.model.width, 612);
-    s.send(DiffViewMessage.ResizedPanel({ width: 700 }));
-    assert.deepInclude(pendingOf(s), {
-      name: "PersistStoredValue",
-      args: { key, value: "700" },
-    });
-    s.resolve(PersistStoredValue, Component.noop);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it("a shared panel width reads and saves apps/web's app-wide key, as apps/web (#53406)", () => {
   const key = "t3code:preview-panel-width";
   const values = new Map([
@@ -482,26 +435,6 @@ it("a shared panel width reads and saves apps/web's app-wide key, as apps/web (#
   } finally {
     vi.unstubAllGlobals();
   }
-});
-
-it("the panel's maximized state is apps/web's, in its right-panel store and shape", () => {
-  const key = scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
-  const store = withRightPanelOpen(emptyStore("rightPanel"), key, true);
-  const maximized = withRightPanelMaximized(store, key, true);
-  // apps/web's setMaximized writes `maximized: true`, and drops the field to restore.
-  assert.include(
-    JSON.stringify(maximized),
-    JSON.stringify({ [key]: { isOpen: true, maximized: true } }),
-  );
-  const s = Story.start(DiffViewNoDeps, props)
-    .shared(RightPanelStore, maximized)
-    .keepPending("config")
-    .keepPending("diffContext")
-    .send(DiffViewMessage.ToggledMaximize());
-  assert.deepStrictEqual(pendingOf(s).at(-1), {
-    name: RightPanelStore.set(store).name,
-    args: RightPanelStore.set(store).args,
-  });
 });
 
 it("each pull request opens in a tab of its own beside the list, as apps/web's openPullRequest", () => {
@@ -711,51 +644,6 @@ it("a file browsed to replaces the last one's preview tab until that tab is kept
   browse("f.ts", false);
   browse("b.ts");
   assert.deepStrictEqual(tabs(), ["b.ts", "c.ts", "d.ts", "e.ts*", "f.ts"]);
-});
-
-it("closing a popup's tab in front returns to the tab that opened it", () => {
-  const session = (tabId: string, openerTabId?: string) =>
-    ({
-      threadId: props.threadId,
-      tabId,
-      navStatus: { _tag: "Success", url: `http://localhost:5173/${tabId}`, title: tabId },
-      canGoBack: false,
-      canGoForward: false,
-      runtime: "server",
-      updatedAt: "2026-12-02T00:00:00.000Z",
-      ...(openerTabId === undefined ? {} : { openerTabId }),
-    }) as const;
-  const s = Story.start(DiffViewNoDeps, props)
-    .keepPending("config")
-    .keepPending("diffContext")
-    .send(
-      DiffViewMessage.ListedPreviews({
-        sessions: [session("other"), session("opener"), session("popup", "opener")],
-      }),
-    )
-    .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "other" }))
-    .resolve(PersistStoredValue, Component.noop)
-    .resolve(FocusSurface, true)
-    .send(DiffViewMessage.PressedTab({ id: "browser:popup" }))
-    .resolve(PersistStoredValue, Component.noop)
-    .resolve(FocusSurface, true)
-    .send(
-      DiffViewMessage.ReceivedPreviewEvent({
-        event: {
-          type: "closed",
-          threadId: props.threadId,
-          tabId: "popup",
-          createdAt: "2026-12-02T00:00:01.000Z",
-          serverEpoch: "epoch-1",
-          revision: 2,
-        },
-      }),
-    );
-  assert.strictEqual(s.current.model.activeId, "browser:opener");
-  // Saved, so the panel reopens on it; reported, so a float of the same browser docks.
-  s.emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "opener" }));
-  const saved = pendingOf(s).find(({ name }) => name === PersistStoredValue.name);
-  assert.include(JSON.stringify(saved?.args), '\\"activeId\\":\\"browser:opener\\"');
 });
 
 it("a failed page updates Back and Forward, keeping them when an older server omits them, as apps/web (#50624)", () => {

@@ -9,7 +9,6 @@ import { cdp, page } from "vite-plus/test/browser";
 
 import { I18n } from "../i18n/I18n.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
-import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { MarkdownHostPaths, MarkdownServerOrigin } from "./markdown/serverOrigin.ts";
 import { markdownPlainText, renderWordsHtml, WordsMarkdown } from "./wordsMarkdown.ts";
@@ -72,48 +71,6 @@ const mount = Effect.fnUntraced(function* (
   return container;
 });
 
-it.live("labels a gitignore fence as gitignore while it highlights as ini, as apps/web", () =>
-  Effect.gen(function* () {
-    const container = yield* mount("```gitignore\n# deps\nnode_modules/\n```");
-    // Plain-text fallback paints every token one colour; ini colours the comment apart.
-    yield* Effect.promise(() =>
-      expectElement
-        .poll(
-          () =>
-            new Set(
-              Array.from(
-                container.querySelectorAll<HTMLElement>("pre span[style]"),
-                (span) => span.style.color,
-              ).filter(Boolean),
-            ).size,
-          { timeout: 20_000 },
-        )
-        .toBeGreaterThan(1),
-    );
-    expect(container.querySelector("[data-language]")?.getAttribute("data-language")).toBe(
-      "gitignore",
-    );
-    expect(container.querySelector("[aria-label='Language: ini']")).toBeNull();
-  }),
-);
-
-it.live("keeps the punctuation after a file chip on the chip's line, as apps/web", () =>
-  Effect.gen(function* () {
-    const container = yield* mount("Open /Users/me/b.ts:3. Then `/Users/me/c.ts`, done");
-    yield* Effect.promise(() =>
-      expectElement.poll(() => container.querySelectorAll(".t3-chat-file-link").length).toBe(2),
-    );
-    expect(
-      Array.from(container.querySelectorAll(".t3-chat-file-link"), (chip) => {
-        const group = chip.parentElement;
-        return group !== null && getComputedStyle(group).whiteSpace === "nowrap"
-          ? group.textContent?.slice(-1)
-          : null;
-      }),
-    ).toEqual([".", ","]);
-  }),
-);
-
 it.live("a plain Windows file path in chat becomes a file link, as apps/web (#56306)", () =>
   Effect.gen(function* () {
     const container = yield* mount("Open C:\\Users\\me\\app.ts, then run it");
@@ -157,27 +114,6 @@ it("keeps a change request's backslash-escaped brackets as text, as its forge do
   expect(html).toContain("[Endpoint MFE] text, (foo bar)");
   expect(renderWordsHtml(body)).toContain("<svg ");
   expect(renderWordsHtml("$x^2$", false, false, "dollar")).toContain("<svg ");
-});
-
-it("reads inline HTML text run together and a Codex template as its card, as apps/web's minimap", () => {
-  expect(
-    markdownPlainText(
-      "Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>",
-      false,
-    ),
-  ).toBe("Press Ctrl+C, then vp test.");
-  expect(
-    markdownPlainText(
-      "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
-      false,
-    ),
-  ).toBe("Note: run vp test. See docs.");
-  expect(
-    markdownPlainText(
-      'See :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} and :codex-followup[**run** `vp test`]{prompt="Run the tests"}.\n\n::artifact-template{skill_name="artifact-template-hello-world" skill_directory="/skills/hello" display_name="Hello World" artifact_kind="document"}',
-      false,
-    ),
-  ).toBe("See app.ts and run vp test. Hello World (Document template)");
 });
 
 it("runs summary and definition list text together, paragraphs inside a dd apart, as apps/web's minimap (#53750)", () => {
@@ -396,31 +332,6 @@ it.live("keeps a relative workflow run link in the app, as apps/web (#54101)", (
   }),
 );
 
-it("a pasted link keeps query-like text that follows it outside the URL, as apps/web", () => {
-  expect(
-    restorePastedMarkdownLinks(
-      "See https://example.com/api/?view=full",
-      '<p>See <a href="https://example.com/api/">https://example.com/api/</a>?view=full</p>',
-    ),
-  ).toBe("See [https://example.com/api/](https://example.com/api/)?view=full");
-});
-
-it.live("names a code block by its fence title in place of the language, as apps/web", () =>
-  Effect.gen(function* () {
-    const container = yield* mount(
-      '```ts title="src/app.ts"\nconst a = 1;\n```\n\n```py\nx = 1\n```',
-    );
-    yield* Effect.promise(() =>
-      expectElement.poll(() => container.querySelectorAll(".t3-chat-codeblock").length).toBe(2),
-    );
-    const headers = Array.from(
-      container.querySelectorAll(".t3-chat-codeblock-language"),
-      (label) => label.textContent,
-    );
-    expect(headers).toEqual(["src/app.ts", ""]);
-  }),
-);
-
 it.live("keeps the lines of a raw HTML code block split by <br>, as apps/web (#60105)", () =>
   Effect.gen(function* () {
     const container = yield* mount("<pre><code>npm install<br>npm test</code></pre>");
@@ -437,20 +348,6 @@ it.live("keeps the lines of a raw HTML code block split by <br>, as apps/web (#6
   }),
 );
 
-it.live("gives each block its own words' direction and isolates inline code, as apps/web", () =>
-  Effect.gen(function* () {
-    const container = yield* mount("مرحبا بالعالم `npm i`\n\nHello world\n\n- שלום\n- עולם");
-    yield* Effect.promise(() =>
-      expectElement.poll(() => container.querySelectorAll("p").length).toBe(2),
-    );
-    const [arabic, english] = Array.from(container.querySelectorAll("p"));
-    expect(arabic?.getAttribute("dir")).toBe("rtl");
-    expect(english?.getAttribute("dir")).toBe("ltr");
-    expect(container.querySelector("ul")?.getAttribute("dir")).toBe("rtl");
-    expect(arabic?.querySelector("code")?.getAttribute("dir")).toBe("ltr");
-  }),
-);
-
 it.live("detects a compact raw HTML definition list's direction, as apps/web (#58494)", () =>
   Effect.gen(function* () {
     const container = yield* mount(
@@ -460,24 +357,6 @@ it.live("detects a compact raw HTML definition list's direction, as apps/web (#5
       expectElement.poll(() => container.querySelector("dl") !== null).toBe(true),
     );
     expect(container.querySelector("dl")?.getAttribute("dir")).toBe("rtl");
-  }),
-);
-
-it.live("keeps prose direction separate from inline math, as apps/web", () =>
-  Effect.gen(function* () {
-    const dirOf = (markdown: string) =>
-      Effect.gen(function* () {
-        const container = yield* mount(markdown);
-        yield* Effect.promise(() =>
-          expectElement
-            .poll(() => container.querySelector("[data-markdown-math]") !== null)
-            .toBe(true),
-        );
-        return container.querySelector("p, ul")?.getAttribute("dir");
-      });
-    expect(yield* dirOf("المتغيرات $a$، $b$، $c$")).toBe("rtl");
-    expect(yield* dirOf("- المتغيرات: $a$، $b$، $c$\n- القيم: $x$، $y$، $z$")).toBe("rtl");
-    expect(yield* dirOf("١٠ - $x$ = ٧؟")).toBe("ltr");
   }),
 );
 

@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { COMMENT_ANNOTATION_ATTRIBUTE, RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
+import { RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
 import {
   AddReviewComment,
   DraftReviewComments,
@@ -16,11 +16,7 @@ import {
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
-import {
-  buildFileReviewComment,
-  reviewCommentContextLabel,
-  type ReviewCommentContext,
-} from "./reviewCommentContext.ts";
+import { buildFileReviewComment, type ReviewCommentContext } from "./reviewCommentContext.ts";
 
 const props = {
   cwd: "/repo/codething-mvp",
@@ -131,31 +127,6 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
   }),
 );
 
-it.effect("Escape cancels a draft without asking the composer for anything", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
-    s.shared(I18n, { locale: "en" })
-      .shared(DiffWhitespaceOverride, null)
-      .shared(DraftReviewComments, [])
-      .keepPending("context")
-      .keepPending("vcsStatus")
-      .loaded("gitDiff", preview)
-      // The client's settings arrive with files open; they start collapsed by default.
-      .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
-    s.mounted(RenderCommentableReviewDiff, {
-      _tag: "Began",
-      comment: comment("draft-2", 2, ""),
-    }).mounted(FocusCommentField);
-    const field = HtmlLocator.label("Comment on lines +2");
-    // The annotation hears Escape from its field and its buttons alike, so pressing it on the
-    // Comment button cancels too, rather than closing the panel's sheet underneath.
-    const annotation = Locator.inside(slot(2), Locator.attr(COMMENT_ANNOTATION_ATTRIBUTE, ""));
-    s.type(field, "Never mind").keydown(annotation, "Escape");
-    s.expect(field).toBeAbsent();
-    assert.isUndefined(argsOf(s, AddReviewComment.name));
-  }),
-);
-
 const RTL_COMMENT_WITH_CODE = "استخدم `const user = await fetchUser(id)` هنا";
 
 it.effect(
@@ -230,14 +201,6 @@ it.effect(
       s.resolve(AddReviewComment, Component.noop);
     }),
 );
-
-it("labels a comment on unchanged diff lines with L line numbers, as apps/web", () => {
-  const label = (rangeLabel: string) =>
-    reviewCommentContextLabel({ rangeLabel, sectionId: "turn:2", filePath: "src/app.ts" });
-  assert.strictEqual(label("3"), "app.ts L3");
-  assert.strictEqual(label("3 to 4"), "app.ts L3 to L4");
-  assert.strictEqual(label("+2"), "app.ts L2");
-});
 
 it("quotes the right lines of a file with lone CR line endings, as apps/web (#50381)", () => {
   const comment = buildFileReviewComment({

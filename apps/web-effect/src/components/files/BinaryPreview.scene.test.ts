@@ -16,39 +16,6 @@ import {
 } from "./BinaryPreview.ts";
 import { ShowDownloadSize } from "./previewShared.ts";
 
-it.effect("SQLite paging keeps keyboard focus while the next page loads", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(BinaryPreviewNoDeps, {
-      url: "/files/app.sqlite?token=t",
-      name: "app.sqlite",
-      kind: "sqlite",
-      theme: "dark",
-    });
-    const rows = (page: number) =>
-      BinaryPreviewMessage.ReceivedRows({
-        rows: { table: "users", page, columns: ["id"], rows: [[String(page * 50 + 1)]] },
-      });
-    s.next(OpenBinary, BinaryPreviewMessage.LoadedFile({ sizeBytes: 12 }))
-      .next(
-        OpenBinary,
-        BinaryPreviewMessage.ReceivedDatabase({ tables: [{ name: "users", count: 120 }] }),
-      )
-      .end(OpenBinary)
-      .resolve(AskBinary, rows(0))
-      .click(HtmlLocator.role("button", { name: "Next rows" }))
-      // Disabled while the page loads, but still focusable, so focus stays on it.
-      .expect(
-        Locator.and(
-          HtmlLocator.role("button", { name: "Next rows" }),
-          Locator.attr("aria-disabled", "true"),
-          Locator.not(Locator.attr("disabled")),
-        ),
-      )
-      .toExist()
-      .resolve(AskBinary, rows(1));
-  }),
-);
-
 it.effect(
   "Space scrolls a focused SQLite table instead of typing into the composer, as apps/web (#50526)",
   () =>

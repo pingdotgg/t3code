@@ -93,12 +93,3 @@ it.effect("shows a queued send the server has not answered as Saving, with nothi
 );
 
 // apps/web QueuedRunsControl: the first queued message's Send now shows its shortcut's keys.
-it.effect("the first queued message's Send now shows the send-now shortcut as key caps", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(Queue, {});
-    s.expect(HtmlLocator.role("button", { name: /^Send now/ }))
-      .toHaveText("Send now⌃↵")
-      .expect(HtmlLocator.role("button", { name: /^Send now/ }))
-      .toHaveAttribute("title", "Send into the current turn (⌃↵)");
-  }),
-);

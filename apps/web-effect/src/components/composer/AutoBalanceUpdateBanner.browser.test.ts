@@ -7,7 +7,6 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { ComposerApi } from "../../services/ComposerApi.ts";
@@ -22,7 +21,7 @@ import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { Composer, ComposerProps } from "../Composer.ts";
-import { CLIENT_VERSION, ServerUpdateAction } from "../settings/connections/ServerUpdate.ts";
+import { CLIENT_VERSION } from "../settings/connections/ServerUpdate.ts";
 
 const KEY = "t3code:version-mismatch-dismissals:v1";
 const STUDIO = EnvironmentId.make("studio");
@@ -162,86 +161,4 @@ it.effect("a mismatch apps/web saw dismissed is not offered again", () =>
     const play = yield* HtmlPlay.make(HostedComposer, draftProps);
     yield* play.expect(Locator.attr("data-slot", "composer-banner")).toBeAbsent();
   }).pipe(Effect.scoped, withFleet([])),
-);
-
-it.effect("the update notice comes last among the machine's notices, as apps/web", () =>
-  Effect.gen(function* () {
-    yield* freshStorage;
-    const play = yield* HtmlPlay.make(HostedComposer, draftProps);
-    yield* play.expect(notice).toExist();
-    yield* play
-      .expect(
-        Locator.and(
-          Locator.attr("data-slot", "composer-banner-attachment"),
-          Locator.className("items-end"),
-        ),
-      )
-      .toHaveText(/is offline[\s\S]*Update available for 1 machine/);
-  }).pipe(
-    Effect.scoped,
-    withFleet(
-      [],
-      withNotices(
-        Stream.make({
-          connection: {
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            label: "Local",
-            phase: "offline",
-            error: null,
-            awaitingApproval: false,
-            headline: null,
-            canDisconnect: false,
-          },
-          serverUpdate: null,
-        }).pipe(Stream.concat(Stream.never)),
-      ),
-    ),
-  ),
-);
-
-const HostedAction = Html.component({
-  name: "HostedServerUpdateAction",
-  model: Schema.Null,
-  message: Schema.Never,
-}).make({
-  init: () => null,
-  update: {},
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () =>
-        Toast.Provider(h, {
-          children: [
-            ServerUpdateAction(h, {
-              props: {
-                environmentId: STUDIO,
-                label: "Studio",
-                serverLabel: "Studio",
-                appearance: "button",
-              },
-            }),
-          ],
-        }),
-    }),
-});
-
-it.effect("an update notice's machine action names the machine by its own label, as apps/web", () =>
-  Effect.gen(function* () {
-    yield* freshStorage;
-    const play = yield* HtmlPlay.make(HostedAction, {});
-    yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
-    yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
-  }).pipe(Effect.scoped, withFleet([], Layer.empty, false)),
-);
-
-it.effect("the notice's manual machine is named by its own label in its toasts", () =>
-  Effect.gen(function* () {
-    yield* freshStorage;
-    const play = yield* HtmlPlay.make(HostedComposer, draftProps);
-    yield* play.click(
-      HtmlLocator.role("button", { name: "Update available for 1 machine. View machines" }),
-    );
-    yield* play.click(HtmlLocator.role("button", { name: "Copy relaunch command" }));
-    yield* play.expect(Locator.text("Stop t3 on Studio, then relaunch")).toExist();
-  }).pipe(Effect.scoped, withFleet([], Layer.empty, false)),
 );

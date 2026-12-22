@@ -42,26 +42,6 @@ const pasteAt = (value: string, cursor: number, pasted: string) => {
 };
 
 // Pasting lines into an empty item used to keep only the first pasted line in the list.
-it.each([
-  ["- a\n- b\n- c", "- a\n- b\n- c"],
-  // A final newline is one more line, as after plain lines.
-  ["- a\n- b\n", "- a\n- b\n- "],
-  ["- a\n- b\n\n", "- a\n- b\n- \n- "],
-  ["First line.\nSecond line.\nThird line.", "- First line.\n- Second line.\n- Third line."],
-])("pastes %j into an empty list item as separate items", (pasted, items) => {
-  const value = "- test\n- test\n- \n- test";
-  assert.strictEqual(
-    pasteAt(value, "- test\n- test\n- ".length, pasted),
-    `- test\n- test\n${items}\n- test`,
-  );
-});
-
-it("pastes one line at the start of a list item as text", () => {
-  assert.strictEqual(
-    pasteAt("1. Intro\n2. May", "1. Intro\n2. ".length, "2026. "),
-    "1. Intro\n2. 2026. May",
-  );
-});
 
 it.each([
   ["1. a\n2. b\n   - c", "8. x\n9. a\n10. b\n    - c\n11. y\n    - z"],

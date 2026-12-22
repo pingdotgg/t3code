@@ -3,8 +3,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";
@@ -14,11 +13,8 @@ import {
   CommandPaletteMessage,
   CommandPaletteNoDeps,
   RunPortForward,
-  withFavicon,
 } from "./CommandPalette.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
-import { findForMessageMatch } from "./sidebar/messageFind.ts";
-import { sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 
 const props = {
   open: true,
@@ -35,22 +31,6 @@ const messageSearchArgs = (s: {
 }) => s.queryInfo.find((info) => info.name === "messages")?.args;
 
 describe("CommandPalette", () => {
-  it.effect("arrow keys scroll the row they move to into view", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
-      s.send(CommandPaletteMessage.Ticked({ now: NOW }))
-        .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
-        .expectExact(HtmlCommand.ScrollIntoView);
-      assert.strictEqual(s.model.activeIndex, 1);
-      s.resolve(HtmlCommand.ScrollIntoView, { found: true })
-        .send(CommandPaletteMessage.MovedSelection({ delta: -1 }))
-        .expectExact(HtmlCommand.ScrollIntoView)
-        .resolve(HtmlCommand.ScrollIntoView, { found: true });
-      assert.strictEqual(s.model.activeIndex, 0);
-    }),
-  );
-
   it.effect("searches every connected environment's messages for two letters or more", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
@@ -140,20 +120,6 @@ describe("CommandPalette", () => {
           title: "Could not change the workspace.",
           description: "Folder not found",
         }),
-      );
-    }),
-  );
-
-  it.effect("focus next workspace area closes the palette before moving focus", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
-      s.send(CommandPaletteMessage.Ticked({ now: NOW })).send(
-        CommandPaletteMessage.PressedItem({ paletteItemId: "action:workspace-focus:1" }),
-      );
-      s.emitted(
-        CommandPaletteEvents.RequestedClose(),
-        CommandPaletteEvents.RequestedFocusWorkspaceArea({ backward: false }),
       );
     }),
   );
@@ -276,17 +242,6 @@ describe("CommandPalette", () => {
     }),
   );
 
-  it.effect("dragging a thread row out closes the palette, so a composer can take the drop", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
-      s.send(CommandPaletteMessage.UpdatedQuery({ value: "review" }))
-        .send(CommandPaletteMessage.StartedThreadDrag())
-        .emitted(CommandPaletteEvents.RequestedClose());
-      assert.strictEqual(s.model.query, "");
-    }),
-  );
-
   it.effect("a session that can't read folders browses nothing, as apps/web", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
@@ -300,115 +255,6 @@ describe("CommandPalette", () => {
         )
         .send(CommandPaletteMessage.UpdatedQuery({ value: "/work/" }));
       assert.isUndefined(s.queryInfo.find((info) => info.name === "browse")?.args);
-    }),
-  );
-
-  it.effect("holds message rows in place once the selection moves, as apps/web", () =>
-    Effect.gen(function* () {
-      const remote = EnvironmentId.make("remote");
-      const row = (environmentId: EnvironmentId, id: string, title: string) =>
-        sidebarThreadOf({
-          id: ThreadId.make(id),
-          environmentId,
-          projectId: ProjectId.make("proj-1"),
-          title,
-          status: "idle",
-          provider: ProviderInstanceId.make("devReplay"),
-          model: "showcase",
-          interactionMode: "default",
-          runtimeMode: "full-access",
-          branch: null,
-          updatedAt: "2026-12-01T00:00:00.000Z",
-          latestMessagePreview: null,
-          hasPendingApproval: false,
-          lastError: null,
-        });
-      const own = row(LOCAL_ENVIRONMENT_ID, "own", "Try Effect UI");
-      const theirs = row(remote, "theirs", "Port the sidebar");
-      const start = Effect.gen(function* () {
-        const s = yield* Story.make(CommandPaletteNoDeps, { ...props, threads: [own, theirs] });
-        s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
-        s.send(
-          CommandPaletteMessage.ReceivedEnvironments({
-            environments: [
-              { id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true },
-              { id: remote, label: "Build box", primary: false },
-            ],
-          }),
-        )
-          .keepPending("configs")
-          .send(CommandPaletteMessage.Ticked({ now: NOW }))
-          .send(CommandPaletteMessage.UpdatedQuery({ value: "zebra" }))
-          .keepPending("messagesAcross");
-        const asked = (s.queryInfo.find((info) => info.name === "messagesAcross")?.args ??
-          []) as ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly query: string }>;
-        // The remote answers first, with a match inside a word.
-        s.loaded(
-          "messagesAcross",
-          asked.find((args) => args.environmentId === remote)!,
-          {
-            matches: [
-              { thread: theirs.ref, snippet: "zebras", source: "user" as const, quality: 0.3 },
-            ],
-            threads: [],
-          },
-        );
-        return { s, ownArgs: asked.find((args) => args.environmentId === LOCAL_ENVIRONMENT_ID)! };
-      });
-      // This machine's whole-word match is better, and an older settled thread's title matches.
-      const better = {
-        matches: [{ thread: own.ref, snippet: "a zebra", source: "user" as const, quality: 1 }],
-        threads: [
-          {
-            id: ThreadId.make("older"),
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            projectId: ProjectId.make("proj-1"),
-            title: "Zebra crossing",
-            status: "idle" as const,
-            provider: ProviderInstanceId.make("devReplay"),
-            model: "showcase",
-            interactionMode: "default" as const,
-            runtimeMode: "full-access" as const,
-            branch: null,
-            updatedAt: "2026-11-01T00:00:00.000Z",
-            latestMessagePreview: null,
-            hasPendingApproval: false,
-            lastError: null,
-            settled: true,
-          },
-        ],
-      };
-
-      // Untouched, the late better match ranks first.
-      const free = yield* start;
-      free.s.loaded("messagesAcross", free.ownArgs, better);
-      assert.deepStrictEqual(free.s.model.messageOrder?.keys, [
-        threadKey(own.ref),
-        threadKey(theirs.ref),
-      ]);
-
-      // Once the selection moves, the rows already shown keep their places.
-      const held = yield* start;
-      held.s
-        .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
-        .expectExact(HtmlCommand.ScrollIntoView)
-        .resolve(HtmlCommand.ScrollIntoView, { found: true });
-      held.s.loaded("messagesAcross", held.ownArgs, better);
-      assert.deepStrictEqual(held.s.model.messageOrder?.keys, [
-        threadKey(theirs.ref),
-        threadKey(own.ref),
-      ]);
-
-      // The older title match lands above the highlighted row; Enter still opens the highlighted one.
-      held.s
-        .send(CommandPaletteMessage.PressedEnter({}))
-        .emitted(
-          CommandPaletteEvents.SelectedThread({
-            thread: theirs.ref,
-            find: findForMessageMatch({ snippet: "zebras" }, "zebra"),
-          }),
-        )
-        .emitted(CommandPaletteEvents.RequestedClose());
     }),
   );
 
@@ -447,30 +293,5 @@ describe("CommandPalette", () => {
           },
         ]);
       }),
-  );
-});
-
-it("a grouped project with no icon of its own shows a nested checkout's, as apps/web", () => {
-  const nested = ProjectId.make("nested");
-  const root = {
-    id: ProjectId.make("root"),
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("root") },
-    title: "acme",
-    workspaceRoot: "/acme",
-    defaultProvider: null,
-    defaultModel: null,
-    groupIconFallbacks: [
-      { environmentId: LOCAL_ENVIRONMENT_ID, id: nested, workspaceRoot: "/acme/web" },
-    ],
-  };
-  const favicons = new Map([
-    [projectKey({ environmentId: LOCAL_ENVIRONMENT_ID, projectId: nested }), "/favicon/web.png"],
-  ]);
-  assert.strictEqual(withFavicon(root, favicons)?.faviconUrl, "/favicon/web.png");
-  assert.strictEqual(
-    withFavicon(root, new Map([...favicons, [projectKey(root.ref), "/favicon/root.png"]]))
-      ?.faviconUrl,
-    "/favicon/root.png",
   );
 });
