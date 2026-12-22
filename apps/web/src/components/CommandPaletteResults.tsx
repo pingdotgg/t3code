@@ -212,11 +212,15 @@ function ThreadRowContext({
     { key: "environment", label: item.threadSearch.environmentLabel },
   ].flatMap(({ key, label }) => (label && label !== item.matchHint?.text ? [{ key, label }] : []));
   return parts.length > 0 ? (
-    <span className="flex max-w-[45%] shrink-0 items-baseline gap-1 text-muted-foreground/70 text-xs">
+    <span className="flex max-w-[45%] shrink-0 gap-1 overflow-hidden text-muted-foreground/70 text-xs">
       {parts.map(({ key, label }, index) => (
         <Fragment key={key}>
-          {index > 0 ? <span className="shrink-0">·</span> : null}
-          <bdi className="min-w-0 truncate" dir={textDirection(label)}>
+          {index > 0 ? <span>·</span> : null}
+          {/* The environment shrinks first, so the project name stays readable. */}
+          <bdi
+            className={cn("truncate", index === 0 && "max-w-full shrink-0")}
+            dir={textDirection(label)}
+          >
             {label}
           </bdi>
         </Fragment>
