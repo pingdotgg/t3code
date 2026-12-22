@@ -42,11 +42,13 @@ function readCommandLineSwitchValue(
 // Chromium aborts this process, and the server with it, once the GPU process keeps crashing in the last
 // fallback mode. The switch also stops the fallback to software rendering, so it must wait for that mode.
 function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron.Details): void {
-  if (details.type !== "GPU" || Electron.app.isHardwareAccelerationEnabled()) return;
-  // Software WebGL still has a mode to fall back to; only the last mode blocks WebGL.
-  if (Electron.app.getGPUFeatureStatus().webgl !== "disabled_off") return;
-  Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
-  Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  if (details.type !== "GPU") return;
+  // Rejects only in the last mode, where Chromium blocks GPU access. Feature statuses can't tell: they
+  // read as disabled in software GL too until its GPU process has started.
+  Electron.app.getGPUInfo("basic").catch(() => {
+    Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
+    Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
+  });
 }
 
 export const resolveEarlyLinuxElectronOptionsFromProcess = (
