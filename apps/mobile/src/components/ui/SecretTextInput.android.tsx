@@ -43,15 +43,21 @@ function nativeColor(value: string) {
  * offer logins above the keyboard. This field is a native EditText that reports no autofill type.
  * The frame matches AppTextInput's.
  */
-export function SecretTextInput({ onMount, secret = true, ...props }: SecretTextInputProps) {
+export function SecretTextInput({
+  onMount,
+  secret = true,
+  plain = false,
+  ...props
+}: SecretTextInputProps) {
   const theme = useUniwindTheme();
-  const surface = theme["--color-input"];
+  const surface = theme[plain ? "--color-grouped-card" : "--color-input"];
   const [revealed, setRevealed] = useState(false);
   return (
     <View
       className={cn(
-        "min-h-13.5 flex-row items-center gap-1 rounded-2xl border border-input-border bg-input pl-3.5",
-        secret ? "pr-1.5" : "pr-3.5",
+        "flex-row items-center gap-1",
+        plain ? "flex-1" : "min-h-13.5 rounded-2xl border border-input-border bg-input pl-3.5",
+        !plain && (secret ? "pr-1.5" : "pr-3.5"),
       )}
     >
       <NativeSecretInput

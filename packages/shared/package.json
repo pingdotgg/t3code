@@ -322,6 +322,10 @@
       "types": "./src/fileContentRevision.ts",
       "import": "./src/fileContentRevision.ts"
     },
+    "./telemetryScrub": {
+      "types": "./src/telemetryScrub.ts",
+      "import": "./src/telemetryScrub.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"
@@ -850,7 +854,7 @@
     "effect": "catalog:",
     "ffi-rs": "1.3.2",
     "get-east-asian-width": "^1.6.0",
-    "gt-i18n": "12.0.0-samsara.21",
+    "gt-i18n": "12.0.0",
     "hast-util-sanitize": "^5.0.2",
     "jsonc-parser": "catalog:",
     "jszip": "catalog:",
