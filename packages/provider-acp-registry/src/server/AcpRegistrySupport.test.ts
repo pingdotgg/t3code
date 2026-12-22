@@ -999,12 +999,13 @@ describe("AcpRegistrySupport", () => {
       }).pipe(
         Effect.provideService(SpawnExecutableResolution, async (command) => {
           lookups.push(command);
-          return "/bin/npm";
+          return undefined;
         }),
       );
       const result = yield* resolver.search({ query: "codex" });
 
-      expect(lookups).toEqual(["npm"]);
+      // Without npm on PATH, npx agents stay listed so Add can say what is missing.
+      expect(lookups).toEqual([]);
       expect(result.agents.map((agent) => agent.id)).toEqual(["codex-acp", "other-agent"]);
       expect(result.agents[0]).toMatchObject({
         authors: ["OpenAI", "Zed Industries"],
