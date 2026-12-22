@@ -11632,6 +11632,46 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("shows a delivered SendUserMessage as an answer beside the closing reply", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Send me the report.");
+      yield* h.claude.emitAll([
+        F.assistantToolUse({
+          id: "rejected-call",
+          name: "SendUserMessage",
+          input: { message: "Not delivered" },
+        }),
+        F.toolResult({ toolUseId: "rejected-call", content: "File not found", isError: true }),
+        F.assistantToolUse({
+          id: "delivered-call",
+          name: "SendUserMessage",
+          input: { message: "## Findings\n\n1. One" },
+        }),
+        F.toolResult({ toolUseId: "delivered-call", content: "Message delivered to user." }),
+        F.assistantText("The report is above."),
+        F.result({ result: "The report is above." }),
+      ]);
+      assert.equal((yield* h.awaitTerminal(1)).status, "completed");
+      const replies = new Map(
+        h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem }) =>
+            turnItem.type === "assistant_message"
+              ? [[turnItem.id, [turnItem.text, turnItem.phase]] as const]
+              : [],
+          ),
+      );
+      assert.deepEqual(
+        [...replies.values()],
+        [
+          ["## Findings\n\n1. One", "final_answer"],
+          ["The report is above.", undefined],
+        ],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   describe("native goals", () => {
     const syntheticFrame = (text: string) =>
       F.assistantText(text, {
