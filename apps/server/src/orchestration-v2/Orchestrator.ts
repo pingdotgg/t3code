@@ -12789,27 +12789,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.wake-policy" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    // Delivery planning reads only this task and the undelivered tasks of the queued delivery.
-    const parentProjection = yield* projectionStore
-      .getThreadRecords(
-        command.parentThreadId,
-        ["subagents", "runs", "messages", "providerTurns"],
-        {
-          omitSettledSubagents: { except: [command.taskId] },
-        },
-      )
+    const parentThreadId = command.parentThreadId;
+    const { thread, subagents } = yield* projectionStore
+      .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [command.taskId] })
       .pipe(
         Effect.mapError(
-          (cause) =>
-            new OrchestratorProjectionError({
-              threadId: command.parentThreadId,
-              cause,
-            }),
+          (cause) => new OrchestratorProjectionError({ threadId: parentThreadId, cause }),
         ),
       );
-    const task = parentProjection.subagents.find(
-      (candidate) => candidate.id === command.taskId && candidate.origin === "app_owned",
-    );
+    const task = subagents.find((candidate) => candidate.origin === "app_owned");
     if (task === undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -12831,19 +12819,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       completionWake: command.completionWake,
       updatedAt: now,
     };
+    const planRecords =
+      command.completionWake === "always" && isTerminalDelegatedTaskStatus(task.status)
+        ? yield* readDelegatedCompletionPlanRecords(parentThreadId, task).pipe(
+            Effect.mapError(
+              (cause) => new OrchestratorProjectionError({ threadId: parentThreadId, cause }),
+            ),
+          )
+        : undefined;
     // Finalization already offered for ended parent runs; another offer would duplicate the wake.
-    const parentRun =
-      task.runId === null
-        ? undefined
-        : parentProjection.runs.find((candidate) => candidate.id === task.runId);
     const completionPlan =
-      command.completionWake === "always" &&
-      isTerminalDelegatedTaskStatus(task.status) &&
-      parentRun !== undefined &&
-      hasLiveRun({ runs: [parentRun] })
+      planRecords?.parentRun !== undefined && hasLiveRun({ runs: [planRecords.parentRun] })
         ? yield* planDelegatedCompletionDelivery({
-            parentProjection,
-            parentRun,
+            parentProjection: planRecords,
+            parentRun: planRecords.parentRun,
             task: updatedTask,
             updatedTask,
             now,
@@ -12884,8 +12873,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { nodeId: completionPlan.message.nodeId }),
         providerInstanceId:
-          completionPlan.parentRun?.providerInstanceId ??
-          parentProjection.thread.providerInstanceId,
+          completionPlan.parentRun?.providerInstanceId ?? thread.providerInstanceId,
         occurredAt: now,
         payload: completionPlan.message,
       });

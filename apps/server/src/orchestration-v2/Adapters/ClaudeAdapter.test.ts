@@ -4373,6 +4373,31 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63203 Claude Code reports T3's own move as "manually backgrounded by user"
+  it.effect("tells Claude that T3 can cause a move reported as backgrounded by the user", () =>
+    Effect.gen(function* () {
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(makeMcpSession(h.threadId));
+      const turn = yield* h.startTurn("Run the slow build in the foreground.");
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-build", name: "Bash", input: { command: "sleep 60" } },
+          { userMessageUuids: [h.claude.promptUuid(0)] },
+        ),
+      );
+      yield* h.steerTurn(turn, "The docs build is green.", { creationSource: "server" });
+      yield* TestClock.adjust("3 seconds");
+      assert.deepEqual(moves, ["toolu-build"]);
+
+      const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
+      const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
+      assert.match(told, /backgrounded by (the )?user/i);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60307 Claude Code starts the next call of a batch as soon as one moves to the background
   it.effect("keeps a foreground command in place while later calls in its batch wait on it", () =>
     Effect.gen(function* () {
