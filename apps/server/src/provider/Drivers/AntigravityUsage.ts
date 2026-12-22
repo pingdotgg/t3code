@@ -101,28 +101,20 @@ const make = Effect.gen(function* () {
       const removed = new Set<string>();
       if (changes !== undefined) {
         const patch = Option.getOrUndefined(decodeCacheFile(changes));
-        if (base === undefined) {
-          if (Predicate.isObject(patch)) overlayDatabases(patch);
-        } else if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
-          base = undefined;
-        } else if (patch.baseId === base.id) {
+        // Without a base, saved updates are still history; removals only apply to their own base.
+        if (Predicate.isObject(patch) && (base === undefined || patch.baseId === base.id)) {
           overlayDatabases(patch);
-          if (Array.isArray(patch.removed)) {
+          if (base !== undefined && Array.isArray(patch.removed)) {
             for (const canonical of patch.removed) {
-              if (typeof canonical !== "string") {
-                base = undefined;
-                continue;
-              }
               cache.databases.delete(canonical);
               removed.add(canonical);
             }
-          } else if (patch.removed !== undefined) {
-            base = undefined;
           }
         }
       }
-      if (base === undefined && (current !== undefined || changes !== undefined))
+      if (base === undefined && (current !== undefined || changes !== undefined)) {
         cache.dirty = true;
+      }
       if (legacy !== undefined) {
         const databases = decodeAntigravityUsageCache(
           Option.getOrUndefined(decodeCacheFile(legacy)),
@@ -269,13 +261,13 @@ const make = Effect.gen(function* () {
       readonly existingDirs: ReadonlySet<string>;
     },
     markRefreshing: boolean,
-    cacheIncomplete: boolean,
+    cacheLoaded: boolean,
   ): ProviderUsageScan[] => {
     const scanned: ProviderUsageScan[] = [];
     for (const dir of dirs) {
       const exists = result.existingDirs.has(dir);
       const failed =
-        cacheIncomplete ||
+        !cacheLoaded ||
         result.errors.some((error) => error === dir || error.startsWith(`${dir}${path.sep}`));
       const filesForDir =
         !exists && !failed ? null : result.files.filter((file) => file.root === dir);
@@ -309,7 +301,6 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the Antigravity usage cache.").pipe(Effect.as(false)),
       ),
     );
-    const cacheIncomplete = !loaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -347,7 +338,7 @@ const make = Effect.gen(function* () {
         Effect.provideService(Path.Path, path),
       );
       if (cachedResult.files.some((file) => file.records.length > 0)) {
-        return buildScanned(dirs, cachedResult, true, cacheIncomplete);
+        return buildScanned(dirs, cachedResult, true, loaded);
       }
     }
 
@@ -362,7 +353,7 @@ const make = Effect.gen(function* () {
       const cachedResult = yield* readAntigravityUsageFromCache(dirs, windowStartMs, cache).pipe(
         Effect.provideService(Path.Path, path),
       );
-      return buildScanned(dirs, cachedResult, false, cacheIncomplete);
+      return buildScanned(dirs, cachedResult, false, loaded);
     }
 
     return yield* scanLock.withPermit(
@@ -380,7 +371,7 @@ const make = Effect.gen(function* () {
             windowStartMs,
             cache,
           ).pipe(Effect.provideService(Path.Path, path));
-          return buildScanned(dirs, cachedResult, false, cacheIncomplete);
+          return buildScanned(dirs, cachedResult, false, loaded);
         }
         const result = yield* readAntigravityUsage(
           dirs,
@@ -393,9 +384,9 @@ const make = Effect.gen(function* () {
         );
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs =
-          !cacheIncomplete && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
+          loaded && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
         if (loaded && cache.dirty) yield* schedulePersist;
-        return buildScanned(dirs, result, false, cacheIncomplete);
+        return buildScanned(dirs, result, false, loaded);
       }),
     );
   });
