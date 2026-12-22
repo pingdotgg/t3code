@@ -16,6 +16,7 @@ import {
   type ScheduledTaskListWebhookDeliveriesResult,
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
+  OrchestrationV2ThreadReference,
   type ScheduledTaskWebhookFilter,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
@@ -232,6 +233,9 @@ const decodeScheduleJson = Schema.decodeUnknownEffect(
 const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.workspaceStrategy),
 );
+const decodeCreatedFromJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ThreadReference),
+);
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
@@ -271,6 +275,7 @@ interface ScheduledTaskRow {
   readonly interaction_mode: string;
   readonly created_by: string;
   readonly creation_source: string;
+  readonly created_from_json: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly next_run_at: string | null;
@@ -501,6 +506,9 @@ const decodeRow = Effect.fnUntraced(
       interactionMode: row.interaction_mode,
       createdBy: row.created_by,
       creationSource: row.creation_source,
+      ...(row.created_from_json === null
+        ? {}
+        : { createdFrom: yield* decodeCreatedFromJson(row.created_from_json) }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       nextRunAt: row.next_run_at,
@@ -740,6 +748,7 @@ export const layer = Layer.effect(
         interaction_mode,
         created_by,
         creation_source,
+        created_from_json,
         created_at,
         updated_at,
         next_run_at,
@@ -786,6 +795,7 @@ export const layer = Layer.effect(
         interaction_mode,
         created_by,
         creation_source,
+        created_from_json,
         created_at,
         updated_at,
         next_run_at,
@@ -864,7 +874,8 @@ export const layer = Layer.effect(
 
     // Run transitions own run-state columns; settings saves must not overwrite them.
     // Check existence in the write so edits cannot undo concurrent deletion.
-    const saveTask = (
+    const encodeTaskJson = (value: unknown) => JSON.stringify(value);
+    const saveTask = Effect.fn("saveTask")(function* (
       task: ScheduledTask,
       requireExisting: boolean,
       expectedGeneration: number | null,
@@ -878,20 +889,21 @@ export const layer = Layer.effect(
         readonly secret: string | null;
         readonly secretChanged: boolean;
       },
-    ) => {
-      const scheduleJson = JSON.stringify(task.schedule);
-      const workspaceStrategyJson = JSON.stringify(task.workspaceStrategy);
-      const modelSelectionJson = JSON.stringify(task.modelSelection);
-      const keptScheduleJson = keptSchedule === null ? null : JSON.stringify(keptSchedule);
+    ) {
+      const scheduleJson = encodeTaskJson(task.schedule);
+      const workspaceStrategyJson = encodeTaskJson(task.workspaceStrategy);
+      const modelSelectionJson = encodeTaskJson(task.modelSelection);
+      const createdFromJson =
+        task.createdFrom === undefined ? null : encodeTaskJson(task.createdFrom);
+      const keptScheduleJson = keptSchedule === null ? null : encodeTaskJson(keptSchedule);
       // Callers (upsert) already hold taskLifecycleLock; Effect Semaphore is non-reentrant.
-      return Effect.gen(function* () {
-        if (
-          requireExisting &&
-          (expectedGeneration === null || liveTaskGenerations.get(task.id) !== expectedGeneration)
-        ) {
-          return yield* taskError("Schedule task not found.", { taskId: task.id });
-        }
-        const rows = yield* sql<{ task_id: string }>`
+      if (
+        requireExisting &&
+        (expectedGeneration === null || liveTaskGenerations.get(task.id) !== expectedGeneration)
+      ) {
+        return yield* taskError("Schedule task not found.", { taskId: task.id });
+      }
+      const rows = yield* sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
           task_id,
           title,
@@ -908,6 +920,7 @@ export const layer = Layer.effect(
           interaction_mode,
           created_by,
           creation_source,
+          created_from_json,
           created_at,
           updated_at,
           next_run_at,
@@ -935,6 +948,7 @@ export const layer = Layer.effect(
           ${task.interactionMode},
           ${task.createdBy},
           ${task.creationSource},
+          ${createdFromJson},
           ${task.createdAt},
           ${task.updatedAt},
           ${task.nextRunAt},
@@ -996,18 +1010,17 @@ export const layer = Layer.effect(
           END
         RETURNING task_id
       `.pipe(
-          Effect.mapError((cause) =>
-            taskError("Could not save schedule task.", { taskId: task.id, cause }),
-          ),
-        );
-        if (rows.length === 0) {
-          return yield* taskError("Schedule task not found.", { taskId: task.id });
-        }
-        if (!requireExisting) {
-          liveTaskGenerations.set(task.id, ++nextTaskGeneration);
-        }
-      });
-    };
+        Effect.mapError((cause) =>
+          taskError("Could not save schedule task.", { taskId: task.id, cause }),
+        ),
+      );
+      if (rows.length === 0) {
+        return yield* taskError("Schedule task not found.", { taskId: task.id });
+      }
+      if (!requireExisting) {
+        liveTaskGenerations.set(task.id, ++nextTaskGeneration);
+      }
+    });
 
     const deleteRow = (id: ScheduledTaskId) =>
       sql
@@ -2562,6 +2575,7 @@ export const layer = Layer.effect(
                 }
                 const gateScript =
                   input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+                const { createdFrom } = existingTask ?? initial ?? input;
                 const task: ScheduledTask = {
                   id,
                   title: input.title,
@@ -2579,6 +2593,7 @@ export const layer = Layer.effect(
                   createdBy:
                     existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
                   creationSource: input.creationSource ?? "web",
+                  ...(createdFrom === undefined ? {} : { createdFrom }),
                   createdAt: existingTask?.createdAt ?? iso(now),
                   updatedAt: iso(now),
                   nextRunAt: scheduleUnchanged

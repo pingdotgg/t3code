@@ -153,7 +153,7 @@ export function SettingsLabsRouteScreen() {
           title={gt`MCP gateway`}
           icon="server.rack"
           setting="mcpGatewayEnabled"
-          description={gt`Agents reach HTTP MCP servers through mncode, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`}
+          description={gt`mncode handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once mncode knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
         />
       </ScrollView>
     </SettingsScreen>

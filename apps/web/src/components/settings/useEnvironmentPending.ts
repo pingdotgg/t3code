@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import type { useEnvironment } from "../../state/environments";
 import { useEnvironmentSessionPending } from "../../state/session";
-import { isConfigPending } from "./scopedSettings";
+import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 
 /**
  * True until an environment's config and permissions first arrive, so a page can wait and draw
@@ -18,5 +18,5 @@ export function useEnvironmentPending(environment: ReturnType<typeof useEnvironm
     setArrivedFor(environmentId);
     return false;
   }
-  return isConfigPending(environment) || (connected && sessionPending);
+  return isServerConfigPending(environment) || (connected && sessionPending);
 }

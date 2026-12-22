@@ -22,6 +22,14 @@
     "./openconnect": {
       "types": "./src/openconnect.ts",
       "import": "./src/openconnect.ts"
+    },
+    "./baseSchemas": {
+      "types": "./src/baseSchemas.ts",
+      "import": "./src/baseSchemas.ts"
+    },
+    "./environmentConnectHttp": {
+      "types": "./src/environmentConnectHttp.ts",
+      "import": "./src/environmentConnectHttp.ts"
     }
   },
   "scripts": {

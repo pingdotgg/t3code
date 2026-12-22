@@ -1405,8 +1405,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   reasonCount: cause.reasons.length,
                 }),
               ),
+              // OpenCode answers when the server is up, or after 30 seconds or more. The session waits
+              // as long as Codex does for a cold npx or uvx server, a later one still joins.
+              Effect.forkIn(scope, { startImmediately: true }),
+              Effect.flatMap((start) => Effect.timeoutOption(Fiber.await(start), "10 seconds")),
             ),
-          { concurrency: 8, discard: true },
+          { concurrency: "unbounded", discard: true },
         );
 
         const now = yield* DateTime.now;

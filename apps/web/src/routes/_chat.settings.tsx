@@ -7,7 +7,6 @@ import { Button } from "../components/ui/button";
 import { useSettingsRestore } from "../components/settings/SettingsPanels";
 
 import { AppRouteModal, AppRouteModalClose } from "../components/AppRouteModal";
-import { LoadingLine } from "../components/LoadingLine";
 import { SettingsBreadcrumb } from "../components/settings/SettingsBreadcrumb";
 import { SettingsSidebarNav } from "../components/settings/SettingsSidebarNav";
 import {
@@ -18,7 +17,10 @@ import { useEnvironments } from "../state/environments";
 import { useEnvironmentSessionPending } from "../state/session";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
-import { SettingsPageContainer } from "../components/settings/settingsLayout";
+import {
+  SettingsLoadingNotice,
+  SettingsPageContainer,
+} from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import {
   redirectSettingsEntry,
@@ -138,7 +140,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   if (!drawn || (scope.kind === "environment" && configPending)) {
     return (
       <SettingsPageContainer>
-        <LoadingLine />
+        <SettingsLoadingNotice />
       </SettingsPageContainer>
     );
   }

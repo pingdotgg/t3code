@@ -30,6 +30,28 @@ OpenConnect splits control-plane and environment origins:
   bound to the request nonce and client proof key so nothing on the edge can impersonate the
   environment ([`CloudLink.ts`](../../apps/server/src/cloud/CloudLink.ts),
   [`EnvironmentEdgeDO.ts`](../../infra/openconnect/src/do/EnvironmentEdgeDO.ts)).
+- **Mint key rotation uses signed key manifests.** An environment pins the relay's mint key when it
+  links, and every relay token names its signing key (`kid`). A manifest is the full list of keys to
+  trust, with a generation number, signed by a key the environment already trusts. Environments
+  fetch manifests when a token names an unknown key, and on the first token they verify after
+  starting and then each day, so an idle environment fetches nothing. They follow each generation in
+  order ([`CloudMintKeys.ts`](../../apps/server/src/cloud/CloudMintKeys.ts)). A key
+  the newest manifest leaves out stops working, the pinned key included. The relay keeps serving
+  every generation so environments that fell behind can catch up.
+- **An environment asks before it drops a key.** One that can verify more than one listed key
+  tells the relay which ones. The relay answers "not yet", or with the manifest that retires the
+  older key for that environment only, which makes the switch gradual. From the moment it sends that
+  manifest the relay must sign for that environment with a key the manifest keeps. That is safe even
+  if the answer is lost, because the environment still trusts both keys and asks again.
+- **An unknown key means "retry", not "forged".** When a token names a key the environment has not
+  discovered yet, webhooks get 503 so the relay retries with the same delivery id, and health and
+  mint requests get 500 instead of 401.
+- **A stolen mint key works until it is rotated out.** Its holder can sign tokens and manifests.
+  Relinking is the fallback that needs no key the environment already trusts.
+- **A link pins the key the relay hands it.** The environment's signed link proof names the
+  algorithms it can pin (`mintKeyAlgorithms`), so the relay can return an ML-DSA key where it is
+  supported. Once an older key is no longer trusted, new links must pin its successor directly:
+  reaching it through a manifest means trusting the old key's signature.
 - **Explicit trust assumption & device approval.** DPoP protects an honest exchange, not a
   compromised relay signing key. Enabling `requireConnectDeviceApproval` shifts trust from the relay
   to approved DPoP key thumbprints: untrusted keys mint credentials that cannot be spent until
@@ -40,7 +62,9 @@ OpenConnect splits control-plane and environment origins:
 - **Key agreement and signatures.** The blind relay encrypts supported RPC connections using
   ephemeral P-256 ECDH, HKDF, and AES-256-GCM. The environment signs the handshake transcript
   with its Ed25519 host key. DPoP request proofs use ES256 and relay/environment JWTs use
-  Ed25519. Updating these algorithms would require compatible clients and servers.
+  Ed25519. Servers can also verify relay tokens signed with ML-DSA-65
+  ([`relayJwt.ts`](../../packages/shared/src/relayJwt.ts)). Updating these algorithms would require
+  compatible clients and servers.
 - **Connect sessions never renew on the host.** They last an hour and every new one is minted
   through the relay, so unlinking or account changes cut a device off without the host learning
   about them. A device that wants a route independent of the relay pairs directly instead: over its
@@ -48,6 +72,12 @@ OpenConnect splits control-plane and environment origins:
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
+- **Linked hosts also listen on private networks.** While OpenConnect is on,
+  [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
+  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
+  it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
+  does not, because every new service is installed with it.
 - **Anti-hijack and anti-SSRF rules.** Edge uplinks expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,

@@ -31,7 +31,7 @@ import {
   parseOptionalNonEmptyId,
   totalBotAttentionCount,
 } from "./botUiHelpers";
-import { isConfigPending } from "../settings/scopedSettings";
+import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useHatchBotAction } from "./useHatchBotAction";
 
 export interface BotsIndexSearch {
@@ -64,7 +64,7 @@ export function BotsIndexPage() {
   const overview = useBotOverview(environmentId, false);
   const listPending = useBotSummariesPending(environmentId);
   const loading =
-    environmentId === null ? !isReady || environments.some(isConfigPending) : listPending;
+    environmentId === null ? !isReady || environments.some(isServerConfigPending) : listPending;
   const visibleBots = showArchived
     ? summaries.filter((bot) => bot.archivedAt !== null)
     : summaries.filter((bot) => bot.archivedAt === null);
