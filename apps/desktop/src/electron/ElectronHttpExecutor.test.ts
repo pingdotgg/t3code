@@ -6,6 +6,7 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
+import { GenericDifferentialDownloader } from "electron-updater/out/differentialDownloader/GenericDifferentialDownloader.js";
 import { ElectronHttpExecutor } from "electron-updater/out/electronHttpExecutor.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -213,4 +214,90 @@ describe("ElectronHttpExecutor idle timeout", () => {
     await outcome;
     expect(download.requestCount()).toBe(4);
   });
+});
+
+describe("Windows differential installer downloads", () => {
+  it.each(["ok", "corrupt", "disconnect"] as const)(
+    "checks merged ranges on %s",
+    async (outcome) => {
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "installer-ranges-"));
+      try {
+        const oldFile = NodePath.join(dir, "old.exe");
+        const newFile = NodePath.join(dir, "new.exe");
+        // The first two reused blocks are out of order in the old file. Together they
+        // spend the 2% budget (60 of 3000 bytes), leaving the last gap to copy locally.
+        const a = "a".repeat(30);
+        const b = "b".repeat(30);
+        const c = "c".repeat(40);
+        const changed = "x".repeat(1000);
+        const target = changed + b + a + changed + c + changed;
+        NodeFS.writeFileSync(oldFile, a + b + c);
+        const ranges: string[] = [];
+        const executor = new ElectronHttpExecutor();
+        executor.createRequest = (options: { headers: { range: string } }, callback) => {
+          const range = options.headers.range;
+          ranges.push(range);
+          const request = Object.assign(new NodeEvents.EventEmitter(), {
+            abort: vi.fn(),
+            end: () => {
+              const response = startResponse(request, 206, {});
+              if (outcome === "disconnect") {
+                response.write(target.slice(0, 500));
+                response.emit("aborted");
+                return;
+              }
+              const [start, end] = range.slice("bytes=".length).split("-").map(Number);
+              const body = target.slice(start, Number(end) + 1);
+              response.end(outcome === "corrupt" ? "!" + body.slice(1) : body);
+            },
+          });
+          request.on("response", callback);
+          return request as unknown as Electron.ClientRequest;
+        };
+        const onProgress = vi.fn();
+        const downloader = new GenericDifferentialDownloader(
+          {
+            size: target.length,
+            sha512: NodeCrypto.createHash("sha512").update(target).digest("base64"),
+          },
+          executor,
+          {
+            oldFile,
+            newFile,
+            newUrl: new URL("https://example.com/update.exe"),
+            isUseMultipleRangeRequest: false,
+            onProgress,
+            requestHeaders: null,
+            logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+            cancellationToken: new CancellationToken(),
+          },
+        );
+        const map = (checksums: string[], sizes: number[]) => ({
+          version: "2" as const,
+          files: [{ name: "file", offset: 0, checksums, sizes }],
+        });
+        const result = downloader.download(
+          map(["a", "b", "c"], [30, 30, 40]),
+          map(["x", "b", "a", "x", "c", "x"], [1000, 30, 30, 1000, 40, 1000]),
+        );
+        if (outcome === "disconnect") {
+          await expect(result).rejects.toThrow("aborted");
+          expect(ranges).toEqual(["bytes=0-2059"]);
+          return;
+        }
+        if (outcome === "corrupt") {
+          await expect(result).rejects.toMatchObject({ code: "ERR_CHECKSUM_MISMATCH" });
+        } else {
+          await result;
+          expect(NodeFS.readFileSync(newFile, "utf8")).toBe(target);
+          expect(onProgress).toHaveBeenLastCalledWith(
+            expect.objectContaining({ total: 3060, transferred: 3060, percent: 100 }),
+          );
+        }
+        expect(ranges).toEqual(["bytes=0-2059", "bytes=2100-3099"]);
+      } finally {
+        NodeFS.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
