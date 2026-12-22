@@ -7,6 +7,12 @@ import {
 } from "@t3tools/client-runtime/zip/bounded-zip";
 import { isZipError } from "@t3tools/client-runtime/zip/error";
 import { zipErrorText } from "@t3tools/client-runtime/zip/error-messages";
+import {
+  buildZipTree,
+  flattenZipTree,
+  zipFolderLabel,
+  type ZipEntry,
+} from "@t3tools/client-runtime/zip/tree";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
@@ -30,25 +36,11 @@ import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
-import {
-  buildZipTree,
-  flattenZipTree,
-  zipDownloadTimeLeft,
-  zipFolderLabel,
-  type ZipEntry,
-} from "./zipTree.ts";
-
-export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
-  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  return (
-    mime === "application/zip" ||
-    mime === "application/x-zip-compressed" ||
-    file.name.toLowerCase().endsWith(".zip")
-  );
-}
+import { zipDownloadTimeLeft } from "./zipFile.ts";
 
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -406,7 +398,7 @@ function ZipArchiveSession(props: {
     });
 
   return (
-    <ScrollPage paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={28}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -536,7 +528,14 @@ function ZipEntryPreview(props: {
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
   const isText = kind === "text" || kind === "markdown" || kind === "html" || isSvg;
   const tooBig = entry.sizeBytes > ARCHIVE_ENTRY_MAX_BYTES;
-  const decoded = !tooBig && isText ? decodeFilePreviewText(entry.bytes) : null;
+  const decoded = (() => {
+    if (tooBig || !isText) return null;
+    try {
+      return decodeFilePreviewText(entry.bytes);
+    } catch {
+      return null;
+    }
+  })();
   const delimiter = filePreviewDelimiter({ name: entry.name, mimeType: entry.mimeType });
   const table =
     decoded && delimiter
@@ -633,7 +632,7 @@ function ZipEntryPreview(props: {
           <ListMessage
             icon="doc"
             title={m(msg("Preview not available here"))}
-            detail={m(msg("Open it in Safari or share it to another app."))}
+            detail={openElsewhereHint(m)}
           />
           <View layout={{ flexDirection: "row", gap: 10 }}>
             <Button

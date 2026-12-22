@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the probe under test speaks raw node:http, so the test serves a real truncated response.
+// oxlint-disable effecttsgo/node-builtin-import -- the probe under test speaks raw node:http, so the test serves a real truncated response.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

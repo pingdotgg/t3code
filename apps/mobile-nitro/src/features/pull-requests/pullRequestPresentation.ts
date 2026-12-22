@@ -1,5 +1,8 @@
+import {
+  allowedPullRequestMergeMethods,
+  type PullRequestActionSubject,
+} from "@t3tools/client-runtime/pull-request-actions";
 import type {
-  PullRequestAction,
   PullRequestActivity,
   PullRequestCheck,
   PullRequestComment,
@@ -29,13 +32,13 @@ export type Tone = "success" | "merged" | "danger" | "warning" | "muted";
 export function toneColor(theme: Theme, tone: Tone): string {
   switch (tone) {
     case "success":
-      return theme.done;
+      return theme.online;
     case "merged":
       return theme.merged;
     case "danger":
       return theme.danger;
     case "warning":
-      return theme.warning;
+      return theme.warningForeground;
     case "muted":
       return theme.secondary;
   }
@@ -291,21 +294,6 @@ export function pullRequestBranchSummary(
     : resolve(msg("Not reported"));
 }
 
-type ActionDetail = Pick<
-  PullRequestDetail,
-  "state" | "isDraft" | "mergeability" | "autoMergeEnabled" | "workflowApprovalsRequired"
-> & {
-  readonly capabilities: Pick<
-    PullRequestDetail["capabilities"],
-    "actions" | "mergeMethods" | "updateMethods" | "deleteBranch"
-  >;
-  readonly viewerPermissions: Pick<
-    PullRequestDetail["viewerPermissions"],
-    "actions" | "updateMethods"
-  >;
-  readonly mergeCapabilities: PullRequestDetail["mergeCapabilities"];
-};
-
 /** `msg()` strings; resolve them where they render. */
 export const MERGE_METHOD_LABELS = {
   squash: msg("Squash and merge"),
@@ -314,18 +302,14 @@ export const MERGE_METHOD_LABELS = {
   "fast-forward": msg("Fast-forward merge"),
 } as const satisfies Record<PullRequestMergeMethod, string>;
 
-export function allowedMergeMethods(pr: ActionDetail) {
-  return pr.capabilities.mergeMethods.filter((method) => pr.mergeCapabilities[method]);
-}
-
 /** The chosen method, project default, saved preference, squash, or first allowed method. */
 export function resolveMergeMethod(
-  pr: ActionDetail,
+  pr: PullRequestActionSubject,
   selected: PullRequestMergeMethod | null,
   projectDefault?: PullRequestMergeMethod | null,
   savedPreference?: PullRequestMergeMethod | null,
 ) {
-  const methods = allowedMergeMethods(pr);
+  const methods = allowedPullRequestMergeMethods(pr);
   return (
     [selected, projectDefault, savedPreference, "squash" as const].find(
       (method) => method != null && methods.includes(method),
@@ -333,43 +317,9 @@ export function resolveMergeMethod(
   );
 }
 
-export const allowedUpdateMethods = (pr: ActionDetail) =>
-  (pr.capabilities.updateMethods ?? []).filter((method) =>
-    pr.viewerPermissions.updateMethods?.includes(method),
-  );
-
-/** Mirrors `apps/mobile`'s `canPerformPullRequestAction`. */
-export function canPerformPullRequestAction(pr: ActionDetail, action: PullRequestAction) {
-  if (!pr.capabilities.actions.includes(action) || !pr.viewerPermissions.actions.includes(action))
-    return false;
-  if (action === "reopen") return pr.state === "closed";
-  if (action === "revert") return pr.state === "merged";
-  if (action === "delete-branch")
-    return pr.state !== "open" && pr.capabilities.deleteBranch === true;
-  if (pr.state !== "open") return false;
-  switch (action) {
-    case "update-branch":
-      return allowedUpdateMethods(pr).length > 0;
-    case "approve-workflows":
-      return (pr.workflowApprovalsRequired ?? 0) > 0;
-    case "ready":
-      return pr.isDraft;
-    case "draft":
-      return !pr.isDraft;
-    case "merge":
-      return !pr.isDraft && pr.mergeability !== "conflicting" && allowedMergeMethods(pr).length > 0;
-    case "enable-auto-merge":
-      return !pr.isDraft && pr.autoMergeEnabled === false && allowedMergeMethods(pr).length > 0;
-    case "disable-auto-merge":
-      return pr.autoMergeEnabled === true;
-    default:
-      return true;
-  }
-}
-
 /** The first thing keeping the pull request from merging, or null when it can. */
 export function mergeUnavailableReason(
-  pr: ActionDetail,
+  pr: PullRequestActionSubject,
   canWrite: boolean,
   /** `changeRequestTermKind` of the host's noun. */
   kind: "pr" | "mr" | "cr",
@@ -393,7 +343,7 @@ export function mergeUnavailableReason(
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")
     return resolve(msg("Resolve the branch conflicts before merging."));
-  if (!allowedMergeMethods(pr).length)
+  if (!allowedPullRequestMergeMethods(pr).length)
     return resolve(msg("This repository has no available merge methods."));
   return null;
 }
