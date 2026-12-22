@@ -80,6 +80,8 @@ const DESKTOP_LAUNCH = [
 ];
 
 const OWN_TEST_JOB = new Set(["t3", "@t3tools/web", "@t3tools/monorepo"]);
+// Packages whose `test` task lives in vite.config.ts (for Vite+ caching) rather than package.json scripts.
+const VITE_TASK_TEST_PACKAGES = new Set(["@t3tools/mobile"]);
 
 function readWorkspace() {
   const patterns = [];
@@ -109,7 +111,7 @@ function readWorkspace() {
     packages.push({
       name: manifest.name,
       dir,
-      hasTest: Boolean(manifest.scripts?.test),
+      hasTest: Boolean(manifest.scripts?.test) || VITE_TASK_TEST_PACKAGES.has(manifest.name),
       deps: Object.keys(deps).filter(
         (dep) =>
           String(deps[dep]).startsWith("workspace:") &&
@@ -121,7 +123,7 @@ function readWorkspace() {
 }
 
 // [] means inert; null means unknown and requires every job.
-function ownersOf(file, packages) {
+function ownersOf(file, roots) {
   const extra = EXTRA_OWNERS.flatMap(([pattern, names]) => (pattern.test(file) ? names : []));
   if (INERT.some((pattern) => pattern.test(file))) return extra;
   // A manifest can change dependencies or versions other packages read.
@@ -130,22 +132,25 @@ function ownersOf(file, packages) {
   // scripts/build-desktop-artifact.test.ts reads the crates' sources.
   if (RUST.test(file)) return ["@t3tools/scripts", ...extra];
 
-  const owner = packages
-    .filter((pkg) => file.startsWith(`${pkg.dir}/`))
-    .sort((a, b) => b.dir.length - a.dir.length)[0];
-  if (owner) return [owner.name, ...extra];
+  let end = file.lastIndexOf("/");
+  while (end > 0) {
+    const owner = roots.get(file.slice(0, end));
+    if (owner) return [owner.name, ...extra];
+    end = file.lastIndexOf("/", end - 1);
+  }
   return extra.length > 0 ? extra : null;
 }
 
 function decide(files, packages, full) {
   const all = new Set(packages.map((pkg) => pkg.name));
+  const roots = new Map(packages.map((pkg) => [pkg.dir, pkg]));
   let affected = new Set();
   let everything = full || files === null;
   let rust = false;
 
   for (const file of files ?? []) {
     if (RUST.test(file)) rust = true;
-    const owners = ownersOf(file, packages);
+    const owners = ownersOf(file, roots);
     if (owners === null) {
       everything = true;
       console.error(`Runs everything: ${file}`);

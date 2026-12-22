@@ -1,3 +1,4 @@
+import { isCompactionCommandMessage } from "@t3tools/contracts";
 import type {
   OrchestrationV2ContextHandoff,
   OrchestrationV2ProviderThread,
@@ -85,7 +86,15 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         seen.add(message.itemId);
         return true;
       })
-      .map((message) => ({ ...message, text: quoteSlashCommands(message.text) }));
+      // Quoting breaks the command match, so classify first. A record stored without the flag may
+      // have lost its attachments, so it keeps its place as an instruction.
+      .map((message) => ({
+        ...message,
+        ...(isCompactionCommandMessage(message)
+          ? { compactionCommand: message.compactionCommand === true }
+          : {}),
+        text: quoteSlashCommands(message.text),
+      }));
     const oldContext = quoteSlashCommands(
       pending
         .filter((handoff) => handoff.history === undefined)
@@ -122,12 +131,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                     nativeThreadId,
                     status,
                     ...(input.runId === undefined ? {} : { runId: input.runId }),
-                    omittedItemIds: [
-                      ...(handoff.history?.omittedItemIds ?? []),
-                      ...(handoff.history?.messages ?? [])
-                        .filter((message) => omittedItemIds.has(message.itemId))
-                        .map((message) => message.itemId),
-                    ],
+                    omittedItemIds: (handoff.history?.messages ?? [])
+                      .filter((message) => omittedItemIds.has(message.itemId))
+                      .map((message) => message.itemId),
                     itemIds: selected.messages
                       .filter((message) =>
                         handoff.history?.messages.some(

@@ -220,6 +220,7 @@ export class FakeWebSocket {
 }
 
 export interface RecordedHostHttpRequest {
+  readonly cache: RequestInit["cache"];
   readonly method: string;
   readonly url: string;
   readonly pathname: string;
@@ -369,7 +370,7 @@ export interface FakeHost {
           readonly once?: boolean;
         }
       | { readonly networkError: true; readonly once?: boolean }
-      | { readonly gate: Deferred.Deferred<void> },
+      | { readonly gate: Deferred.Deferred<void>; readonly requests: Queue.Queue<number> },
   ) => void;
   /** Set accepted bearer tokens (replaces current set; pass null to accept any). */
   setAcceptedBearerTokens: (tokens: ReadonlyArray<string> | null) => void;
@@ -596,17 +597,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         readonly once?: boolean;
       } = null;
 
-  let tokenExchangeBehavior:
-    | null
-    | {
-        readonly status: 401 | 400;
-        readonly code?: string;
-        readonly reason?: string;
-        readonly traceId?: string;
-        readonly once?: boolean;
-      }
-    | { readonly networkError: true; readonly once?: boolean }
-    | { readonly gate: Deferred.Deferred<void> } = null;
+  let tokenExchangeBehavior: Parameters<FakeHost["setTokenExchangeBehavior"]>[0] = null;
 
   const parseBearerOrDpopToken = (headers: Headers): string | null => {
     const auth = headers.get("authorization");
@@ -654,6 +645,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         if (tokenExchangeBehavior !== null) {
           const current = tokenExchangeBehavior;
           if ("gate" in current) {
+            yield* Queue.offer(current.requests, 1);
             yield* Deferred.await(current.gate);
           } else if ("networkError" in current) {
             if (current.once) tokenExchangeBehavior = null;
@@ -800,6 +792,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     });
     const body = readFetchBody(init.body);
     const record = {
+      cache: init.cache,
       method: (init.method ?? "GET").toUpperCase(),
       url: url.toString(),
       pathname: url.pathname,

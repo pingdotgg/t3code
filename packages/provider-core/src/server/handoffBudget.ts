@@ -8,7 +8,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { withMessageSenderNote } from "@t3tools/contracts";
+import { isCompactionCommandMessage, withMessageSenderNote } from "@t3tools/contracts";
 
 import * as Config from "effect/Config";
 
@@ -140,7 +140,7 @@ export function handoffBudget(input: {
   );
 }
 
-const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+export const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
 
 // Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
 export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
@@ -149,6 +149,10 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
   const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
   return { ...item, output: `[truncated]\n${tail}` };
 }
+
+/** A bare /compact only asks the old provider to compact; it carries no user instruction. */
+const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
+  message.compactionCommand ?? isCompactionCommandMessage(message);
 
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
@@ -168,6 +172,21 @@ export function historicalMessage(
         item.output ?? "",
       ].join("\n");
       break;
+    case "dynamic_tool":
+      // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
+      text = `Tool call: ${item.toolName ?? "unknown"} (arguments and result not included)`;
+      break;
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs]
+        .slice(0, 5)
+        .map((ref) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, ""));
+      text = `Web search: ${listed.join(", ") || item.title} (results not included)`;
+      break;
+    }
     case "error":
       text = item.failure.message;
       break;
@@ -192,6 +211,11 @@ export function historicalMessage(
     providerThreadId: item.providerThreadId,
     status: item.status,
     kind: item.type,
+    // History drops attachments, so classify now; a /compact with files is an ordinary prompt.
+    ...(item.type === "user_message" &&
+    isCompactionCommandMessage({ role: "user", text: item.text })
+      ? { compactionCommand: item.attachments.length === 0 }
+      : {}),
   };
 }
 
@@ -255,6 +279,8 @@ export function historyCost(
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// These carry only a name and an item ID, so they never stand in for the newest outcome.
+const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -310,13 +336,15 @@ export function selectHistory(input: {
   // tool activity, except the latest activity item (the newest outcome) and the latest file change.
   const isTurn = (message: OrchestrationV2HistoricalMessage) =>
     CONVERSATION_KINDS.has(message.kind);
-  // A usage-limit resume is still history, but it carries no new user instruction.
+  // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
-    message.kind === "user_message" && !message.usageLimitResume;
+    message.kind === "user_message" && !message.usageLimitResume && !isCompactionCommand(message);
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(
+    messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);

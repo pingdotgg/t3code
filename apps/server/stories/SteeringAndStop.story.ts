@@ -13,6 +13,126 @@ import * as DateTime from "effect/DateTime";
 describe("Spec: Steering & Completion Races", () => {
   const story = Story.make({ name: "steering-completion" });
 
+  const caller = Thread.ref("launcher");
+  const launchNotice = (outcome: "completed" | "failed" | "cancelled") =>
+    Thread.queue(caller, `launch ${outcome}`, {
+      createdBy: "agent",
+      creationSource: "server",
+      notification: {
+        source: { kind: "system", launchedThreadId: Thread.ref("launched") },
+        outcome,
+        summary: `Launched thread ${outcome}`,
+      },
+    });
+
+  // Launch notices are steered only into sessions whose steer receipts prove the model read them.
+  const receipts = Story.make({
+    name: "launch-receipts",
+    providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+  });
+
+  it.effect("[#59277] steers launch completions while other system notices stay queued", () =>
+    receipts(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(
+        Thread.queue(caller, "other notice", {
+          createdBy: "agent",
+          creationSource: "server",
+          notification: { source: { kind: "system" }, outcome: "completed", summary: "Done" },
+        }),
+        launchNotice("completed"),
+      ),
+      // The adapter learns the notice is requeued if unread from the steer, not its origin.
+      Story.call(Provider.steerTurn, {
+        threadId: caller,
+        text: "launch completed",
+        requeuedIfUnread: true,
+      }),
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(caller, { status: "completed" })),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.turnStarts(caller, "other notice"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+    ),
+  );
+
+  it.effect("queues a launch notice for a provider without steer receipts", () =>
+    story(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.runs(caller, ["running", "queued"]),
+    ),
+  );
+
+  it.effect("sends a launch notice the provider refused as the next turn, once", () =>
+    receipts(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("failed")),
+      Story.call(Provider.steerTurn, { threadId: caller, text: "launch failed" }),
+      // The adapters report an automatic steer they could not submit as dropped unread.
+      Story.emit(Provider.steerUpdated(caller, { status: "cancelled" })),
+      Story.fail(Provider.steerTurn, Provider.steerError("delivery failed")),
+      // Still unread, so a restart before the follow-up commits finds it.
+      Story.projection(caller, (p) => {
+        assert.equal(p.turnItems.find((item) => item.type === "notification")?.status, "pending");
+      }),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.advance("1 second"),
+      Story.turnStarts(caller, "launch failed"),
+      Story.emit(Provider.turnCompleted(caller)),
+      Story.runs(caller, ["completed", "completed"]),
+      Story.projection(caller, (p) => {
+        assert.lengthOf(
+          p.messages.filter((message) => message.notification !== undefined),
+          1,
+        );
+        assert.equal(p.turnItems.find((item) => item.type === "notification")?.outcome, "failed");
+      }),
+    ),
+  );
+
+  for (const receipt of ["pending", "cancelled"] as const) {
+    it.effect(`holds a launch notice the provider reported ${receipt} across Stop`, () =>
+      receipts(
+        Story.runningTurn(caller, "coordinate"),
+        Story.when(launchNotice("completed")),
+        Story.call(Provider.steerTurn, { threadId: caller }),
+        Story.emit(Provider.steerUpdated(caller, { status: "pending" })),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(caller, { status: receipt })),
+        Story.projection(caller, (p) => {
+          assert.equal(p.turnItems.find((item) => item.type === "notification")?.status, "pending");
+        }),
+        Story.when(Thread.stop(caller)),
+        Story.turnInterrupts(caller),
+        Story.runs(caller, ["interrupted", "queued:held"]),
+        Story.when(Thread.resumeQueue(caller)),
+        Story.turnStarts(caller, "launch completed"),
+        Story.emit(Provider.turnCompleted(caller)),
+        Story.runs(caller, ["interrupted", "completed"]),
+      ),
+    );
+  }
+
+  it.effect("never interrupts tools to report a launch completion", () => {
+    const interrupting = Story.make({
+      name: "interrupting-steer",
+      providers: {
+        codex: {
+          driver: "codex",
+          reportsSteerAcceptance: true,
+          capabilities: { turns: { activeSteeringInterruptsTools: true } },
+        },
+      },
+    });
+    return interrupting(
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.runs(caller, ["running", "queued"]),
+    );
+  });
+
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
     () => {
@@ -550,7 +670,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
  * Each test names the exact user-visible symptom it guards against.
  */
 describe("Regressions: Steering & Stop Safety", () => {
-  const story = Story.make({ name: "steering-stop-regressions" });
+  const story = Story.make({
+    name: "steering-stop-regressions",
+    providers: { codex: { prefersMessageReferences: true } },
+  });
 
   it.effect(
     "a restart delivers pending agent steers once and leaves the sender free to continue",
@@ -562,21 +685,21 @@ describe("Regressions: Steering & Stop Safety", () => {
         senderThreadId: Thread.ref("worker"),
         deliveryIntent: "auto",
       } as const;
-      const steer = (text: string) => [
+      const steer = (text: string, expected: RegExp) => [
         Story.when(Thread.send(t, text, sender)),
-        Story.call(Provider.steerTurn, { threadId: t }),
+        Story.call(Provider.steerTurn, { threadId: t, text: expected }),
         Story.succeed(Provider.steerTurn),
         Story.emit(Provider.steerUpdated(t, { status: "pending" })),
       ];
       return story(
         Story.runningTurn(t, "first"),
-        ...steer("update one"),
-        ...steer("update two"),
+        ...steer("update one", /update one$/),
+        ...steer("long update ".repeat(200), /t3_thread_read .*"itemId":"turn-item:message:/),
         Story.when(Thread.restart(t, "replacement")),
         Story.turnInterrupts(t),
         Story.turnStarts(
           t,
-          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\nupdate two\n\nUser message:\nreplacement$/,
+          /worker[^\n]*\n\nupdate one\n\n[^\n]*worker[^\n]*\n\n[^\n]*t3_thread_read [^\n]*\n\nUser message:\nreplacement$/,
         ),
         Story.emit(Provider.restartPromptRecorded(t)),
         Story.emit(Provider.turnCompleted(t)),
@@ -631,6 +754,44 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.when(Thread.send(target, "/help", agent)),
       Story.when(Thread.send(target, "unknown sender", agent)),
       Story.runs(target, ["running", "queued", "queued", "queued", "queued"]),
+    );
+  });
+
+  it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
+    const target = Thread.ref("queued-turn-fairness");
+    const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
+    const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });
+    return story(
+      Story.runningTurn(target, "first"),
+      Story.when(
+        Thread.queue(target, "next task", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("lead"),
+          explicitQueue: true,
+        }),
+      ),
+      Story.when(Thread.send(target, "lead fix", from("lead"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.send(target, "worker ping", from("worker"))),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued"]),
+
+      Story.advance("5 minutes"),
+      Story.when(Thread.send(target, "late ping", from("worker"))),
+      Story.when(
+        Thread.steer(target, "explicit steer", { ...from("worker"), deliveryIntent: "steer" }),
+      ),
+      Story.call(Provider.steerTurn, { threadId: target }),
+      Story.succeed(Provider.steerTurn),
+      Story.runs(target, ["running", "queued", "queued"]),
+
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /next task/),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /late ping/),
     );
   });
 

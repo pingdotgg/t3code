@@ -10,6 +10,7 @@ import {
 
 import type { HsvColor } from "../../lib/color";
 import { cn } from "../../lib/utils";
+import { isPressMove } from "~/lib/pressPointer";
 
 function clamp(value: number) {
   return Math.min(1, Math.max(0, value));
@@ -24,6 +25,7 @@ function useColorDrag(
   const thumbRef = useRef<HTMLSpanElement>(null);
   const drag = useRef<{
     pointerId: number;
+    pointerType: string;
     x: number;
     y: number;
     width: number;
@@ -31,7 +33,7 @@ function useColorDrag(
   } | null>(null);
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const grip = drag.current;
-    if (!grip || grip.pointerId !== event.pointerId) return;
+    if (!grip || !isPressMove(grip, event)) return;
     const bounds = event.currentTarget.getBoundingClientRect();
     const width = bounds.width - grip.width;
     const height = bounds.height - grip.height;
@@ -61,6 +63,7 @@ function useColorDrag(
           event.target === thumbRef.current ? thumbRef.current.getBoundingClientRect() : null;
         drag.current = {
           pointerId: event.pointerId,
+          pointerType: event.pointerType,
           x: thumb ? event.clientX - thumb.left : 0,
           y: thumb ? event.clientY - thumb.top : 0,
           width: thumb?.width ?? 0,
