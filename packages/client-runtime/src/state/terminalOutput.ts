@@ -61,6 +61,7 @@ export type TerminalOutputUpdate =
 
 const DEFAULT_TERMINAL_CHUNK_BYTES = 16 * 1024;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1_024;
+const SMALL_CHUNK_THRESHOLD = 64;
 const textEncoder = new TextEncoder();
 // A BOM at a retained chunk boundary is terminal data, not an encoding marker.
 const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
@@ -104,11 +105,6 @@ function utf8ByteLengthFast(data: string): number {
 }
 
 function splitStringByUtf8Bytes(data: string, maxBytes: number): ReadonlyArray<Utf8Chunk> {
-  if (data.length === 0) return [];
-  if (data.length * 3 <= maxBytes) {
-    return [{ data, byteLength: utf8ByteLengthFast(data) }];
-  }
-
   const encoded = textEncoder.encode(data);
   if (encoded.byteLength <= maxBytes) {
     return [{ data, byteLength: encoded.byteLength }];
@@ -180,6 +176,14 @@ function splitOutputChunks(
   };
 }
 
+// Separately encoded halves cost six bytes. Joining them would trim them as four.
+function joinsSurrogatePair(left: string, right: string): boolean {
+  const first = right.charCodeAt(0);
+  if (first < 0xdc00 || first > 0xdfff) return false;
+  const last = left.charCodeAt(left.length - 1);
+  return last >= 0xd800 && last <= 0xdbff;
+}
+
 function compactRetainedChunks(chunks: ReadonlyArray<TerminalOutputChunk>) {
   const compacted: TerminalOutputChunk[] = [];
   for (const chunk of chunks) {
@@ -187,7 +191,8 @@ function compactRetainedChunks(chunks: ReadonlyArray<TerminalOutputChunk>) {
     if (
       previous !== undefined &&
       previous.startOffset + previous.data.length === chunk.startOffset &&
-      previous.byteLength + chunk.byteLength <= DEFAULT_TERMINAL_CHUNK_BYTES
+      previous.byteLength + chunk.byteLength <= DEFAULT_TERMINAL_CHUNK_BYTES &&
+      !joinsSurrogatePair(previous.data, chunk.data)
     ) {
       compacted[compacted.length - 1] = {
         startOffset: previous.startOffset,
@@ -343,7 +348,13 @@ function appendRetainedOutput(
       retainedChunks[fromCurrent + i] = appended.chunks[i]!;
     }
   }
-  if (retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
+  // The next append copies the retained chunk list. Compact small writes early, but
+  // leave near-full chunks alone so large output streams do not keep rescanning them.
+  if (
+    retainedChunks.length > MAX_TERMINAL_OUTPUT_CHUNKS ||
+    (retainedChunks.length > SMALL_CHUNK_THRESHOLD &&
+      retainedBytes < retainedChunks.length * (DEFAULT_TERMINAL_CHUNK_BYTES / 2))
+  ) {
     retainedChunks = compactRetainedChunks(retainedChunks);
     const excessChunks = retainedChunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
     if (excessChunks > 0) {
@@ -457,16 +468,16 @@ export function readTerminalOutputUpdate(
   }
 
   // Appends and compaction preserve offset order, so unread chunks form a suffix.
-  let firstUnread = output.chunks.length;
-  while (firstUnread > 0) {
-    const chunk = output.chunks[firstUnread - 1]!;
-    if (!(chunk.startOffset + chunk.data.length > cursor.offset)) break;
-    firstUnread -= 1;
+  let text = "";
+  for (let index = output.chunks.length - 1; index >= 0; index--) {
+    const { startOffset, data } = output.chunks[index]!;
+    if (startOffset + data.length <= cursor.offset) break;
+    if (startOffset <= cursor.offset) {
+      text = data.slice(cursor.offset - startOffset) + text;
+      break;
+    }
+    text = data + text;
   }
-  const text = output.chunks
-    .slice(firstUnread)
-    .map((chunk) => chunk.data.slice(Math.max(0, cursor.offset - chunk.startOffset)))
-    .join("");
   const start = terminalSequenceEnd(cursor.sequenceState, text);
   const nextCursor = {
     ...position,
