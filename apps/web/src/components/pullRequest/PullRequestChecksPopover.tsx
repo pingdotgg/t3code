@@ -31,37 +31,73 @@ import {
 } from "./pullRequestPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function isAwaitingActionOnly(
+  checksState: PullRequestChecksState,
+  checks: ReadonlyArray<PullRequestCheck> | undefined,
+  provider: SourceControlProviderKind | undefined,
+): boolean {
+  return (
+    checksState === "pending" &&
+    checks !== undefined &&
+    !checks.some((check) => check.status === "pending") &&
+    checks.some((check) => pullRequestCheckNeedsAction(check, provider))
+  );
+}
+
 // Fetch only on open to avoid per-row requests.
 function LazyChecksBody({
+  checksState,
+  fallbackTitle,
   environmentId,
   reference,
   threadRef,
 }: {
+  checksState: PullRequestChecksState;
+  fallbackTitle: string;
   environmentId: EnvironmentId;
   reference: PullRequestRef;
   threadRef: ScopedThreadRef | null;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: reference }),
-    useMessages(),
+    resolve,
   );
   if (detailQuery.error !== null) {
-    return <p className="text-muted-foreground text-xs">{detailQuery.error}</p>;
+    return (
+      <>
+        <p className="mb-2 font-medium text-sm">{fallbackTitle}</p>
+        <p className="text-muted-foreground text-xs">{detailQuery.error}</p>
+      </>
+    );
   }
   if (detailQuery.data === null) {
     return (
-      <p className="text-muted-foreground text-xs">
-        {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
-      </p>
+      <>
+        <p className="mb-2 font-medium text-sm">{fallbackTitle}</p>
+        <p className="text-muted-foreground text-xs">
+          {detailQuery.isPending ? gt`Loading checks…` : gt`No checks reported`}
+        </p>
+      </>
     );
   }
+  const title = isAwaitingActionOnly(
+    checksState,
+    detailQuery.data.checks,
+    detailQuery.data.provider,
+  )
+    ? resolve(msg("Awaiting action"))
+    : fallbackTitle;
   return (
-    <ChecksBody
-      checks={detailQuery.data.checks}
-      provider={detailQuery.data.provider}
-      threadRef={threadRef}
-    />
+    <>
+      <p className="mb-2 font-medium text-sm">{title}</p>
+      <ChecksBody
+        checks={detailQuery.data.checks}
+        provider={detailQuery.data.provider}
+        threadRef={threadRef}
+      />
+    </>
   );
 }
 
@@ -186,12 +222,7 @@ export function PullRequestChecksPopover({
   const gt = useGT();
   const resolve = useMessages();
   const [side, setSide] = useState<"top" | "bottom">("bottom");
-  const awaitingActionOnly =
-    checksState === "pending" &&
-    !stale &&
-    checks !== undefined &&
-    !checks.some((check) => check.status === "pending") &&
-    checks.some((check) => pullRequestCheckNeedsAction(check, provider));
+  const awaitingActionOnly = !stale && isAwaitingActionOnly(checksState, checks, provider);
   const basePresentation = pullRequestChecksStatePresentation(checksState, resolve);
   const presentation = awaitingActionOnly
     ? { ...basePresentation, label: resolve(msg("Awaiting action")) }
@@ -273,21 +304,32 @@ export function PullRequestChecksPopover({
         collisionAvoidance={{ align: "shift", fallbackAxisSide: "none" }}
         onClick={(event) => event.stopPropagation()}
       >
-        <p className="mb-2 font-medium text-sm">{presentation.label}</p>
-        {summary === null ? null : <p className="mb-2 text-muted-foreground text-xs">{summary}</p>}
-        {stale ? (
-          <p className="text-muted-foreground text-xs">
-            <T>Check details are out of date. Refresh the pull request to update them.</T>
-          </p>
-        ) : checks !== undefined ? (
-          <ChecksBody checks={checks} provider={provider} threadRef={threadRef} />
-        ) : environmentId !== undefined && reference !== undefined ? (
+        {!stale &&
+        checks === undefined &&
+        environmentId !== undefined &&
+        reference !== undefined ? (
           <LazyChecksBody
+            checksState={checksState}
+            fallbackTitle={presentation.label}
             environmentId={environmentId}
             reference={reference}
             threadRef={threadRef}
           />
-        ) : null}
+        ) : (
+          <>
+            <p className="mb-2 font-medium text-sm">{presentation.label}</p>
+            {summary === null ? null : (
+              <p className="mb-2 text-muted-foreground text-xs">{summary}</p>
+            )}
+            {stale ? (
+              <p className="text-muted-foreground text-xs">
+                <T>Check details are out of date. Refresh the pull request to update them.</T>
+              </p>
+            ) : checks !== undefined ? (
+              <ChecksBody checks={checks} provider={provider} threadRef={threadRef} />
+            ) : null}
+          </>
+        )}
       </PopoverPopup>
     </Popover>
   );
