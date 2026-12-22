@@ -495,6 +495,44 @@ export function executeAtomQuery<A, E>(
   return settleAtEdge(awaitAtomResult(registry, atom, options), options, reporter);
 }
 
+function isMountedAtom<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<A>): boolean {
+  const nodes = registry.getNodes();
+  for (
+    let current: Atom.Atom<A> | undefined = atom;
+    current !== undefined;
+    current = current.initialValueTarget
+  ) {
+    if (nodes.has(current)) return true;
+  }
+  return false;
+}
+
+/** Resolves whether a mounted query atom's next settled answer succeeds after `trigger` refreshes it. */
+export function awaitAtomQueryRefresh<A, E>(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | undefined,
+  trigger?: () => void,
+): Promise<boolean> | undefined {
+  if (atom === undefined || !isMountedAtom(registry, atom)) {
+    trigger?.();
+    return undefined;
+  }
+  const before = registry.get(atom);
+  trigger?.();
+  const current = registry.get(atom);
+  if (trigger !== undefined && current === before && !current.waiting) return undefined;
+  if (current._tag !== "Initial" && !current.waiting) {
+    return Promise.resolve(current._tag === "Success");
+  }
+  return new Promise<boolean>((resolve) => {
+    const cancel = registry.subscribe(atom, (value) => {
+      if (value._tag === "Initial" || value.waiting) return;
+      cancel();
+      resolve(value._tag === "Success");
+    });
+  });
+}
+
 /** Runs an effect on the calling fiber with the services of an atom runtime. */
 export const provideAtomRuntime =
   <R, ER>(registry: AtomRegistry.AtomRegistry, runtime: Atom.AtomRuntime<R, ER>) =>

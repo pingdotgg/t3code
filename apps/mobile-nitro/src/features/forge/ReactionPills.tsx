@@ -4,6 +4,7 @@ import {
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
+  type PullRequestReactionResult,
   retainPendingPullRequestReactions,
   togglePullRequestReaction,
 } from "@t3tools/client-runtime/pull-request-reactions";
@@ -36,7 +37,10 @@ const PILL = {
 export function ReactionPills(props: {
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
-  readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
+  readonly onReact: (
+    content: PullRequestReactionContent,
+    reacted: boolean,
+  ) => Promise<PullRequestReactionResult>;
 }) {
   const m = useMessages();
   const theme = useTheme();

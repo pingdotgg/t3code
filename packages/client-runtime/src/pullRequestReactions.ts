@@ -142,23 +142,46 @@ type PendingReactions = ReadonlyMap<PullRequestReactionContent, PendingPullReque
 
 export const EMPTY_PENDING_REACTIONS: PendingReactions = new Map();
 
+export type PullRequestReactionResult =
+  | boolean
+  | { readonly saved: boolean; readonly synced?: Promise<boolean> | undefined };
+
 export async function togglePullRequestReaction(
   content: PullRequestReactionContent,
   reacted: boolean,
   reactions: ReadonlyArray<PullRequestReaction>,
-  onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>,
+  onReact: (
+    content: PullRequestReactionContent,
+    reacted: boolean,
+  ) => Promise<PullRequestReactionResult>,
   setPending: (update: (current: PendingReactions) => PendingReactions) => void,
 ) {
   const entry = { reacted, before: reactions };
   setPending((current) => new Map(current).set(content, entry));
-  const saved = await onReact(content, reacted);
+  const result = await onReact(content, reacted);
+  const saved = typeof result === "boolean" ? result : result.saved;
+  const savedEntry = saved ? { ...entry, saved } : undefined;
   setPending((current) => {
     if (current.get(content) !== entry) return current;
     const next = new Map(current);
-    if (saved) next.set(content, { ...entry, saved });
+    if (savedEntry !== undefined) next.set(content, savedEntry);
     else next.delete(content);
     return next;
   });
+  if (savedEntry !== undefined && typeof result !== "boolean" && result.synced !== undefined) {
+    void result.synced.then(
+      (synced) => {
+        if (!synced) return;
+        setPending((current) => {
+          if (current.get(content) !== savedEntry) return current;
+          const next = new Map(current);
+          next.delete(content);
+          return next;
+        });
+      },
+      () => {},
+    );
+  }
   return saved;
 }
 

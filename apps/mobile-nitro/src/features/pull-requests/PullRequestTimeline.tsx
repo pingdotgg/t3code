@@ -1,5 +1,5 @@
 import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { awaitAtomQueryRefresh, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type {
   PullRequestComment,
   PullRequestCommit,
@@ -147,8 +147,13 @@ export function PullRequestReactionPills(props: {
       { reportFailure: false },
     );
     if (result._tag === "Failure") return false;
-    appAtomRegistry.refresh(pullRequests.activity(target));
-    return true;
+    const activityAtom = pullRequests.activity(target);
+    return {
+      saved: true,
+      synced: awaitAtomQueryRefresh(appAtomRegistry, activityAtom, () =>
+        appAtomRegistry.refresh(activityAtom),
+      ),
+    };
   };
   return <ReactionPills reactions={props.reactions} canReact={props.canReact} onReact={onReact} />;
 }

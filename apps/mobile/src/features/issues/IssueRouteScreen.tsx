@@ -3,6 +3,7 @@ import { StackActions, useNavigation, type StaticScreenProps } from "@react-navi
 import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
+import { awaitAtomQueryRefresh } from "@t3tools/client-runtime/state/runtime";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
@@ -84,6 +85,7 @@ function IssueReactions(props: {
   /** Absent reacts to the issue itself. */
   readonly subjectId?: string;
 }) {
+  const registry = useContext(RegistryContext);
   const target = issueTarget(props.params);
   const react = useAtomCommand(issueEnvironment.react, { reportFailure: false });
   if (props.reactions.length === 0 && !props.canReact) return null;
@@ -103,7 +105,10 @@ function IssueReactions(props: {
                 reacted,
               },
             }),
-          )
+          ) && {
+            saved: true,
+            synced: awaitAtomQueryRefresh(registry, issueEnvironment.detail?.(target)),
+          }
         }
       />
     </View>

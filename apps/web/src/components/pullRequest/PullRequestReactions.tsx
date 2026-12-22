@@ -1,3 +1,5 @@
+import { RegistryContext } from "@effect/atom-react";
+import { awaitAtomQueryRefresh } from "@t3tools/client-runtime/state/runtime";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type {
   EnvironmentId,
@@ -7,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -21,6 +23,7 @@ import {
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
+  type PullRequestReactionResult,
   pullRequestReactionTooltip,
   retainPendingPullRequestReactions,
   togglePullRequestReaction,
@@ -38,7 +41,10 @@ export function ReactionBar({
 }: {
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
-  readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
+  readonly onReact: (
+    content: PullRequestReactionContent,
+    reacted: boolean,
+  ) => Promise<PullRequestReactionResult>;
   readonly className?: string | undefined;
 }) {
   const gt = useGT();
@@ -155,6 +161,7 @@ export function PullRequestReactionBar({
   readonly onRefresh: () => void;
   readonly className?: string | undefined;
 }) {
+  const registry = useContext(RegistryContext);
   const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, {
     reportFailure: false,
   });
@@ -174,8 +181,14 @@ export function PullRequestReactionBar({
           },
         });
         if (result._tag === "Failure") return false;
-        onRefresh();
-        return true;
+        return {
+          saved: true,
+          synced: awaitAtomQueryRefresh(
+            registry,
+            pullRequestEnvironment.activity?.({ environmentId, input: reference }),
+            onRefresh,
+          ),
+        };
       }}
     />
   );

@@ -1,10 +1,13 @@
+import { RegistryContext } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { awaitAtomQueryRefresh } from "@t3tools/client-runtime/state/runtime";
 import {
   applyPendingPullRequestReactions,
   EMPTY_PENDING_REACTIONS,
   PULL_REQUEST_REACTION_ORDER,
   pullRequestReactionEmoji,
   pullRequestReactionName,
+  type PullRequestReactionResult,
   pullRequestReactionTooltip,
   retainPendingPullRequestReactions,
   togglePullRequestReaction,
@@ -16,7 +19,7 @@ import type {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Pressable, View } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -35,8 +38,10 @@ const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 act
 export function ReactionPills(props: {
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly canReact: boolean;
-  readonly onReact: (content: PullRequestReactionContent, reacted: boolean) => Promise<boolean>;
-  readonly onChanged?: () => void;
+  readonly onReact: (
+    content: PullRequestReactionContent,
+    reacted: boolean,
+  ) => Promise<PullRequestReactionResult>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -55,9 +60,7 @@ export function ReactionPills(props: {
     );
     if (!saved) {
       Dialog.alert(gt`Couldn't save the reaction`, gt`Try again in a moment.`);
-      return;
     }
-    props.onChanged?.();
   };
   return (
     <>
@@ -110,7 +113,12 @@ export function ReactionPills(props: {
   );
 }
 
-function usePullRequestReact(params: PullRequestParams, subjectId?: string) {
+function usePullRequestReact(
+  params: PullRequestParams,
+  subjectId?: string,
+  onChanged?: () => void,
+) {
+  const registry = useContext(RegistryContext);
   const target = pullRequestTarget(params);
   const setReaction = useAtomCommand(composerPullRequests.setReaction, { reportFailure: false });
   return async (content: PullRequestReactionContent, reacted: boolean) =>
@@ -124,7 +132,10 @@ function usePullRequestReact(params: PullRequestParams, subjectId?: string) {
           reacted,
         },
       }),
-    );
+    ) && {
+      saved: true,
+      synced: awaitAtomQueryRefresh(registry, composerPullRequests.activity?.(target), onChanged),
+    };
 }
 
 /** Reactions on the change request itself, which is where its description's reactions live. */
@@ -134,16 +145,11 @@ export function PullRequestReactions(props: { readonly params: PullRequestParams
   const activity = useEnvironmentQuery(composerPullRequests.activity(target));
   const { canReact } = usePullRequestPermissions(props.params, detail.data);
   const reactions = activity.data?.reactions ?? [];
-  const onReact = usePullRequestReact(props.params);
+  const onReact = usePullRequestReact(props.params, undefined, activity.refresh);
   if (!activity.data || (reactions.length === 0 && !canReact)) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-1.5">
-      <ReactionPills
-        reactions={reactions}
-        canReact={canReact}
-        onReact={onReact}
-        onChanged={activity.refresh}
-      />
+      <ReactionPills reactions={reactions} canReact={canReact} onReact={onReact} />
     </View>
   );
 }
@@ -169,18 +175,13 @@ export function PullRequestCommentFooter(props: {
   const editableKind = comment.kind === "review" ? null : comment.kind;
   const canEdit = editableKind !== null && props.permissions.canEditComment(comment);
   const canReact = props.permissions.canReactComment(comment);
-  const onReact = usePullRequestReact(props.params, comment.id);
+  const onReact = usePullRequestReact(props.params, comment.id, props.onChanged);
   const showReactions = !props.collapsed && (reactions.length > 0 || canReact);
   if (!showReactions && !canEdit) return null;
   return (
     <View className="flex-row flex-wrap items-center gap-1.5">
       {showReactions ? (
-        <ReactionPills
-          reactions={reactions}
-          canReact={canReact}
-          onReact={onReact}
-          onChanged={props.onChanged}
-        />
+        <ReactionPills reactions={reactions} canReact={canReact} onReact={onReact} />
       ) : null}
       {canEdit && editableKind !== null ? (
         <Pressable

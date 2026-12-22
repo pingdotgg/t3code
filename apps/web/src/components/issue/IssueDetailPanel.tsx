@@ -14,7 +14,11 @@ import {
   noIssuePicks,
 } from "@t3tools/client-runtime/issue-selection";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
-import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  awaitAtomQueryRefresh,
+  executeAtomQuery,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   IssueAssigneeCandidate,
@@ -105,6 +109,7 @@ function IssueReactionBar({
   environmentId: EnvironmentId;
   reference: IssueRef;
 }) {
+  const registry = useContext(RegistryContext);
   const react = useAtomCommand(issueEnvironment.react, { reportFailure: false });
   return (
     <ReactionBar
@@ -120,7 +125,15 @@ function IssueReactionBar({
             reacted,
           },
         });
-        return result._tag !== "Failure";
+        return (
+          result._tag !== "Failure" && {
+            saved: true,
+            synced: awaitAtomQueryRefresh(
+              registry,
+              issueEnvironment.detail?.({ environmentId, input: reference }),
+            ),
+          }
+        );
       }}
     />
   );

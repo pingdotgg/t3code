@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
-import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  awaitAtomQueryRefresh,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import type {
   IssueActor,
@@ -372,7 +376,10 @@ function Reactions(props: {
             },
             { reportFailure: false },
           )
-        )._tag === "Success"
+        )._tag === "Success" && {
+          saved: true,
+          synced: awaitAtomQueryRefresh(appAtomRegistry, issues.detail(target)),
+        }
       }
     />
   );
