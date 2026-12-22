@@ -19,6 +19,7 @@ import {
   parseDateTimeLocalParts,
   scheduleFromDraft,
   taskToDraft,
+  toDateTimeLocalValue,
   updateDateTimeLocalDate,
   updateDateTimeLocalTime,
 } from "./scheduledTasksSettings.logic";
@@ -211,6 +212,11 @@ describe("one-time scheduled tasks", () => {
       timePart: "",
     });
     expect(parseDateTimeLocalParts("2026-02-30T10:00").date).toBeNull();
+    for (const early of ["0999-05-04T15:30", "0050-03-02T08:00"]) {
+      const draft = toDateTimeLocalValue(new Date(early));
+      expect(draft).toBe(early);
+      expect(updateDateTimeLocalDate(draft, parseDateTimeLocalParts(draft).date!)).toBe(early);
+    }
   });
 });
 

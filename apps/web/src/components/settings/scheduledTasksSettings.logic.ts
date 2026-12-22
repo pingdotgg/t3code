@@ -164,15 +164,15 @@ export const WEBHOOK_SIGNATURE_DEFAULTS = {
   signaturePrefix: "sha256=",
 } as const;
 
-/** Formats a date as a `datetime-local` input value in the browser's time zone. */
-export function toDateTimeLocalValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+const pad = (value: number, length = 2) => String(value).padStart(length, "0");
 
 function formatLocalDatePart(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Formats a date as a `datetime-local` input value in the browser's time zone. */
+export function toDateTimeLocalValue(date: Date): string {
+  return `${formatLocalDatePart(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 export function parseDateTimeLocalParts(value: string): {
@@ -185,7 +185,9 @@ export function parseDateTimeLocalParts(value: string): {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  const date = new Date(year, month - 1, day);
+  // `new Date(year, ...)` reads years 0-99 as 1900-1999.
+  const date = new Date(2000, 0, 1);
+  date.setFullYear(year, month - 1, day);
   if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
     return { date: null, datePart: "", timePart: "" };
   }
