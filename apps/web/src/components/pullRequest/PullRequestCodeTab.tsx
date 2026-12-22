@@ -155,7 +155,8 @@ import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableSta
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import pullRequestCodeTabCss from "./pullRequestCodeTab.css?inline";
-import { markCutLineNotes } from "./cutLineNotes";
+import { markCutLineNotes, pruneCutLineNotes } from "./cutLineNotes";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -761,6 +762,12 @@ function PullRequestCodeTab({
       if (hasCutLines(data.patch)) cutFiles.add(file);
     } else withheldStatuses.set(path, "empty");
   });
+  const notesDocument = useOwnerWindow().document;
+  const hasCutFiles = cutFiles.size > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release CSS highlight ranges when the diff that owns them unmounts.
+  useEffect(() => {
+    if (hasCutFiles) return () => pruneCutLineNotes(notesDocument);
+  }, [hasCutFiles, notesDocument]);
   // A withheld patch opens on first load and keeps its choice when its fold key changes.
   const rekeyed = [...withheldFiles].flatMap(([path, file]) => {
     const key = buildFileDiffFoldKey(file);
@@ -1301,7 +1308,7 @@ function PullRequestCodeTab({
         "data-cut-lines",
         "fileDiff" in instance && cutFiles.has(instance.fileDiff),
       );
-      if (withheldFiles.size > 0) markCutLineNotes(fileContainer);
+      if (hasCutFiles) markCutLineNotes(fileContainer);
     },
     onItemCollapsedChange: (
       _item: CodeViewItem<ReviewAnnotationGroup>,

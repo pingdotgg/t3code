@@ -1162,6 +1162,8 @@ it("finds text in a rendered Markdown attachment while focus is on the panel hea
   await userEvent.keyboard("{Escape}");
   await expect.element(find).not.toBeInTheDocument();
   expect(marked()).toBeNull();
+  expect(CSS.highlights.has("t3-file-find")).toBe(false);
+  expect(CSS.highlights.has("t3-file-find-active")).toBe(false);
   await expect.element(screen.getByRole("button", { name: "Show markdown source" })).toHaveFocus();
 });
 

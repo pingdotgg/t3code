@@ -85,6 +85,8 @@ describe("ReadOnlySourcePreview", () => {
     await vi.waitFor(() =>
       expect(screen.container.querySelector("[data-search-panel]")).toBeNull(),
     );
+    expect(CSS.highlights.has("diffs-search-match")).toBe(false);
+    expect(CSS.highlights.has("diffs-search-current")).toBe(false);
   });
 
   it("updates rendered text and search matches when text changes without remounting", async () => {

@@ -272,6 +272,9 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   );
   await using screen = await render(reply(true));
   await screen.rerender(reply(false));
+  const registered = () =>
+    [...CSS.highlights.keys()].filter((name) => name.startsWith("t3-read-aloud-"));
+  expect(registered()).toEqual([]);
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
     provider: "system",
@@ -330,8 +333,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   readAloudController.stop();
   await reading;
   expect(marked()).toBe(false);
-  expect(painted("t3-read-aloud-word")).toEqual([]);
-  expect(painted("t3-read-aloud-block")).toEqual([]);
+  expect(registered()).toEqual([]);
 });
 
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
