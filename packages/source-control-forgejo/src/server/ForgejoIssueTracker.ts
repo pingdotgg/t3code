@@ -602,7 +602,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 reactions: forgejoReactions(reactions, viewer),
                 comments: conversation.comments,
                 commentsCursor: conversation.nextCursor,
-                events: timeline.flatMap((entry) => forgejoIssueEvent(entry) ?? []),
+                events: timeline.flatMap((entry) => forgejoIssueEvent(entry, input.scope) ?? []),
                 linkedPullRequests: links,
               })),
             ),

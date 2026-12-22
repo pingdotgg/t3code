@@ -119,7 +119,10 @@ export function forgejoIssueComment(comment: typeof ForgejoComment.Type): IssueC
 }
 
 /** Null for a timeline entry with no kind in the shared vocabulary, which is dropped. */
-export function forgejoIssueEvent(entry: typeof ForgejoTimelineEntry.Type): IssueEvent | null {
+export function forgejoIssueEvent(
+  entry: typeof ForgejoTimelineEntry.Type,
+  scope: string,
+): IssueEvent | null {
   const event = (kind: IssueEvent["kind"], detail: string | null = null): IssueEvent => ({
     id: String(entry.id),
     kind,
@@ -145,8 +148,20 @@ export function forgejoIssueEvent(entry: typeof ForgejoTimelineEntry.Type): Issu
     case "issue_ref":
     case "commit_ref":
     case "comment_ref":
-    case "pull_ref":
-      return event("referenced", entry.ref_issue ? `#${entry.ref_issue.number}` : null);
+    case "pull_ref": {
+      const source = entry.ref_issue;
+      if (!source) return event("referenced");
+      // A project's scope keeps the server's mount path, which `full_name` leaves out.
+      const path = scope.split("/");
+      const named = source.repository?.full_name ?? path.slice(-2).join("/");
+      const repository = [...path.slice(0, -2), named].join("/");
+      const { number, html_url: url } = source;
+      const kind = source.pull_request ? "pull-request" : "issue";
+      return {
+        ...event("referenced", `${named}#${number}`),
+        reference: { repository, number, kind, url },
+      };
+    }
     default:
       return null;
   }
