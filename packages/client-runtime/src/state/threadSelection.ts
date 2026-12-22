@@ -92,24 +92,6 @@ export function toggleSelectAllThreads(
   return { active: true, phase: "selecting", selectedKeys: new Set(visibleKeys) };
 }
 
-export function removeSelectedThreadKeys(
-  state: ThreadSelectionState,
-  removedKeys: ReadonlySet<string>,
-  availableKeys?: ReadonlySet<string>,
-): ThreadSelectionState {
-  if (!state.active || removedKeys.size === 0) return state;
-  const base = availableKeys === undefined ? state : pruneThreadSelection(state, availableKeys);
-  if (!base.active) return base;
-  let changed = base !== state;
-  const next = new Set<string>();
-  for (const key of base.selectedKeys) {
-    if (removedKeys.has(key)) changed = true;
-    else next.add(key);
-  }
-  if (next.size === 0) return IDLE_THREAD_SELECTION;
-  return changed ? { active: true, phase: base.phase, selectedKeys: next } : state;
-}
-
 export function pruneThreadSelection(
   state: ThreadSelectionState,
   availableKeys: ReadonlySet<string>,
