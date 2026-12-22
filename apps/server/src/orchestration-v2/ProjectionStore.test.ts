@@ -1756,9 +1756,31 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([endedRun], "idle");
     assert.lengthOf((yield* readPlanning()).runs, 15);
     yield* updatePlanningFixtures(changed, "narrow");
+    const planning = traceSqlStatements();
     assert.deepEqual(
-      (yield* readPlanning()).runs.map((run) => run.ordinal),
+      (yield* readPlanning().pipe(Effect.withTracer(planning.tracer))).runs.map(
+        (run) => run.ordinal,
+      ),
       [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
+    );
+    const sql = yield* SqlClient.SqlClient;
+    const runsQuery = planning.statements.find((statement) =>
+      /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_runs/.test(statement),
+    );
+    assert.isDefined(runsQuery);
+    const planningPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${runsQuery}`,
+    )).map((row) => row.detail);
+    assert.match(
+      planningPlan[0]!,
+      /^SEARCH orchestration_v2_projection_runs USING INDEX \w+ \(run_id=\?\)/,
+    );
+    // Only the partial index of unfinished and exceptional runs is read by thread alone.
+    assert.deepEqual(
+      planningPlan.filter((detail) => /runs .*\(thread_id=\?\)/.test(detail)),
+      [
+        "SEARCH orchestration_v2_projection_runs USING INDEX orchestration_v2_projection_runs_turn_start_idx (thread_id=?)",
+      ],
     );
     // One run on another instance, on either side in index order, keeps the whole history.
     const otherInstanceRun = storedRuns.find((run) => run.id === runId(7))!;
@@ -1817,7 +1839,6 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
 
-    const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE orchestration_v2_projection_provider_threads
       SET payload_json = json_set(payload_json, '$.nativeThreadRef',
         json_object('driver', 'codex', 'nativeId', 'session', 'strength', 'strong'))
