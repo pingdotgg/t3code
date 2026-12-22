@@ -1,4 +1,5 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -92,8 +93,8 @@ export function GuideTour({
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const key = event.key.toLowerCase();
-    if (key !== "j" && key !== "k") return;
+    const keys = resolveEventKeys(event);
+    if (!keys.has("j") && !keys.has("k")) return;
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
     const floatingLayer = isElementOfAnyWindow(event.target)
       ? event.target.closest(
@@ -102,7 +103,7 @@ export function GuideTour({
       : null;
     if (floatingLayer !== null && !floatingLayer.contains(scrollRef.current)) return;
     event.preventDefault();
-    step(key === "j" ? 1 : -1);
+    step(keys.has("j") ? 1 : -1);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document keydown listener for j/k tour stepping while the guide is active
   useEffect(() => {
