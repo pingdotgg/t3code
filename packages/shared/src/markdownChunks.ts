@@ -1152,6 +1152,8 @@ function splitMarkdownBlocks(
   let wrappersBeforeHtml = 0;
   let htmlWrappers = 0;
   let itemStartsHtml = false;
+  let leftItemHtml = false;
+  let heldFlowCut = 0;
   let heldCut = 0;
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
@@ -1341,7 +1343,10 @@ function splitMarkdownBlocks(
       : line;
     if (closes && blockIndent && !blank && indent < blockIndent) {
       // The item's end closes the wrappers its HTML left open.
-      if (closes === closesAtBlankLine) openWrappers = Math.min(openWrappers, wrappersBeforeHtml);
+      if (closes === closesAtBlankLine) {
+        openWrappers = Math.min(openWrappers, wrappersBeforeHtml);
+        leftItemHtml = true;
+      }
       closes = null;
       displayMathStart = -1;
       blockIndent = 0;
@@ -1471,8 +1476,11 @@ function splitMarkdownBlocks(
           ((line.startsWith("#") && ATX_HEADING.test(line)) ||
             (afterBlankLine && BLOCK_START.test(line) && !LIST_ITEM.test(line)) ||
             (knownLines !== undefined && chars > 0 && startsDedentedBlock));
-        if (cutPoint && openWrappers === 0) flush(lineIndex);
-        else if (cutPoint) heldCut = lineIndex;
+        if (cutPoint && openWrappers > 0) heldCut = lineIndex;
+        // Every piece a line lookup parses has a minimum cost, so short lines after an item's
+        // HTML share one.
+        else if (cutPoint && knownLines && leftItemHtml) heldFlowCut = lineIndex;
+        else if (cutPoint) flush(lineIndex);
 
         if (isBodyLine !== null && !blank) {
           if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
@@ -1934,6 +1942,12 @@ function splitMarkdownBlocks(
       );
     }
     first = false;
+    if (
+      heldFlowCut > chunkStartLine &&
+      lineStarts[lineIndex]! + line.length - lineStarts[chunkStartLine]! > HTML_FLOW_MAX_CHARS
+    ) {
+      flush(heldFlowCut);
+    }
     // A piece too large to render goes back to the last cut a wrapper held.
     if (
       heldCut > chunkStartLine &&
@@ -1950,6 +1964,7 @@ function splitMarkdownBlocks(
     previousIndent = indent;
     if (afterBlankLine) {
       ambiguousHtml = false;
+      leftItemHtml = false;
       quotedFence = undefined;
       quotedMath = false;
       resetFlow(lineIndex + 1, false);

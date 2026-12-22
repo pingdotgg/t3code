@@ -323,6 +323,9 @@ describe("pull request body segmentation", () => {
       const media = split(body).filter((segment) => segment.kind === "attachment");
       expect(media, JSON.stringify(eol)).toEqual([]);
     }
+    // Small list items after HTML must not each use up the parse budget.
+    const items = `- a\n  <div>x</div>\n- Example <!--\n${old}\n-->\n`.repeat(33);
+    expect(split(`${items}\n${"x".repeat(15_000)}`)).toHaveLength(1);
   });
 
   it("settles a comment without spending the parse budget of a later code span", () => {
