@@ -89,10 +89,10 @@ const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)
 // writes one itself only before a `^`.
 const POWERSHELL_WRAPPER =
   /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"(?!")|'[^']*'(?!'(?!\^)))+)\s*$/iu;
-// PowerShell code that may only be defined, such as `function F {` or `$s = ({`: a block that no
+// A PowerShell block that may only be defined, as in `function F($a) {` or `$s = ({`: one that no
 // control flow, call operator or pipeline cmdlet opens. `@{` and `${` are not blocks.
 const POWERSHELL_DEFINITION =
-  /\b(?:function|filter)\s+[^\s(]+\s*\(|(?<!(?:[)&.%?]|\b(?:else|try|catch|finally|do|(?:ForEach|Where)(?:-Object)?))\s*|[@$])\{/iu;
+  /(?<!(?:\b(?:if|elseif|foreach|for|while|switch)\s*\([^{}]*\)|\b(?:else|try|catch|finally|do)|\|\s*(?:(?:ForEach|Where)(?:-Object)?|[%?])|(?<!&)&|(?<![\w.)\]])\.)\s*|[@$])\{/iu;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
