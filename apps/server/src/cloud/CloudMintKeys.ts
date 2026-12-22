@@ -437,44 +437,44 @@ const make = Effect.gen(function* () {
 
   // Tells the relay this environment can verify its newer key. The answer may be the manifest that
   // retires the older one, trusted only through its signature, like any other.
-  const reportReadiness = (issuer: string, epoch: number) =>
-    refreshLock.withPermits(1)(
-      Effect.gen(function* () {
-        const snapshot = yield* readSnapshot;
-        const keys = [...(yield* usableKeys(snapshot.set)).keys()];
-        const relayUrl = yield* readSecret(RELAY_URL_SECRET);
-        const credential = yield* readSecret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
-        if (keys.length < 2 || Option.isNone(relayUrl) || Option.isNone(credential)) return;
-        const environmentId = yield* environment.getEnvironmentId;
-        const answer = yield* HttpClientRequest.post(
-          relayEndpoint(
-            relayUrl.value,
-            `/v1/environments/${encodeURIComponent(environmentId)}/mint-key-readiness`,
-          ),
-        ).pipe(
-          HttpClientRequest.bearerToken(credential.value),
-          HttpClientRequest.bodyJson({ generation: snapshot.set.generation, keys }),
-          Effect.flatMap(requestManifests),
-          Effect.timeout(DISCOVERY_TIMEOUT),
-        );
-        yield* persist(
-          epoch,
-          snapshot,
-          yield* followManifests(issuer, snapshot.set, answer.manifests),
-        );
-        const waitMs =
-          answer.retryAfterSeconds === undefined
-            ? READINESS_INTERVAL_MS
-            : Math.min(
-                READINESS_INTERVAL_MS,
-                Math.max(READINESS_MIN_MS, answer.retryAfterSeconds * 1_000),
-              );
-        const nextAt = (yield* DateTime.now).epochMilliseconds + waitMs;
-        yield* Ref.update(readiness, (current) =>
-          current.epoch === epoch ? { epoch, nextAt } : current,
-        );
-      }).pipe(Effect.ignore({ log: true })),
-    );
+  const reportReadiness = Effect.fn("CloudMintKeys.reportReadiness")(
+    function* (issuer: string, epoch: number) {
+      const snapshot = yield* readSnapshot;
+      const keys = [...(yield* usableKeys(snapshot.set)).keys()];
+      const relayUrl = yield* readSecret(RELAY_URL_SECRET);
+      const credential = yield* readSecret(RELAY_ENVIRONMENT_CREDENTIAL_SECRET);
+      if (keys.length < 2 || Option.isNone(relayUrl) || Option.isNone(credential)) return;
+      const environmentId = yield* environment.getEnvironmentId;
+      const answer = yield* HttpClientRequest.post(
+        relayEndpoint(
+          relayUrl.value,
+          `/v1/environments/${encodeURIComponent(environmentId)}/mint-key-readiness`,
+        ),
+      ).pipe(
+        HttpClientRequest.bearerToken(credential.value),
+        HttpClientRequest.bodyJson({ generation: snapshot.set.generation, keys }),
+        Effect.flatMap(requestManifests),
+        Effect.timeout(DISCOVERY_TIMEOUT),
+      );
+      yield* persist(
+        epoch,
+        snapshot,
+        yield* followManifests(issuer, snapshot.set, answer.manifests),
+      );
+      const waitMs =
+        answer.retryAfterSeconds === undefined
+          ? READINESS_INTERVAL_MS
+          : Math.min(
+              READINESS_INTERVAL_MS,
+              Math.max(READINESS_MIN_MS, answer.retryAfterSeconds * 1_000),
+            );
+      const nextAt = (yield* DateTime.now).epochMilliseconds + waitMs;
+      yield* Ref.update(readiness, (current) =>
+        current.epoch === epoch ? { epoch, nextAt } : current,
+      );
+    },
+    (effect) => refreshLock.withPermits(1)(effect.pipe(Effect.ignore({ log: true }))),
+  );
 
   const reportReadinessInBackground = Effect.fn("CloudMintKeys.reportReadinessInBackground")(
     function* (issuer: string) {
