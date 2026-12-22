@@ -171,6 +171,7 @@ import {
   resolvePullRequestPrimaryControl,
   resolvePullRequestViewerReview,
   allowsSinglePullRequestMerge,
+  isPullRequestConflicting,
   resolveBaseFreshness,
   resolvePullRequestMergeMethod,
   pullRequestTabUsesActivity,
@@ -1711,12 +1712,15 @@ export function PullRequestDetailPanel({
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
-  // `can("merge")` already rules out a draft and a conflicting branch: neither is a rule that can
-  // be stood down, so the host refuses those with or without the bypass.
+  // Not for a draft or a conflicting branch: neither is a rule that can be stood down, so the
+  // host refuses those with or without it.
   const showsMergeBypass =
     detail?.capabilities.mergeBypass === true &&
     detail.viewerPermissions.mergeBypass === true &&
-    can("merge");
+    can("merge") &&
+    !detail.isDraft &&
+    !isPullRequestConflicting(detail) &&
+    allowedMergeMethods.length > 0;
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
