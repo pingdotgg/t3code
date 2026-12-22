@@ -289,6 +289,7 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   readonly timeout: Duration.Duration;
   readonly terminateGrace?: Duration.Duration;
   readonly shell?: boolean;
+  readonly optional?: boolean;
 }): Effect.fn.Return<
   string,
   DesktopShellEnvironmentCommandError | DesktopShellEnvironmentCommandTimeoutError,
@@ -314,6 +315,10 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
       });
     }),
   ).pipe(
+    Effect.catchIf(
+      (cause) => input.optional === true && cause.reason._tag === "NotFound",
+      () => Effect.succeed(["", 0] as const),
+    ),
     Effect.mapError(
       (cause) =>
         new DesktopShellEnvironmentCommandError({
@@ -449,6 +454,8 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
         env,
         timeout,
         terminateGrace: budget.terminateGrace,
+        // Windows ships powershell.exe; PowerShell 7 is a separate install.
+        optional: command === "pwsh.exe",
       }).pipe(
         Effect.catchTags({
           DesktopShellEnvironmentCommandError: (error) => {
