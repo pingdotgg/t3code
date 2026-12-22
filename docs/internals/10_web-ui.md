@@ -38,7 +38,11 @@ Set `dir={textDirection(text)}` where the first letter is a poor guide or the de
   the text around it.
 - Prose that wraps without a clamp.
 
-A `dir` on the element or an ancestor turns the default off. Firefox and Safari follow the default
+A `dir` on the element or an ancestor below `<body>` turns the default off; `Input`, `Textarea` and
+`TooltipPopup` only look at their own. A field's own side padding flips with its text, so space
+reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
+
+Firefox and Safari follow the default
 too, but Firefox shows no ellipsis and Safari draws it over the first letters; with `dir` both are
 right.
 
