@@ -722,6 +722,56 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("waits for a running Codex review summary to be edited with its result", () => {
+    const summary = (status: string, findings: boolean | null, label: string) => {
+      const review = JSON.stringify({
+        code_review: {
+          status,
+          has_any_findings: findings,
+          has_unresolved_findings: findings,
+        },
+        security_review: {
+          status,
+          has_any_findings: findings,
+          has_unresolved_findings: findings,
+        },
+      });
+      return `<!-- codex-pull-request-review-summary -->
+<!-- codex-review-state:v1 ${review} -->
+
+<details>
+<summary><strong>Codex Review Summary</strong>: ${label}</summary>
+
+</details>`;
+    };
+    const running: PullRequestComment = {
+      ...remark(
+        "chatgpt-codex-connector[bot]",
+        "2026-10-02T12:06:00Z",
+        summary("running", null, "🔄 Running"),
+      ),
+      kind: "issue-comment",
+      path: null,
+    };
+    const other = remark("reviewer", "2026-10-02T12:06:00Z");
+    assert.deepEqual(evaluatePullRequestWatch(watch(), detail(), [running, other]).changes, [
+      { kind: "remarks", remarks: [other] },
+    ]);
+
+    const started = evaluatePullRequestWatch(watch(), detail(), [running]);
+    assert.deepEqual(started.changes, []);
+    assert.equal(started.next.wakes, 0);
+
+    const completed = {
+      ...running,
+      editedAt: "2026-10-02T12:09:00Z",
+      body: summary("completed", true, "✅ Completed"),
+    };
+    const finished = evaluatePullRequestWatch(started.next, detail(), [completed]);
+    assert.deepEqual(finished.changes, [{ kind: "remarks", remarks: [completed] }]);
+    assert.deepEqual(evaluatePullRequestWatch(finished.next, detail(), [completed]).changes, []);
+  });
+
   it("keeps other replies and outcomes actionable beside CodeRabbit review progress", () => {
     const bodies = [
       codeRabbitReply("Full review triggered.", "Actions performed"),
