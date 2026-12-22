@@ -273,68 +273,64 @@ export const updateSettingsFile = Effect.fn(function* (
   const lockTargetPath = path.join(canonicalDirectory, path.basename(targetPath));
   const lockfilePath = path.join(canonicalDirectory, `.${path.basename(targetPath)}.lock`);
 
-  return yield* Effect.scoped(
-    Effect.gen(function* () {
-      let compromised = false;
-      yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: () =>
-            lock(lockTargetPath, {
-              realpath: false,
-              lockfilePath,
-              stale: SETTINGS_LOCK_STALE_MS,
-              retries: {
-                retries: SETTINGS_LOCK_RETRIES,
-                factor: 1.5,
-                minTimeout: 20,
-                maxTimeout: 200,
-              },
-              onCompromised: () => {
-                compromised = true;
-              },
-            }),
-          catch: (cause) =>
-            isLockedError(cause)
-              ? new ThemeSettingsBusyError({
-                  settingsPath,
-                  attempts: SETTINGS_LOCK_RETRIES,
-                })
-              : new ThemeSettingsWriteError({ settingsPath, cause }),
-        }),
-        // A compromised lease rejects on release; the write has already finished by then.
-        (release) => Effect.promise(() => release().catch(() => undefined)),
-      );
+  const attemptUpdate = Effect.gen(function* () {
+    const { raw, settings } = yield* readSettingsObject(settingsPath);
+    const contents = yield* encodeSettingsJson(update(settings));
+    yield* writeFileStringAtomically({
+      filePath: lockTargetPath,
+      contents: `${contents}\n`,
+      // The server does not take the lock, and a process suspended past its lease loses it, so
+      // the file can still change until the rename.
+      beforeRename: fs.readFileString(lockTargetPath).pipe(
+        Effect.orElseSucceed(() => ""),
+        Effect.flatMap((current) =>
+          current === raw
+            ? Effect.void
+            : Effect.fail(
+                new ThemeSettingsBusyError({ settingsPath, attempts: CONCURRENT_WRITE_ATTEMPTS }),
+              ),
+        ),
+      ),
+    }).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) => Effect.fail(new ThemeSettingsWriteError({ settingsPath, cause })),
+      }),
+    );
+  });
 
-      for (let attempt = 1; ; attempt++) {
-        const { raw, settings } = yield* readSettingsObject(settingsPath);
-        const contents = yield* encodeSettingsJson(update(settings));
-        const current = yield* fs
-          .readFileString(lockTargetPath)
-          .pipe(Effect.orElseSucceed(() => ""));
-        if (current !== raw) {
-          if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
-            return yield* new ThemeSettingsBusyError({
-              settingsPath,
-              attempts: CONCURRENT_WRITE_ATTEMPTS,
-            });
-          }
-          continue;
-        }
-        // Another writer may have taken the lock over after this one stalled past its lease.
-        if (compromised) {
-          return yield* new ThemeSettingsBusyError({
-            settingsPath,
-            attempts: SETTINGS_LOCK_RETRIES,
-          });
-        }
-
-        yield* writeFileStringAtomically({
-          filePath: lockTargetPath,
-          contents: `${contents}\n`,
-        }).pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
-        return;
-      }
-    }),
+  yield* Effect.scoped(
+    Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () =>
+          lock(lockTargetPath, {
+            realpath: false,
+            lockfilePath,
+            stale: SETTINGS_LOCK_STALE_MS,
+            retries: {
+              retries: SETTINGS_LOCK_RETRIES,
+              factor: 1.5,
+              minTimeout: 20,
+              maxTimeout: 200,
+            },
+            // The check before the rename covers a lost lease; the default handler throws.
+            onCompromised: () => {},
+          }),
+        catch: (cause) =>
+          isLockedError(cause)
+            ? new ThemeSettingsBusyError({ settingsPath, attempts: SETTINGS_LOCK_RETRIES })
+            : new ThemeSettingsWriteError({ settingsPath, cause }),
+      }),
+      (release) => Effect.promise(() => release().catch(() => undefined)),
+    ).pipe(
+      Effect.andThen(
+        attemptUpdate.pipe(
+          Effect.retry({
+            times: CONCURRENT_WRITE_ATTEMPTS - 1,
+            while: (error) => error._tag === "ThemeSettingsBusyError",
+          }),
+        ),
+      ),
+    ),
   );
 });
 

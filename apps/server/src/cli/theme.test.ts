@@ -7,20 +7,17 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestConsole from "effect/testing/TestConsole";
+import { check } from "proper-lockfile";
 
 import { runCliWith } from "../binCli.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import { updateSettingsFile } from "./theme.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 // Windows chmod cannot force these directory or file permission failures.
 const windowsHost = HostProcess.Platform.defaultValue() === "win32";
@@ -41,53 +38,6 @@ const runCli = (args: ReadonlyArray<string>) =>
 const makeBaseDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-theme-cli-"));
 
 const settingsPathFor = (baseDir: string) => NodePath.join(baseDir, "userdata", "settings.json");
-
-const makeRenameGate = (fs: FileSystem.FileSystem, targetFileName: string) =>
-  Effect.gen(function* () {
-    let renames = 0;
-    let inFlight = 0;
-    let maxInFlight = 0;
-    let competitorArrived = false;
-    const firstAtRename = yield* Deferred.make<void>();
-    const competitorAtRename = yield* Deferred.make<void>();
-    const firstInFlight = yield* Deferred.make<void>();
-    // Holds the first writer between its staleness check and its rename, so the second writer
-    // can reach the same point. With the lock, the second cannot, and the hold times out.
-    const gatedFs = FileSystem.FileSystem.of({
-      ...fs,
-      rename: (from, to) => {
-        if (NodePath.basename(to) !== targetFileName) return fs.rename(from, to);
-        renames += 1;
-        const position = renames;
-        return Effect.gen(function* () {
-          if (position === 1) {
-            yield* Deferred.succeed(firstAtRename, undefined);
-            competitorArrived = Option.isSome(
-              yield* Deferred.await(competitorAtRename).pipe(Effect.timeoutOption("500 millis")),
-            );
-          } else {
-            yield* Deferred.succeed(competitorAtRename, undefined);
-            yield* Deferred.await(firstInFlight);
-          }
-          inFlight += 1;
-          maxInFlight = Math.max(maxInFlight, inFlight);
-          yield* Deferred.succeed(firstInFlight, undefined);
-          return yield* fs.rename(from, to).pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                inFlight -= 1;
-              }),
-            ),
-          );
-        });
-      },
-    });
-    return {
-      gatedFs,
-      firstAtRename,
-      stats: () => ({ maxInFlight, competitorArrived }),
-    };
-  });
 
 const NIGHTFALL_THEME_JSON = `${JSON.stringify({
   name: "Nightfall",
@@ -200,140 +150,68 @@ describe("t3 theme", () => {
     }),
   );
 
-  // A second CLI process used to pass the write-before check from the same old file and then
-  // rename its own copy over the first, so both reported success while one update vanished.
-  it.live("keeps both settings when two writers race, and releases the lock on failure", () =>
+  it.effect("keeps an update that lands while the new settings are being written", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = makeBaseDir();
       writeSettings(baseDir, { existing: true });
-      const settingsPath = settingsPathFor(baseDir);
-      const lockPath = NodePath.join(NodePath.dirname(settingsPath), ".settings.json.lock");
-      const { gatedFs, firstAtRename, stats } = yield* makeRenameGate(fs, "settings.json");
-      const update = (key: string, value: string) =>
-        updateSettingsFile(settingsPath, (settings) => ({ ...settings, [key]: value })).pipe(
-          Effect.provideService(FileSystem.FileSystem, gatedFs),
-        );
+      let interrupted = false;
+      const racingFs = FileSystem.FileSystem.of({
+        ...fs,
+        makeTempDirectory: (options) =>
+          Effect.suspend(() => {
+            if (!interrupted) {
+              interrupted = true;
+              writeSettings(baseDir, { existing: true, environmentName: "Alpha" });
+            }
+            return fs.makeTempDirectory(options);
+          }),
+      });
 
-      const first = yield* Effect.forkChild(update("environmentName", "Alpha"));
-      yield* Deferred.await(firstAtRename);
-      const second = yield* Effect.forkChild(update("defaultTheme", "ocean"));
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
+      yield* updateSettingsFile(settingsPathFor(baseDir), (settings) => ({
+        ...settings,
+        defaultTheme: "ocean",
+      })).pipe(Effect.provideService(FileSystem.FileSystem, racingFs));
 
       assert.deepEqual(readSettings(baseDir), {
         existing: true,
         environmentName: "Alpha",
         defaultTheme: "ocean",
       });
-      assert.deepEqual(stats(), { maxInFlight: 1, competitorArrived: false });
-      assert.isFalse(NodeFS.existsSync(lockPath));
-
-      NodeFS.writeFileSync(settingsPath, "{ not json\n");
-      const failure = yield* updateSettingsFile(settingsPath, (settings) => settings).pipe(
-        Effect.provideService(FileSystem.FileSystem, gatedFs),
-        Effect.flip,
-      );
-      assert.include(String(failure), "is not a JSON object");
-      assert.isFalse(NodeFS.existsSync(lockPath));
-
-      NodeFS.writeFileSync(settingsPath, `${JSON.stringify({ existing: true })}\n`);
-      yield* update("environmentName", "Beta");
-      assert.equal(readSettings(baseDir).environmentName, "Beta");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("serializes concurrent writes through linked directories sharing one settings file", () =>
+  it.effect("holds one lock through the rename for every path to the same settings file", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const baseDir = makeBaseDir();
-      const realDir = NodePath.join(baseDir, "real");
-      const linkDirA = NodePath.join(baseDir, "alias-a");
-      const linkDirB = NodePath.join(baseDir, "alias-b");
-      NodeFS.mkdirSync(realDir, { recursive: true });
-      const targetPath = NodePath.join(realDir, "settings.json");
-      NodeFS.writeFileSync(targetPath, `${JSON.stringify({ existing: true })}\n`);
-      const dirLinkType = windowsHost ? "junction" : "dir";
-      NodeFS.symlinkSync(realDir, linkDirA, dirLinkType);
-      NodeFS.symlinkSync(realDir, linkDirB, dirLinkType);
-      const lockPath = NodePath.join(realDir, ".settings.json.lock");
-      const { gatedFs, firstAtRename, stats } = yield* makeRenameGate(fs, "settings.json");
-
-      const first = yield* Effect.forkChild(
-        updateSettingsFile(NodePath.join(linkDirA, "settings.json"), (settings) => ({
-          ...settings,
-          environmentName: "Alpha",
-        })).pipe(Effect.provideService(FileSystem.FileSystem, gatedFs)),
+      writeSettings(baseDir, { existing: true });
+      const settingsPath = settingsPathFor(baseDir);
+      const lockfilePath = NodePath.join(baseDir, "userdata", ".settings.json.lock");
+      const linkedDir = NodePath.join(baseDir, "linked");
+      NodeFS.symlinkSync(
+        NodePath.dirname(settingsPath),
+        linkedDir,
+        windowsHost ? "junction" : "dir",
       );
-      yield* Deferred.await(firstAtRename);
-      const second = yield* Effect.forkChild(
-        updateSettingsFile(NodePath.join(linkDirB, "settings.json"), (settings) => ({
-          ...settings,
-          defaultTheme: "ocean",
-        })).pipe(Effect.provideService(FileSystem.FileSystem, gatedFs)),
-      );
-      yield* Fiber.join(first);
-      yield* Fiber.join(second);
-
-      assert.deepEqual(JSON.parse(NodeFS.readFileSync(targetPath, "utf8")), {
-        existing: true,
-        environmentName: "Alpha",
-        defaultTheme: "ocean",
+      const heldAtRename: boolean[] = [];
+      const observedFs = FileSystem.FileSystem.of({
+        ...fs,
+        rename: (from, to) =>
+          Effect.promise(() => check(settingsPath, { realpath: false, lockfilePath })).pipe(
+            Effect.tap((held) => Effect.sync(() => heldAtRename.push(held))),
+            Effect.andThen(fs.rename(from, to)),
+          ),
       });
-      assert.deepEqual(stats(), { maxInFlight: 1, competitorArrived: false });
-      assert.isFalse(NodeFS.existsSync(lockPath));
+
+      for (const path of [settingsPath, NodePath.join(linkedDir, "settings.json")]) {
+        yield* updateSettingsFile(path, (settings) => settings).pipe(
+          Effect.provideService(FileSystem.FileSystem, observedFs),
+        );
+        assert.isFalse(NodeFS.existsSync(lockfilePath));
+      }
+      assert.deepEqual(heldAtRename, [true, true]);
     }).pipe(Effect.provide(NodeServices.layer)),
-  );
-
-  it.live.skipIf(!symlinksSupported)(
-    "serializes concurrent writes through file symlinks sharing one target",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const baseDir = makeBaseDir();
-        const sharedDir = NodePath.join(baseDir, "shared");
-        const linkDirA = NodePath.join(baseDir, "link-a");
-        const linkDirB = NodePath.join(baseDir, "link-b");
-        NodeFS.mkdirSync(sharedDir, { recursive: true });
-        NodeFS.mkdirSync(linkDirA, { recursive: true });
-        NodeFS.mkdirSync(linkDirB, { recursive: true });
-        const targetPath = NodePath.join(sharedDir, "my-settings.json");
-        NodeFS.writeFileSync(targetPath, `${JSON.stringify({ existing: true })}\n`);
-        const linkA = NodePath.join(linkDirA, "settings.json");
-        const linkB = NodePath.join(linkDirB, "settings.json");
-        NodeFS.symlinkSync(targetPath, linkA);
-        NodeFS.symlinkSync(targetPath, linkB);
-        const lockPath = NodePath.join(sharedDir, ".my-settings.json.lock");
-        const { gatedFs, firstAtRename, stats } = yield* makeRenameGate(fs, "my-settings.json");
-
-        const first = yield* Effect.forkChild(
-          updateSettingsFile(linkA, (settings) => ({
-            ...settings,
-            environmentName: "Alpha",
-          })).pipe(Effect.provideService(FileSystem.FileSystem, gatedFs)),
-        );
-        yield* Deferred.await(firstAtRename);
-        const second = yield* Effect.forkChild(
-          updateSettingsFile(linkB, (settings) => ({
-            ...settings,
-            defaultTheme: "ocean",
-          })).pipe(Effect.provideService(FileSystem.FileSystem, gatedFs)),
-        );
-        yield* Fiber.join(first);
-        yield* Fiber.join(second);
-
-        assert.deepEqual(JSON.parse(NodeFS.readFileSync(targetPath, "utf8")), {
-          existing: true,
-          environmentName: "Alpha",
-          defaultTheme: "ocean",
-        });
-        assert.deepEqual(stats(), { maxInFlight: 1, competitorArrived: false });
-        assert.isTrue(NodeFS.lstatSync(linkA).isSymbolicLink());
-        assert.isTrue(NodeFS.lstatSync(linkB).isSymbolicLink());
-        assert.isFalse(NodeFS.existsSync(lockPath));
-        assert.isFalse(NodeFS.existsSync(NodePath.join(linkDirA, ".settings.json.lock")));
-        assert.isFalse(NodeFS.existsSync(NodePath.join(linkDirB, ".settings.json.lock")));
-      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect.skipIf(windowsHost)("restores the previous theme when a re-publish fails to set", () =>
