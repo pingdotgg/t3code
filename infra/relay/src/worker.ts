@@ -45,6 +45,8 @@ import {
   RelayTunnelReleaseDeadLetterQueue,
   RelayTunnelReleaseQueue,
 } from "./queues.ts";
+import * as MlDsaTrial from "./mlDsaTrial.ts";
+import { isPreviewStage } from "./previewStages.ts";
 import * as RelayRuntime from "./runtime.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
 
@@ -64,7 +66,7 @@ export const layer = Api.make(
       main: import.meta.filename,
       compatibility: {
         date: "2026-05-22",
-        flags: ["nodejs_compat"],
+        flags: ["nodejs_compat", "webcrypto_modern_algorithms"],
       },
       // Requests run several Postgres queries in sequence. At the user's edge
       // each one paid the round trip to the database (~300 ms from JNB); next
@@ -562,7 +564,7 @@ export const layer = Api.make(
     const fetch = RelayRuntime.makeRelayHttpEffect(layerApp).pipe(
       Effect.map((handle) =>
         Effect.flatMap(versionMetadata, ({ id, tag }) =>
-          handle.pipe(
+          (isPreviewStage(stage) ? MlDsaTrial.intercept(handle) : handle).pipe(
             Effect.annotateSpans({
               "cloudflare.script_version.id": id,
               "cloudflare.script_version.tag": tag,
