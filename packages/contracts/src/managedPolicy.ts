@@ -132,7 +132,10 @@ export type ManagedPolicySummaryLimits = typeof ManagedPolicySummaryLimits.Type;
 export const ManagedPolicyRemote = Schema.Struct({
   url: HttpsUrl,
   publicKeys: Schema.NonEmptyArray(TrimmedNonEmptyString),
-  /** Refuse to start with neither a download nor a saved copy, instead of starting unrestricted. */
+  /**
+   * `false` starts unrestricted with neither a download nor a saved copy, instead of refusing to
+   * start. Users can bring that about: they own the copy and can block the download.
+   */
   required: Schema.optionalKey(Schema.Boolean),
 });
 export type ManagedPolicyRemote = typeof ManagedPolicyRemote.Type;

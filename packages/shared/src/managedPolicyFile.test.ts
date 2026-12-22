@@ -383,7 +383,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
   };
   const unenforceable: ManagedPolicyDocument = { ...strict, supportUrl: "newer" };
 
-  it.effect("applies only a policy signed for its URL, and blocks without one only if asked", () =>
+  it.effect("applies only a policy signed for its URL, and blocks without one by default", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -409,13 +409,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         body: string | undefined,
         required = false,
         asServer = true,
-        save = true,
+        installed = true,
         publicKeys: ManagedPolicyRemote["publicKeys"] = [admin.publicKey, next.publicKey],
       ) => {
         const pointer: ManagedPolicyDocument = {
           schemaVersion: 1,
           organization: "Example Corp",
-          remote: { url, publicKeys, required },
+          remote: { url, publicKeys, ...(required ? {} : { required }) },
         };
         return resolveRemotePolicy(
           { source: "profile", document: pointer },
@@ -425,7 +425,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
                   ? Effect.void
                   : Effect.fail(new ManagedPolicyFileError({ path: url, reason: "unknown" }))
             : undefined,
-          save,
+          installed,
         ).pipe(
           Effect.map((found) => (found.document === pointer ? "unrestricted" : found.document)),
           Effect.catchTags({ ManagedPolicyFileError: () => Effect.succeed("refused") }),
@@ -470,6 +470,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       for (const body of unusable) {
         assert.deepEqual(yield* resolve(body), strict);
         assert.deepEqual(yield* resolve(body, true), strict);
+        assert.equal(yield* resolve(body, false, true, false), "refused");
       }
       assert.deepEqual(yield* resolve(yield* sign(next, draft), true), draft);
 
@@ -480,7 +481,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
       assert.equal(yield* resolve(undefined), "unrestricted");
       assert.equal(yield* resolve(undefined, true), "refused");
 
-      // A mistyped key leaves the others working, and stops startup only if asked.
+      // A mistyped key leaves the others working, and with none left startup stops unless told not to.
       const signed = yield* sign(admin);
       const resolveWith = (required: boolean, ...keys: ManagedPolicyRemote["publicKeys"]) =>
         resolve(signed, required, true, true, keys);

@@ -136,7 +136,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   { url }: ManagedPolicyRemote,
   keys: ReadonlyArray<Jwk.PublicKey>,
   check: RemotePolicyCheck | undefined,
-  save: boolean,
+  installed: boolean,
 ) {
   const unusable = (reason: string) => (cause: unknown) =>
     new ManagedPolicyFileError({ path: redactConfiguredUrl(url), reason, cause });
@@ -187,7 +187,7 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
     Effect.flatMap((token) =>
       verify(token).pipe(
         Effect.tap(() =>
-          save
+          installed
             ? writeFileStringAtomically({ filePath: savedPath, contents: token }).pipe(
                 Effect.catch((cause) =>
                   Effect.logWarning("Could not save the managed policy.", cause),
@@ -199,31 +199,33 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
     ),
     Effect.catchTags({
       ManagedPolicyFileError: (error) =>
-        fs.readFileString(savedPath).pipe(
-          Effect.flatMap(verify),
-          Effect.tap(() =>
-            Effect.logWarning("Using the saved managed policy; the current one is unusable.", {
-              url: redactConfiguredUrl(url),
-              reason: error.reason,
-            }),
-          ),
-          Effect.mapError(() =>
-            unusable(`${error.reason}, and no usable earlier copy is saved`)(error.cause),
-          ),
-        ),
+        installed
+          ? fs.readFileString(savedPath).pipe(
+              Effect.flatMap(verify),
+              Effect.tap(() =>
+                Effect.logWarning("Using the saved managed policy; the current one is unusable.", {
+                  url: redactConfiguredUrl(url),
+                  reason: error.reason,
+                }),
+              ),
+              Effect.mapError(() =>
+                unusable(`${error.reason}, and no usable earlier copy is saved`)(error.cause),
+              ),
+            )
+          : Effect.fail(error),
     }),
   );
 });
 
 /**
- * `found`, or the policy it points at. Without that policy the pointer itself applies, which
- * restricts nothing, unless it is `required`: a server outage must not stop everyone's work.
- * Only the installed policy may `save`, so a draft cannot replace its copy.
+ * `found`, or the policy it points at. Without that policy this fails, unless `required` is false:
+ * then the pointer itself applies, which restricts nothing. Only the `installed` policy saves a
+ * copy or falls back to anything, so checking a draft reports what is wrong with it.
  */
 export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
   found: { readonly source: string; readonly document: ManagedPolicyDocument },
   check: RemotePolicyCheck | undefined,
-  save: boolean,
+  installed: boolean,
 ) {
   const { remote } = found.document;
   if (remote === undefined) return found;
@@ -247,11 +249,11 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
               reason: "none of its publicKeys is an Ed25519 public key in PEM form",
             }),
           )
-        : readRemotePolicy(remote, keys, check, save),
+        : readRemotePolicy(remote, keys, check, installed),
     ),
     Effect.map((document) => ({ source: redactConfiguredUrl(remote.url), document })),
   );
-  if (remote.required === true) return yield* resolved;
+  if (remote.required !== false || !installed) return yield* resolved;
   return yield* resolved.pipe(
     Effect.catchTags({
       ManagedPolicyFileError: (error) =>
