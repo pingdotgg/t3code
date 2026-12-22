@@ -23064,6 +23064,18 @@
     },
     "."
   ],
+  "674a06a6b0479a5a": "Afficher ou masquer la barre latérale",
+  "e26725c1b3a1ffc7": "Ouvrir une référence",
+  "fda05dffa0e3c281": "Afficher ou masquer le terminal",
+  "20321cc579b2cc31": "Mode concentration",
+  "da160fc1ca06fab5": ["Fermer ", ["name"]],
+  "3b9f1725e0aa49f0": "Scinder l’éditeur",
+  "df10927f2dcd311a": "Ouvrir un fichier",
+  "6e35f9ef9bf19209": "Référence",
+  "6a1819a8fce3c50f": "Joindre à la conversation",
+  "1c1a0abaf5e44151": "Fermer la référence",
+  "354fdad607313611": "Fermer le volet",
+  "d56595d979f5e243": "Fermer l’agent",
   "7196a691b6f6f9c1": [
     "La requête vers l’environnement principal a échoué pendant ",
     ["operation"],

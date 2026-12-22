@@ -1,7 +1,8 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { useWorkspaceMode } from "./components/workspace/workspace";
 import { useClosedViewStore } from "./closedViewStore";
 import {
   hostRightPanel,
@@ -42,6 +43,43 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("routes files and panel toggles to the mounted workspace only for its own thread", () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "previous.md");
+    const original = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    let toggles = 0;
+    const reveals: Array<[string, number | null]> = [];
+    useWorkspaceMode.setState({
+      mounted: {
+        threadKey: scopedThreadKey(refA),
+        open: (path, line) => reveals.push([path, line]),
+        toggleSidebar: () => {},
+        toggleAgent: () => {
+          toggles++;
+        },
+      },
+    });
+    try {
+      store.toggleVisibility(refA);
+      expect(toggles).toBe(1);
+      store.openFile(refA, "chapter.md", 27);
+      store.open(refA, "files");
+      store.openFile(refB, "unrelated.md");
+      expect(reveals).toEqual([
+        ["chapter.md", 27],
+        [".", null],
+      ]);
+      expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toBe(
+        original,
+      );
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id,
+      ).toBe("file:unrelated.md");
+    } finally {
+      useWorkspaceMode.setState({ mounted: null });
+    }
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

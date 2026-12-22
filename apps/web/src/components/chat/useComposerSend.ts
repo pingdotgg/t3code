@@ -1,3 +1,4 @@
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -229,6 +230,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly workspaceFile?: string | null;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -1044,8 +1046,19 @@ export function useComposerSend(input: ComposerSendInput) {
       reviewComments: composerReviewCommentsSnapshot,
       threadContexts: composerThreadContextsSnapshot,
       environmentContexts: composerEnvironmentContextsSnapshot,
-      messageText: messageTextForSend,
     } = sendSnapshot;
+    const file = input.workspaceFile;
+    const messageTextForSend =
+      file &&
+      !directAnnotation &&
+      !promptForSend.trimStart().startsWith("/") &&
+      ![file, "./" + file].some(
+        (path) =>
+          promptForSend.includes(serializeComposerFileLink(path)) ||
+          promptForSend.split(/\s+/).includes("@" + path),
+      )
+        ? [sendSnapshot.messageText, serializeComposerFileLink(file)].filter(Boolean).join("\n\n")
+        : sendSnapshot.messageText;
     let projectIsGitRepo = knownIsGitRepo;
     if (
       knownIsGitRepo === undefined &&
@@ -1400,7 +1413,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         const sent = await sendApprovalFeedback(
           approvalFeedbackTarget,
-          messageTextForSend,
+          sendSnapshot.messageText,
           onRespondToApprovalStable,
         ).catch(() => false);
         sendInFlightRef.current = false;

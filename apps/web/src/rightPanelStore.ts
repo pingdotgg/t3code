@@ -1,3 +1,4 @@
+import { useWorkspaceMode } from "./components/workspace/workspace";
 import {
   parseScopedThreadKey,
   scopedThreadKey,
@@ -1114,7 +1115,17 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         });
         return opened;
       },
-      open: (ref, kind) =>
+      open: (ref, kind) => {
+        const workspace = useWorkspaceMode.getState().mounted;
+        if (
+          kind === "files" &&
+          workspace &&
+          workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))
+        ) {
+          workspace.open(".", null);
+          return;
+        }
+
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (kind === "preview") {
@@ -1123,7 +1134,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return upsertSurface(current, singletonSurface(kind));
           }),
-        ),
+        );
+      },
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
@@ -1311,7 +1323,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept") => {
+        const workspace = useWorkspaceMode.getState().mounted;
+        if (workspace && workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))) {
+          workspace.open(
+            requestedPath === "." ? "." : normalizeWorkspaceFilePath(requestedPath),
+            normalizeRevealLine(line),
+          );
+          return;
+        }
+
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1351,7 +1372,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                     ),
             };
           }),
-        ),
+        );
+      },
       keepFile: (ref, requestedPath) =>
         set((state) => {
           const threadKey = scopedThreadKey(rightPanelHostRef(ref));
@@ -1672,7 +1694,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
-      toggleVisibility: (ref, inPopout) =>
+      toggleVisibility: (ref, inPopout) => {
+        const workspace = useWorkspaceMode.getState().mounted;
+        if (workspace && workspace.threadKey === scopedThreadKey(rightPanelHostRef(ref))) {
+          workspace.toggleAgent();
+          return;
+        }
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             // With only hidden tabs, explicitly opening the panel shows the launcher.
@@ -1686,7 +1713,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             }
             return { ...current, isOpen: !current.isOpen };
           }),
-        ),
+        );
+      },
       setThreadPanelOpen: (ref, presentation, open) =>
         set((state) => ({
           threadPanelVisibilityByThreadKey: updateThreadPanelVisibilityMap(
