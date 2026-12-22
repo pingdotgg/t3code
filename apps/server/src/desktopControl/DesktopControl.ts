@@ -297,8 +297,8 @@ export class Turns extends Context.Service<
 const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
-// The rules go once per thread (and again after a server restart), not with every utterance:
-// repeated copies grow the conversation and blur instructions with what the user said.
+// The rules open a pill thread and return with each turn's first desktop call (so a compacted
+// context gets them back), never with every utterance: copies grow the conversation and blur with speech.
 const ON_SCREEN = ` To answer about one thing in words, you can first draw \`callout X Y W H "…" id ${ANSWER_CALLOUT}\` beside it (X Y W H: the box around it, in screenshot pixels), then reply: your reply streams into that card.`;
 
 const pillRules = (patient: boolean, answerOnScreen: boolean) =>
@@ -332,14 +332,8 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
     unavailable(`The Hub could not ${what} the request from the pill.`);
-  // Threads that have had the Tandem rules since this server started.
-  const ruled = yield* Ref.make(new Set<ThreadId>());
   const patient = settings.getSettings.pipe(
     Effect.map((current) => current.desktopControlCarefulVoice),
-    Effect.orElseSucceed(() => false),
-  );
-  const answerOnScreen = settings.getSettings.pipe(
-    Effect.map((current) => current.tandemAnswerOnScreen),
     Effect.orElseSucceed(() => false),
   );
   // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
@@ -370,10 +364,6 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text, revises) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
-      const known = (yield* Ref.getAndUpdate(ruled, (all) => new Set(all).add(threadId))).has(
-        threadId,
-      );
-      const rules = known ? undefined : pillRules(yield* patient, yield* answerOnScreen);
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
         yield* threads.sendToThread({
@@ -381,7 +371,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
-          text: revises === true ? revisedFromPill(text, rules) : fromPill(text, rules),
+          text: revises === true ? revisedFromPill(text, undefined) : fromPill(text, undefined),
           attachments: [],
           mode,
           createdBy: "user",
@@ -440,7 +430,6 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           creationSource: "server",
         })
         .pipe(Effect.mapError(couldNot("start a thread for")));
-      yield* Ref.update(ruled, (all) => new Set(all).add(launched.threadId));
       yield* snooze(launched.threadId);
       return launched.threadId;
     }),
@@ -674,6 +663,27 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const session = yield* Ref.make<ThreadId | undefined>(undefined);
   // What the pill says it is working on: the latest request, so a revision visibly replaces it.
   const title = yield* Ref.make("");
+  // Threads the pill has spoken to, and the run each last had the Tandem rules in.
+  // "launched": the thread's first message carried the rules, so its first run has them already.
+  const pillThreads = yield* Ref.make(new Map<ThreadId, RunId | null | "launched" | undefined>());
+  const rulesFor = Effect.fn("DesktopControl.rulesFor")(function* (caller: Caller) {
+    const threadId = caller.threadId;
+    if (threadId === undefined) return {};
+    const seen = yield* Ref.get(pillThreads);
+    if (!seen.has(threadId)) return {};
+    const run = (yield* turns.current(threadId))?.run ?? null;
+    const last = seen.get(threadId);
+    if (last === run) return {};
+    yield* Ref.update(pillThreads, (all) => new Map(all).set(threadId, run));
+    if (last === "launched") return {};
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    return {
+      tandemRules: pillRules(
+        current?.desktopControlCarefulVoice === true,
+        current?.tandemAnswerOnScreen === true,
+      ),
+    };
+  });
   // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
   // If the rest doesn't come and the user has stopped talking, the agent is asked to clarify.
   const waiting = yield* Ref.make(new Set<ThreadId>());
@@ -749,6 +759,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           );
     const threadId = sent && target !== undefined ? target : yield* turns.launch(text, using);
     yield* Ref.set(session, threadId);
+    yield* Ref.update(pillThreads, (all) =>
+      all.has(threadId) ? all : new Map(all).set(threadId, sent ? undefined : "launched"),
+    );
     yield* Ref.set(owner, threadId);
     yield* show(true, (yield* Ref.get(title)) || "Thinking");
   });
@@ -1003,6 +1016,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
     return {
+      ...(yield* rulesFor(caller)),
       display: displayIndex,
       displays: info.displays.map((d, index) => ({
         index,
@@ -1233,9 +1247,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const all = parsed.lines.map(
       ({ line }, index): DesktopActLineResult => results[index] ?? { line, status: "skipped" },
     );
+    const rules = yield* rulesFor(caller);
     return stopped === undefined
-      ? { results: all }
+      ? { ...rules, results: all }
       : {
+          ...rules,
           results: all,
           stopped:
             stopped === "steer"

@@ -445,6 +445,28 @@ describe("DesktopControl", () => {
       }),
   );
 
+  it.effect("a pill thread gets the Tandem rules back on each turn's first desktop call", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { shell, layer } = setup({ prompts });
+      const pill = { threadId: ThreadId.make("thread-new") };
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", text: "open my calendar" });
+        yield* Effect.yieldNow;
+        // The launching message carried them, so the first turn doesn't repeat them.
+        expect((yield* desktop.act({ commands: "click 1 1" }, pill)).tandemRules).toBeUndefined();
+
+        // A later turn (as after compaction) gets them once, on its first call only.
+        shell.run = RunId.make("run-2");
+        expect((yield* desktop.observe({}, pill)).tandemRules).toContain("Tandem rules");
+        expect((yield* desktop.act({ commands: "click 1 1" }, pill)).tandemRules).toBeUndefined();
+        // A thread the pill never spoke to gets none.
+        expect((yield* desktop.act({ commands: "click 1 1" }, thread)).tandemRules).toBeUndefined();
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect(
     "while the pill is open its requests go to one thread: steering it, then continuing it",
     () =>

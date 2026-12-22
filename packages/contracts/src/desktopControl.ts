@@ -66,6 +66,8 @@ export const DesktopObserveResult = Schema.Struct({
   monotonicSeconds: Schema.optional(Schema.Number),
   /** Tandem memory, when this is the turn's first desktop call. */
   memory: Schema.optional(Schema.String),
+  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  tandemRules: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,
@@ -101,6 +103,8 @@ export const DesktopActResult = Schema.Struct({
   stopped: Schema.optional(Schema.String),
   /** Tandem memory, when this is the turn's first desktop call. */
   memory: Schema.optional(Schema.String),
+  /** How to work for the Tandem pill, on a pill thread's first desktop call of each turn. */
+  tandemRules: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
 
