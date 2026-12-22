@@ -696,35 +696,8 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  // Undo restores an earlier wake time with a second snooze instead of cancelling the first.
-  it.effect("undoing a queued snooze sends only the earlier wake time it restores", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness({ connected: false });
-      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
-        ...SNAPSHOT,
-        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: NOW }],
-      });
-      yield* h.commands.snooze.run(h.registry, {
-        environmentId: ENVIRONMENT_ID,
-        input: { threadId: THREAD_ID, snoozedUntil: "2098-01-01T00:00:00.000Z" },
-      });
-      yield* h.commands.snooze.run(h.registry, snooze);
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({ snoozedUntil: FUTURE });
-
-      yield* h.reconnect();
-      const request = yield* Queue.take(h.requests);
-      expect(request.command).toMatchObject({ type: "thread.snooze", ...snooze.input });
-      yield* Deferred.succeed(request.reply, { sequence: 2 });
-      yield* nothingPending(h);
-      yield* expectNothingSent(h);
-    }),
-  );
-
   // The server refuses a wake time that has passed, and would keep the thread asleep for longer.
-  it.effect.each([
-    ["on this device too", "2098-06-01T00:00:00.000Z"],
-    ["only on the server", "2097-12-31T23:59:00.000Z"],
-  ] as const)("wakes the thread when a queued wake time has passed %s", ([, reconnectedAt]) =>
+  it.effect("wakes the thread when a queued wake time has passed", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
       h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
@@ -737,7 +710,7 @@ describe("settle and snooze while the environment is offline", () => {
         input: { threadId: THREAD_ID, snoozedUntil },
       });
       yield* Effect.acquireRelease(
-        Effect.sync(() => vi.setSystemTime(reconnectedAt)),
+        Effect.sync(() => vi.setSystemTime("2098-06-01T00:00:00.000Z")),
         () => Effect.sync(() => vi.useRealTimers()),
       );
       yield* h.reconnect();

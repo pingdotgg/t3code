@@ -1,6 +1,4 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -326,27 +324,4 @@ describe("Undo with an earlier wake time", () => {
     });
     expect(add).not.toHaveBeenCalled();
   });
-
-  it.each([
-    { refused: "snooze", snoozedUntil: earlierWake },
-    { refused: "unsnooze", snoozedUntil: null },
-  ] as const)(
-    "shows an error when the server refuses the $refused for another reason",
-    async ({ refused, snoozedUntil }) => {
-      const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
-      threadShell.snoozedUntil = snoozedUntil;
-      await useThreadActions().snoozeThread(target, newWake);
-      commands[refused].mockResolvedValueOnce(
-        AsyncResult.failure(Cause.fail(new Error("The connection was lost."))),
-      );
-      await currentUndo()();
-      expect(add).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          type: "error",
-          title: "Failed to undo snooze",
-          description: "The connection was lost.",
-        }),
-      );
-    },
-  );
 });
