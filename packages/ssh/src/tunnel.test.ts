@@ -1225,6 +1225,37 @@ describe("ssh tunnel scripts", () => {
         });
       }),
   );
+
+  it.effect(
+    "keeps the direct tunnel when a second hardware-key wait starts while the first probe is running",
+    () =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const finishCheck = yield* Deferred.make<void>();
+        yield* expectDirectKeptWithLiveMaster({
+          initialStderr:
+            "debug1: Server accepts key: id ED25519-SK SHA256:x authenticator agent\r\n",
+          nextStderr:
+            "User presence confirmed\r\ndebug1: Server accepts key: id ED25519-SK SHA256:y authenticator agent\r\n",
+          checkExitCode: Deferred.succeed(checkStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishCheck)),
+            Effect.as(ChildProcessSpawner.ExitCode(0)),
+          ),
+          drive: ({ hardwareKeyAsked, sendNextStderr, nextStderrSeen, markDirectReady }) =>
+            Effect.gen(function* () {
+              yield* Deferred.await(hardwareKeyAsked);
+              yield* TestClock.adjust(Duration.seconds(5));
+              yield* Deferred.await(checkStarted);
+              yield* Deferred.succeed(sendNextStderr, undefined);
+              yield* Deferred.await(nextStderrSeen);
+              yield* Deferred.succeed(finishCheck, undefined);
+              yield* TestClock.adjust(Duration.seconds(2));
+              markDirectReady();
+              yield* TestClock.adjust(Duration.millis(100));
+            }),
+        });
+      }),
+  );
 });
 
 // On Linux kill -0 accepts a thread ID and kill <tid> signals its whole process,

@@ -1810,10 +1810,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly authOptions: SshAuth.SshAuthOptions;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
-  /** Tracks whether a direct login is waiting for a hardware key to sign, as that changes. */
+  /** Tracks the active hardware-key wait ID (null when not waiting), as that changes. */
   readonly hardwareKeyWaits?: {
-    readonly waiting: Ref.Ref<boolean>;
-    readonly changes: Queue.Enqueue<boolean>;
+    readonly waiting: Ref.Ref<number | null>;
+    readonly changes: Queue.Enqueue<number | null>;
   };
   readonly remoteServerKind: "external" | "managed" | null;
   readonly scope: Scope.Closeable;
@@ -1975,6 +1975,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
+  let nextWaitId = 0;
   const stderrDrain = yield* child.stderr.pipe(
     Stream.decodeText(),
     Stream.splitLines,
@@ -1985,9 +1986,15 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       if (input.hardwareKeyWaits === undefined || !SSH_AUTH_PROGRESS.test(line)) {
         return Effect.void;
       }
-      const waiting = HARDWARE_KEY_WAITING.test(line);
-      return Ref.set(input.hardwareKeyWaits.waiting, waiting).pipe(
-        Effect.andThen(Queue.offer(input.hardwareKeyWaits.changes, waiting)),
+      const isWaiting = HARDWARE_KEY_WAITING.test(line);
+      const { waiting, changes } = input.hardwareKeyWaits;
+      return Ref.modify(waiting, (current) => {
+        const next = isWaiting ? (current ?? ++nextWaitId) : null;
+        return [next === current ? undefined : next, next] as const;
+      }).pipe(
+        Effect.flatMap((changed) =>
+          changed === undefined ? Effect.void : Queue.offer(changes, changed),
+        ),
       );
     }),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
@@ -2342,8 +2349,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       controlPath: string | null,
       authOptions: SshAuth.SshAuthOptions,
       hardwareKeyWaits?: {
-        readonly waiting: Ref.Ref<boolean>;
-        readonly changes: Queue.Enqueue<boolean>;
+        readonly waiting: Ref.Ref<number | null>;
+        readonly changes: Queue.Enqueue<number | null>;
       },
     ) {
       const attemptScope = yield* Scope.make("sequential");
@@ -2365,19 +2372,19 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const net = yield* NetService.NetService;
     // Completes only when a hardware key holds up the direct login and a live master can replace it.
     const liveMasterAfterStall = Effect.fnUntraced(function* (hardwareKeyWaits: {
-      readonly waiting: Ref.Ref<boolean>;
-      readonly changes: Queue.Dequeue<boolean>;
+      readonly waiting: Ref.Ref<number | null>;
+      readonly changes: Queue.Dequeue<number | null>;
     }) {
       return yield* Stream.fromQueue(hardwareKeyWaits.changes).pipe(
         Stream.debounce(Duration.millis(SSH_TUNNEL_HARDWARE_KEY_WAIT_MS)),
-        Stream.filter((waiting) => waiting),
-        Stream.mapEffect(() =>
+        Stream.filter((waitId): waitId is number => waitId !== null),
+        Stream.mapEffect((waitId) =>
           Effect.gen(function* () {
             const controlPath = yield* findLiveControlPath(input.resolvedTarget);
             if (
               controlPath === null ||
               (yield* net.hasListenerOnHost(localPort, "127.0.0.1")) ||
-              !(yield* Ref.get(hardwareKeyWaits.waiting))
+              (yield* Ref.get(hardwareKeyWaits.waiting)) !== waitId
             ) {
               return null;
             }
@@ -2399,8 +2406,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       // hardware key that the signed-in master has already answered. A slow connection is no stall.
       operation: (authOptions) =>
         Effect.all({
-          waiting: Ref.make(false),
-          changes: Queue.unbounded<boolean>(),
+          waiting: Ref.make<number | null>(null),
+          changes: Queue.unbounded<number | null>(),
         }).pipe(
           Effect.flatMap((hardwareKeyWaits) =>
             Effect.raceFirst(
