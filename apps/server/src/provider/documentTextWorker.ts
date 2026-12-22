@@ -2360,7 +2360,13 @@ function xml(
         node.hasText = true;
       }
     }
-    if (linkedPart && office && node.name === "relIds" && node.attrs.dm) {
+    if (
+      linkedPart &&
+      office &&
+      node.name === "relIds" &&
+      node.attrs.dm &&
+      !stack.some((ancestor) => ancestor.pptxHidden || ancestor.docxHidden)
+    ) {
       // Resolved here so a diagram with text replaces its mc:Fallback copy.
       const diagram = linkedPart(node.attrs.dm);
       if (diagram) {
