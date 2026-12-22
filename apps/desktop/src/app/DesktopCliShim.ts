@@ -23,7 +23,7 @@ const MOVED = "T3 Code has moved or been removed. Open the app once to update th
 
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
-  | { readonly kind: "direct"; readonly executable: string; readonly entry: string }
+  | { readonly kind: "direct" | "git-bash"; readonly executable: string; readonly entry: string }
   | { readonly kind: "windows"; readonly executable: string; readonly entry: string };
 
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
@@ -75,13 +75,14 @@ export const renderCliShim = (input: {
     `home=${shellWord(input.t3Home)}`,
     'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
     "export ELECTRON_RUN_AS_NODE=1",
+    ...(target.kind === "git-bash" ? ["export T3CODE_DESKTOP_CLI_LAUNCHER=1"] : []),
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
     "  exit 127",
     "fi",
   ];
-  if (target.kind === "direct") {
+  if (target.kind !== "appimage") {
     return [...header, `exec "$app" ${shellWord(target.entry)} "$@"`, ""].join("\n");
   }
   const run = (root: string) =>
@@ -185,29 +186,51 @@ export const install = Effect.gen(function* () {
         }),
         onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
       });
-  const content = renderCliShim({ target, shimPath, t3Home: environment.baseDir });
-
-  return yield* Effect.gen(function* () {
-    const existing = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
-      yield* logWarning("leaving a t3 launcher the app did not write", { shimPath });
-      return Option.none<string>();
-    }
-    if (Option.getOrUndefined(existing) !== content) {
-      yield* fs.makeDirectory(path.dirname(shimPath), { recursive: true });
+  const writeLauncher = Effect.fnUntraced(
+    function* (file: string, content: string) {
+      const info = yield* fs.lstat(file).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.undefined,
+        ),
+      );
+      if (info) {
+        // An extensionless t3 can already be a user's executable or symlink.
+        if (info.type !== "File" || Number(info.size) > 16_384) return Option.none<string>();
+        const existing = yield* fs.readFileString(file);
+        if (existing === content) return Option.some(file);
+        if (!existing.includes(MARKER)) {
+          yield* logWarning("leaving a t3 launcher the app did not write", { shimPath: file });
+          return Option.none<string>();
+        }
+      }
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
-      const staging = `${shimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+      const staging = `${file}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
-      yield* fs.rename(staging, shimPath);
-      yield* logInfo("installed t3 launcher", { shimPath });
-    }
-    return Option.some(shimPath);
-  }).pipe(
-    Effect.catchCause((cause) =>
-      logWarning("could not install t3 launcher", { shimPath, cause: Cause.pretty(cause) }).pipe(
-        Effect.as(Option.none<string>()),
+      yield* fs.rename(staging, file);
+      yield* logInfo("installed t3 launcher", { shimPath: file });
+      return Option.some(file);
+    },
+    (effect, file) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          logWarning("could not install t3 launcher", {
+            shimPath: file,
+            cause: Cause.pretty(cause),
+          }).pipe(Effect.as(Option.none<string>())),
+        ),
       ),
-    ),
-    Effect.withSpan("desktop.cliShim.install"),
   );
-});
+
+  const input = { target, shimPath, t3Home: environment.baseDir };
+  const installed = yield* writeLauncher(shimPath, renderCliShim(input));
+  if (target.kind === "windows" && Option.isSome(installed)) {
+    // Git Bash doesn't search PATHEXT. Run Electron directly so cmd.exe never reparses shell arguments.
+    yield* writeLauncher(
+      path.join(environment.baseDir, "bin", "t3"),
+      renderCliShim({ ...input, target: { ...target, kind: "git-bash" } }),
+    );
+  }
+  return installed;
+}).pipe(Effect.withSpan("desktop.cliShim.install"));
