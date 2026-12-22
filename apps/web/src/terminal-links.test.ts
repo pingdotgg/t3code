@@ -2412,6 +2412,7 @@ describe("extractTerminalLinks", () => {
     ["ERROR in ./src/index.js 5:0-30", "./src/index.js", "5"],
     ["WARNING in ./src/a.js 3:0-14", "./src/a.js", "3"],
     ["ERROR in /repo/src/App.tsx 12:4-14:2", "/repo/src/App.tsx", "12"],
+    ["ERROR[ERR_WEBPACK_MODULE_NOT_FOUND] in ./src/nf.mjs 3:0-19", "./src/nf.mjs", "3"],
     ["ERROR in ./src/index.js 5:0-30 later", "./src/index.js", null],
   ])("opens the module in the webpack error %j at its line", (line, path, row) => {
     const start = line.indexOf(path);
@@ -2420,9 +2421,12 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("opens the spaced module of a webpack error at its line", () => {
+  it.each([
+    "ERROR in ./src/my dir/a.js 5:0-30",
+    "ERROR[ERR_WEBPACK_MODULE_PARSE] in ./src/my dir/a.js 5:0-30",
+  ])("opens the spaced module of the webpack error %j at its line", (line) => {
     expect(
-      extractTerminalLinks("ERROR in ./src/my dir/a.js 5:0-30").map((link) => [
+      extractTerminalLinks(line).map((link) => [
         link.text,
         (link.inner ?? []).map((path) => path.text),
       ]),
