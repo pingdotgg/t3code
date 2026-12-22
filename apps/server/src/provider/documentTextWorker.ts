@@ -327,6 +327,8 @@ interface XmlNode {
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
   odfSymbol?: boolean;
+  /** A list item's ☐, ☑ or ☒ until its first paragraph takes it. */
+  odfTaskBullet?: string | undefined;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
   odfControl?: boolean;
@@ -1205,7 +1207,11 @@ interface OdfStyleFamily {
   automatic: Map<string, OdfTextStyle>;
 }
 // fonts maps a style:font-face name such as "Symbol1" to its svg:font-family.
-type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & { fonts: Map<string, string> };
+// taskBullets maps a list style's name to its ☐, ☑ and ☒ bullets by level.
+type OdfTextStyles = Record<"text" | "paragraph", OdfStyleFamily> & {
+  fonts: Map<string, string>;
+  taskBullets: Map<string, Map<string, string>>;
+};
 
 function odfTextProperty<K extends "hidden" | "script" | "symbol">(
   styles: OdfStyleFamily,
@@ -1556,6 +1562,16 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+      if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
+        // List levels restart in text boxes, table cells and notes.
+        const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
+        const lists = stack.slice(start).filter(({ name }) => name === "list");
+        const style =
+          node.attrs["style-override"] ??
+          lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const bullet = odfTextStyles.taskBullets.get(style ?? "")?.get(String(lists.length));
+        if (bullet) node.odfTaskBullet = bullet;
+      }
     }
     if (
       odfHiddenLayers &&
@@ -1714,6 +1730,22 @@ function xml(
           });
         }
       }
+    }
+    // Automatic styles in styles.xml serve only headers and footers, never the body.
+    if (
+      odfTextStyles &&
+      extension === ".odt" &&
+      node.name === "list-style" &&
+      node.attrs.name &&
+      (parent.name === "styles" || !rootTagName?.endsWith("document-styles"))
+    ) {
+      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+      const bullets = new Map<string, string>();
+      for (const { attrs } of children(node)) {
+        const bullet = attrs["bullet-char"];
+        if (attrs.level && bullet && /^[☐☑☒]$/u.test(bullet)) bullets.set(attrs.level, bullet);
+      }
+      odfTextStyles.taskBullets.set(node.attrs.name, bullets);
     }
     const isOdfHiddenText =
       extension === ".odt" &&
@@ -1912,7 +1944,12 @@ function xml(
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
-    if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    let taskBullet: string | undefined;
+    if (odf && (node.name === "p" || node.name === "h")) {
+      collapseOdfWhitespace(node);
+      taskBullet = parent.odfTaskBullet;
+      if (taskBullet) parent.odfTaskBullet = undefined;
+    }
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
@@ -1979,6 +2016,7 @@ function xml(
       }
       return;
     }
+    if (taskBullet && hasVisibleText(node)) node.children.unshift(`${taskBullet} `);
     // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
     // as result text, which then replaces the added one; a space typed after a check box replaces the
     // mark's own. A run can hold a whole field, so its parts are read in order.
@@ -3942,6 +3980,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         text: odfFamily(),
         paragraph: odfFamily(),
         fonts: new Map(),
+        taskBullets: new Map(),
       };
       // Layers are declared in styles.xml and referenced by draw:layer on each object.
       const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
@@ -3954,6 +3993,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfTextStyles.text = odfFamily();
           odfTextStyles.paragraph = odfFamily();
           odfTextStyles.fonts.clear();
+          odfTextStyles.taskBullets.clear();
           odfHiddenLayers?.clear();
         }
       }

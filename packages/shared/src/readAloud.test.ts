@@ -227,6 +227,20 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+  // Occurrences follow the page: cells and lines apart, and bare addresses in full.
+  for (const [reply, word, occurrence] of [
+    ["| 1 | 2 | 12 |\n| - | - | - |", "12", 0],
+    ["Log\\\nin with your Login", "Login", 0],
+    ["See https://example.com/docs/setup then run setup", "setup", 1],
+    ["See http://localhost:3773/threads/env/setup then run setup", "setup", 0],
+  ] as const) {
+    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3773"] });
+    const at = split.text.lastIndexOf(word);
+    expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
+      text: word,
+      occurrence,
+    });
+  }
   const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
   expect(spokenWordAt(ar, ar.indexOf("نعم"))).toEqual({
     start: ar.indexOf("نعم"),
