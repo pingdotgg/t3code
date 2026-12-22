@@ -361,18 +361,27 @@ it.effect("preserves side chat permissions until an isolated fork is requested",
     }
 
     const sideChatSource = makeSourceProjection(sourceRun);
+    const contextThreadId = ThreadId.make("thread:context-source");
     const sideChatProjection = {
       ...sideChatSource,
       thread: {
         ...sideChatSource.thread,
-        lineage: { ...sideChatSource.thread.lineage, sideChat: true },
+        lineage: {
+          rootThreadId: ThreadId.make("thread:family-root"),
+          parentThreadId: contextThreadId,
+          relationshipToParent: "fork" as const,
+          sideChat: true,
+        },
       },
     };
     const forkOfSideChat = yield* planFork(sourceRun, sideChatProjection);
-    assert.isTrue(forkOfSideChat.targetThread.lineage.sideChat);
+    assert.isUndefined(forkOfSideChat.targetThread.lineage.sideChat);
+    assert.equal(forkOfSideChat.targetThread.lineage.sideChatContextThreadId, contextThreadId);
+    assert.equal(forkOfSideChat.targetThread.lineage.parentThreadId, sourceThreadId);
     assert.equal(forkOfSideChat.targetThread.runtimeMode, "full-access");
     const isolatedFork = yield* planFork(sourceRun, sideChatProjection, { isolateWorkspace: true });
     assert.isUndefined(isolatedFork.targetThread.lineage.sideChat);
+    assert.equal(isolatedFork.targetThread.lineage.sideChatContextThreadId, contextThreadId);
     assert.isTrue(isolatedFork.targetThread.lineage.isolatedWorkspace);
     assert.isNull(isolatedFork.targetThread.worktreePath);
 

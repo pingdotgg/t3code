@@ -62,7 +62,10 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanChangeProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -501,8 +504,7 @@ export function CommandPalette(props: {
         canMoveWorkspace &&
         activeThread != null &&
         activeThread.workspace === undefined &&
-        activeThread.lineage.relationshipToParent !== "subagent" &&
-        threadCanStartHandoff(activeThread.handoff) &&
+        threadCanChangeProject(activeThread) &&
         threadRuntimeCanArchive(activeThread.runtime)
       ) {
         actions.push({

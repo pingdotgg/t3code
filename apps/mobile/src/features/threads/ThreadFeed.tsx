@@ -8,7 +8,6 @@ import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { WorkItemMessageAction } from "../work-items/WorkItemMessageAction";
 import { mobileResponseContext } from "../../lib/assistantCitations";
 import { requestThreadMessageJump } from "./threadMessageJump";
-import { threadForkFailure } from "./threadForkFailure";
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { msg, part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 
@@ -88,7 +87,7 @@ import {
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
-  ThreadId,
+  type ThreadId,
   type ChatAttachment,
   type ChatFileAttachment,
   type ChatImageAttachment,
@@ -277,7 +276,6 @@ import {
   deriveThreadWorkLogSizing,
   type LayoutVariant,
 } from "../../lib/layout";
-import { uuidv4 } from "../../lib/uuid";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
@@ -400,7 +398,7 @@ import {
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
-import { waitForThreadShell } from "./threadForkNavigation";
+import { useForkFromRun } from "./useForkFromRun";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import {
   fileChipClipboardPath,
@@ -427,7 +425,6 @@ import { ZoomableImagePressable } from "./ZoomableImagePressable";
 import { openSettings } from "../settings/settings-navigation";
 import { loopbackUrlForDevice } from "../browser/browserTabs";
 import { useOpenLocalPreview } from "../browser/useOpenLocalPreview";
-import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
@@ -638,10 +635,7 @@ function AssistantForkButton(props: {
     sourceThreadId: props.projectedItem.sourceThreadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const forkFromRun = useAtomCommand(threadEnvironment.forkFromRun, { reportFailure: false });
-  const forkToWorktree = useAtomCommand(threadEnvironment.forkToWorktree, { reportFailure: false });
-  const selectDetail = useSelectWorkspaceDetail();
-  const [busy, setBusy] = useState(false);
+  const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
@@ -658,64 +652,14 @@ function AssistantForkButton(props: {
       : undefined;
 
   const performFork = (destination: "current" | "worktree") => {
-    const targetThreadId = ThreadId.make(uuidv4());
-    setBusy(true);
-    void Haptics.selectionAsync();
-    const title = t("{title} fork", { title: props.sourceTitle });
-    const command =
-      destination === "worktree" && destinationMenu !== null && props.forkSettings !== undefined
-        ? forkToWorktree({
-            environmentId: props.environmentId,
-            input: {
-              sourceThreadId: props.projectedItem.sourceThreadId,
-              ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
-              targetThreadId,
-              runId,
-              projectId: destinationMenu.projectId,
-              modelSelection: props.forkSettings.modelSelection,
-              runtimeMode: props.forkSettings.runtimeMode,
-              interactionMode: props.forkSettings.interactionMode,
-              baseRef: props.forkSettings.branch ?? "HEAD",
-              title,
-              creationSource: "mobile",
-            },
-          })
-        : forkFromRun({
-            environmentId: props.environmentId,
-            input: {
-              sourceThreadId: props.projectedItem.sourceThreadId,
-              ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
-              targetThreadId,
-              runId,
-              title,
-              creationSource: "mobile",
-            },
-          });
-    void command
-      .then(async (result) => {
-        if (result._tag !== "Success") {
-          const failure = threadForkFailure(result.cause, t);
-          if (failure) Dialog.alert(failure.title, failure.message);
-          return;
-        }
-        const targetThreadReady = await waitForThreadShell(
-          scopeThreadRef(props.environmentId, targetThreadId),
-        );
-        if (!targetThreadReady) {
-          Dialog.alert(
-            t("Fork created"),
-            t(
-              "Its thread data did not reach this client. Reconnect and try opening it from the thread list.",
-            ),
-          );
-          return;
-        }
-        selectDetail({
-          name: "Thread",
-          params: { environmentId: props.environmentId, threadId: targetThreadId },
-        });
-      })
-      .finally(() => setBusy(false));
+    fork({
+      sourceThreadId: props.projectedItem.sourceThreadId,
+      runId,
+      destination,
+      ...(workspaceThreadId === undefined ? {} : { workspaceThreadId }),
+      ...(props.forkSettings === undefined ? {} : { forkSettings: props.forkSettings }),
+      ...(destinationMenu === null ? {} : { forkDestinationMenu: destinationMenu }),
+    });
   };
 
   const button = (
