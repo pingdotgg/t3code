@@ -47,7 +47,7 @@ const resolveCallerContext = Effect.fn("ComputerToolkit.resolveCallerContext")(f
       const sender = scope.client.senderThread;
       return {
         ...(sender !== undefined
-          ? { peerSenderKey: `${sender.environmentId}:${sender.threadId}` }
+          ? { peerThread: { environmentId: sender.environmentId, threadId: sender.threadId } }
           : {}),
         runtimeMode: ceiling.runtimeMode,
         interactionMode: ceiling.interactionMode,

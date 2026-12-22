@@ -1,3 +1,7 @@
+import {
+  isOwnThreadApproval,
+  type ThreadComputerApproval,
+} from "@t3tools/client-runtime/state/computer";
 import { msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -67,7 +71,11 @@ import {
   type PendingUserInput,
 } from "../../session-logic";
 import { readEnvironmentScope } from "../../state/session";
-import { computerEnvironment, useComputerThreadSummary } from "../../state/computer";
+import {
+  computerEnvironment,
+  useComputerThreadSummary,
+  useLinkedComputerApprovals,
+} from "../../state/computer";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -327,6 +335,7 @@ export function usePendingThreadRequests(input: {
     reportFailure: false,
   });
   const computerSummary = useComputerThreadSummary(environmentId);
+  const linkedComputerApprovals = useLinkedComputerApprovals(environmentId, activeThreadId);
   const userInputResponsesInFlight = useRef(new Set<string>());
   // In the order the text went into the thread draft, which is how a copy is found again.
   const displacedAnswers = useRef<
@@ -352,13 +361,15 @@ export function usePendingThreadRequests(input: {
     serverProjection !== null && serverProjection.thread.id === activeThreadId
       ? derivePendingThreadRequests(serverProjection)
       : NO_PENDING_REQUESTS;
-  const computerApprovalsForThread =
-    activeThreadId !== null && computerSummary.enabled
-      ? computerSummary.pendingApprovals.filter(
-          (item) => item.threadId === undefined || item.threadId === activeThreadId,
-        )
-      : [];
-  const computerApprovalIds = new Map<RuntimeRequestId, string>();
+  const computerApprovalsForThread = [
+    ...(activeThreadId !== null && computerSummary.enabled
+      ? computerSummary.pendingApprovals
+          .filter((approval) => isOwnThreadApproval(approval, activeThreadId))
+          .map((approval) => ({ environmentId, approval }))
+      : []),
+    ...linkedComputerApprovals,
+  ];
+  const computerApprovalsById = new Map<RuntimeRequestId, ThreadComputerApproval>();
   // The projection changes on every streamed event, so shared empties keep the
   // composer and approval panel from re-rendering while nothing is pending.
   let pendingApprovals: PendingApproval[] = NO_PENDING_APPROVALS;
@@ -387,9 +398,10 @@ export function usePendingThreadRequests(input: {
         label: gt`Resume`,
       },
     ];
-    const computerRows = computerApprovalsForThread.map((approval) => {
+    const computerRows = computerApprovalsForThread.map((request) => {
+      const { approval } = request;
       const requestId = RuntimeRequestId.make(`${COMPUTER_APPROVAL_PREFIX}${approval.approvalId}`);
-      computerApprovalIds.set(requestId, approval.approvalId);
+      computerApprovalsById.set(requestId, request);
       const isResume = approval.kind === "resume";
       return {
         requestId,
@@ -440,16 +452,17 @@ export function usePendingThreadRequests(input: {
     )
       return;
 
-    const computerApprovalId = computerApprovalIds.get(requestId);
-    if (computerApprovalId !== undefined) {
-      if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+    const computerRequest = computerApprovalsById.get(requestId);
+    if (computerRequest !== undefined) {
+      if (!readEnvironmentScope(computerRequest.environmentId, AuthOrchestrationOperateScope))
+        return;
       setRespondingRequestIds((existing) =>
         existing.includes(requestId) ? existing : [...existing, requestId],
       );
       const result = await resolveComputerApproval({
-        environmentId,
+        environmentId: computerRequest.environmentId,
         input: {
-          approvalId: computerApprovalId,
+          approvalId: computerRequest.approval.approvalId,
           decision: computerApprovalDecision(decision),
         },
       });

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { CuaApplication, CuaHostStatus } from "./cua.ts";
 import {
   SurfaceAccessTier,
@@ -137,6 +137,10 @@ export const ComputerApprovalRequest = Schema.Struct({
   approvalId: TrimmedNonEmptyString,
   kind: Schema.optionalKey(Schema.Literals(["access", "resume"])),
   threadId: Schema.optionalKey(ThreadId),
+  /** The linked machine's thread that asks. Set instead of `threadId`. */
+  requester: Schema.optionalKey(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  ),
   target: TrimmedNonEmptyString,
   appName: TrimmedNonEmptyString,
   tier: SurfaceAccessTier,

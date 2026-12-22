@@ -649,7 +649,10 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
         if (session.frames.length === 0) {
           return yield* new SurfaceProofRecordingError({
             code: "no_frames",
-            message: "The recording captured no frames.",
+            message:
+              session.surface === "computer"
+                ? "The recording captured no frames. It films only the computer this thread runs on, not apps on a linked machine."
+                : "The recording captured no frames.",
           });
         }
 

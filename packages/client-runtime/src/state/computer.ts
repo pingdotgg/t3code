@@ -3,6 +3,7 @@ import {
   type ComputerApprovalRequest,
   type ComputerStateSnapshot,
   type EnvironmentId,
+  type ServerConfig,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Stream from "effect/Stream";
@@ -93,6 +94,59 @@ export function createComputerEnvironmentAtoms<R, E>(
   };
 }
 
+/** An approval a thread waits on, and the machine that has to answer it. */
+export interface ThreadComputerApproval {
+  readonly environmentId: EnvironmentId;
+  readonly approval: ComputerApprovalRequest;
+}
+
+const NO_APPROVALS: ReadonlyArray<ThreadComputerApproval> = [];
+
+/** This thread's requests to use apps on the other machines this client is connected to. */
+export function createLinkedComputerApprovalsAtom(input: {
+  readonly snapshot: (environmentId: EnvironmentId) => Atom.Atom<ComputerStateSnapshot | null>;
+  readonly serverConfigsAtom: Atom.Atom<
+    ReadonlyMap<EnvironmentId, Pick<ServerConfig, "environment" | "settings">>
+  >;
+}) {
+  const family = Atom.family((key: string) => {
+    const [ownId, threadId] = key.split("\n");
+    let previous = NO_APPROVALS;
+    return Atom.make((get) => {
+      const next: Array<ThreadComputerApproval> = [];
+      for (const [environmentId, config] of get(input.serverConfigsAtom)) {
+        const { enableCua, allowRemoteComputerControl } = config.settings;
+        if (environmentId === ownId || !enableCua || !allowRemoteComputerControl) continue;
+        for (const approval of get(input.snapshot(environmentId))?.pendingApprovals ?? []) {
+          const { requester } = approval;
+          if (requester?.environmentId !== ownId || requester?.threadId !== threadId) continue;
+          next.push({
+            environmentId,
+            approval: {
+              ...approval,
+              appName: `${approval.appName} (${config.environment.label})`,
+            },
+          });
+        }
+      }
+      const unchanged =
+        next.length === previous.length &&
+        next.every(
+          (entry, index) => entry.approval.approvalId === previous[index]?.approval.approvalId,
+        );
+      if (!unchanged) previous = next;
+      return previous;
+    });
+  });
+  return (environmentId: EnvironmentId, threadId: ThreadId) =>
+    family(`${environmentId}\n${threadId}`);
+}
+
+/** Whether `threadId`, on the approval's own machine, is the one to show it in. */
+export const isOwnThreadApproval = (approval: ComputerApprovalRequest, threadId: ThreadId) =>
+  approval.requester === undefined &&
+  (approval.threadId === undefined || approval.threadId === threadId);
+
 export interface ComputerThreadCardState {
   readonly enabled: boolean;
   readonly visible: boolean;
@@ -119,8 +173,8 @@ export function selectComputerThreadCardState(
       threadApprovals: [],
     };
   }
-  const threadApprovals = snapshot.pendingApprovals.filter(
-    (approval) => approval.threadId === undefined || approval.threadId === threadId,
+  const threadApprovals = snapshot.pendingApprovals.filter((approval) =>
+    isOwnThreadApproval(approval, threadId),
   );
   const active =
     snapshot.control.controller !== "unclaimed" &&

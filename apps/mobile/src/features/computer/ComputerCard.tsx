@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { selectComputerThreadCardState } from "@t3tools/client-runtime/state/computer";
+import {
+  selectComputerThreadCardState,
+  type ThreadComputerApproval,
+} from "@t3tools/client-runtime/state/computer";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type {
   ComputerApprovalDecision,
-  ComputerApprovalRequest,
   ComputerControlAction,
   EnvironmentId,
   ThreadId,
@@ -15,7 +17,11 @@ import { View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
-import { computerEnvironment, useComputerSnapshot } from "../../state/computer";
+import {
+  computerEnvironment,
+  useComputerSnapshot,
+  useLinkedComputerApprovals,
+} from "../../state/computer";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 /** Above the composer when Computer Use is driving native apps or waiting for user approval. */
@@ -26,6 +32,7 @@ export function ComputerCard(props: {
   const { environmentId, threadId } = props;
   const gt = useGT();
   const snapshot = useComputerSnapshot(environmentId);
+  const linkedApprovals = useLinkedComputerApprovals(environmentId, threadId);
   const canOperate = useAtomValue(computerEnvironment.control.permissionAtom(environmentId));
   const control = useAtomCommand(computerEnvironment.control);
   const resolveApproval = useAtomCommand(computerEnvironment.resolveApproval);
@@ -34,11 +41,14 @@ export function ComputerCard(props: {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const card = selectComputerThreadCardState(snapshot, threadId);
-  if (!canOperate || !card.visible) return null;
+  const approvals = [
+    ...card.threadApprovals.map((approval) => ({ environmentId, approval })),
+    ...linkedApprovals,
+  ];
+  if (!canOperate || (!card.visible && approvals.length === 0)) return null;
 
   const userHoldsControl = card.humanHasControl || card.paused;
   const activeHere = card.active || card.paused;
-  const approvals = card.threadApprovals;
   const needsUser = userHoldsControl || approvals.length > 0;
 
   const sendControl = async (action: ComputerControlAction) => {
@@ -52,13 +62,13 @@ export function ComputerCard(props: {
     }
   };
 
-  const decide = async (approval: ComputerApprovalRequest, decision: ComputerApprovalDecision) => {
+  const decide = async (request: ThreadComputerApproval, decision: ComputerApprovalDecision) => {
     if (resolvingId !== null) return;
-    setResolvingId(approval.approvalId);
+    setResolvingId(request.approval.approvalId);
     setErrorMessage(null);
     const result = await resolveApproval({
-      environmentId,
-      input: { approvalId: approval.approvalId, decision },
+      environmentId: request.environmentId,
+      input: { approvalId: request.approval.approvalId, decision },
     });
     setResolvingId(null);
     if (result._tag === "Failure") {
@@ -74,7 +84,8 @@ export function ComputerCard(props: {
         needsUser ? "border-warning-border bg-warning" : "border-border bg-card",
       )}
     >
-      {approvals.map((approval) => {
+      {approvals.map((request) => {
+        const { approval } = request;
         const isResume = approval.kind === "resume";
         return (
           <View key={approval.approvalId} className="gap-2">
@@ -100,14 +111,14 @@ export function ComputerCard(props: {
                 size="compact"
                 tone="primary"
                 disabled={resolvingId !== null}
-                onPress={() => void decide(approval, isResume ? "allow-once" : "allow-thread")}
+                onPress={() => void decide(request, isResume ? "allow-once" : "allow-thread")}
               />
               {!isResume ? (
                 <Button
                   label={gt`Always`}
                   size="compact"
                   disabled={resolvingId !== null}
-                  onPress={() => void decide(approval, "allow-always")}
+                  onPress={() => void decide(request, "allow-always")}
                 />
               ) : null}
               <Button
@@ -115,7 +126,7 @@ export function ComputerCard(props: {
                 size="compact"
                 tone="danger"
                 disabled={resolvingId !== null}
-                onPress={() => void decide(approval, "deny")}
+                onPress={() => void decide(request, "deny")}
               />
             </View>
           </View>

@@ -25,7 +25,7 @@ import {
   type SurfaceGrant,
   type SurfaceJournalEntry,
   type SurfacePolicyDecision,
-  type ThreadId,
+  ThreadId,
   CommandId,
   type OrchestrationV2PendingComputerApproval,
   RuntimeRequestId,
@@ -781,7 +781,8 @@ export interface ComputerCallerContext {
   readonly threadId?: ThreadId | undefined;
   readonly runId?: string | undefined;
   readonly projectId?: ProjectId | undefined;
-  readonly peerSenderKey?: string | undefined;
+  /** The linked machine's thread that asks, as that machine names it. */
+  readonly peerThread?: ComputerApprovalRequest["requester"];
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode?: ProviderInteractionMode | undefined;
   readonly refreshInteractionMode?:
@@ -1629,8 +1630,16 @@ const make = Effect.fn("ComputerControlService.make")(function* (
 
   const leaseOwnerOf = (caller: ComputerCallerContext): string =>
     caller.provenance.kind === "peer"
-      ? `peer:${caller.provenance.linkOrigin}:${caller.peerSenderKey ?? caller.threadId ?? ""}`
+      ? `peer:${caller.provenance.linkOrigin}:${caller.peerThread !== undefined ? `${caller.peerThread.environmentId}:${caller.peerThread.threadId}` : (caller.threadId ?? "")}`
       : (caller.threadId ?? caller.provenance.kind);
+
+  // A linked machine names its own threads, so the grant is also tied to the link's session:
+  // another link cannot claim it by sending the same thread id.
+  const grantThreadOf = (caller: ComputerCallerContext): ThreadId | undefined =>
+    caller.threadId ??
+    (caller.provenance.kind === "peer" && caller.peerThread !== undefined
+      ? ThreadId.make(leaseOwnerOf(caller))
+      : undefined);
 
   const assertRemoteAllowed = Effect.fn("ComputerControlService.assertRemoteAllowed")(function* (
     caller: ComputerCallerContext,
@@ -2020,6 +2029,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const defaultTier =
         defaultPreset !== undefined && defaultPreset !== "ask" ? defaultPreset : undefined;
 
+      const grantThread = grantThreadOf(caller);
       const decision = yield* policy.evaluate({
         provenance,
         runtimeMode: caller.runtimeMode,
@@ -2031,7 +2041,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         windowTitle,
         tier,
         ...(defaultTier !== undefined ? { defaultTier } : {}),
-        threadId: caller.threadId,
+        threadId: grantThread,
         projectId: caller.projectId,
       });
 
@@ -2060,6 +2070,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       const request: ComputerApprovalRequest = {
         approvalId,
         ...(caller.threadId !== undefined ? { threadId: caller.threadId } : {}),
+        ...(caller.peerThread !== undefined ? { requester: caller.peerThread } : {}),
         target,
         appName: targetLabel,
         tier,
@@ -2102,7 +2113,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
 
       if (
         answer.value === "allow-always" ||
-        (answer.value === "allow-thread" && caller.threadId !== undefined)
+        (answer.value === "allow-thread" && grantThread !== undefined)
       ) {
         const created = yield* policy.grant({
           surface: "computer",
@@ -2110,7 +2121,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           targetLabel,
           tier,
           scope: answer.value === "allow-always" ? "always" : "thread",
-          threadId: caller.threadId,
+          threadId: grantThread,
           projectId: caller.projectId,
         });
         return created.id;
@@ -3745,11 +3756,20 @@ const make = Effect.fn("ComputerControlService.make")(function* (
     }
 
     activeRunId = caller.runId;
-    const result = yield* withDriverClient(
-      (client) => client.callTool(toolName, toolArgs),
-      () => checkAgentMayOperateSync(caller),
-    );
-    const toolErr = extractToolResultError(result);
+    // The Linux driver waits past our timeout for a second window that a running app never opens.
+    const alreadyOpen =
+      options.action === "launch" &&
+      platform === "linux" &&
+      resolvedWindow !== undefined &&
+      isWindowVisibleOnScreen(resolvedWindow);
+    const toolErr = alreadyOpen
+      ? null
+      : extractToolResultError(
+          yield* withDriverClient(
+            (client) => client.callTool(toolName, toolArgs),
+            () => checkAgentMayOperateSync(caller),
+          ),
+        );
     const ok = toolErr === null;
 
     if (ok && (options.action === "launch" || options.action === "focus")) {
@@ -3787,7 +3807,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
 
     return {
       ok,
-      detail: toolErr ?? `${options.action} succeeded for ${resolvedLabel}.`,
+      detail:
+        toolErr ??
+        (alreadyOpen
+          ? `${resolvedLabel} is already open.`
+          : `${options.action} succeeded for ${resolvedLabel}.`),
     };
   });
 

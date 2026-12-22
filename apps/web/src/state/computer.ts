@@ -1,14 +1,20 @@
 import { useAtomValue } from "@effect/atom-react";
-import { createComputerEnvironmentAtoms } from "@t3tools/client-runtime/state/computer";
+import {
+  createComputerEnvironmentAtoms,
+  createLinkedComputerApprovalsAtom,
+  type ThreadComputerApproval,
+} from "@t3tools/client-runtime/state/computer";
 import type {
   ComputerApprovalRequest,
   ComputerControlState,
   ComputerStateSnapshot,
   EnvironmentId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+import { environmentPresentations } from "./presentation";
 
 export const computerEnvironment = createComputerEnvironmentAtoms(connectionAtomRuntime);
 
@@ -71,5 +77,21 @@ export function useComputerThreadSummary(
 ): ComputerThreadSummary {
   return useAtomValue(
     environmentId === null ? idleSummaryAtom : computerThreadSummaryAtom(environmentId),
+  );
+}
+
+const linkedComputerApprovals = createLinkedComputerApprovalsAtom({
+  snapshot: computerEnvironment.snapshot,
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+});
+const noLinkedApprovalsAtom = Atom.make<ReadonlyArray<ThreadComputerApproval>>([]);
+
+/** This thread's requests to use apps on the other machines this client is connected to. */
+export function useLinkedComputerApprovals(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | null,
+) {
+  return useAtomValue(
+    threadId === null ? noLinkedApprovalsAtom : linkedComputerApprovals(environmentId, threadId),
   );
 }
