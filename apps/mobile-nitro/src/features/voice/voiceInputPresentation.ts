@@ -91,3 +91,37 @@ export function resolvePendingVoiceSend(
       return "wait";
   }
 }
+
+/**
+ * Tracks iOS background-time leases for queued raw voice sends so each send begins before the app
+ * can suspend, survives clearing the queued slot once delivery starts, and ends on settlement or
+ * cancellation without releasing an overlapping send.
+ */
+export function createVoiceBackgroundSend(setActive: (id: number, active: boolean) => void) {
+  let nextId = 0;
+  let queuedId: number | null = null;
+  return {
+    begin(): void {
+      if (queuedId !== null) return;
+      const id = ++nextId;
+      setActive(id, true);
+      queuedId = id;
+    },
+    cancel(): void {
+      if (queuedId === null) return;
+      const id = queuedId;
+      queuedId = null;
+      setActive(id, false);
+    },
+    async run(claim: () => void, send: () => Promise<void>): Promise<void> {
+      const id = queuedId;
+      queuedId = null;
+      claim();
+      try {
+        await send();
+      } finally {
+        if (id !== null) setActive(id, false);
+      }
+    },
+  };
+}

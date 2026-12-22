@@ -13,11 +13,12 @@ import {
   type ComposerContextReference,
   collectInlineContextIds,
   stripInlineContextReferences,
-} from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -25,12 +26,13 @@ import {
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -39,9 +41,11 @@ import {
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { fileContextReference, imageContextReference } from "~/lib/composerContextRecords";
 import { isMacPlatform, randomUUID } from "~/lib/utils";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   nextPastedTextFileName,
   pastedTextDisposition,
@@ -90,6 +94,7 @@ export function useComposerAttachmentIntake(input: {
   readonly attachmentTargetKey: string;
   readonly attachmentDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly fileStagingLimit: number | null;
+  readonly indirectUploadRoute: IndirectUploadRoute | null;
   /** Attachments the message keeps outside the draft, such as a queued message's while it is edited. */
   readonly existingAttachmentNames?: ReadonlyArray<string> | undefined;
   readonly promptRef: ChatComposerProps["promptRef"];
@@ -102,7 +107,10 @@ export function useComposerAttachmentIntake(input: {
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -144,6 +152,7 @@ export function useComposerAttachmentIntake(input: {
     attachmentTargetKey,
     attachmentDraftTarget,
     fileStagingLimit,
+    indirectUploadRoute,
     existingAttachmentNames,
     promptRef,
     composerImagesRef,
@@ -248,7 +257,12 @@ export function useComposerAttachmentIntake(input: {
         attachmentKind === "file" && fileStagingLimit === null
           ? m(msg("This server does not support file attachments."))
           : attachmentKind === "file" && fileStagingLimit !== null && file.size > fileStagingLimit
-            ? fileAttachmentTooLargeMessage(file.name, fileStagingLimit, m)
+            ? uploadTooLargeMessage(
+                { name: file.name, sizeBytes: file.size },
+                fileStagingLimit,
+                indirectUploadRoute,
+                m,
+              )
             : attachmentKind === "unsupported-image"
               ? m(
                   msg`'${{ name: file.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
@@ -330,8 +344,9 @@ export function useComposerAttachmentIntake(input: {
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
+      addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files);
+      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
@@ -360,6 +375,50 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
+    // The draft drops a file whose name, type and size match one it holds. Only those files are
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
+    // answer keeps the drop: an option picked during the read sets its attachments aside.
+    const heldFiles = getComposerDraft(attachmentDraftTarget)?.files ?? [];
+    const heldFileIds = new Set(heldFiles.map((f) => f.id));
+    const heldDedupKeys = new Set(heldFiles.map(composerFileDedupKey));
+    const repeatedFiles = acceptedFiles.filter(
+      (file) => !heldFileIds.has(file.id) && heldDedupKeys.has(composerFileDedupKey(file)),
+    );
+    // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
+    const keepDistinctFiles = async (fallbacks: Promise<void>) => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
+      await pendingDraftWork.stageAttachment(attachmentTargetKey, async () => {
+        await fallbacks;
+        let storedAll = true;
+        for (const file of repeatedFiles) {
+          // Another paste can add a match during a read, so read until none is left unread.
+          const compared = new Set<string>();
+          const nextHeld = () =>
+            getComposerDraft(attachmentDraftTarget)?.files.find(
+              (held) =>
+                !compared.has(held.id) && composerFileDedupKey(held) === composerFileDedupKey(file),
+            );
+          let held = nextHeld();
+          let drop = false;
+          while (held && !drop) {
+            compared.add(held.id);
+            // A file restored after a reload has no bytes to compare, so it never counts as a repeat.
+            drop =
+              held.file !== null &&
+              file.file !== null &&
+              (await composerFilesHaveSameBytes(held.file, file.file));
+            held = nextHeld();
+          }
+          if (drop) continue;
+          // Another paste may have taken the last slot during the read.
+          if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+            setThreadError(threadId, attachmentLimitError);
+            storedAll = false;
+          }
+        }
+        return storedAll;
+      });
+    };
 
     const applyLocalPathFallbacks = async () => {
       if (localPathFallbacks.length === 0 || !insertLocalFileFallbackPaths) return;
@@ -412,7 +471,7 @@ export function useComposerAttachmentIntake(input: {
       });
     };
     if (acceptedImages.length === 0) {
-      await applyLocalPathFallbacks();
+      await keepDistinctFiles(applyLocalPathFallbacks());
       return { inserted: insertedAny, staged: stagedCount };
     }
 
@@ -440,7 +499,7 @@ export function useComposerAttachmentIntake(input: {
       imageAttachmentsGetChips && !insertedAny
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-    await applyLocalPathFallbacks();
+    await keepDistinctFiles(applyLocalPathFallbacks());
     if (insertedAny) {
       pendingInsertion?.dispose();
       pendingInsertion = undefined;

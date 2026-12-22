@@ -1,9 +1,15 @@
+import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   chatMarkdownClipboardPayload,
   restorePastedMarkdownLinks,
   serializeRenderedMarkdownFragment,
-} from "./markdown-clipboard";
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
+  serializeTableElementToMarkdown,
+} from "@t3tools/shared/markdownClipboard";
+import { markdownTree, wordsHast } from "./markdown/wordsHast";
 
 describe("restoring pasted Markdown links", () => {
   it.each([
@@ -63,7 +69,65 @@ describe("restoring pasted Markdown links", () => {
   });
 });
 
+describe("copying tables with raised and lowered numbers", () => {
+  it("keeps 10<sup>9</sup> and H<sub>2</sub>O apart from plain digits in every table copy", () => {
+    const root = document.createElement("div");
+    const markdown = "| Value | Formula |\n| --- | --- |\n| 10<sup>9</sup> | H<sub>2</sub>O |";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    const table = root.querySelector("table")!;
+    expect(serializeTableElementToMarkdown(table)).toContain("| 10⁹ | H₂O |");
+    expect(serializeTableElementToCsv(table)).toBe("Value,Formula\n10⁹,H₂O");
+    expect(serializeTableElementForChat(table).text).toContain("10⁹    H₂O");
+    expect(serializeTableElementToHtml(table)).toContain(">10⁹</td>");
+  });
+
+  it("keeps ion charges such as Ca<sup>2+</sup> and Na<sup>+</sup> raised when copied", () => {
+    const root = document.createElement("div");
+    const markdown =
+      "Ca<sup>2+</sup>, Na<sup>+</sup>, Cl<sup>-</sup> and SO<sub>4</sub><sup>2-</sup>";
+    root.innerHTML = toHtml(
+      wordsHast(markdown, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: {},
+      }),
+    );
+    expect(serializeRenderedMarkdownFragment(root)).toBe("Ca²⁺, Na⁺, Cl⁻ and SO₄²⁻");
+  });
+});
+
 describe("copying rendered links", () => {
+  it.each([
+    { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
+    { cell: "<ops@example.com><admin@example.com>", text: "ops@example.comadmin@example.com" },
+    {
+      cell: "<ops@example.com> + <admin@example.com>",
+      text: "ops@example.com + admin@example.com",
+    },
+    { cell: "<admin@example.com>.team", text: "admin@example.com.team" },
+  ])("keeps email destinations in a copied table cell $cell", ({ cell, text }) => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(markdownTree(markdown, { singleTilde: false }));
+    };
+    render(`| Team |\n| --- |\n| ${cell} |`);
+    const hrefs = () => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    const expected = hrefs();
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    expect(hrefs()).toEqual(expected);
+  });
+
   it("keeps query-like text after chat's link wrapper outside the URL", () => {
     const container = document.createElement("div");
     container.innerHTML =

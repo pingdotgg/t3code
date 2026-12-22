@@ -22,6 +22,7 @@ import { useSyncExternalStore } from "react";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
@@ -31,7 +32,7 @@ import {
   preferredMicrophoneInput,
   rememberMicrophones,
 } from "./microphonePriority.ts";
-import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
+import { createVoiceBackgroundSend, resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
 
 const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
@@ -181,8 +182,9 @@ class GlobalVoiceSession {
   private unsubscribeRoute: (() => void) | null = null;
   private unsubscribeRawAudio: (() => void) | null = null;
   private unsubscribeDictation: (() => void) | null = null;
-  private nextSendId = 0;
-  private backgroundSend: number | null = null;
+  private readonly backgroundSend = createVoiceBackgroundSend((id, active) =>
+    getNativeVoice().setVoiceSendActive(id, active),
+  );
   private unsubscribeAppState: (() => void) | null = null;
   private readonly recorder: VoiceRecorder & { uri: string | null } = {
     uri: null,
@@ -241,8 +243,7 @@ class GlobalVoiceSession {
       return false;
     }
     if (this.snapshot.rawAudio && Platform.OS === "ios") {
-      this.backgroundSend = ++this.nextSendId;
-      getNativeVoice().setVoiceSendActive(this.backgroundSend, true);
+      this.backgroundSend.begin();
     }
     this.setPendingSend({ ownerKey, committed: false });
     if (phase === "recording") void this.controller?.stop();
@@ -257,14 +258,7 @@ class GlobalVoiceSession {
     ) {
       return;
     }
-    const id = this.backgroundSend;
-    this.backgroundSend = null;
-    this.setPendingSend(null);
-    try {
-      await send();
-    } finally {
-      if (id !== null) getNativeVoice().setVoiceSendActive(id, false);
-    }
+    await this.backgroundSend.run(() => this.setPendingSend(null), send);
   }
 
   cancelPendingSend(ownerKey: string): void {
@@ -315,6 +309,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       recorder: this.recorder,
+      recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
@@ -437,10 +432,7 @@ class GlobalVoiceSession {
   }
 
   private publish(next: VoiceInputSnapshot): void {
-    if (next.pendingSend === null && this.backgroundSend !== null) {
-      getNativeVoice().setVoiceSendActive(this.backgroundSend, false);
-      this.backgroundSend = null;
-    }
+    if (next.pendingSend === null) this.backgroundSend.cancel();
     this.snapshot = next;
     for (const listener of this.listeners) listener();
   }
@@ -472,10 +464,26 @@ let localSpeechProbed = false;
 let localSpeechProbeGeneration = 0;
 const localSpeechListeners = new Set<() => void>();
 
+// apps/mobile's whenLaunchSettled: the Android probe binds the system speech service on the main
+// thread, so it waits for the first Chats rows to draw, or 3 s on a launch that lists none.
+let launchSettled: Promise<void> | undefined;
+function whenLaunchSettled(): Promise<void> {
+  return (launchSettled ??= new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 3000);
+    onFirstThreadRowsLoaded(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  }));
+}
+
 function probeLocalSpeech(): void {
   const generation = ++localSpeechProbeGeneration;
-  void Promise.resolve()
-    .then(() => getNativeVoice().hasOnDeviceSpeech())
+  void whenLaunchSettled()
+    // Render and subscribe both ask at launch; only the newest probe reaches the service.
+    .then(() =>
+      generation === localSpeechProbeGeneration ? getNativeVoice().hasOnDeviceSpeech() : false,
+    )
     .catch(() => false)
     .then((available) => {
       if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
