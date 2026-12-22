@@ -1,4 +1,11 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -7,10 +14,13 @@ import * as newThread from "../hooks/useHandleNewThread";
 import * as settings from "../hooks/useSettings";
 import * as storage from "../hooks/useLocalStorage";
 import * as threadActions from "../lib/chatThreadActions";
+import { readNewThreadProject } from "../lib/newThreadProject";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import * as entities from "../state/entities";
 import { environmentSummaries } from "../state/presentation";
 import * as projectsState from "../state/projects";
+import { environmentServerConfigsAtom } from "../state/server";
+import * as sessionState from "../state/session";
 import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
@@ -260,5 +270,92 @@ describe("new thread commands", () => {
         excludedEnvironmentIds: [localId],
       }),
     );
+  });
+
+  it("does not redirect readNewThreadProject onto an environment excluded in the sidebar", () => {
+    const localId = EnvironmentId.make("local");
+    const remoteId = EnvironmentId.make("remote");
+    const repositoryIdentity = {
+      canonicalKey: "github.com/t3/repo",
+      displayName: "t3/repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/t3/repo.git",
+      },
+    };
+    const localProject: Project = {
+      ...project("repo"),
+      environmentId: localId,
+      repositoryIdentity,
+    };
+    const remoteProject: Project = {
+      ...project("repo"),
+      id: ProjectId.make("repo-remote"),
+      environmentId: remoteId,
+      repositoryIdentity,
+    };
+    const unreadyConfig = {
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "error",
+          availability: "available",
+          auth: { status: "authenticated" },
+        },
+      ],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const readyConfig = {
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          availability: "available",
+          auth: { status: "authenticated" },
+        },
+      ],
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as ServerConfig;
+    const configs = new Map<EnvironmentId, ServerConfig>([
+      [localId, unreadyConfig],
+      [remoteId, readyConfig],
+    ]);
+    using _projects = vi
+      .spyOn(entities, "readProjects")
+      .mockReturnValue([localProject, remoteProject]);
+    using _settings = vi
+      .spyOn(settings, "getClientSettings")
+      .mockReturnValue(DEFAULT_CLIENT_SETTINGS);
+    using _scope = vi.spyOn(sessionState, "readEnvironmentScope").mockReturnValue(true);
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _registry = vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) => {
+      if (atom === environmentServerConfigsAtom) return configs as never;
+      if (atom === environmentSummaries.connectedEnvironmentIdsAtom)
+        return [localId, remoteId] as never;
+      if (atom === environmentSummaries.identitiesAtom)
+        return [
+          { environmentId: localId, label: "Local" },
+          { environmentId: remoteId, label: "Remote" },
+        ] as never;
+      return get(atom);
+    });
+    using stack = new DisposableStack();
+    const previous = useUiStateStore.getState();
+    stack.defer(() => useUiStateStore.setState(previous, true));
+
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [remoteId] });
+    expect(readNewThreadProject(localProject).environmentId).toBe(localId);
+
+    useUiStateStore.setState({ sidebarExcludedEnvironmentIds: [] });
+    expect(readNewThreadProject(localProject).environmentId).toBe(remoteId);
   });
 });

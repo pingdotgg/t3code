@@ -59,7 +59,8 @@ export function SettingsToolsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const { selectedTargets, scopeConfigPending, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   return (
     <SettingsScreen title={gt`Tools`} menus={[environmentMenu]}>
       <ScrollView
@@ -71,7 +72,9 @@ export function SettingsToolsRouteScreen() {
       >
         {selectedTargets.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
-            {gt`Use the filter above to select a connected environment.`}
+            {scopeConfigPending
+              ? gt`Loading…`
+              : gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (
           selectedTargets.map((target) => (

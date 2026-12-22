@@ -1746,7 +1746,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
               name: "devtools",
               transport: {
                 type: "stdio",
-                command: "C:\\Program Files\\nodejs\\npx.cmd",
+                command: "/opt/node tools/bin/npx",
                 args: ["chrome-devtools-mcp@latest"],
                 env: [],
               },

@@ -499,10 +499,8 @@ it.effect("keeps MCP command arguments out of Claude’s argv and expanded value
     const file = prepared.settings;
     if (typeof file !== "string") return assert.fail("Expected a private settings file");
     assert.notInclude(file, "literal");
-    if ((yield* HostProcess.Platform) !== "win32") {
-      assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
-      assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
-    }
+    assert.equal((yield* fs.stat(directory)).mode & 0o777, 0o700);
+    assert.equal((yield* fs.stat(file)).mode & 0o777, 0o600);
     assert.equal(
       yield* fs.readFileString(file),
       encodeJsonString({
