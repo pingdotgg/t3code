@@ -850,6 +850,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
+        // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
+        const svg = notebookText(data["image/svg+xml"], Infinity).replaceAll(/\p{Cs}/gu, "\ufffd");
+        if (/<svg[\s>]/.test(svg) && svg.length <= 4 * 1024 * 1024)
+          return {
+            kind: "image" as const,
+            text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+          };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
         const plain = notebookPlainText(notebookText(data["text/plain"]));
         const trimmedPlain = plain.trim();
