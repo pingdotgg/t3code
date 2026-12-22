@@ -166,6 +166,26 @@ export const antigravitySessionBelongsToOtherWorkspace = (input: {
       )
     : Effect.succeed(false);
 
+const removeSessionArtifacts = Effect.fnUntraced(function* (
+  acpDirectory: string,
+  sessionId: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const base = path.join(acpDirectory, "conversations", sessionId);
+
+  for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
+    yield* fs.remove(`${base}${suffix}`, { force: true });
+  }
+  yield* fs.remove(path.join(acpDirectory, "brain", sessionId), {
+    recursive: true,
+    force: true,
+  });
+  yield* fs.remove(path.join(acpDirectory, "annotations", `${sessionId}.pbtxt`), {
+    force: true,
+  });
+});
+
 /** Call after the process closes. The unique temporary cwd proves which session we own. */
 export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySessionFiles")(
   function* (input: {
@@ -180,21 +200,30 @@ export const removeAntigravitySessionFiles = Effect.fn("removeAntigravitySession
     if ((yield* sessionWorkspaceMatches({ ...input, sessionId })) !== true) {
       return;
     }
-    const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const acpDirectory = path.join(input.profileDirectory, "antigravity-acp");
-    const base = path.join(acpDirectory, "conversations", sessionId);
+    yield* removeSessionArtifacts(path.join(input.profileDirectory, "antigravity-acp"), sessionId);
+  },
+  Effect.catch(() => Effect.logWarning("Could not remove temporary Antigravity session files.")),
+);
 
-    for (const suffix of [".db", ".db-wal", ".db-shm", ".db-journal", ".meta"]) {
-      yield* fs.remove(`${base}${suffix}`, { force: true });
+/**
+ * Call after `session/close` on a throwaway fork. A forked DB can retain the parent's trajectory
+ * session id or multiple workspace roots, so ownership is anchored by the returned fork id.
+ */
+export const removeAntigravityForkedSessionFiles = Effect.fn("removeAntigravityForkedSessionFiles")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly sessionId: string | undefined;
+    readonly liveSessionId: string;
+  }) {
+    const { sessionId, liveSessionId } = input;
+    if (sessionId === undefined || sessionId === liveSessionId || !isNativeSessionId(sessionId)) {
+      return;
     }
-    yield* fs.remove(path.join(acpDirectory, "brain", sessionId), {
-      recursive: true,
-      force: true,
-    });
-    yield* fs.remove(path.join(acpDirectory, "annotations", `${sessionId}.pbtxt`), {
-      force: true,
-    });
+    const profileRoot = yield* Effect.promise(() => antigravityProfileRoot(input.profileDirectory));
+    if (profileRoot === undefined) return;
+    const path = yield* Path.Path;
+    yield* removeSessionArtifacts(path.join(profileRoot, "antigravity-acp"), sessionId);
   },
   Effect.catch(() => Effect.logWarning("Could not remove temporary Antigravity session files.")),
 );

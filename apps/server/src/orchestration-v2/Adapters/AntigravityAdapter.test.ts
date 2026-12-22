@@ -31,6 +31,7 @@ import {
 } from "@t3tools/provider-acp/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -372,6 +373,8 @@ interface OpenAgyOptions {
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
+  readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly onSessionEvent?: AntigravityAdapterOptions["onSessionEvent"];
   readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
   readonly enableContinuation?: boolean;
@@ -497,6 +500,10 @@ const openAgyHarness = Effect.fn("openAgyHarness")(function* (options: OpenAgyOp
     interactionMode: options.interactionMode ?? "default",
     ...(options.cwd ? { cwd: options.cwd } : {}),
     ...(options.runtimePolicy ? { runtimePolicy: options.runtimePolicy } : {}),
+    ...(options.promptSuggestions ? { promptSuggestions: options.promptSuggestions } : {}),
+    ...(options.initialTurnAllowsPromptSuggestions !== undefined
+      ? { initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions }
+      : {}),
     ...(options.initialNativeThreadId
       ? { initialNativeThreadId: options.initialNativeThreadId }
       : {}),
@@ -4023,6 +4030,447 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
             : [],
         );
         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter prompt suggestions", () => {
+  const forkInit = () =>
+    agyInit("1.6.1", {
+      agentCapabilities: {
+        loadSession: true,
+        sessionCapabilities: { resume: {}, fork: {}, close: {} },
+      },
+    });
+
+  const makeForkConfigOptions = (mode = "auto", thoughtLevel = "high") =>
+    [
+      {
+        id: "mode",
+        name: "Mode",
+        category: "mode",
+        type: "select",
+        currentValue: mode,
+        options: [
+          { value: "default", name: "Default" },
+          { value: "auto", name: "Auto" },
+        ],
+      },
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        type: "select",
+        currentValue: "gemini-test-low",
+        options: AGY_MODELS.map((m) => ({ value: m.modelId, name: m.name })),
+      },
+      {
+        id: "thought_level",
+        name: "Thinking",
+        category: "thought_level",
+        type: "select",
+        currentValue: thoughtLevel,
+        options: [
+          { value: "minimal", name: "Minimal" },
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+          { value: "xhigh", name: "Extra" },
+        ],
+      },
+    ] satisfies ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
+
+  it.effect(
+    "samples a next-prompt suggestion on a throwaway fork in default mode with lowest thinking, empty MCP lists, and removes its DB files",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-agy-suggest-profile-",
+        });
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-suggest-cwd-" });
+        const forkedSessionId = "11111111-1111-4111-8111-111111111111";
+        const liveSessionId = "22222222-2222-4222-8222-222222222222";
+        const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+        yield* fs.writeFileString(path.join(conversationsDir, `${liveSessionId}.db`), "live");
+
+        const forkCalls: Array<{
+          readonly sessionId: string;
+          readonly mcpCounts: readonly [number, number, number];
+          readonly configWrites: Array<{
+            readonly configId: string;
+            readonly value: string | boolean;
+          }>;
+          readonly promptTexts: Array<string>;
+          closed: boolean;
+        }> = [];
+
+        const agy = yield* openAgyHarness({
+          cwd,
+          profileDirectory,
+          runtimeMode: "auto",
+          promptSuggestions: Effect.succeed(true),
+          initialTurnAllowsPromptSuggestions: true,
+          runtime: {
+            sessionId: liveSessionId,
+            initializeResult: forkInit(),
+            configOptions: makeForkConfigOptions("auto", "high"),
+            onForkSideSession: (sourceSessionId, forkOptions) =>
+              Effect.acquireRelease(
+                Effect.gen(function* () {
+                  // agy 1.5+ writes only `.db` (no `.meta`), and a fork can copy parent metadata.
+                  yield* fs.writeFileString(
+                    path.join(conversationsDir, `${forkedSessionId}.db`),
+                    "fork",
+                  );
+                  const call = {
+                    sessionId: sourceSessionId,
+                    mcpCounts: [
+                      forkOptions?.mcpServers?.length ?? -1,
+                      forkOptions?.acpMcpServers?.length ?? -1,
+                      forkOptions?.httpMcpServers?.length ?? -1,
+                    ] as const,
+                    configWrites: [] as Array<{
+                      readonly configId: string;
+                      readonly value: string | boolean;
+                    }>,
+                    promptTexts: [] as Array<string>,
+                    closed: false,
+                  };
+                  forkCalls.push(call);
+                  return {
+                    call,
+                    side: {
+                      sessionId: forkedSessionId,
+                      sessionSetupResult: {
+                        sessionId: forkedSessionId,
+                        configOptions: makeForkConfigOptions("auto", "high"),
+                      },
+                      setMode: () => Effect.void,
+                      setConfigOption: (configId, value) =>
+                        Effect.sync(() => {
+                          call.configWrites.push({ configId, value });
+                          return {
+                            configOptions: makeForkConfigOptions(
+                              configId === "mode" ? String(value) : "default",
+                              configId === "thought_level" ? String(value) : "high",
+                            ),
+                          };
+                        }),
+                      prompt: (payload) =>
+                        Effect.gen(function* () {
+                          call.promptTexts.push(
+                            payload.prompt
+                              .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                              .join(""),
+                          );
+                          yield* (
+                            forkOptions?.onSessionUpdate?.({
+                              sessionId: forkedSessionId,
+                              update: {
+                                sessionUpdate: "agent_thought_chunk",
+                                content: { type: "text", text: "internal reasoning" },
+                              },
+                            }) ?? Effect.void
+                          );
+                          yield* (
+                            forkOptions?.onSessionUpdate?.({
+                              sessionId: forkedSessionId,
+                              update: {
+                                sessionUpdate: "agent_message_chunk",
+                                content: { type: "text", text: "  Run the tests now\n" },
+                              },
+                            }) ?? Effect.void
+                          );
+                          return END_TURN;
+                        }),
+                      cancel: Effect.void,
+                    } satisfies AcpSessionRuntime.AcpSideSession,
+                  };
+                }).pipe(Effect.orDie),
+                ({ call }) =>
+                  Effect.sync(() => {
+                    call.closed = true;
+                  }).pipe(
+                    Effect.andThen(forkOptions?.onAfterClose?.(forkedSessionId) ?? Effect.void),
+                  ),
+              ).pipe(Effect.map(({ side }) => side)),
+          },
+        });
+
+        const { turn } = yield* agy.thread.turn("Add the helper function.");
+        const suggestion = yield* agy.harness.awaitEventOf("prompt_suggestion.updated");
+        assert.deepEqual(suggestion, {
+          type: "prompt_suggestion.updated",
+          driver: ProviderDriverKind.make("antigravity"),
+          threadId: agy.threadId,
+          runId: turn.runId,
+          text: "Run the tests now",
+        });
+
+        assert.lengthOf(forkCalls, 1);
+        assert.equal(forkCalls[0]?.sessionId, liveSessionId);
+        assert.deepEqual(forkCalls[0]?.mcpCounts, [0, 0, 0]);
+        assert.deepEqual(forkCalls[0]?.configWrites, [
+          { configId: "mode", value: "default" },
+          { configId: "thought_level", value: "minimal" },
+        ]);
+        assert.deepEqual(forkCalls[0]?.promptTexts, [PROMPT_SUGGESTION_INSTRUCTION]);
+        assert.isTrue(forkCalls[0]?.closed);
+
+        assert.isFalse(yield* fs.exists(path.join(conversationsDir, `${forkedSessionId}.db`)));
+        assert.isTrue(yield* fs.exists(path.join(conversationsDir, `${liveSessionId}.db`)));
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "aborts suggestions that attempt tool work or cannot confirm default mode, and skips hooks or ineligible turns",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-agy-suggest-hooks-",
+        });
+        const enabled = yield* Ref.make(true);
+        let attempt = 0;
+        let promptAttempts = 0;
+        let setModeAttempts = 0;
+        const attemptFinished = yield* Queue.unbounded<number>();
+
+        const agy = yield* openAgyHarness({
+          profileDirectory,
+          runtimeMode: "approval-required",
+          promptSuggestions: Ref.get(enabled),
+          initialTurnAllowsPromptSuggestions: true,
+          runtime: {
+            initializeResult: forkInit(),
+            configOptions: makeForkConfigOptions("default", "high"),
+            onForkSideSession: (_sourceSessionId, forkOptions) =>
+              Effect.acquireRelease(
+                Effect.sync(() => {
+                  const index = ++attempt;
+                  return {
+                    index,
+                    side: {
+                      sessionId: `fork-${index}`,
+                      sessionSetupResult:
+                        index === 3
+                          ? { sessionId: `fork-${index}` }
+                          : {
+                              sessionId: `fork-${index}`,
+                              configOptions: makeForkConfigOptions("auto", "high"),
+                            },
+                      setMode: () => {
+                        setModeAttempts += 1;
+                        return Effect.fail(
+                          acpRequestError({ code: -32602, message: "set_mode refused" }),
+                        );
+                      },
+                      setConfigOption: (configId, value) =>
+                        index === 2 && configId === "mode" && value === "default"
+                          ? // Agent answered success without actually changing mode from "auto".
+                            Effect.succeed({
+                              configOptions: makeForkConfigOptions("auto", "high"),
+                            })
+                          : Effect.succeed({
+                              configOptions: makeForkConfigOptions(
+                                configId === "mode" ? String(value) : "default",
+                                "high",
+                              ),
+                            }),
+                      prompt: () =>
+                        Effect.gen(function* () {
+                          promptAttempts += 1;
+                          if (index === 1) {
+                            yield* (
+                              forkOptions?.onSessionUpdate?.({
+                                sessionId: `fork-${index}`,
+                                update: {
+                                  sessionUpdate: "agent_message_chunk",
+                                  content: { type: "text", text: "partial before tool" },
+                                },
+                              }) ?? Effect.void
+                            );
+                            yield* (
+                              forkOptions?.onSessionUpdate?.({
+                                sessionId: `fork-${index}`,
+                                update: {
+                                  sessionUpdate: "tool_call",
+                                  toolCallId: "tool-1",
+                                  title: "Read file",
+                                  kind: "read",
+                                  status: "in_progress",
+                                },
+                              }) ?? Effect.void
+                            );
+                          } else {
+                            yield* (
+                              forkOptions?.onToolRequest?.("session/request_permission") ??
+                              Effect.void
+                            );
+                          }
+                          return END_TURN;
+                        }),
+                      cancel: Effect.void,
+                    } satisfies AcpSessionRuntime.AcpSideSession,
+                  };
+                }),
+                ({ index }) => Queue.offer(attemptFinished, index).pipe(Effect.asVoid),
+              ).pipe(Effect.map(({ side }) => side)),
+          },
+        });
+
+        // Attempt 1: tool_call emitted -> rejected.
+        yield* agy.thread.turn("First turn.");
+        assert.equal(yield* Queue.take(attemptFinished), 1);
+
+        // Attempt 2: mode config response remained "auto" -> aborted before prompt.
+        yield* agy.thread.turn("Second turn.");
+        assert.equal(yield* Queue.take(attemptFinished), 2);
+        assert.equal(promptAttempts, 1);
+
+        // Attempt 3: fork omitted mode metadata -> explicitly called setMode("default"), refused -> aborted.
+        yield* agy.thread.turn("Third turn.");
+        assert.equal(yield* Queue.take(attemptFinished), 3);
+        assert.equal(setModeAttempts, 1);
+        assert.equal(promptAttempts, 1);
+
+        // Attempt 4: permission request -> rejected.
+        yield* agy.thread.turn("Fourth turn.");
+        assert.equal(yield* Queue.take(attemptFinished), 4);
+        assert.equal(promptAttempts, 2);
+
+        // Non-empty global hooks.json skips sampling.
+        yield* fs.makeDirectory(path.join(profileDirectory, "config"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(profileDirectory, "config", "hooks.json"),
+          JSON.stringify({ hooks: { AfterAgent: [{ command: "echo hi" }] } }),
+        );
+        yield* agy.thread.turn("Turn with hooks configured.");
+
+        // Non-human turn and disabled setting never fork.
+        yield* fs.remove(path.join(profileDirectory, "config", "hooks.json"));
+        yield* agy.thread.turn("Automated check.", { createdBy: "agent", creationSource: "mcp" });
+        yield* Ref.set(enabled, false);
+        yield* agy.thread.turn("Disabled setting turn.");
+        assert.equal(attempt, 4);
+        assert.isEmpty(agy.harness.eventsOf("prompt_suggestion.updated"));
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "cleans up files when interrupted during fork acquisition and suppresses fallback after a native suggestion",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-agy-suggest-cancel-",
+        });
+        const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+        const delayedForkId = "33333333-3333-4333-8333-333333333333";
+        const firstForkStarted = yield* Deferred.make<void>();
+        const releaseFirstFork = yield* Deferred.make<void>();
+        const firstForkCleaned = yield* Deferred.make<void>();
+        let forkCount = 0;
+        let turnCount = 0;
+
+        const agy = yield* openAgyHarness({
+          profileDirectory,
+          runtimeMode: "approval-required",
+          promptSuggestions: Effect.succeed(true),
+          initialTurnAllowsPromptSuggestions: true,
+          runtime: {
+            initializeResult: forkInit(),
+            configOptions: makeForkConfigOptions("default", "low"),
+            onPrompt: (_payload, _options, ctrl) =>
+              Effect.gen(function* () {
+                turnCount += 1;
+                if (turnCount === 3) {
+                  yield* ctrl.emitSessionUpdate({
+                    sessionUpdate: "prompt_suggestions_update",
+                    suggestions: [{ prompt: [{ type: "text", text: "Native suggestion" }] }],
+                  });
+                }
+                return END_TURN;
+              }),
+            onForkSideSession: (_sourceSessionId, forkOptions) =>
+              Effect.acquireRelease(
+                Effect.gen(function* () {
+                  const index = ++forkCount;
+                  const id = index === 1 ? delayedForkId : `fork-${index}`;
+                  if (index === 1) {
+                    yield* fs.writeFileString(path.join(conversationsDir, `${id}.db`), "fork");
+                    yield* Deferred.succeed(firstForkStarted, undefined);
+                    yield* Deferred.await(releaseFirstFork);
+                  }
+                  return {
+                    index,
+                    id,
+                    side: {
+                      sessionId: id,
+                      sessionSetupResult: {
+                        sessionId: id,
+                        configOptions: makeForkConfigOptions("default", "low"),
+                      },
+                      setMode: () => Effect.void,
+                      setConfigOption: () =>
+                        Effect.succeed({ configOptions: makeForkConfigOptions("default", "low") }),
+                      prompt: () =>
+                        (
+                          forkOptions?.onSessionUpdate?.({
+                            sessionId: id,
+                            update: {
+                              sessionUpdate: "agent_message_chunk",
+                              content: { type: "text", text: "Open the PR" },
+                            },
+                          }) ?? Effect.void
+                        ).pipe(Effect.as(END_TURN)),
+                      cancel: Effect.void,
+                    } satisfies AcpSessionRuntime.AcpSideSession,
+                  };
+                }).pipe(Effect.orDie),
+                ({ index, id }) =>
+                  (forkOptions?.onAfterClose?.(id) ?? Effect.void).pipe(
+                    Effect.andThen(
+                      index === 1
+                        ? Deferred.succeed(firstForkCleaned, undefined).pipe(Effect.asVoid)
+                        : Effect.void,
+                    ),
+                  ),
+              ).pipe(Effect.map(({ side }) => side)),
+          },
+        });
+
+        // Turn 1 starts a fork whose acquire is still in flight when turn 2 interrupts it.
+        yield* agy.thread.turn("First turn.");
+        yield* Deferred.await(firstForkStarted);
+        assert.isTrue(yield* fs.exists(path.join(conversationsDir, `${delayedForkId}.db`)));
+
+        const { turn: secondTurn } = yield* agy.thread.turn("Second turn.");
+        yield* Deferred.succeed(releaseFirstFork, undefined);
+        yield* Deferred.await(firstForkCleaned);
+        assert.isFalse(yield* fs.exists(path.join(conversationsDir, `${delayedForkId}.db`)));
+
+        const secondSuggestion = yield* agy.harness.awaitEventOf("prompt_suggestion.updated");
+        assert.equal(secondSuggestion.runId, secondTurn.runId);
+        assert.equal(secondSuggestion.text, "Open the PR");
+        assert.equal(forkCount, 2);
+
+        // Turn 3 delivers a native prompt_suggestions_update -> suppresses fallback on turn 3 AND turn 4.
+        const nativeTurn = yield* agy.thread.turn("Third turn.");
+        const nativeSuggestion = yield* agy.harness.awaitEventOf(
+          "prompt_suggestion.updated",
+          (event) => event.runId === nativeTurn.turn.runId,
+        );
+        assert.equal(nativeSuggestion.text, "Native suggestion");
+
+        yield* agy.thread.turn("Fourth turn.");
+        assert.equal(forkCount, 2);
       }).pipe(Effect.provide(layerSession)),
   );
 });

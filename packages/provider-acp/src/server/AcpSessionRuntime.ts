@@ -1042,6 +1042,29 @@ export interface AcpSessionActivationOptions {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
 }
 
+export interface AcpForkSideSessionOptions extends AcpSessionActivationOptions {
+  readonly onSessionUpdate?: (
+    notification: EffectAcpSchema.SessionNotification,
+  ) => Effect.Effect<void>;
+  readonly onToolRequest?: (method: string) => Effect.Effect<void>;
+  /** Runs inside the acquire/release cleanup boundary after `session/close` (and `session/delete`). */
+  readonly onAfterClose?: (sessionId: string) => Effect.Effect<void>;
+}
+
+export interface AcpSideSession {
+  readonly sessionId: string;
+  readonly sessionSetupResult: EffectAcpSchema.ForkSessionResponse;
+  readonly setMode: (modeId: string) => Effect.Effect<void, EffectAcpErrors.AcpError>;
+  readonly setConfigOption: (
+    configId: string,
+    value: string | boolean,
+  ) => Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError>;
+  readonly prompt: (
+    payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
+  ) => Effect.Effect<EffectAcpSchema.PromptResponse, EffectAcpErrors.AcpError>;
+  readonly cancel: Effect.Effect<void, EffectAcpErrors.AcpError>;
+}
+
 export class AcpSessionRuntime extends Context.Service<
   AcpSessionRuntime,
   {
@@ -1094,6 +1117,15 @@ export class AcpSessionRuntime extends Context.Service<
       options?: AcpSessionActivationOptions,
       meta?: NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]>,
     ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+    /**
+     * Forks a throwaway side session on the same connection without adopting it as the active
+     * session. Updates and tool requests for the forked session stay isolated from the main
+     * session, and closing the scope cancels any in-flight prompt and closes the fork.
+     */
+    readonly forkSideSession?: (
+      sessionId: string,
+      options?: AcpForkSideSessionOptions,
+    ) => Effect.Effect<AcpSideSession, EffectAcpErrors.AcpError, Scope.Scope>;
     readonly listSessions: (
       cursor?: string,
     ) => Effect.Effect<EffectAcpSchema.ListSessionsResponse, EffectAcpErrors.AcpError>;
@@ -1745,6 +1777,170 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
 
   // Counts applied `config_option_update`s; see setConfigOption.
   const configOptionUpdates = yield* Ref.make(0);
+  const MAX_RETIRED_SIDE_SESSIONS = 256;
+  const sideSessions = new Map<
+    string,
+    {
+      readonly onSessionUpdate: (
+        notification: EffectAcpSchema.SessionNotification,
+      ) => Effect.Effect<void>;
+      readonly onToolRequest: (method: string) => Effect.Effect<void>;
+    }
+  >();
+  // Keeps closed/failed-close fork IDs isolated so late agent traffic never reaches live handlers.
+  const retiredSideSessions = new Set<string>();
+  const retireSideSession = (sessionId: string) => {
+    sideSessions.delete(sessionId);
+    retiredSideSessions.delete(sessionId);
+    retiredSideSessions.add(sessionId);
+    if (retiredSideSessions.size > MAX_RETIRED_SIDE_SESSIONS) {
+      const oldest = retiredSideSessions.values().next().value;
+      if (oldest !== undefined) retiredSideSessions.delete(oldest);
+    }
+  };
+  let requestPermissionHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleRequestPermission"]>[0]
+    | undefined;
+  let elicitationHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleElicitation"]>[0]
+    | undefined;
+  let readTextFileHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleReadTextFile"]>[0]
+    | undefined;
+  let writeTextFileHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleWriteTextFile"]>[0]
+    | undefined;
+  let createTerminalHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleCreateTerminal"]>[0]
+    | undefined;
+  let terminalOutputHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalOutput"]>[0]
+    | undefined;
+  let terminalWaitForExitHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalWaitForExit"]>[0]
+    | undefined;
+  let terminalKillHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalKill"]>[0]
+    | undefined;
+  let terminalReleaseHandler:
+    | Parameters<EffectAcpClient.AcpClient["Service"]["handleTerminalRelease"]>[0]
+    | undefined;
+
+  const sideSessionToolDisabledError = (method: string) =>
+    Effect.fail(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32601,
+        method,
+        errorMessage: "Tools are disabled for side sessions.",
+      }),
+    );
+
+  const rejectSideSessionToolRequest = (
+    side: { readonly onToolRequest: (method: string) => Effect.Effect<void> },
+    method: string,
+  ) => side.onToolRequest(method).pipe(Effect.andThen(sideSessionToolDisabledError(method)));
+
+  yield* acp.handleRequestPermission((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) {
+      return side
+        .onToolRequest("session/request_permission")
+        .pipe(Effect.as({ outcome: { outcome: "cancelled" as const } }));
+    }
+    if (retiredSideSessions.has(request.sessionId)) {
+      return Effect.succeed({ outcome: { outcome: "cancelled" as const } });
+    }
+    if (requestPermissionHandler !== undefined) {
+      return requestPermissionHandler(request, context);
+    }
+    return Effect.fail(
+      EffectAcpErrors.AcpRequestError.methodNotFound("session/request_permission"),
+    );
+  });
+  yield* acp.handleElicitation((request, context) => {
+    const sideSessionId =
+      "sessionId" in request && typeof request.sessionId === "string"
+        ? request.sessionId
+        : undefined;
+    const side = sideSessionId === undefined ? undefined : sideSessions.get(sideSessionId);
+    if (side !== undefined) {
+      return side
+        .onToolRequest("elicitation/create")
+        .pipe(Effect.as({ action: "decline" as const }));
+    }
+    if (sideSessionId !== undefined && retiredSideSessions.has(sideSessionId)) {
+      return Effect.succeed({ action: "decline" as const });
+    }
+    if (elicitationHandler !== undefined) {
+      return elicitationHandler(request, context);
+    }
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("elicitation/create"));
+  });
+  yield* acp.handleReadTextFile((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "fs/read_text_file");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("fs/read_text_file");
+    }
+    if (readTextFileHandler !== undefined) return readTextFileHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("fs/read_text_file"));
+  });
+  yield* acp.handleWriteTextFile((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "fs/write_text_file");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("fs/write_text_file");
+    }
+    if (writeTextFileHandler !== undefined) return writeTextFileHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("fs/write_text_file"));
+  });
+  yield* acp.handleCreateTerminal((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "terminal/create");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("terminal/create");
+    }
+    if (createTerminalHandler !== undefined) return createTerminalHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("terminal/create"));
+  });
+  yield* acp.handleTerminalOutput((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "terminal/output");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("terminal/output");
+    }
+    if (terminalOutputHandler !== undefined) return terminalOutputHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("terminal/output"));
+  });
+  yield* acp.handleTerminalWaitForExit((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "terminal/wait_for_exit");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("terminal/wait_for_exit");
+    }
+    if (terminalWaitForExitHandler !== undefined)
+      return terminalWaitForExitHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("terminal/wait_for_exit"));
+  });
+  yield* acp.handleTerminalKill((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "terminal/kill");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("terminal/kill");
+    }
+    if (terminalKillHandler !== undefined) return terminalKillHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("terminal/kill"));
+  });
+  yield* acp.handleTerminalRelease((request, context) => {
+    const side = sideSessions.get(request.sessionId);
+    if (side !== undefined) return rejectSideSessionToolRequest(side, "terminal/release");
+    if (retiredSideSessions.has(request.sessionId)) {
+      return sideSessionToolDisabledError("terminal/release");
+    }
+    if (terminalReleaseHandler !== undefined) return terminalReleaseHandler(request, context);
+    return Effect.fail(EffectAcpErrors.AcpRequestError.methodNotFound("terminal/release"));
+  });
+
   const processSessionUpdate = (notification: EffectAcpSchema.SessionNotification) =>
     (notification.update.sessionUpdate === "config_option_update"
       ? Ref.update(configOptionUpdates, (count) => count + 1).pipe(
@@ -1768,8 +1964,11 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
-  yield* acp.handleSessionUpdate((notification) =>
-    notificationSemaphore.withPermit(
+  yield* acp.handleSessionUpdate((notification) => {
+    const side = sideSessions.get(notification.sessionId);
+    if (side !== undefined) return side.onSessionUpdate(notification);
+    if (retiredSideSessions.has(notification.sessionId)) return Effect.void;
+    return notificationSemaphore.withPermit(
       Effect.gen(function* () {
         if (Option.isSome(yield* Ref.get(terminationErrorRef))) {
           return;
@@ -1841,8 +2040,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }
         yield* processSessionUpdate(notification);
       }),
-    ),
-  );
+    );
+  });
   yield* Scope.addFinalizer(
     runtimeScope,
     Ref.set(stoppingRef, true).pipe(Effect.andThen(Deferred.succeed(runtimeClosed, undefined))),
@@ -2705,20 +2904,52 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   });
 
   return {
-    handleRequestPermission: acp.handleRequestPermission,
-    handleElicitation: acp.handleElicitation,
+    handleRequestPermission: (handler) =>
+      Effect.sync(() => {
+        requestPermissionHandler = handler;
+      }),
+    handleElicitation: (handler) =>
+      Effect.sync(() => {
+        elicitationHandler = handler;
+      }),
     handleMcpConnect: acp.handleMcpConnect,
     handleMcpMessage: acp.handleMcpMessage,
     handleMcpDisconnect: acp.handleMcpDisconnect,
     handleMcpNotification: acp.handleMcpNotification,
-    handleReadTextFile: acp.handleReadTextFile,
-    handleWriteTextFile: acp.handleWriteTextFile,
-    handleCreateTerminal: acp.handleCreateTerminal,
-    handleTerminalOutput: acp.handleTerminalOutput,
-    handleTerminalWaitForExit: acp.handleTerminalWaitForExit,
-    handleTerminalKill: acp.handleTerminalKill,
-    handleTerminalRelease: acp.handleTerminalRelease,
-    handleSessionUpdate: acp.handleSessionUpdate,
+    handleReadTextFile: (handler) =>
+      Effect.sync(() => {
+        readTextFileHandler = handler;
+      }),
+    handleWriteTextFile: (handler) =>
+      Effect.sync(() => {
+        writeTextFileHandler = handler;
+      }),
+    handleCreateTerminal: (handler) =>
+      Effect.sync(() => {
+        createTerminalHandler = handler;
+      }),
+    handleTerminalOutput: (handler) =>
+      Effect.sync(() => {
+        terminalOutputHandler = handler;
+      }),
+    handleTerminalWaitForExit: (handler) =>
+      Effect.sync(() => {
+        terminalWaitForExitHandler = handler;
+      }),
+    handleTerminalKill: (handler) =>
+      Effect.sync(() => {
+        terminalKillHandler = handler;
+      }),
+    handleTerminalRelease: (handler) =>
+      Effect.sync(() => {
+        terminalReleaseHandler = handler;
+      }),
+    handleSessionUpdate: (handler) =>
+      acp.handleSessionUpdate((notification) =>
+        sideSessions.has(notification.sessionId) || retiredSideSessions.has(notification.sessionId)
+          ? Effect.void
+          : handler(notification),
+      ),
     handleElicitationComplete: acp.handleElicitationComplete,
     handleUnknownExtRequest: acp.handleUnknownExtRequest,
     handleUnknownExtNotification: acp.handleUnknownExtNotification,
@@ -2806,6 +3037,237 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         }),
         Effect.flatMap((response) => adoptSession(response.sessionId, response)),
       ),
+    forkSideSession: (sessionId, forkOptions) => {
+      const cleanupForkedSession = Effect.fnUntraced(function* (
+        forkedSessionId: string,
+        initializeResult: EffectAcpSchema.InitializeResponse,
+        promptInFlight: boolean,
+      ) {
+        yield* Effect.gen(function* () {
+          if (!(yield* Deferred.isDone(runtimeClosed))) {
+            if (promptInFlight) {
+              yield* acp.agent
+                .cancel({ sessionId: forkedSessionId })
+                .pipe(Effect.timeoutOption("1 second"), Effect.ignore);
+            }
+            if (initializeResult.agentCapabilities?.sessionCapabilities?.close != null) {
+              const closePayload = {
+                sessionId: forkedSessionId,
+              } satisfies EffectAcpSchema.CloseSessionRequest;
+              yield* runLoggedRequest(
+                "session/close",
+                closePayload,
+                acp.agent.closeSession(closePayload),
+              ).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore);
+            }
+            if (initializeResult.agentCapabilities?.sessionCapabilities?.delete != null) {
+              const deletePayload = {
+                sessionId: forkedSessionId,
+              } satisfies EffectAcpSchema.DeleteSessionRequest;
+              yield* runLoggedRequest(
+                "session/delete",
+                deletePayload,
+                acp.agent.deleteSession(deletePayload),
+              ).pipe(Effect.timeoutOption("2 seconds"), Effect.ignore);
+            }
+          }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              retireSideSession(forkedSessionId);
+            }).pipe(Effect.andThen(forkOptions?.onAfterClose?.(forkedSessionId) ?? Effect.void)),
+          ),
+        );
+      });
+
+      return Effect.acquireRelease(
+        Effect.gen(function* () {
+          const started = yield* getStartedState;
+          if (started.initializeResult.agentCapabilities?.sessionCapabilities?.fork == null) {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32601,
+              method: "session/fork",
+              errorMessage: "ACP agent does not advertise session/fork support",
+            });
+          }
+          const requestPayload = {
+            sessionId,
+            cwd: options.cwd,
+            ...sessionSetupFields(started.initializeResult),
+            mcpServers: sessionMcpServers(started.initializeResult, forkOptions),
+          } satisfies EffectAcpSchema.ForkSessionRequest;
+          const forkFiber = yield* runLoggedRequest(
+            "session/fork",
+            requestPayload,
+            acp.agent.forkSession(requestPayload),
+          ).pipe(Effect.forkIn(runtimeScope));
+          const outcome = yield* Fiber.join(forkFiber).pipe(
+            Effect.map((response) => ({ _tag: "Forked" as const, response })),
+            Effect.raceFirst(
+              Deferred.await(runtimeClosed).pipe(Effect.as({ _tag: "Closed" as const })),
+            ),
+            Effect.timeoutOption("10 seconds"),
+          );
+          if (Option.isNone(outcome)) {
+            // A slow session/fork can still finish on the agent after we time out; close and clean it up.
+            yield* Fiber.await(forkFiber).pipe(
+              Effect.flatMap((exit) => {
+                if (Exit.isFailure(exit)) return Effect.void;
+                const lateId = exit.value.sessionId.trim();
+                if (lateId.length === 0 || lateId === sessionId || lateId === started.sessionId) {
+                  return Effect.void;
+                }
+                retireSideSession(lateId);
+                return cleanupForkedSession(lateId, started.initializeResult, false);
+              }),
+              Effect.ignore,
+              Effect.forkIn(runtimeScope),
+            );
+            return yield* new EffectAcpErrors.AcpTransportError({
+              operation: "call-rpc",
+              method: "session/fork",
+              detail: "session/fork timed out waiting for RPC response",
+              cause: undefined,
+            });
+          }
+          if (outcome.value._tag === "Closed") {
+            yield* Fiber.interrupt(forkFiber).pipe(Effect.ignore);
+            return yield* new EffectAcpErrors.AcpTransportError({
+              operation: "call-rpc",
+              method: "session/fork",
+              detail: "The ACP runtime closed before session/fork completed.",
+              cause: undefined,
+            });
+          }
+          const response = outcome.value.response;
+          const forkedSessionId = response.sessionId.trim();
+          if (
+            forkedSessionId.length === 0 ||
+            forkedSessionId === sessionId ||
+            forkedSessionId === started.sessionId
+          ) {
+            return yield* new EffectAcpErrors.AcpTransportError({
+              operation: "call-rpc",
+              method: "session/fork",
+              detail: "ACP session/fork did not return a distinct session id",
+              cause: response.sessionId,
+            });
+          }
+          let promptInFlight = false;
+          sideSessions.set(forkedSessionId, {
+            onSessionUpdate: forkOptions?.onSessionUpdate ?? (() => Effect.void),
+            onToolRequest: forkOptions?.onToolRequest ?? (() => Effect.void),
+          });
+          return {
+            forkedSessionId,
+            response,
+            initializeResult: started.initializeResult,
+            isPromptInFlight: () => promptInFlight,
+            setPromptInFlight: (value: boolean) => {
+              promptInFlight = value;
+            },
+          };
+        }),
+        (handle) =>
+          cleanupForkedSession(
+            handle.forkedSessionId,
+            handle.initializeResult,
+            handle.isPromptInFlight(),
+          ),
+      ).pipe(
+        Effect.map((handle): AcpSideSession => {
+          const { forkedSessionId, response } = handle;
+          return {
+            sessionId: forkedSessionId,
+            sessionSetupResult: response,
+            setMode: Effect.fn("AcpSideSession.setMode")(function* (modeId) {
+              const modeConfigOptions =
+                response.configOptions != null
+                  ? response.configOptions
+                  : yield* SubscriptionRef.get(configOptionsRef);
+              const modeConfigOption = modeConfigOptions.find(
+                (option) => option.category === "mode" && option.type === "select",
+              );
+              if (modeConfigOption !== undefined) {
+                const payload = {
+                  sessionId: forkedSessionId,
+                  configId: modeConfigOption.id,
+                  value: modeId,
+                } satisfies EffectAcpSchema.SetSessionConfigOptionRequest;
+                const updated = yield* runLoggedRequest(
+                  "session/set_config_option",
+                  payload,
+                  acp.agent.setSessionConfigOption(payload),
+                );
+                if (updated.configOptions.length > 0) {
+                  const confirmed = updated.configOptions.find(
+                    (option) =>
+                      option.id === modeConfigOption.id ||
+                      (option.category === "mode" && option.type === "select"),
+                  );
+                  if (confirmed?.currentValue !== modeId) {
+                    return yield* new EffectAcpErrors.AcpRequestError({
+                      code: -32602,
+                      method: "session/set_config_option",
+                      errorMessage: `Side session mode did not switch to "${modeId}"`,
+                    });
+                  }
+                }
+                return;
+              }
+              const payload = { sessionId: forkedSessionId, modeId };
+              yield* runLoggedRequest(
+                "session/set_mode",
+                payload,
+                acp.agent.setSessionMode(payload),
+              );
+            }),
+            setConfigOption: (configId, value) => {
+              const payload =
+                typeof value === "boolean"
+                  ? ({
+                      sessionId: forkedSessionId,
+                      configId,
+                      type: "boolean",
+                      value,
+                    } satisfies EffectAcpSchema.SetSessionConfigOptionRequest)
+                  : ({
+                      sessionId: forkedSessionId,
+                      configId,
+                      value: String(value),
+                    } satisfies EffectAcpSchema.SetSessionConfigOptionRequest);
+              return runLoggedRequest(
+                "session/set_config_option",
+                payload,
+                acp.agent.setSessionConfigOption(payload),
+              );
+            },
+            prompt: (payload) =>
+              Effect.suspend(() => {
+                handle.setPromptInFlight(true);
+                const requestPayload = {
+                  sessionId: forkedSessionId,
+                  ...payload,
+                } satisfies EffectAcpSchema.PromptRequest;
+                return runLoggedRequest(
+                  "session/prompt",
+                  requestPayload,
+                  acp.agent.prompt(requestPayload),
+                ).pipe(
+                  Effect.onExit((exit) =>
+                    Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
+                      ? Effect.void
+                      : Effect.sync(() => {
+                          handle.setPromptInFlight(false);
+                        }),
+                  ),
+                );
+              }),
+            cancel: acp.agent.cancel({ sessionId: forkedSessionId }),
+          };
+        }),
+      );
+    },
     listSessions: (cursor) => {
       const requestPayload = {
         cwd: options.cwd,

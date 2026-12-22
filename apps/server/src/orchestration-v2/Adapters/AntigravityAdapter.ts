@@ -14,6 +14,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -22,6 +24,11 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import type { AntigravityAuth } from "../../provider/AntigravityAuth.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import {
+  collectSessionConfigOptionValues,
+  parseSessionModeState,
+  sessionUpdateIsReplay,
+} from "@t3tools/provider-acp/server/runtimeModel";
 import {
   antigravityAppendsSystemPrompt,
   antigravityPermissionDisposition,
@@ -46,7 +53,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  antigravitySessionBelongsToOtherWorkspace,
+  removeAntigravityForkedSessionFiles,
+} from "../../provider/acp/AntigravitySessionFiles.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -79,9 +89,16 @@ import {
   type AcpAdapterRuntimeInput,
 } from "@t3tools/provider-acp/server/adapter";
 
-import { AntigravityProviderCapabilities } from "../../provider/acp/AntigravityConfig.ts";
+import {
+  AntigravityProviderCapabilities,
+  antigravityThinkingConfig,
+  isAntigravityTextGenerationAvailable,
+} from "../../provider/acp/AntigravityConfig.ts";
 
 const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
+const ANTIGRAVITY_PROMPT_SUGGESTION_TIMEOUT = "2 minutes";
+const MAX_PROMPT_SUGGESTION_CHARS = 4_096;
+const PROMPT_SUGGESTION_EFFORT_ORDER = ["minimal", "low"] as const;
 const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
 // Updates agy sends only once it works on a prompt, unlike session metadata.
 const ANTIGRAVITY_PROMPT_ACTIVITY: ReadonlySet<string> = new Set([
@@ -101,6 +118,61 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
 };
+
+const configureForkedSuggestionMode = Effect.fnUntraced(function* (
+  side: AcpSessionRuntime.AcpSideSession,
+): Effect.fn.Return<boolean> {
+  const modeConfigOption = side.sessionSetupResult.configOptions?.find(
+    (option) => option.category === "mode" && option.type === "select",
+  );
+  if (modeConfigOption !== undefined) {
+    if (modeConfigOption.currentValue === "default") return true;
+    if (!collectSessionConfigOptionValues(modeConfigOption).includes("default")) return false;
+    return yield* side.setConfigOption(modeConfigOption.id, "default").pipe(
+      Effect.map((updated) => {
+        if (updated.configOptions.length === 0) return true;
+        const confirmed = updated.configOptions.find(
+          (option) =>
+            option.id === modeConfigOption.id ||
+            (option.category === "mode" && option.type === "select"),
+        );
+        return confirmed?.currentValue === "default";
+      }),
+      Effect.orElseSucceed(() => false),
+    );
+  }
+  const modeState = parseSessionModeState(side.sessionSetupResult);
+  if (modeState !== undefined) {
+    if (modeState.currentModeId === "default") return true;
+    if (!modeState.availableModes.some((mode) => mode.id === "default")) return false;
+    return yield* side.setMode("default").pipe(
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  }
+  return yield* side.setMode("default").pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
+const configureForkedSuggestionThinking = Effect.fnUntraced(function* (
+  side: AcpSessionRuntime.AcpSideSession,
+  runtime: Pick<AcpSessionRuntime.AcpSessionRuntime["Service"], "getConfigOptions">,
+) {
+  const fromFork = side.sessionSetupResult.configOptions != null;
+  const configOptions = fromFork
+    ? side.sessionSetupResult.configOptions!
+    : yield* runtime.getConfigOptions;
+  const thinking = antigravityThinkingConfig(configOptions);
+  if (thinking === undefined) return;
+  const values = collectSessionConfigOptionValues(thinking);
+  const lowest = PROMPT_SUGGESTION_EFFORT_ORDER.find((candidate) => values.includes(candidate));
+  if (lowest === undefined || (fromFork && thinking.currentValue === lowest)) return;
+  yield* side
+    .setConfigOption(thinking.id, lowest)
+    .pipe(Effect.catchTags({ AcpRequestError: () => Effect.void }));
+});
 
 // A child transcript can still encode the thinking level in the model ID.
 function subagentModelSelection(
@@ -498,6 +570,101 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
     geminiPromptUsage: true,
+    // agy acp has no native prompt_suggestions_update; sample on a throwaway session/fork in
+    // default mode with lowest thinking effort, then close and remove its session files.
+    samplePromptSuggestion: Effect.fn("AntigravityAdapter.samplePromptSuggestion")(function* ({
+      runtime,
+      sessionId,
+      instruction,
+    }) {
+      const forkSideSession = runtime.forkSideSession;
+      if (forkSideSession === undefined) return null;
+      const initialized = yield* runtime.initialize();
+      const sessionCapabilities = initialized.agentCapabilities?.sessionCapabilities;
+      if (
+        sessionCapabilities?.fork == null ||
+        (sessionCapabilities.close == null && sessionCapabilities.delete == null)
+      ) {
+        return null;
+      }
+      // Global hooks and MCP servers can run before a helper can deny a tool request.
+      if (
+        profileDirectory !== undefined &&
+        !(yield* isAntigravityTextGenerationAvailable(profileDirectory).pipe(
+          Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+          Effect.provideService(Path.Path, options.path),
+          Effect.orElseSucceed(() => false),
+        ))
+      ) {
+        return null;
+      }
+      return yield* Effect.gen(function* () {
+        const output = yield* Ref.make("");
+        const rejected = yield* Deferred.make<void>();
+        const reject = () => Deferred.succeed(rejected, undefined).pipe(Effect.asVoid);
+
+        const side = yield* forkSideSession(sessionId, {
+          mcpServers: [],
+          acpMcpServers: [],
+          httpMcpServers: [],
+          onToolRequest: () => reject(),
+          onAfterClose: (forkedSessionId) =>
+            profileDirectory === undefined
+              ? Effect.void
+              : removeAntigravityForkedSessionFiles({
+                  profileDirectory,
+                  sessionId: forkedSessionId,
+                  liveSessionId: sessionId,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+                  Effect.provideService(Path.Path, options.path),
+                ),
+          onSessionUpdate: Effect.fnUntraced(function* (notification) {
+            if (sessionUpdateIsReplay(notification)) return;
+            const update = notification.update;
+            if (
+              update.sessionUpdate === "tool_call" ||
+              update.sessionUpdate === "tool_call_update"
+            ) {
+              return yield* reject();
+            }
+            if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
+              return;
+            }
+            const chunk = update.content.text;
+            const exceeded = yield* Ref.modify(output, (current) =>
+              current.length + chunk.length > MAX_PROMPT_SUGGESTION_CHARS
+                ? [true, current]
+                : [false, current + chunk],
+            );
+            if (exceeded) return yield* reject();
+          }),
+        });
+
+        if (!(yield* configureForkedSuggestionMode(side))) return null;
+        yield* configureForkedSuggestionThinking(side, runtime);
+
+        const outcome = yield* side.prompt({ prompt: [{ type: "text", text: instruction }] }).pipe(
+          Effect.map((response) => ({ _tag: "Completed" as const, response })),
+          Effect.raceFirst(Deferred.await(rejected).pipe(Effect.as({ _tag: "Rejected" as const }))),
+        );
+        if (
+          outcome._tag === "Rejected" ||
+          (yield* Deferred.isDone(rejected)) ||
+          outcome.response.stopReason !== "end_turn" ||
+          outcome.response.error != null
+        ) {
+          return null;
+        }
+        const replyText = yield* Ref.get(output);
+        if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return null;
+        return replyText;
+      }).pipe(
+        Effect.scoped,
+        Effect.timeoutOption(ANTIGRAVITY_PROMPT_SUGGESTION_TIMEOUT),
+        Effect.map(Option.getOrNull),
+      );
+    }),
     ...(profileDirectory === undefined
       ? {}
       : {

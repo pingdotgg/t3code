@@ -990,6 +990,102 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
+  it.effect(
+    "isolates forkSideSession updates, rejects side permission requests, and runs onAfterClose without switching the active session",
+    () => {
+      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      const rootUpdates: Array<string> = [];
+      const rootPermissionRequests: Array<string> = [];
+      const sideUpdates: Array<string> = [];
+      const sideToolRequests: Array<string> = [];
+      const closedSideSessions: Array<string> = [];
+      return Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+        yield* runtime.handleSessionUpdate((notification) =>
+          Effect.sync(() => {
+            rootUpdates.push(notification.sessionId);
+          }),
+        );
+        yield* runtime.handleRequestPermission((request) =>
+          Effect.sync(() => {
+            rootPermissionRequests.push(request.sessionId);
+            return { outcome: { outcome: "cancelled" as const } };
+          }),
+        );
+        const started = yield* runtime.start();
+        assert.isDefined(runtime.forkSideSession);
+
+        yield* Effect.gen(function* () {
+          const side = yield* runtime.forkSideSession!(started.sessionId, {
+            onSessionUpdate: (notification) =>
+              Effect.sync(() => {
+                if (
+                  notification.update.sessionUpdate === "agent_message_chunk" &&
+                  notification.update.content.type === "text"
+                ) {
+                  sideUpdates.push(notification.update.content.text);
+                }
+              }),
+            onToolRequest: (method) =>
+              Effect.sync(() => {
+                sideToolRequests.push(method);
+              }),
+            onAfterClose: (closedId) =>
+              Effect.sync(() => {
+                closedSideSessions.push(closedId);
+              }),
+          });
+          expect(side.sessionId).toBe("mock-session-1-fork");
+          yield* side.prompt({ prompt: [{ type: "text", text: "suggest next prompt" }] });
+        }).pipe(Effect.scoped);
+
+        yield* runtime.prompt({ prompt: [{ type: "text", text: "still on root" }] });
+
+        expect(sideToolRequests).toEqual(["session/request_permission"]);
+        expect(rootPermissionRequests).toEqual(["mock-session-1"]);
+        expect(closedSideSessions).toEqual(["mock-session-1-fork"]);
+        expect(sideUpdates.length).toBeGreaterThan(0);
+        expect(rootUpdates.includes("mock-session-1-fork")).toBe(false);
+        expect(
+          requestEvents
+            .filter((event) => event.method === "session/prompt" && event.status === "started")
+            .map((event) => (event.payload as { readonly sessionId?: string }).sessionId),
+        ).toEqual(["mock-session-1-fork", "mock-session-1"]);
+        expect(
+          requestEvents.some(
+            (event) =>
+              event.method === "session/close" &&
+              event.status === "started" &&
+              (event.payload as { readonly sessionId?: string }).sessionId ===
+                "mock-session-1-fork",
+          ),
+        ).toBe(true);
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            authMethodId: "test",
+            spawn: {
+              command: mockAgentCommand,
+              args: mockAgentArgs,
+              env: {
+                T3_ACP_SESSION_LIFECYCLE: "1",
+                T3_ACP_EMIT_TOOL_CALLS: "1",
+              },
+            },
+            cwd: process.cwd(),
+            clientInfo: { name: "t3-test", version: "0.0.0" },
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                requestEvents.push(event);
+              }),
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+    },
+  );
+
   // regression: #3156 harden ACP resume with replay-idle load readiness
   it.effect("fails session startup when session/load returns an error", () =>
     Effect.gen(function* () {

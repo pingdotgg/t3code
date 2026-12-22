@@ -668,14 +668,21 @@ describe("readAntigravityProfileMcpNames", () => {
             command: process.execPath,
             args: [mockAgentPath],
             cwd: logs,
-            env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_REQUEST_LOG_PATH: requestLog },
+            env: {
+              T3_ACP_ANTIGRAVITY: "1",
+              T3_ACP_SESSION_LIFECYCLE: "1",
+              T3_ACP_REQUEST_LOG_PATH: requestLog,
+            },
           },
           mcpServers: [t3, echoes, other],
           profileMcpNames: ["echoes"],
         });
-        yield* runtime.start();
+        const started = yield* runtime.start();
         yield* runtime.newSession({ mcpServers: [t3, echoes, other] });
-        const sessionNews = (yield* fs.readFileString(requestLog))
+        yield* runtime.forkSideSession!(started.sessionId, {
+          mcpServers: [t3, echoes, other],
+        }).pipe(Effect.scoped);
+        const logged = (yield* fs.readFileString(requestLog))
           .trim()
           .split("\n")
           .map(
@@ -684,13 +691,18 @@ describe("readAntigravityProfileMcpNames", () => {
                 method?: string;
                 params?: { mcpServers?: ReadonlyArray<{ name: string }> };
               },
-          )
+          );
+        const sessionNews = logged
           .filter((request) => request.method === "session/new")
           .map((request) => request.params?.mcpServers?.map((server) => server.name));
         expect(sessionNews).toEqual([
           ["t3-code", "other"],
           ["t3-code", "other"],
         ]);
+        const sessionForks = logged
+          .filter((request) => request.method === "session/fork")
+          .map((request) => request.params?.mcpServers?.map((server) => server.name));
+        expect(sessionForks).toEqual([["t3-code", "other"]]);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 

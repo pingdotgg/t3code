@@ -4,6 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpClient from "effect-acp/client";
@@ -12,11 +13,13 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 
 import { ACP_PROTOCOL, type AcpAdapterRuntimeInput } from "./server/adapter.ts";
 import type {
+  AcpForkSideSessionOptions,
   AcpProcessGroupTerminationError,
   AcpSessionActivationOptions,
   AcpSessionRuntime,
   AcpSessionRuntimeEvent,
   AcpSessionRuntimeStartResult,
+  AcpSideSession,
 } from "./server/AcpSessionRuntime.ts";
 import { parseSessionModeState, type AcpSessionModeState } from "./server/runtimeModel.ts";
 
@@ -62,6 +65,11 @@ export interface FakeAcpRuntimeOptions {
     meta: NonNullable<EffectAcpSchema.ForkSessionRequest["_meta"]> | undefined,
     controller: FakeAcpRuntimeController,
   ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
+  readonly onForkSideSession?: (
+    sessionId: string,
+    options: AcpForkSideSessionOptions | undefined,
+    controller: FakeAcpRuntimeController,
+  ) => Effect.Effect<AcpSideSession, EffectAcpErrors.AcpError, Scope.Scope>;
   readonly onPrompt?: (
     payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">,
     promptOptions:
@@ -572,6 +580,12 @@ export const makeFakeAcpRuntime = Effect.fn("AcpTesting.makeFakeAcpRuntime")(fun
           ? options.onForkSession(targetSessionId, activation, meta, controller)
           : makeStartResult(`${targetSessionId}-fork`),
       ),
+    ...(options.onForkSideSession === undefined
+      ? {}
+      : {
+          forkSideSession: (targetSessionId, forkOptions) =>
+            options.onForkSideSession!(targetSessionId, forkOptions, controller),
+        }),
     listSessions: (cursor) =>
       options.onListSessions
         ? options.onListSessions(cursor, controller)

@@ -214,6 +214,12 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       runtime.resumeSession(sessionId, options && withoutProfileMcp(options)),
     forkSession: (sessionId, options, meta) =>
       runtime.forkSession(sessionId, options && withoutProfileMcp(options), meta),
+    ...(runtime.forkSideSession === undefined
+      ? {}
+      : {
+          forkSideSession: (sessionId, options) =>
+            runtime.forkSideSession!(sessionId, options && withoutProfileMcp(options)),
+        }),
   };
 });
 
