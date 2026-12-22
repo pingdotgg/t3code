@@ -166,6 +166,11 @@ describe("document preview contents", () => {
     expect(nestedTableState.pages[0]!.html).toBe(
       "<p data-rtf-whitespace>A B\t<br>C<br>DE\t<br><br></p>",
     );
+    const hiddenNote = openRtf(
+      bytes(String.raw`{\rtf1 A\line B{\v\footnote hidden}\intbl\cell\row}`),
+    );
+    if (hiddenNote.type !== "document") throw new Error("Expected document");
+    expect(hiddenNote.pages[0]!.html).toBe("<p data-rtf-whitespace>A B\t<br></p>");
     const unfinishedParagraph = openRtf(bytes(String.raw`{\rtf1 First\page Last\line}`));
     if (unfinishedParagraph.type !== "document") throw new Error("Expected document");
     expect(unfinishedParagraph.pages.map((page) => page.html)).toEqual([
