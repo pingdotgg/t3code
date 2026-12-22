@@ -12,6 +12,8 @@ import * as BootService from "../cloud/bootService.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as HostEnrollment from "../cloud/HostEnrollment.ts";
 import { hasCloudPublicConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
+import * as ServerConfig from "../config.ts";
+import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags } from "./config.ts";
 import { acquireRelayClientForLink, requireConnectAllowed, runCloudCommand } from "./connect.ts";
 import { resolveHostCliHint } from "./invocation.ts";
@@ -63,6 +65,9 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
   baseDir: Option.Option<string>,
 ) {
   const serveCommand = yield* resolveHostCliHint("serve", baseDir);
+  const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
+  // A container or a terminal can run the server, and so the poller, where no service can.
+  const running = Option.isSome(yield* readLiveServerRuntimeState(serverRuntimeStatePath));
   return yield* (yield* BootService.BootService).status.pipe(
     Effect.flatMap((service) =>
       service.supported
@@ -79,7 +84,9 @@ const ensureBackgroundServer = Effect.fn("cli.connect.request_service")(function
     ),
     Effect.catch((error) =>
       Effect.succeed(
-        `Background service not ready: ${error.message} Start \`${serveCommand}\` to finish linking.`,
+        running
+          ? "T3 Code is running here. Keep it running so it can link after approval."
+          : `Background service not ready: ${error.message} Start \`${serveCommand}\` to finish linking.`,
       ),
     ),
   );
