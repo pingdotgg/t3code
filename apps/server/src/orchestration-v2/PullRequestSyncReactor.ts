@@ -272,7 +272,14 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+const mayCreateChangeRequest = (input: string) =>
+  CREATE_COMMANDS.some(({ command }) => command.test(input));
+const isPushCommand = (input: string) => {
+  const script = shellScript(input);
+  return (
+    (script.includes("push") || script.includes("submit")) && PUSH_COMMAND.test(shellCode(script))
+  );
+};
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
@@ -283,7 +290,7 @@ type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "comma
  * some, such as `gh pr list`, so none are taken.
  */
 export function changeRequestsCreatedBy(input: string, output: string) {
-  if (!CREATE_COMMANDS.some(({ command }) => command.test(input))) return [];
+  if (!mayCreateChangeRequest(input)) return [];
   const script = shellScript(input);
   const code = shellCode(script);
   const creates = createCommandCount(code);
@@ -919,7 +926,6 @@ export const make = Effect.gen(function* () {
   // An agent that opens a pull request from a shell gets it linked as link_pull_request would.
   const linkCreatedChangeRequests = Effect.fn("PullRequestSyncReactor.linkCreatedChangeRequests")(
     function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status)) return;
       yield* Effect.forEach(
         changeRequestsCreatedBy(item.input, item.output ?? ""),
         (created) =>
@@ -949,7 +955,6 @@ export const make = Effect.gen(function* () {
   // thread never shows as done in between.
   const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
     function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
       const watching = threads.some((thread) =>
         thread.pullRequests?.some((link) => link.watch !== undefined),
@@ -1015,21 +1020,28 @@ export const make = Effect.gen(function* () {
           case "turn-item.updated": {
             const item = event.payload;
             if (item.type !== "command_execution") return Effect.void;
-            let reaction = Effect.andThen(
-              linkCreatedChangeRequests(event.threadId, item),
-              reopenWatchedChecks(event.threadId, item),
-            );
             const active = isOrchestrationV2WorkActive(item.status);
+            let refresh = false;
             if (isChangeRequestCloseCommand(item.input)) {
               const ended = closeCommands.get(event.threadId) ?? new Set<string>();
               closeCommands.set(event.threadId, ended);
               if (!active && !ended.has(item.id)) {
                 ended.add(item.id);
-                reaction = Effect.andThen(reaction, refreshUnmergedLinks(event.threadId));
+                refresh = true;
               }
             }
-            // Every reaction skips a running command, so only an ended one forks.
-            return active ? Effect.void : inThreadOrder(event.threadId, reaction);
+            if (active) return Effect.void;
+            const create = mayCreateChangeRequest(item.input);
+            const push = isPushCommand(item.input);
+            if (!create && !push && !refresh) return Effect.void;
+            return inThreadOrder(
+              event.threadId,
+              Effect.gen(function* () {
+                if (create) yield* linkCreatedChangeRequests(event.threadId, item);
+                if (push) yield* reopenWatchedChecks(event.threadId, item);
+                if (refresh) yield* refreshUnmergedLinks(event.threadId);
+              }),
+            );
           }
           // Settled threads are not swept, so read their links once to settle with fresh status.
           case "thread.settled":
