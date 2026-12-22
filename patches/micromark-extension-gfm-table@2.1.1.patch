@@ -1,38 +1,52 @@
 diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 --- a/dev/lib/syntax.js
 +++ b/dev/lib/syntax.js
-@@ -21,6 +21,30 @@
+@@ -13,6 +13,7 @@
+ import {ok as assert} from 'devlop'
+ import {factorySpace} from 'micromark-factory-space'
+ import {
++  asciiAlpha,
+   markdownLineEnding,
+   markdownLineEndingOrSpace,
+   markdownSpace
+@@ -21,6 +22,36 @@
  import {EditMap} from './edit-map.js'
  import {gfmTableAlign} from './infer.js'
  
-+// Column count of the latest table head in a flow, for its body rows.
-+const tableColumns = new WeakMap()
++// Whether a math span joins two units across a cell boundary, as in
++// `Q3 ($M) | Q4 ($M)` or `US$M | US$B`: it holds a bare pipe, and each of its
++// dollars is glued to a letter outside or closes in a parenthesis.
++function joinsUnits(before, span, after) {
++  if (!span.includes('|')) return false
++  const run = span.startsWith('$$') ? 2 : 1
++  const open = dollarUnit(span, run, span.length - run, 1)
++  return (
++    open > 0 &&
++    (open === 2 || asciiAlpha(before)) &&
++    (asciiAlpha(after) || dollarUnit(span, span.length - run - 1, run - 1, -1) === 2)
++  )
++}
 +
-+// Cells in a row whose unescaped pipes outside `spans` are dividers.
-+function countCells(row, spans) {
-+  let dividers = 0
-+  let last = -1
-+  let span = 0
-+  for (let index = 0; index < row.length; index++) {
-+    while (span < spans.length && spans[span][1] <= index) span++
-+    if (span < spans.length && spans[span][0] <= index) {
-+      index = spans[span][1] - 1
-+    } else if (row[index] === '|') {
-+      dividers++
-+      last = index
-+    } else if (row[index] === '\\' && (row[index + 1] === '\\' || row[index + 1] === '|')) {
-+      index++
-+    }
++// 0 without a bare pipe, 2 when a parenthesis around the dollar ends before
++// the nearest pipe, else 1. Brackets pair with parentheses, as in `[0,1)`.
++function dollarUnit(span, index, stop, step) {
++  let depth = 0
++  let found = 1
++  for (; index !== stop; index += step) {
++    if (span[index - 1] === '\\') continue
++    const char = span[index]
++    if (char === '|') return found
++    const change = char === '(' || char === '[' ? step : char === ')' || char === ']' ? -step : 0
++    if (depth || change > 0) depth += change
++    else if (char === (step > 0 ? ')' : '(')) found = 2
 +  }
-+  const leading = row.trimStart()[0] === '|' ? 1 : 0
-+  const trailing = dividers && row.slice(last + 1).trim() === '' ? 1 : 0
-+  return dividers + 1 - leading - trailing
++  return 0
 +}
 +
  /**
   * Create an HTML extension for `micromark` to support GitHub tables syntax.
   *
-@@ -46,6 +70,11 @@
+@@ -46,6 +77,10 @@
    let sizeB = 0
    /** @type {boolean | undefined} */
    let seen
@@ -40,18 +54,17 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +  let afterMath
 +  let literalRow = -1
 +  let literalRanges = []
-+  let plainRow = false
  
    return start
  
-@@ -223,6 +252,21 @@
+@@ -223,6 +258,21 @@
     * @type {State}
     */
    function headRowData(code) {
 +    const construct = (self.parser.constructs.text[code] || []).find(
 +      (entry) => entry.name === 'mathText' || entry.name === 'mathTexText'
 +    )
-+    if (construct && !plainRow && (!construct.previous || construct.previous.call(self, self.previous))) {
++    if (construct && (!construct.previous || construct.previous.call(self, self.previous))) {
 +      afterMath = headRowData
 +      return effects.check({tokenize: checkMath}, mathData, ordinaryData)(code)
 +    }
@@ -66,22 +79,14 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -492,6 +536,7 @@
-       // Note: in markdown-rs`, a reset is needed here.
-       effects.exit('tableDelimiterRow')
-       effects.exit('tableHead')
-+      tableColumns.set(self.events, size)
-       // To do: in `markdown-rs`, resolvers need to be registered manually.
-       // effects.register_resolver(ResolveName::GfmTable)
-       return ok(code)
-@@ -585,6 +630,21 @@
+@@ -585,6 +635,21 @@
     * @type {State}
     */
    function bodyRowData(code) {
 +    const construct = (self.parser.constructs.text[code] || []).find(
 +      (entry) => entry.name === 'mathText' || entry.name === 'mathTexText'
 +    )
-+    if (construct && !plainRow && (!construct.previous || construct.previous.call(self, self.previous))) {
++    if (construct && (!construct.previous || construct.previous.call(self, self.previous))) {
 +      afterMath = bodyRowData
 +      return effects.check({tokenize: checkMath}, mathData, ordinaryData)(code)
 +    }
@@ -96,14 +101,16 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
      if (
        code === codes.eof ||
        code === codes.verticalBar ||
-@@ -618,6 +678,117 @@
+@@ -618,6 +683,79 @@
  
      return bodyRowData(code)
    }
 +  function checkMath(effects, ok, nok) {
 +    const context = this
 +    const startLine = context.now().line
-+    const mathStart = context.now().offset
++    const mathPoint = context.now()
++    const mathStart = mathPoint.offset
++    const before = context.previous
 +    const row = self.events.findLast(
 +      (event) => event[0] === 'enter' && event[1].type === 'tableRow'
 +    )[1]
@@ -123,6 +130,8 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +
 +    function done(code) {
 +      if (context.now().line !== startLine) return nok(code)
++      const span = context.sliceSerialize({start: mathPoint, end: context.now()})
++      if (span[0] === '$' && joinsUnits(before, span, code)) return nok(code)
 +      mathEnd = context.now().offset
 +      if (literalRow === row.start.offset) return acceptMath(code)
 +      if (code === codes.eof || markdownLineEnding(code)) return inspectRow(code)
@@ -153,53 +162,11 @@ diff --git a/dev/lib/syntax.js b/dev/lib/syntax.js
 +          : []
 +      )
 +      literalRow = row.start.offset
-+      // When spans hide pipes the table needs, as in `| Q3 ($M) | Q4 ($M) |`,
-+      // the dollars are text and the row splits at every pipe.
-+      const source = context.sliceSerialize({start: row.start, end: context.now()})
-+      const spans = events.flatMap(([kind, token]) =>
-+        kind === 'enter' && token.type === 'mathText'
-+          ? [[token.start.offset - literalRow, token.end.offset - literalRow]]
-+          : []
-+      )
-+      const cells = countCells(source, [])
-+      const mathCells = countCells(source, spans)
-+      if (cells <= mathCells) return acceptMath(code)
-+      if (afterMath === bodyRowData) return decide(tableColumns.get(self.events))(code)
-+      if (code === codes.eof) return acceptMath(code)
-+      const interrupt = self.interrupt
-+      let delimiterStart
-+      // As at the end of a head row, so containers continue onto this line.
-+      self.interrupt = true
-+      effects.enter(types.lineEnding)
-+      effects.consume(code)
-+      effects.exit(types.lineEnding)
-+      return delimiterRow
-+
-+      function delimiterRow(code) {
-+        if (!delimiterStart) {
-+          self.interrupt = interrupt
-+          if (code === codes.eof || markdownLineEnding(code)) return acceptMath(code)
-+          delimiterStart = context.now()
-+          effects.enter(types.data)
-+        }
-+        if (code !== codes.eof && !markdownLineEnding(code)) {
-+          effects.consume(code)
-+          return delimiterRow
-+        }
-+        effects.exit(types.data)
-+        return decide(
-+          countCells(context.sliceSerialize({start: delimiterStart, end: context.now()}), [])
-+        )(code)
-+      }
-+
-+      function decide(columns) {
-+        plainRow = mathCells !== columns && cells === columns
-+        return acceptMath
-+      }
++      return acceptMath(code)
 +    }
 +
 +    function acceptMath(code) {
-+      return plainRow || literalRanges.some(([start, end]) => start <= mathStart && mathStart < end)
++      return literalRanges.some(([start, end]) => start <= mathStart && mathStart < end)
 +        ? nok(code)
 +        : ok(code)
 +    }

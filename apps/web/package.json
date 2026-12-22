@@ -35,7 +35,7 @@
     "@noble/hashes": "catalog:",
     "@pierre/diffs": "catalog:",
     "@pierre/trees": "catalog:",
-    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.12-2f215b73.tgz",
+    "@pierre/words": "file:deps/pierre-words-0.2.2-t3.12-d1ae7cc6.tgz",
     "@t3tools/client-runtime": "workspace:*",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
