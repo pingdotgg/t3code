@@ -3742,6 +3742,91 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("ends the resume a finished run is owed when its thread changes worktree", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-layer-owed-resume-worktree");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("owed-resume-create"),
+        threadId,
+        projectId: ProjectId.make("restart-project"),
+        title: "Owed resume",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-layer-owed-resume",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("owed-resume-message"),
+        threadId,
+        messageId: MessageId.make("owed-resume-message"),
+        text: "Watch the build",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const commandId = CommandId.make("owed-resume-reconcile");
+      yield* eventSink.commitCommand({
+        commandId,
+        threadId,
+        commandType: "provider-runtime.reconcile",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make("owed-resume-run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+          {
+            id: EventId.make("owed-resume-work"),
+            type: "run.background-work-cancelled",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: {
+              runId: run.id,
+              restartCancelledBackgroundWork: [
+                { kind: "monitor", label: "sleep 25", awaited: true },
+              ],
+            },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:restart-continuation:${run.id}`,
+            commandId,
+            threadId,
+            request: { type: "provider-runtime.continue", sourceRunId: run.id },
+            availableAt: DateTime.add(now, { hours: 1 }),
+          },
+        ],
+      });
+      assert.isTrue(yield* outbox.hasUnsettledContinuation(threadId));
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("owed-resume-switch"),
+        threadId,
+        worktreePath: "/tmp/runtime-layer-owed-resume-elsewhere",
+      });
+      assert.isFalse(yield* outbox.hasUnsettledContinuation(threadId));
+    }),
+  );
+
   it.effect.each([
     ["completed", "shell", false],
     ["cancelled", "shell", false],
@@ -5628,6 +5713,17 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           cwd: destA,
           movesWhenTurnEnds: true,
         });
+
+        // The second turn replaced this resume, so it must not hold the deferred move.
+        yield* outbox.enqueue([
+          {
+            id: `effect:restart-continuation:${activeRun.id}`,
+            commandId: CommandId.make("agent-move-replaced-resume"),
+            threadId,
+            request: { type: "provider-runtime.continue", sourceRunId: activeRun.id },
+            availableAt: DateTime.add(yield* DateTime.now, { hours: 1 }),
+          },
+        ]);
 
         const captureEffectId = "effect:checkpoint.capture:agent-move-capture";
         const { runs: secondRuns } = yield* orchestrator.getThreadProjection(threadId);

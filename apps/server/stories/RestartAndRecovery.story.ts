@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { PlanId } from "@t3tools/contracts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Server Restart Continuation & Recovery", () => {
@@ -402,4 +403,86 @@ describe("Regressions: Restart Continuation", () => {
       );
     },
   );
+
+  it.effect("holds threads over the resume limit until a place opens or they change folder", () => {
+    const threads = Array.from({ length: 14 }, (_, index) =>
+      Thread.ref(`resume-limit-${String(index).padStart(2, "0")}`),
+    );
+    const [approving, held, moved] = [threads[0]!, threads[12]!, threads[13]!];
+    const elsewhere = { worktreePath: "/tmp/resume-limit-elsewhere" };
+    return autoContinueStory(
+      ...threads.map((thread) => Story.runningTurn(thread, "long job")),
+      Story.reconcile("startup"),
+      ...[0, 4, 8].flatMap((start) => [
+        ...threads.slice(start, start + 4).map((thread) => Story.turnStarts(thread)),
+        Story.advance("30 seconds"),
+      ]),
+      Story.advance("10 minutes"),
+      Story.runs(held, ["cancelled"]),
+
+      // The interrupted work is in the old folder, so a thread that leaves it never resumes.
+      Story.when(Thread.updateMetadata(moved, elsewhere)),
+      Story.call(Provider.unloadThread, { threadId: moved }),
+      Story.succeed(Provider.unloadThread),
+
+      // A background agent asks while its thread keeps working, so no place opens.
+      Story.emit(
+        Provider.approvalRequest(approving, { id: "resume-limit-background", background: true }),
+      ),
+      Story.runs(held, ["cancelled"]),
+
+      // The run itself stays running while its own turn waits for an approval.
+      Story.emit(Provider.approvalRequest(approving, { id: "resume-limit-approval" })),
+      Story.runs(approving, ["cancelled", "running"]),
+      Story.turnStarts(held),
+      Story.emit(Provider.turnCompleted(held)),
+      Story.advance("1 minute"),
+      Story.runs(moved, ["cancelled"]),
+    );
+  });
+
+  it.effect("keeps a resumed thread in its folder while its provider retries to start", () => {
+    const threads = Array.from({ length: 5 }, (_, index) =>
+      Thread.ref(`resume-folder-${String(index)}`),
+    );
+    const starting = threads[4]!;
+    return Story.make({
+      name: "restart-continuation-starting",
+      continueThreadsAfterServerUpdate: true,
+      providers: { codex: { scriptOpenSession: true } },
+    })(
+      // The threads share the session that the first one opens.
+      Story.when(Thread.create(threads[0]!)),
+      Story.when(Thread.send(threads[0]!, "long job")),
+      Story.call(Provider.openSession),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(threads[0]!),
+      ...threads.slice(1).map((thread) => Story.runningTurn(thread, "long job")),
+      Story.reconcile("startup"),
+      ...threads
+        .slice(0, 4)
+        .map((thread) => [...Story.turnStarts(thread), Story.emit(Provider.turnCompleted(thread))]),
+      // Without that session, the fifth thread has to open one when its batch comes.
+      Story.emit(Provider.streamEnded(starting)),
+      Story.advance("30 seconds"),
+      Story.call(Provider.openSession, { threadId: starting }),
+      Story.fail(
+        Provider.openSession,
+        ({ driver, providerSessionId }) =>
+          new ProviderAdapter.ProviderAdapterOpenSessionError({
+            driver,
+            providerSessionId,
+            cause: new Error("Session initialization failed"),
+          }),
+      ),
+      // No session is live between tries, yet the next one starts in the thread's folder.
+      Story.runs(starting, ["cancelled", "starting"]),
+      Story.when(Thread.updateMetadata(starting, { worktreePath: "/tmp/resume-elsewhere" })),
+      Story.rejected("OrchestratorDispatchError", /Stop the current turn to switch worktrees/),
+      Story.advance("100 millis"),
+      Story.call(Provider.openSession, { threadId: starting }),
+      Story.succeed(Provider.openSession),
+      Story.turnStarts(starting),
+    );
+  });
 });

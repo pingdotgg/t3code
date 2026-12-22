@@ -5821,6 +5821,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } else if (command.type === "thread.metadata.update") {
       workspaceChanged =
         command.worktreePath !== undefined && command.worktreePath !== thread.worktreePath;
+      // A resumed run reads its folder when its provider starts, before any session is live.
+      if (
+        workspaceChanged &&
+        (yield* loadProjectionForCommand(command, ["runs"], { turnItemTypes: [] })).runs.some(
+          (run) => run.status === "starting" && run.restartContinuationOfRunId !== undefined,
+        )
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} has an active turn. Stop the current turn to switch worktrees.`,
+        });
+      }
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
@@ -15918,6 +15931,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  // The cut turn's work is in the worktree it leaves, so switching ends a resume still to come.
+  const stopResumesInOldWorktree = Effect.fn("Orchestrator.stopResumesInOldWorktree")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    if (command.worktreePath === undefined) return;
+    const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+      turnItemTypes: [],
+    });
+    if (command.worktreePath === thread.worktreePath) return;
+    const now = yield* DateTime.now;
+    for (const run of runs) {
+      // Also covers a failed start whose retry is not queued yet.
+      if (!(yield* restartBlocksAutoSettlement(run).pipe(mapDispatchError(command)))) continue;
+      yield* markStoppedRun({
+        command: {
+          type: "thread.stop",
+          commandId: command.commandId,
+          threadId: command.threadId,
+        },
+        events,
+        thread,
+        run,
+        now,
+      });
+    }
+  });
+
   const disposeStoppedCompletionCohort = Effect.fn("Orchestrator.disposeStoppedCompletionCohort")(
     function* (input: {
       readonly command: Extract<
@@ -19282,6 +19323,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* refuseMovedThread(command, thread.handoff);
         }
         yield* dispatchThreadMutation(command, events, effects);
+        yield* stopResumesInOldWorktree(command, events);
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
