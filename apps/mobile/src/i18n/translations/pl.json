@@ -3906,7 +3906,6 @@
   "306dc7a7b3d1ea18": [["host"], " zawiśł na ", ["seconds"], " s"],
   "3fefb8cc98706b0e": ["Jego CPU jest przeciążony (obciążenie ", ["load"], " na ", ["cpuCount", "plural", { "few": [["cpuCount"], " rdzenie"], "many": [["cpuCount"], " rdzeni"], "one": [["cpuCount"], " rdzeń"], "other": [["cpuCount"], " rdzenia"] }], ")."],
   "c8b5aa11f271a13f": ["T3 Code na ", ["host"], " był zbyt zajęty, żeby odpowiedzieć."],
-  "af8f76679ef37129": ["Ten adres może zostać zinterpretowany jako ", ["address"], "."],
   "8abbb805af80b2a5": "Dane parowania są nieprawidłowe.",
   "f0d1a3ad1f6a872f": ["Ten adres prowadzi do ", ["host"], ", innej maszyny. Dodaj go jako osobne środowisko."],
   "9e0bfb0117e752dd": "URL środowiska jest nieprawidłowy.",

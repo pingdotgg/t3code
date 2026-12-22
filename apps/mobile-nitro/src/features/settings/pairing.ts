@@ -1,4 +1,3 @@
-import { pairingHostForDisplay } from "@t3tools/client-runtime/connection-host";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import { msg } from "gt-i18n";
 
@@ -55,14 +54,6 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     const hashToken = new URLSearchParams(parsed.hash.slice(1)).get("token");
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
-    if (
-      parsed.protocol === "http:" ||
-      parsed.protocol === "https:" ||
-      parsed.protocol === "ws:" ||
-      parsed.protocol === "wss:"
-    ) {
-      return { host: pairingHostForDisplay(trimmed, parsed), code };
-    }
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";

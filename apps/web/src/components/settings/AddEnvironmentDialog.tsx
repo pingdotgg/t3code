@@ -1,4 +1,5 @@
-import { hostExpansionWarning, hostWarningDeadline } from "@t3tools/client-runtime/connection-host";
+import { deadlineAfter } from "@t3tools/client-runtime/clock";
+import { abbreviatedIpv4 } from "@t3tools/client-runtime/connection-host";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -148,17 +149,19 @@ export function AddEnvironmentDialog({
   const [warnAfter, setWarnAfter] = useState<number | null>(null);
   const delayTypedWarning = (event: InputEvent<HTMLInputElement>) => {
     const pasted = event.nativeEvent.inputType === "insertFromPaste";
-    setWarnAfter(hostWarningDeadline(pasted));
+    setWarnAfter(pasted ? null : deadlineAfter(500));
   };
   const delayPassed = useDeadlinePassed(warnAfter);
-  const warning =
+  const abbreviation =
     warnAfter === null || delayPassed
-      ? hostExpansionWarning(savedBackendMode === "ssh" ? savedBackendSshHost : savedBackendHost)
+      ? abbreviatedIpv4(savedBackendMode === "ssh" ? savedBackendSshHost : savedBackendHost)
       : null;
-  const addressWarning = warning && (
+  const addressWarning = abbreviation && (
     <Alert variant="warning" size="compact" role="status">
       <TriangleAlertIcon aria-hidden />
-      <AlertDescription>{m(warning)}</AlertDescription>
+      <AlertDescription>
+        {gt`This address may resolve to ${{ address: abbreviation.address }}.`}
+      </AlertDescription>
     </Alert>
   );
   const savedBackendSessionRef = useRef(0);
