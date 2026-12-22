@@ -772,8 +772,7 @@ it.effect(
             }),
           );
           yield* service.triggerWebhook(requestFor(task));
-          yield* sql`UPDATE scheduled_tasks SET webhook_secret = NULL,
-          schedule_json = json_set(schedule_json, '$.signature', NULL) WHERE task_id = ${task.id}`;
+          // The task has a signature by now, but the request it queued was never checked.
           yield* sql`UPDATE scheduled_task_webhook_pending
           SET task_json = json_set(task_json, '$.schedule.signature', NULL)
           WHERE task_id = ${task.id}`;
@@ -793,7 +792,7 @@ it.effect(
                   acceptAnyOutcome: true,
                 })).deliveries;
                 assert.equal(delivery?.outcome, "dispatch_failed");
-                assert.equal(delivery?.error, "The task has no signature to check requests with.");
+                assert.equal(delivery?.error, "The request was accepted without a signature.");
               }),
             { sql, workers: restartedWorkers },
           );
