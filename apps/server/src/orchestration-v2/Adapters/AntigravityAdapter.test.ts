@@ -2474,6 +2474,11 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         analysis:
           "Use AV1 for this recording. It keeps small text sharp at a lower bitrate than H.264. The encode is still running in the background.",
       },
+      {
+        label: "concise explanation of an edit",
+        analysis:
+          "Fixed the startup freeze by deferring the update check until after the first paint. The window now opens without waiting for the network.",
+      },
     ])("keeps a $label final when a background wakeup runs tools before replying", ({ analysis }) =>
       Effect.gen(function* () {
         const encode = {
@@ -2526,9 +2531,22 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect(
-      "folds a short progress note when a background command finishes in the same turn",
-      () =>
+    it.effect.each([
+      {
+        wording: "edit first",
+        note: 'Updated the label to "Adding items isn\'t supported for this project." in both places. Waiting for the tests and typecheck to finish now.',
+      },
+      {
+        wording: "subject first",
+        note: "Both files now use the new label for unsupported projects. The tests and typecheck are still running in the background for the moment.",
+      },
+      {
+        wording: "another language",
+        note: "Die Beschriftung ist jetzt an beiden Stellen angepasst. Die Tests und die Typprüfung laufen noch, danach melde ich mich mit dem Ergebnis.",
+      },
+    ])(
+      "folds a short progress note when a background command finishes in the same turn ($wording)",
+      ({ note }) =>
         Effect.gen(function* () {
           const tests = {
             toolCallId: "call_tests",
@@ -2536,8 +2554,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             title: "npm test",
             rawInput: { CommandLine: "npm test" },
           } as const;
-          const note =
-            'Updated the label to "Adding items isn\'t supported for this project." in both places. Waiting for the tests and typecheck to finish now.';
           const agy = yield* openRunningCommand(
             {},
             {
@@ -2567,6 +2583,46 @@ describe("AntigravityAdapter work after the prompt ends", () => {
 
           assert.notInclude(finalAssistantTexts(agy.harness.events()), note);
         }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("keeps a concise answer final when the turn is stopped after it", () =>
+      Effect.gen(function* () {
+        const answer =
+          "Use AV1 for this recording. It keeps small text sharp at a lower bitrate than H.264, and every target device supports hardware decoding.";
+        const status = "The file is there. Next I compare its frame count with the source.";
+        const agy = yield* openRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_encode",
+                kind: "execute",
+                title: "node encode.mjs",
+                rawInput: { CommandLine: "node encode.mjs", WaitMsBeforeAsync: 10000 },
+                status: "in_progress",
+              },
+              u.msg(answer),
+              AGY_USAGE,
+              u.thought("Checking the output so far."),
+              u.tc("call_ls", "ls -la", "execute", "completed", { CommandLine: "ls -la" }),
+              u.msg(status),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Encode in the background and pick a codec");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === status,
+        );
+        yield* turn.interrupt({ requestRuntimeRestart: true });
+        assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+
+        assert.include(finalAssistantTexts(agy.harness.events()), answer);
+      }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect("keeps a progress note apart from a reply that follows it without a tool call", () =>

@@ -50,7 +50,10 @@ import {
   trimMessageText,
 } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
-import { isPendingWorkNote, isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
+import {
+  isSubstantiveReply,
+  TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS,
+} from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
@@ -2040,6 +2043,8 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  /** Short mid-turn replies that are an answer or a progress note, decided when the turn ends. */
+  readonly undecidedAssistantSegments: Array<ActiveTextSegment>;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -4356,11 +4361,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           } else if (action === "finalize_substantive_reply") {
             const reply = lastAssistantReply(context);
             if (reply === null || !isSubstantiveReply(reply)) return;
-            if (isPendingWorkNote(reply.text)) {
-              // End its message without marking it an answer.
-              yield* closeTextStreams(context);
-            } else {
+            if (reply.text.length >= TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) {
               yield* finalizePreSteerReply(context, reply);
+            } else {
+              yield* closeTextStreams(context);
+              context.undecidedAssistantSegments.push(reply);
             }
           }
         });
@@ -4413,6 +4418,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               continue;
             }
             yield* markAssistantSegmentFinal(context, segment);
+          }
+        });
+
+        // Wording cannot tell an answer from a progress note, but the reply that ends the turn can:
+        // after an answer it is a bare sign-off, after a note it reports the work itself.
+        const markUndecidedAssistantSegments = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          completed: boolean,
+        ) {
+          const closingLength = completed
+            ? (context.closingAssistantSegments.at(-1)?.text.length ?? 0)
+            : 0;
+          for (const undecided of context.undecidedAssistantSegments) {
+            // A later chunk with the same message id reopens the reply as a new segment.
+            const segment =
+              undecided.sourceMessageId === null
+                ? undecided
+                : (context.assistant.closedNamedSegments.get(undecided.sourceMessageId) ??
+                  undecided);
+            if (segment.text.length >= closingLength * 3) {
+              yield* markAssistantSegmentFinal(context, segment);
+            }
           }
         });
 
@@ -10366,6 +10393,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* settlePendingPromptSteers(context, settledStatus);
           yield* closeTextStreams(context);
+          yield* markUndecidedAssistantSegments(context, settledStatus === "completed");
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
@@ -11863,6 +11891,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
+              undecidedAssistantSegments: [],
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
