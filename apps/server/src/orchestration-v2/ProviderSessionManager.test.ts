@@ -35,6 +35,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
@@ -1139,6 +1140,54 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
         }),
       ),
     );
+  }),
+);
+
+it.effect("otherWorkingThreads reads only the unfinished runs of threads sharing the process", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      const [stopped, finished, working] = ["stopped", "finished", "working"].map((name) =>
+        ThreadId.make(`thread-shared-process-${name}`),
+      ) as [ThreadId, ThreadId, ThreadId];
+      for (const threadId of [stopped, finished, working]) {
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      }
+      const runId = idAllocator.derive.run({ threadId: working, ordinal: 1 });
+      yield* eventSink.write({
+        events: [
+          {
+            id: yield* idAllocator.allocate.event({ threadId: working }),
+            type: "run.created",
+            threadId: working,
+            runId,
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: makeRun(working, runId, now, { status: "running" }),
+          },
+        ],
+      });
+      // Reading this finished run fails, and an unreadable thread counts as working.
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('obsolete-run', ${finished}, 1, 'codex', 'completed',
+          '2026-01-01T00:00:00.000Z', '{"obsolete":true}')`;
+      assert.deepEqual(
+        yield* manager.otherWorkingThreads({ providerSessionId, threadId: stopped }),
+        [working],
+      );
+    }).pipe(Effect.provide(Layer.merge(layerTest({ state }), layerTestDatabase)));
   }),
 );
 
