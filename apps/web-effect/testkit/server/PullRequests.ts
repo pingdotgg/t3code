@@ -186,6 +186,21 @@ export const install = (
     })),
     truncated: false,
   }));
+  // A link's hover card: the hosted pull request's headline.
+  answer(ctx.host, WS_METHODS.pullRequestsPreview, (ref) =>
+    read(ref, ({ detail }) => ({
+      projectId: ref.projectId,
+      repository: detail.repository,
+      number: detail.number,
+      title: detail.title,
+      url: detail.url,
+      author: detail.author,
+      state: detail.state,
+      isDraft: detail.isDraft,
+      createdAt: detail.createdAt,
+      updatedAt: detail.updatedAt,
+    })),
+  );
   answer(ctx.host, WS_METHODS.pullRequestsDetail, (ref) =>
     read(ref, (pr) =>
       options.approvalAdvisory === true

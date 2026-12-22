@@ -376,7 +376,34 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
  * `makePlayApp` for a browser test, which mounts with `BrowserHost` into the real page: the same
  * services and fake servers over the page's own window and clock, with no test host.
  */
-export const makeBrowserApp = (options: Omit<PlayAppOptions, "storage"> = {}) =>
+export const makeBrowserApp = (options: PlayAppOptions = {}) =>
   appOver(options).pipe(
-    Layer.provideMerge(Layer.mergeAll(layerWindowReferences, desktopOf(options))),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        layerWindowReferences,
+        desktopOf(options),
+        layerPageStorage(options.storage?.local ?? {}),
+      ),
+    ),
+  );
+
+/** Writes `entries` to the real page's local storage for the test, putting back what was there. */
+const layerPageStorage = (entries: Readonly<Record<string, string>>) =>
+  Layer.effectDiscard(
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const previous = Object.keys(entries).map(
+          (key) => [key, localStorage.getItem(key)] as const,
+        );
+        for (const [key, value] of Object.entries(entries)) localStorage.setItem(key, value);
+        return previous;
+      }),
+      (previous) =>
+        Effect.sync(() => {
+          for (const [key, value] of previous) {
+            if (value === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, value);
+          }
+        }),
+    ),
   );

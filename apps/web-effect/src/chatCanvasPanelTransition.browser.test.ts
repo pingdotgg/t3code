@@ -7,15 +7,12 @@ import { page } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppRoute } from "./routes.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import { makeBrowserApp } from "../testkit/PlayApp.ts";
 
-const layer = SettingsCoreApiFixtures.makeMemory({
-  client: { panelAnimationDurationMs: 400 },
-}).pipe(
-  Layer.provideMerge(LayersFixtures.makeBrowser({ url: "/local/thread-1" })),
-  Layer.merge(appHostLayer),
-);
+const layer = makeBrowserApp({
+  url: "/local/thread-1",
+  storage: { local: { "t3code:client-settings:v1": `{"panelAnimationDurationMs":400}` } },
+}).pipe(Layer.merge(appHostLayer));
 
 const SETUP = { timeout: 30_000 };
 
@@ -207,12 +204,10 @@ it.live(
     }).pipe(Effect.provide(layer)),
 );
 
-const instantLayer = SettingsCoreApiFixtures.makeMemory({
-  client: { panelAnimationDurationMs: 0 },
-}).pipe(
-  Layer.provideMerge(LayersFixtures.makeBrowser({ url: "/local/thread-1" })),
-  Layer.merge(appHostLayer),
-);
+const instantLayer = makeBrowserApp({
+  url: "/local/thread-1",
+  storage: { local: { "t3code:client-settings:v1": `{"panelAnimationDurationMs":0}` } },
+}).pipe(Layer.merge(appHostLayer));
 
 /**
  * Samples the lane after each DOM change, in each requestAnimationFrame, and as each frame paints:

@@ -1,10 +1,4 @@
-import {
-  IssueTrackerKind,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  type ThreadIssueLink,
-} from "@t3tools/contracts";
+import { IssueTrackerKind, ProjectId, type ThreadIssueLink } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { BrowserHost } from "effect/ui/html";
 import { expect, it } from "@effect/vitest";
@@ -13,8 +7,8 @@ import * as Layer from "effect/Layer";
 
 import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
+import { project, thread } from "../../../testkit/FakeServer.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 const projectId = ProjectId.make("proj-local");
 
@@ -32,38 +26,19 @@ const issue: ThreadIssueLink = {
 };
 
 const layer = Layer.merge(
-  LayersFixtures.makeBrowser({
+  makeBrowserApp({
     url: "/",
-    server: {
+    primary: {
       shell: {
-        projects: [
-          {
-            id: projectId,
-            environmentId: LOCAL_ENVIRONMENT_ID,
-            title: "t3code",
-            workspaceRoot: "/workspace/t3code",
-            defaultProvider: ProviderInstanceId.make("devReplay"),
-            defaultModel: "showcase",
-          },
-        ],
+        projects: [project({ id: projectId, title: "t3code", workspaceRoot: "/workspace/t3code" })],
         threads: [
-          {
-            id: ThreadId.make("issue-thread"),
-            environmentId: LOCAL_ENVIRONMENT_ID,
+          thread({
+            id: "issue-thread",
             projectId,
             title: "Fix it",
-            status: "idle",
-            provider: ProviderInstanceId.make("devReplay"),
-            model: "showcase",
-            interactionMode: "default",
-            runtimeMode: "full-access",
             branch: "main",
-            updatedAt: "2026-11-25T21:00:00.000Z",
-            latestMessagePreview: null,
-            hasPendingApproval: false,
-            lastError: null,
-            issues: [issue],
-          },
+            issues: [{ ...issue, projectId, tracker: issue.tracker }],
+          }),
         ],
       },
     },

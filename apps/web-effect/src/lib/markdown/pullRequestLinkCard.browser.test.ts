@@ -1,7 +1,7 @@
 import { Component } from "effect/ui";
 import { BrowserHost, Html } from "effect/ui/html";
 import { it } from "@effect/vitest";
-import { RepositoryIdentity, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -9,8 +9,13 @@ import { expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";
+import { project, thread } from "../../../testkit/FakeServer.ts";
+import {
+  initialMemoryIssues,
+  initialMemoryPullRequests,
+} from "../../../testkit/fixtures/SourceControl.ts";
+import { makeBrowserApp, PlayServers } from "../../../testkit/PlayApp.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown } from "../wordsMarkdown.ts";
@@ -83,25 +88,35 @@ const Host = Html.component({
   .pipe(Component.provide(ImageLightbox.layer));
 
 // The project's GitHub remote, which binds its issue links to its tracker.
-const decodeRepositoryIdentity = Schema.decodeSync(RepositoryIdentity);
-const issueShell = {
-  ...SHELL_STATE,
-  projects: SHELL_STATE.projects.map((project) => ({
-    ...project,
-    repositoryIdentity: decodeRepositoryIdentity({
-      canonicalKey: "github.com/pingdotgg/t3code",
-      provider: "github",
-      displayName: "pingdotgg/t3code",
-      owner: "pingdotgg",
-      name: "t3code",
-      locator: {
-        source: "git-remote",
-        remoteName: "origin",
-        remoteUrl: "git@github.com:pingdotgg/t3code.git",
-      },
-    }),
-  })),
-};
+// The page's machine holds the repository's pull requests and issues, and one project of it.
+const app = makeBrowserApp({
+  primary: {
+    shell: {
+      projects: [
+        project({
+          id: "proj-1",
+          repositoryIdentity: {
+            canonicalKey: "github.com/pingdotgg/t3code",
+            provider: "github",
+            displayName: "pingdotgg/t3code",
+            owner: "pingdotgg",
+            name: "t3code",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "git@github.com:pingdotgg/t3code.git",
+            },
+          },
+        }),
+      ],
+      threads: [
+        thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI", branch: "main" }),
+      ],
+    },
+    pullRequests: { hosted: initialMemoryPullRequests() },
+    issues: { hosted: initialMemoryIssues() },
+  },
+});
 
 const cardText = () =>
   document.querySelector("[data-slot='preview-card-popup']")?.textContent ?? null;
@@ -127,7 +142,7 @@ it.live("resting on a pull request link shows its card, as apps/web's PullReques
       yield* Effect.promise(() => userEvent.hover(container.querySelector("p") ?? container));
       yield* Effect.promise(() => expect.poll(cardText, { timeout: 5_000 }).toBeNull());
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(app)),
 );
 
 it.live("other links, and a pull request link whose preview fails, show their URL", () =>
@@ -161,8 +176,11 @@ it.live("other links, and a pull request link whose preview fails, show their UR
       expect(cardText()).toBeNull();
       yield* Effect.promise(() => userEvent.hover(outside()));
       yield* Effect.promise(() => expect.poll(tooltipText, { timeout: 5_000 }).toBeNull());
+      expect((yield* PlayServers).primary.misses.splice(0)).toEqual([
+        "local: pull request #999, which the host does not hold",
+      ]);
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(app)),
 );
 
 it.live("a pull request chip shows the card, or its own details when no preview shows", () =>
@@ -197,8 +215,11 @@ it.live("a pull request chip shows the card, or its own details when no preview 
       );
       expect(cardText()).toContain("Lost change");
       expect(cardText()).toContain("t3code/port");
+      expect((yield* PlayServers).primary.misses.splice(0)).toEqual([
+        "local: pull request #999, which the host does not hold",
+      ]);
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(app)),
 );
 
 it.live("without an environment, a pull request chip's details show as its tooltip", () =>
@@ -219,7 +240,7 @@ it.live("without an environment, a pull request chip's details show as its toolt
       );
       expect(tooltipText()).toContain("Pull request #142");
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(app)),
 );
 
 const threadChip: MarkdownContextChip = {
@@ -266,7 +287,7 @@ it.live("resting on a thread chip shows the thread's card, as apps/web's ThreadC
       yield* Effect.promise(() => userEvent.hover(container.querySelector("p") ?? container));
       yield* Effect.promise(() => expect.poll(card, { timeout: 5_000 }).toBeNull());
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(app)),
 );
 
 it.live(
@@ -317,6 +338,9 @@ it.live(
             .toBe("https://github.com/pingdotgg/t3code/issues/404"),
         );
         expect(cardText()).toBeNull();
+        expect((yield* PlayServers).primary.misses.splice(0)).toEqual([
+          "local: issue 404, which the tracker does not hold",
+        ]);
       }),
-    ).pipe(Effect.provide(LayersFixtures.makeBrowser({ server: { shell: issueShell } }))),
+    ).pipe(Effect.provide(app)),
 );
