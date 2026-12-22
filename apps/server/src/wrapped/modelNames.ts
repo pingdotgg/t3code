@@ -1,21 +1,28 @@
 import type { ServerProvider } from "@t3tools/contracts";
 
 import { BUNDLED_MODEL_MANIFEST } from "../provider/ModelManifest.ts";
-import { modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
+import { listsVendorModels, modelIdCandidates } from "../telemetry/ProviderDimensions.ts";
 
 interface NamedModel {
   readonly slug: string;
   readonly name: string;
 }
 
-const MANIFEST_MODELS: ReadonlyMap<string, NamedModel> = new Map(
-  Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) =>
-    catalog.models.flatMap((model) =>
-      [model.slug, ...(model.aliases ?? [])].map(
-        (id) => [id, { slug: model.slug, name: model.name }] as const,
-      ),
+const byId = (
+  models: ReadonlyArray<{
+    slug: string;
+    name: string;
+    aliases?: ReadonlyArray<string> | undefined;
+  }>,
+): ReadonlyMap<string, NamedModel> =>
+  new Map(
+    models.flatMap(({ slug, name, aliases = [] }) =>
+      [slug, ...aliases].map((id) => [id, { slug, name }] as const),
     ),
-  ),
+  );
+
+const MANIFEST_MODELS = byId(
+  Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) => catalog.models),
 );
 
 /** "Claude Opus 5.5" and "Gemini 3.8 Flash (High)" are "Opus 5.5" and "Gemini 3.8 Flash" here. */
@@ -23,17 +30,17 @@ const shortName = (name: string) =>
   name.replace(/^Claude /u, "").replace(/ \((?:Minimal|Low|Medium|High|Max)\)$/u, "");
 
 /**
- * Names a stored model id from the user's own aliases, the manifest, or a provider's list. An id
- * that none of them know has no name: people share Wrapped, and it can be private or unreleased.
+ * Names a stored model id from the user's own aliases, the manifest, or a vendor's own list. Any
+ * other id has no name: people share Wrapped, and it can be private or unreleased.
  */
 export function makeModelResolver(
   aliases: ReadonlyMap<string, string>,
   providers: ReadonlyArray<ServerProvider>,
 ): (id: string) => NamedModel | null {
-  const listed = new Map(
-    providers.flatMap((provider) =>
-      provider.models.map((model) => [model.slug, { slug: model.slug, name: model.name }] as const),
-    ),
+  const listed = byId(
+    providers
+      .filter(listsVendorModels)
+      .flatMap((provider) => provider.models.filter((model) => !model.isCustom)),
   );
   const resolved = new Map<string, NamedModel | null>();
   return (id) => {

@@ -135,6 +135,10 @@ const make = Effect.gen(function* () {
     SELECT started_at AS "startedAt", completed_at AS "endedAt"
     FROM orchestration_v2_projection_provider_turns
     WHERE started_at IS NOT NULL
+      -- Deleting a thread removes its prompts but keeps its turns.
+      AND thread_id NOT IN (
+        SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL
+      )
       AND completed_at >= ${COMPARED_FROM}
       AND completed_at < ${WRAPPED_UNTIL}
   `;
@@ -183,6 +187,9 @@ const make = Effect.gen(function* () {
         const run = runs.get(row.messageId);
         const startedAt = Date.parse(run?.startedAt ?? row.sentAt);
         const endedAt = Date.parse((run ? run.endedAt : row.lastReplyAt) ?? "");
+        const driver = run?.driver ?? row.threadDriver;
+        const modelId = run?.model ?? row.threadModel;
+        const named = model(driver, modelId);
         return {
           threadId: row.threadId,
           sentAt: Date.parse(row.sentAt),
@@ -191,8 +198,8 @@ const make = Effect.gen(function* () {
           typed:
             row.firstCharacter !== "/" &&
             (row.source === "web" || row.source === "mobile" || row.sentAt < firstRunAt),
-          family: familyOf(run?.driver ?? row.threadDriver, run?.model ?? row.threadModel ?? ""),
-          model: run ? model(run.driver, run.model) : null,
+          family: named?.family ?? familyOf(driver, modelId ?? ""),
+          model: run ? named : null,
           turn:
             (!run || run.status === "completed") && endedAt > startedAt
               ? { startedAt, endedAt: Math.min(endedAt, startedAt + DAY_MS) }

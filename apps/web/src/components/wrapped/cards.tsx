@@ -322,19 +322,19 @@ function LaunchesCard({
   const gt = useGT();
   const format = useWrappedFormat();
   const days = launches.map((launch) => launch.daysAfter).toSorted((a, b) => a - b);
-  const sameDay = days.filter((day) => day === 0).length;
-  const typical = Math.max(1, days[days.length >> 1]!);
+  const onTime = days.filter((day) => day <= 0).length;
+  const typical = days[days.length >> 1]!;
   const earliest = launches.reduce((a, b) => (b.daysAfter < a.daysAfter ? b : a));
   return (
     <CardLayout
       title={
-        sameDay >= 2 ? (
+        onTime >= 2 ? (
           <T>
             You tried{" "}
             <Highlight>
-              <Var>{format.count(sameDay)}</Var> new models
+              <Var>{format.count(onTime)}</Var> new models
             </Highlight>{" "}
-            the day they came out.
+            by the day they came out.
           </T>
         ) : (
           <T>
@@ -995,7 +995,7 @@ function useComparisonText(
             <Highlight>
               <Var>{value}</Var>
             </Highlight>{" "}
-            of your prompts were before 9 AM.
+            of your prompts were between 5 and 9 AM.
           </T>
         ),
         caption: gt`Prompts from 5 to 9 AM`,

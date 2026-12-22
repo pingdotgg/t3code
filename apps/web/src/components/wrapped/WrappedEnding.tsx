@@ -106,10 +106,9 @@ export function WrappedEnding({
   const [copied, setCopied] = useState<boolean | null>(null);
   const textKey = JSON.stringify(text);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws on a canvas, which is outside React, and frees the image it made
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- draws on a canvas, which is outside React
   useEffect(() => {
     let current = true;
-    let url: string | null = null;
     const logos = new Map(
       Array.from(logosRef.current?.querySelectorAll("svg") ?? [], (logo, index) => [
         NAMED_FAMILIES[index]!,
@@ -118,14 +117,11 @@ export function WrappedEnding({
     );
     void drawShareImage(summary, JSON.parse(textKey) as ShareImageText, logos).then((canvas) =>
       canvas.toBlob((blob) => {
-        if (!current || !blob) return;
-        url = URL.createObjectURL(blob);
-        setImage({ blob, url });
+        if (current && blob) setImage({ blob, url: canvas.toDataURL("image/png") });
       }, "image/png"),
     );
     return () => {
       current = false;
-      if (url) URL.revokeObjectURL(url);
     };
   }, [summary, textKey]);
 

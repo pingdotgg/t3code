@@ -130,22 +130,30 @@ const nextPeriod = (start: string, unit: WrappedUnit) =>
     ? periodStart(addDays(start, 31), unit)
     : addDays(start, unit === "week" ? 7 : 1);
 
+/** Every period from the one with `first` to the one with `last`, empty ones too. */
+function periodStarts(first: string, last: string, unit: WrappedUnit): ReadonlyArray<string> {
+  const starts: string[] = [];
+  const end = periodStart(last, unit);
+  for (let start = periodStart(first, unit); start <= end; start = nextPeriod(start, unit)) {
+    starts.push(start);
+  }
+  return starts;
+}
+
 function splitPeriods(prompts: ReadonlyArray<Prompt>, unit: WrappedUnit): ReadonlyArray<Period> {
   const first = prompts[0];
   const last = prompts.at(-1);
   if (!first || !last) return [];
   const byStart = Map.groupBy(prompts, (prompt) => periodStart(prompt.day, unit));
-  const periods: Period[] = [];
-  const end = periodStart(last.day, unit);
-  for (let start = periodStart(first.day, unit); start <= end; start = nextPeriod(start, unit)) {
+  const periods = periodStarts(first.day, last.day, unit).map((start): Period => {
     const list = byStart.get(start) ?? [];
-    periods.push({
+    return {
       start,
       prompts: list,
       days: Map.groupBy(list, (prompt) => prompt.day),
       enough: list.length >= PERIOD_LIMITS[unit].prompts,
-    });
-  }
+    };
+  });
   return periods.slice(
     periods.findIndex((period) => period.enough),
     periods.findLastIndex((period) => period.enough) + 1,
@@ -159,11 +167,9 @@ function trend(
   options: {
     readonly round?: (value: number) => number;
     readonly minimumPeak?: number;
-    /** A sum is final once the period is over, so any bar can be the peak. An average is not. */
-    readonly sum?: boolean;
   } = {},
 ): WrappedTrend | undefined {
-  const { round = Math.round, minimumPeak = 0, sum = false } = options;
+  const { round = Math.round, minimumPeak = 0 } = options;
   const bars = periods.map((period) => {
     const value = period.enough ? read(period) : null;
     return {
@@ -172,8 +178,8 @@ function trend(
       named: value !== null && period.days.size >= PERIOD_LIMITS[unit].activeDays,
     };
   });
-  const candidates = bars.filter((bar) => (sum ? bar.value !== null : bar.named));
-  if (bars.filter((bar) => bar.named).length < 3) return undefined;
+  const candidates = bars.filter((bar) => bar.named);
+  if (candidates.length < 3) return undefined;
   const peak = candidates.reduce((top, bar) => (bar.value! > top.value! ? bar : top));
   if (peak.value! < minimumPeak) return undefined;
   // A period that just started can have a wild average. It may not stand taller than the peak.
@@ -194,13 +200,30 @@ function trend(
     unit !== "day" && round(from) !== round(to) && (to / from >= 1.5 || to / from <= 0.67);
   // Without a change, the card names the peak. Two equal bars have none.
   const tied = drawn.filter((bar) => bar.value !== null && round(bar.value) === round(peak.value!));
-  if (!changed && !sum && tied.length > 1) return undefined;
+  if (!changed && tied.length > 1) return undefined;
   return {
     bars: drawn.map(({ start, value }) => ({ start, value })),
     peak: drawn.findIndex((bar) => bar.start === peak.start),
     latest,
     changedFrom: changed ? oldest : null,
   };
+}
+
+/** Threads settled in each period. A count needs no minimum, unlike the averages in `trend`. */
+function settledTrend(
+  settledOn: ReadonlyArray<string>,
+  unit: WrappedUnit,
+): WrappedTrend | undefined {
+  if (settledOn.length < 20) return undefined;
+  const days = settledOn.toSorted();
+  const byStart = Map.groupBy(days, (day) => periodStart(day, unit));
+  const bars = periodStarts(days[0]!, days.at(-1)!, unit).map((start) => ({
+    start,
+    value: byStart.get(start)?.length ?? 0,
+  }));
+  if (bars.length < 3) return undefined;
+  const peak = bars.reduce((top, bar, index) => (bar.value > bars[top]!.value ? index : top), 0);
+  return { bars, peak, latest: bars.length - 1, changedFrom: null };
 }
 
 /** Most spans open at the same moment, counting each `key` once. */
@@ -305,6 +328,8 @@ function modelTurns(prompts: ReadonlyArray<ModelPrompt>): WrappedSummary["modelT
   )
     .filter(({ minutes }) => minutes.length >= 30)
     .sort((a, b) => b.minutes.length - a.minutes.length)
+    // More rows than this do not fit on a phone.
+    .slice(0, 7)
     .map(({ model, minutes }) => ({ model, minutes: median(minutes) }));
   const [most, second] = timed;
   if (timed.length < 3 || !most || !second) return undefined;
@@ -368,12 +393,13 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
     hour: "numeric",
     hourCycle: "h23",
   });
+  const hourOf = (at: number) => Number(hourFormat.format(at));
   // Late nights belong to the evening before, so a day starts at 6 AM.
-  const dayOf = (at: number) => dayFormat.format(at - 6 * HOUR_MS);
+  const dayOf = (at: number) => addDays(dayFormat.format(at), hourOf(at) < 6 ? -1 : 0);
   const all = history.prompts.map((prompt) => ({
     ...prompt,
     day: dayOf(prompt.sentAt),
-    hour: Number(hourFormat.format(prompt.sentAt)),
+    hour: hourOf(prompt.sentAt),
   }));
 
   // One paste can arrive as many messages, so count messages in quick succession once.
@@ -406,8 +432,14 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
   if (!first || prompts.length < 20) return base;
 
   const periods = splitPeriods(prompts, unit);
-  const settledIn = Map.groupBy(settledThreads, ({ settledAt }) =>
-    periodStart(dayOf(settledAt), unit),
+  // A turn that runs past 6 AM counts on both days.
+  const turnsByDay = Map.groupBy(
+    prompts.flatMap(({ day, turn, threadId }) =>
+      turn
+        ? [...new Set([day, dayOf(turn.endedAt)])].map((on) => ({ ...turn, on, key: threadId }))
+        : [],
+    ),
+    (turn) => turn.on,
   );
   const startedPercent = topPercent(
     -daysBetween(`${WRAPPED_YEAR}-01-01`, dayFormat.format(first.sentAt)),
@@ -418,10 +450,13 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
   const compared = all.filter((prompt) => prompt.sentAt >= Date.parse(COMPARED_FROM));
   const share = (matches: (prompt: (typeof compared)[number]) => boolean) =>
     compared.filter(matches).length / compared.length;
-  const [busiest] = Array.from(Map.groupBy(compared, (prompt) => prompt.day)).sort(
+  const [busiest, second] = Array.from(Map.groupBy(compared, (prompt) => prompt.day)).sort(
     (a, b) => b[1].length - a[1].length,
   );
-  const busiestDay = busiest && compare("busiestDay", busiest[1].length);
+  const busiestDay =
+    busiest && busiest[1].length !== second?.[1].length
+      ? compare("busiestDay", busiest[1].length)
+      : undefined;
   const agentMinutes = history.turns.reduce(
     (total, turn) => total + Math.min(turn.endedAt - turn.startedAt, DAY_MS) / 60_000,
     0,
@@ -443,13 +478,7 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
       periods,
       unit,
       (period) =>
-        median(
-          Array.from(period.days.values(), (list) =>
-            mostAtOnce(
-              list.flatMap(({ turn, threadId }) => (turn ? [{ ...turn, key: threadId }] : [])),
-            ),
-          ),
-        ),
+        median(Array.from(period.days.keys(), (day) => mostAtOnce(turnsByDay.get(day) ?? []))),
       { minimumPeak: 3 },
     ),
     // One day has too few turns to call one typical.
@@ -465,16 +494,16 @@ export function summarizeWrapped(history: WrappedHistory, timeZone: string): Wra
             },
             { round: (value) => (value < 10 ? Math.round(value * 10) / 10 : Math.round(value)) },
           ),
-    threadsSettled:
-      settledThreads.length < 20
-        ? undefined
-        : trend(periods, unit, (period) => settledIn.get(period.start)?.length ?? 0, { sum: true }),
+    threadsSettled: settledTrend(
+      settledThreads.map(({ settledAt }) => dayOf(settledAt)),
+      unit,
+    ),
     hours: hoursOfDay(prompts),
     startedBeforePercent:
       startedPercent !== null && startedPercent <= 40
         ? Math.floor(100 - startedPercent)
         : undefined,
-    busiestDay: busiestDay && { day: busiest[0], ...busiestDay },
+    busiestDay: busiest && busiestDay && { day: busiest[0], ...busiestDay },
     agentMinutesPerPrompt: habits
       ? compare("agentMinutesPerPrompt", agentMinutes / compared.length)
       : undefined,

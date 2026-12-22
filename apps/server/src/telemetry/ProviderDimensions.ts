@@ -61,7 +61,7 @@ const SIGNS_IN_TO_VENDOR: Readonly<Record<string, (type: string | undefined) => 
 // A custom endpoint serves whatever names its owner chose, and so can one that could not be read.
 // A list that is not from a complete, ready probe can still hold such names: the registry keeps
 // earlier models when a probe fails.
-const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
+export const listsVendorModels = ({ driver, auth, status, modelsIncomplete }: ServerProvider) =>
   status === "ready" &&
   modelsIncomplete !== true &&
   auth.endpoint === undefined &&

@@ -242,7 +242,7 @@ function WrappedDeck({
           )}
         </div>
         {card ? (
-          <footer className="flex shrink-0 items-center gap-2">
+          <footer className="grid shrink-0 grid-cols-[1fr_2fr] items-center gap-2 @xl/wrapped:flex">
             <span className="me-auto hidden text-sm text-(--wrapped-soft) @xl/wrapped:block">
               {card.compared ? (
                 <T>
@@ -251,19 +251,10 @@ function WrappedDeck({
                 </T>
               ) : null}
             </span>
-            <Button
-              size="lg"
-              variant="outline"
-              onClick={() => go(position - 1)}
-              className="flex-1 @xl/wrapped:flex-none"
-            >
+            <Button size="lg" variant="outline" onClick={() => go(position - 1)}>
               <T>Back</T>
             </Button>
-            <Button
-              size="lg"
-              onClick={() => go(position + 1)}
-              className="flex-2 @xl/wrapped:flex-none"
-            >
+            <Button size="lg" onClick={() => go(position + 1)}>
               <T>Next</T>
             </Button>
           </footer>

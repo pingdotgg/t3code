@@ -416,7 +416,6 @@ export function HandoffsChart({
 }) {
   const wide = width > 500;
   const labelWidth = wide ? 168 : 124;
-  const gap = 22;
   const top = 34;
   const total = handoffs.reduce((sum, pair) => sum + pair.tasks, 0);
   const side = (end: "from" | "to") => {
@@ -430,6 +429,7 @@ export function HandoffsChart({
   };
   const sides = [side("from"), side("to")] as const;
   const room = height - top - 10;
+  const gap = Math.min(22, room / 2 / Math.max(...sides.map((nodes) => nodes.length)));
   const scale = Math.min(...sides.map((nodes) => (room - gap * (nodes.length - 1)) / total));
   const place = (nodes: (typeof sides)[number]) => {
     let y = top + (room - total * scale - gap * (nodes.length - 1)) / 2;

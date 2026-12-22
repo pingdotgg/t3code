@@ -45,7 +45,9 @@ export function useWrappedFormat() {
         timeZone: "UTC",
       }).format(Date.UTC(2026, 0, 1, hour));
       // Many languages have only the bare number, which does not read as a time.
-      return /^\d+$/.test(text) ? `${text}:00` : text.replace(/^0/, "").replace(/\s/g, "\u00a0");
+      return /^\d+$/.test(text)
+        ? `${text}:00`
+        : text.replace(/^0(?=\d)/, "").replace(/\s/g, "\u00a0");
     },
   };
 }
