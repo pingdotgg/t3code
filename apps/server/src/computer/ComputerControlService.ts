@@ -291,6 +291,33 @@ export const checkDesktopTargetSafe = (
   return null;
 };
 
+/** Why a drop at `point` would not reach `dropWindow` once `sourceWindowId` is raised, or null. */
+export const dropPointBlockedReason = (
+  liveWindows: ReadonlyArray<ComputerWindow>,
+  dropWindow: ComputerWindow,
+  sourceWindowId: string,
+  point: { readonly x: number; readonly y: number },
+): string | null => {
+  const atPoint = liveWindows.filter(
+    (win) => isWindowVisibleOnScreen(win) && boundsContainPoint(win.bounds, point),
+  );
+  const move = "Drop at a point where the target window shows, or move a window first.";
+  if (atPoint.some((win) => win.windowId === sourceWindowId)) {
+    return `The dragged item's own window covers the drop point in ${dropWindow.appName}. ${move}`;
+  }
+  const dropZ = getWindowStackMeta(dropWindow)?.zIndex;
+  const cover = atPoint.find((win) => {
+    const z = getWindowStackMeta(win)?.zIndex;
+    return win.windowId !== dropWindow.windowId && z != null && dropZ != null && z > dropZ;
+  });
+  return cover === undefined
+    ? null
+    : `A ${cover.appName} window covers the drop point in ${dropWindow.appName}. ${move}`;
+};
+
+const heldModifiers = (modifiers: ReadonlyArray<string> | undefined) =>
+  modifiers !== undefined && modifiers.length > 0 ? { modifier: modifiers } : {};
+
 const isHardDeniedApp = (app: CuaApplication): boolean =>
   SurfacePolicy.checkHardDeny({
     surface: "computer",
@@ -2205,9 +2232,18 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               detail: denyReason,
             });
           }
+          const lower = trimmedApp.toLowerCase();
+          const running = (yield* listAppsCached(true, windows)).some(
+            (candidate) =>
+              candidate.running === true &&
+              (candidate.name.toLowerCase() === lower ||
+                candidate.bundleId?.toLowerCase() === lower),
+          );
           return yield* new ComputerControlError({
             code: "invalid-input",
-            detail: `No open window matched '${trimmedApp}'. Launch it with computer_app or target 'desktop' explicitly.`,
+            detail: running
+              ? `${trimmedApp} is running but has no open window. Open a document or file with it to get one, or target 'desktop' explicitly.`
+              : `No open window matched '${trimmedApp}'. Launch it with computer_app or target 'desktop' explicitly.`,
           });
         }
         return { kind: "window", window: match };
@@ -2968,6 +3004,36 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         win?.title,
       );
 
+      // A drop acts on the target window's app too, so that app needs its own approval.
+      const dropWindows = new Map<string, ComputerWindow>();
+      for (const action of options.actions) {
+        if (action.kind !== "drag" || action.toWindowId === undefined) continue;
+        if (action.toWindowId === win?.windowId || dropWindows.has(action.toWindowId)) continue;
+        if (win === undefined || deliveryMode !== "foreground") {
+          return yield* new ComputerControlError({
+            code: "invalid-input",
+            detail:
+              "A drag into another window only lands with dispatch:\"foreground\" and the dragged item's window as app or windowId. Prefer a background route such as the app's attach, import or paste command.",
+          });
+        }
+        const drop = yield* resolveTargetForAgent(undefined, action.toWindowId);
+        if (drop.kind !== "window" || drop.window.pid === undefined) {
+          return yield* new ComputerControlError({
+            code: "unavailable",
+            detail: `Window '${action.toWindowId}' cannot be dropped into.`,
+          });
+        }
+        yield* ensurePolicyAndApproval(
+          caller,
+          drop.window.bundleId ?? drop.window.appName,
+          drop.window.appName,
+          tier,
+          `drop into ${drop.window.appName}`,
+          drop.window.title,
+        );
+        dropWindows.set(action.toWindowId, drop.window);
+      }
+
       yield* assertRemoteAllowed(caller);
       yield* assertAgentMayOperate(caller);
 
@@ -3007,35 +3073,80 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         x: number,
         y: number,
         bounds: ComputerWindow["bounds"],
+        snap = lastSnap,
+        label = targetLabel,
       ): string | null => {
         if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0) {
           return `Invalid coordinates (${x}, ${y}).`;
         }
         if (bounds !== undefined) {
-          const maxWidth = Math.max(bounds.width, lastSnap?.width ?? 0);
-          const maxHeight = Math.max(bounds.height, lastSnap?.height ?? 0);
+          const maxWidth = Math.max(bounds.width, snap?.width ?? 0);
+          const maxHeight = Math.max(bounds.height, snap?.height ?? 0);
           if (x > maxWidth + 2 || y > maxHeight + 2) {
-            return `Coordinates (${x}, ${y}) are outside ${targetLabel}'s window bounds (${maxWidth}x${maxHeight}).`;
+            return `Coordinates (${x}, ${y}) are outside ${label}'s window bounds (${maxWidth}x${maxHeight}).`;
           }
         }
         return null;
       };
 
+      // x/y are pixels of the last screenshot, which the driver may have scaled up or down.
+      const screenScale = (bounds: NonNullable<ComputerWindow["bounds"]>, snap = lastSnap) => ({
+        x: snap !== undefined && snap.width > 0 ? bounds.width / snap.width : 1,
+        y: snap !== undefined && snap.height > 0 ? bounds.height / snap.height : 1,
+      });
       const toScreenPoint = (
         point: { readonly x: number; readonly y: number },
         bounds: ComputerWindow["bounds"],
+        snap = lastSnap,
       ): { readonly x: number; readonly y: number } => {
         if (bounds === undefined) return point;
-        // x/y are pixels of the last screenshot, which the driver may have scaled up or down.
-        const scaleX =
-          lastSnap !== undefined && lastSnap.width > 0 ? bounds.width / lastSnap.width : 1;
-        const scaleY =
-          lastSnap !== undefined && lastSnap.height > 0 ? bounds.height / lastSnap.height : 1;
-        return {
-          x: bounds.x + point.x * scaleX,
-          y: bounds.y + point.y * scaleY,
-        };
+        const scale = screenScale(bounds, snap);
+        return { x: bounds.x + point.x * scale.x, y: bounds.y + point.y * scale.y };
       };
+
+      /** Raises the drop window and returns the drop point in the dragged window's pixels. */
+      const prepareDrop = Effect.fn("ComputerControlService.prepareDrop")(function* (
+        action: Extract<ComputerActionItem, { readonly kind: "drag" }>,
+        source: ComputerWindow,
+        drop: ComputerWindow,
+      ) {
+        const snap = windowSnapshotDims.get(drop.windowId);
+        yield* verifyLiveTargetSafety(drop, [], { checkForegroundStack: true });
+        yield* withDriverClient(
+          (client) =>
+            client.callTool("bring_to_front", {
+              target: { kind: "window", pid: drop.pid!, window_id: Number(drop.windowId) },
+            }),
+          () => checkAgentMayOperateSync(caller, startGen),
+        );
+        const live = yield* listLiveWindowsOrFail();
+        const liveDrop = live.find((candidate) => candidate.windowId === drop.windowId);
+        const liveSource = live.find((candidate) => candidate.windowId === source.windowId);
+        if (liveDrop?.bounds === undefined || liveSource?.bounds === undefined) {
+          return yield* new ComputerControlError({
+            code: "unavailable",
+            detail: "A window in the drag closed before it started.",
+          });
+        }
+        const point = { x: action.toX, y: action.toY };
+        const screen = toScreenPoint(point, liveDrop.bounds, snap);
+        const blocked =
+          validateWindowPoint(point.x, point.y, liveDrop.bounds, snap, liveDrop.appName) ??
+          dropPointBlockedReason(live, liveDrop, source.windowId, screen);
+        if (blocked !== null) {
+          return yield* new ComputerControlError({ code: "invalid-input", detail: blocked });
+        }
+        const from = toScreenPoint({ x: action.fromX, y: action.fromY }, liveSource.bounds);
+        const denied = checkDesktopTargetSafe(live, [from, screen], source.windowId);
+        if (denied !== null) {
+          return yield* new ComputerControlError({ code: "policy-denied", detail: denied });
+        }
+        const scale = screenScale(liveSource.bounds);
+        return {
+          x: (screen.x - liveSource.bounds.x) / scale.x,
+          y: (screen.y - liveSource.bounds.y) / scale.y,
+        };
+      });
 
       const screenPointsForAction = (
         action: ComputerActionItem,
@@ -3058,7 +3169,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
             rawPoints.push({ x: action.x, y: action.y });
             break;
           case "drag":
-            rawPoints.push({ x: action.fromX, y: action.fromY }, { x: action.toX, y: action.toY });
+            rawPoints.push({ x: action.fromX, y: action.fromY });
+            // prepareDrop checks a drop into another window.
+            if (!dropWindows.has(action.toWindowId ?? "")) {
+              rawPoints.push({ x: action.toX, y: action.toY });
+            }
             break;
           case "scroll":
             rawPoints.push({
@@ -3077,6 +3192,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       let failedIndex: number | undefined;
       let errorDetail: string | undefined;
       const unverified: Array<number> = [];
+      // The window in front before a drop raised another one, to put back afterwards.
+      let userWindow: ComputerWindow | undefined;
 
       for (let i = 0; i < options.actions.length; i++) {
         const remoteErr = yield* assertRemoteAllowed(caller).pipe(Effect.result);
@@ -3113,6 +3230,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const liveWin = liveTargetResult.success;
         const activeBounds = liveWin?.bounds ?? win?.bounds;
 
+        let dropPoint: { readonly x: number; readonly y: number } | undefined;
         const actionRef = "ref" in action ? action.ref : undefined;
         let resolvedRefPayload:
           | { readonly element_token: string }
@@ -3167,11 +3285,26 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           }
         } else if (action.kind === "drag") {
           const fromErr = validateWindowPoint(action.fromX, action.fromY, activeBounds);
-          const toErr = validateWindowPoint(action.toX, action.toY, activeBounds);
+          const dropWindow =
+            action.toWindowId !== undefined ? dropWindows.get(action.toWindowId) : undefined;
+          const toErr =
+            dropWindow === undefined
+              ? validateWindowPoint(action.toX, action.toY, activeBounds)
+              : null;
           if (fromErr !== null || toErr !== null) {
             failedIndex = i;
             errorDetail = fromErr ?? toErr ?? "Invalid drag coordinates.";
             break;
+          }
+          if (dropWindow !== undefined && win !== undefined) {
+            userWindow ??= (yield* listWindowsCached(true)).find((candidate) => candidate.focused);
+            const prepared = yield* prepareDrop(action, win, dropWindow).pipe(Effect.result);
+            if (prepared._tag === "Failure") {
+              failedIndex = i;
+              errorDetail = prepared.failure.detail;
+              break;
+            }
+            dropPoint = prepared.success;
           }
         }
 
@@ -3245,6 +3378,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                     : { x: action.x!, y: action.y! }),
                   button: action.button ?? "left",
                   count: action.clicks ?? 1,
+                  ...heldModifiers(action.modifiers),
                   delivery_mode: deliveryMode,
                 });
               case "move":
@@ -3259,8 +3393,11 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   target: targetPayload,
                   from_x: action.fromX,
                   from_y: action.fromY,
-                  to_x: action.toX,
-                  to_y: action.toY,
+                  to_x: dropPoint?.x ?? action.toX,
+                  to_y: dropPoint?.y ?? action.toY,
+                  // Apps need a moment under the pointer to accept another app's item.
+                  ...(dropPoint !== undefined ? { duration_ms: 1000 } : {}),
+                  ...heldModifiers(action.modifiers),
                   delivery_mode: deliveryMode,
                 });
               case "type": {
@@ -3387,6 +3524,21 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         }
         if (isUnverifiedToolResult(stepResult.success)) unverified.push(i);
         completedCount += 1;
+        // A plain click on an already selected item clears the rest of the selection only after the
+        // double-click delay (Finder), which would undo a modified click sent before then.
+        const next = options.actions[i + 1];
+        if (action.kind === "click" && next?.kind === "click" && !!next.modifiers?.length) {
+          if (!action.modifiers?.length) yield* Effect.sleep("500 millis");
+        }
+      }
+
+      if (userWindow?.pid !== undefined) {
+        const { pid, windowId } = userWindow;
+        yield* withDriverClient((client) =>
+          client.callTool("bring_to_front", {
+            target: { kind: "window", pid, window_id: Number(windowId) },
+          }),
+        ).pipe(Effect.ignore);
       }
 
       resetCaptureBackoff();

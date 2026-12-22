@@ -16,6 +16,7 @@ import {
 } from "../surface/SurfaceMediaHub.ts";
 import {
   checkDesktopTargetSafe,
+  dropPointBlockedReason,
   detectSolidBlackPng,
   filterUserFacingApps,
   isFullAccessKey,
@@ -710,6 +711,33 @@ describe("SurfaceMediaHub framing & config transitions", () => {
         }),
       ),
   );
+});
+
+describe("dropPointBlockedReason", () => {
+  it("refuses a drop where the raised source or another window covers the target", () => {
+    const at = (windowId: string, x: number, width: number, zIndex: bigint) =>
+      setWindowStackMeta(
+        {
+          windowId,
+          appName: `App ${windowId}`,
+          title: "",
+          bounds: { x, y: 0, width, height: 600 },
+        },
+        { zIndex, isOnScreen: true, layer: 0 },
+      );
+    const drop = at("drop", 0, 1000, 30n);
+    const windows = [
+      drop,
+      at("source", 0, 300, 10n),
+      at("above", 800, 200, 40n),
+      at("below", 300, 700, 5n),
+    ];
+    const blocked = (x: number) => dropPointBlockedReason(windows, drop, "source", { x, y: 100 });
+    // Behind the target now, but the drag raises it.
+    expect(blocked(100)).toContain("own window covers");
+    expect(blocked(900)).toContain("App above");
+    expect(blocked(500)).toBeNull();
+  });
 });
 
 describe("checkDesktopTargetSafe", () => {

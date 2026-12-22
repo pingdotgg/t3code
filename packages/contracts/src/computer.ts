@@ -65,6 +65,8 @@ export const ComputerActionItem = Schema.Union([
     y: Schema.optionalKey(Schema.Finite),
     button: Schema.optionalKey(ComputerMouseButton),
     clicks: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 }))),
+    /** Held during the click, such as cmd to add to a selection. */
+    modifiers: Schema.optionalKey(Schema.Array(ComputerKeyModifier)),
   }),
   Schema.Struct({
     kind: Schema.Literal("move"),
@@ -77,6 +79,9 @@ export const ComputerActionItem = Schema.Union([
     fromY: Schema.Finite,
     toX: Schema.Finite,
     toY: Schema.Finite,
+    /** Drops in another window. toX and toY are then pixels of that window's screenshot. */
+    toWindowId: Schema.optionalKey(TrimmedNonEmptyString),
+    modifiers: Schema.optionalKey(Schema.Array(ComputerKeyModifier)),
   }),
   Schema.Struct({
     kind: Schema.Literal("type"),

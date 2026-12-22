@@ -39,7 +39,7 @@ done
 for service in kTCCServiceReminders kTCCServiceAddressBook kTCCServiceCalendar; do
   grant "$user_db" $service $ssh_client 1
 done
-for app_id in com.apple.Notes com.apple.reminders com.apple.AddressBook com.apple.systemevents com.apple.finder com.apple.Calculator com.apple.TextEdit com.apple.systempreferences; do
+for app_id in com.apple.Notes com.apple.iCal com.apple.reminders com.apple.AddressBook com.apple.systemevents com.apple.finder com.apple.Calculator com.apple.TextEdit com.apple.systempreferences; do
   grant "$user_db" kTCCServiceAppleEvents $ssh_client 1 $app_id
 done
 sudo_ killall tccd || true
