@@ -107,29 +107,36 @@ export function classifyReachability(
       "Run `t3 connect`, then restart T3 Code so it applies the link.",
     );
   }
+  const status = endpoint?.kind === "status" ? endpoint.status : null;
+  // The edge test is TCP only. With QUIC connections up, a 502 from a working tunnel, or
+  // DNS already failing, a failed TCP test would hide the real cause.
+  const edge =
+    status !== 502 && !connector?.readyConnections && endpoint?.kind !== "dns_failed"
+      ? facts.edge
+      : null;
+  if (endpoint?.kind === "network_unreachable" || edge === "network_unreachable") {
+    return fail(
+      "timeout",
+      "The network is unreachable from this machine.",
+      "Wait for this machine to reconnect to the network.",
+    );
+  }
+  if (edge === "dns_failed") {
+    return fail(
+      "dns_failed",
+      "Cloudflare's tunnel address (argotunnel.com) does not resolve from this machine.",
+      "Check the DNS settings on this machine or its VPN.",
+      exitNodeHint(exitNode),
+    );
+  }
+  // cloudflared exits when it cannot resolve the edge, so the causes above come first.
   if (connector === null) {
-    if (facts.edge === "network_unreachable") {
-      return fail(
-        "timeout",
-        "The network is unreachable from this machine.",
-        "Wait for this machine to reconnect to the network.",
-      );
-    }
-    if (facts.edge === "dns_failed") {
-      return fail(
-        "dns_failed",
-        "Cloudflare's tunnel address (argotunnel.com) does not resolve from this machine.",
-        "Check the DNS settings on this machine or its VPN.",
-        exitNodeHint(exitNode),
-      );
-    }
     return fail(
       "connector_not_running",
       "The tunnel client (cloudflared) is not running.",
       "Restart T3 Code. If it stays down, check the server log for relay client errors.",
     );
   }
-  const status = endpoint?.kind === "status" ? endpoint.status : null;
   if (status === 200) {
     return {
       status: "reachable",
@@ -138,35 +145,7 @@ export function classifyReachability(
       protocol: connector.protocol,
     };
   }
-  if (endpoint?.kind === "network_unreachable") {
-    return fail(
-      "timeout",
-      "The network is unreachable from this machine.",
-      "Wait for this machine to reconnect to the network.",
-    );
-  }
-  // The edge test is TCP only. With QUIC connections up, a 502 from a working tunnel, or
-  // DNS already failing, a failed TCP test would hide the real cause.
-  const edgeBlocker =
-    status !== 502 &&
-    !(connector.readyConnections && connector.readyConnections > 0) &&
-    endpoint?.kind !== "dns_failed";
-  if (edgeBlocker && facts.edge === "network_unreachable") {
-    return fail(
-      "timeout",
-      "The network is unreachable from this machine.",
-      "Wait for this machine to reconnect to the network.",
-    );
-  }
-  if (edgeBlocker && facts.edge === "dns_failed") {
-    return fail(
-      "dns_failed",
-      "Cloudflare's tunnel address (argotunnel.com) does not resolve from this machine.",
-      "Check the DNS settings on this machine or its VPN.",
-      exitNodeHint(exitNode),
-    );
-  }
-  if (edgeBlocker && facts.edge === "unreachable") {
+  if (edge === "unreachable") {
     return fail(
       "edge_unreachable",
       `Cloudflare's tunnel port (${TUNNEL_EDGE_PORT}) times out from this machine.`,
@@ -292,60 +271,39 @@ const NOT_FOUND_CODES = new Set(["ENOTFOUND", "EAI_NONAME", "EBUSY"]);
 
 const DnsJsonAnswer = Schema.Struct({ Status: Schema.Number });
 
-export const probeTcp = (
-  host: string,
-  port: number,
-  options?: { readonly timeoutMs?: number; readonly lookup?: NodeNet.LookupFunction },
-): Effect.Effect<EdgeProbe> =>
+const probeTcp = (host: string, port: number) =>
   Effect.callback<EdgeProbe>((resume) => {
-    const socket = NodeNet.connect({
-      host,
-      port,
-      ...(options?.lookup ? { lookup: options.lookup } : {}),
-    });
+    const socket = NodeNet.connect({ host, port });
     let resolved = NodeNet.isIP(host) !== 0;
-    let lookupFailed = false;
-    let settled = false;
     const finish = (result: EdgeProbe) => {
-      if (settled) return;
-      settled = true;
       socket.destroy();
       resume(Effect.succeed(result));
     };
     socket.on("lookup", (error) => {
-      if (error) {
-        lookupFailed = true;
-      } else {
-        resolved = true;
-        lookupFailed = false;
-      }
+      if (!error) resolved = true;
     });
-    socket.setTimeout(options?.timeoutMs ?? Duration.toMillis(EDGE_CONNECT_TIMEOUT), () =>
+    // A broken resolver can hang past the timeout instead of failing.
+    socket.setTimeout(Duration.toMillis(EDGE_CONNECT_TIMEOUT), () =>
       finish(resolved ? "unreachable" : "dns_failed"),
     );
     socket.once("connect", () => finish("reachable"));
-    socket.once("error", (error) => {
-      if (lookupFailed || dnsLookupErrorCode(error) !== null) {
-        finish("dns_failed");
-        return;
-      }
-      if (networkUnreachable(error)) {
-        finish("network_unreachable");
-        return;
-      }
-      finish("unreachable");
-    });
+    socket.once("error", (error) =>
+      finish(
+        dnsLookupErrorCode(error) !== null
+          ? "dns_failed"
+          : networkUnreachable(error)
+            ? "network_unreachable"
+            : "unreachable",
+      ),
+    );
     return Effect.sync(() => socket.destroy());
   });
 
+/** DNS or the network is to blame only when every edge host fails that way. */
 function combineEdgeProbes(results: ReadonlyArray<EdgeProbe>): EdgeProbe {
   if (results.includes("reachable")) return "reachable";
-  if (results.length > 0 && results.every((result) => result === "dns_failed")) {
-    return "dns_failed";
-  }
-  if (results.length > 0 && results.every((result) => result === "network_unreachable")) {
-    return "network_unreachable";
-  }
+  if (results.every((result) => result === "dns_failed")) return "dns_failed";
+  if (results.every((result) => result === "network_unreachable")) return "network_unreachable";
   return "unreachable";
 }
 

@@ -537,15 +537,6 @@ export const make = Effect.gen(function* () {
             : Math.min(current * 2, RELAY_RESTART_BACKOFF_MAX_MS),
         ];
       });
-      const desiredBeforeSleep = yield* Ref.get(desiredConfigRef);
-      if (
-        !shutdownSignalReceived &&
-        desiredBeforeSleep !== null &&
-        desiredBeforeSleep.providerKind === "cloudflare_tunnel" &&
-        runtimeConfigKey(desiredBeforeSleep) === connector.configKey
-      ) {
-        yield* Queue.offer(readinessChanges, undefined);
-      }
       if (restartDelayMillis > 0) {
         yield* Effect.logWarning("Relay client is crash-looping; delaying restart", {
           pid: Number(connector.child.pid),
@@ -554,6 +545,8 @@ export const make = Effect.gen(function* () {
           tunnelId: connector.config.tunnelId,
           tunnelName: connector.config.tunnelName,
         });
+        // No connector runs during the backoff, so no readiness poll would report the exit.
+        yield* Queue.offer(readinessChanges, undefined);
         yield* Effect.sleep(Duration.millis(restartDelayMillis));
       }
       yield* reconcileSemaphore.withPermits(1)(
