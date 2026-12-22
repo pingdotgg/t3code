@@ -543,7 +543,7 @@ const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text
   }
   yield* Effect.promise(() => writer.close());
   return {
-    head: text.slice(0, text.indexOf('"projection"')),
+    head: text.slice(0, text.indexOf('"projection":')),
     gzip: new Uint8Array(yield* Effect.promise(() => gzip)),
   };
 });
