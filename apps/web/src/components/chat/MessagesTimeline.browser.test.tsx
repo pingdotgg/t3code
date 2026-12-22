@@ -1010,7 +1010,7 @@ describe("MessagesTimeline work rows", () => {
   it("names a saved key in an answer without its file path or agent instruction", async () => {
     setup();
     const file = `/srv/t3/userdata/secrets/files/${"0123456789abcdef".repeat(2)}`;
-    const answer = `Use it_now:\n${pastedSecretReference("STAGING_KEY", file)} please`;
+    const answer = `Use items[0], __a__ and *.env:\n${pastedSecretReference("STAGING_KEY", file)} please`;
     await using screen = await renderTimeline(
       deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: [
@@ -1034,7 +1034,9 @@ describe("MessagesTimeline work rows", () => {
     expect.soft(row.textContent).not.toMatch(/secrets\/files|never print it/);
     await click(row);
     await vi.waitFor(() =>
-      expect(screen.text()).toMatch(/Which staging key\?Use it_now:\s*STAGING_KEY/),
+      expect(screen.text()).toMatch(
+        /Which staging key\?Use items\[0\], __a__ and \*\.env:\s*STAGING_KEY/,
+      ),
     );
     expect(screen.text()).not.toMatch(/secrets\/files|never print it/);
 

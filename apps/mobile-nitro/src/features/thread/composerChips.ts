@@ -44,6 +44,8 @@ interface Look {
   readonly icon: string | null;
 }
 
+export const SECRET_CHIP_ACCENT = "#009f6e";
+
 const PRESENTATIONS = {
   // Attachments take the text's color: their tiles show them, the words only name them.
   image: { accent: "", symbol: "photo", icon: "image" },
@@ -67,7 +69,7 @@ const PRESENTATIONS = {
   skill: { accent: "#b261be", symbol: "cube", icon: "skill" },
   thread: { accent: "#009c96", symbol: "bubble.left.and.bubble.right", icon: "messages-square" },
   environment: { accent: "#3f9a4f", symbol: "server.rack", icon: "server" },
-  secret: { accent: "#009f6e", symbol: "lock", icon: "lock" },
+  secret: { accent: SECRET_CHIP_ACCENT, symbol: "lock", icon: "lock" },
   response: { accent: "#7f8793", symbol: "", icon: null },
 } as const satisfies Record<string, Look>;
 

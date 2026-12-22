@@ -103,6 +103,7 @@ import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
+import { AnswerWithSecrets } from "./AnswerWithSecrets.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import {
   inlineReferencedAttachmentIds,
@@ -1310,14 +1311,16 @@ function WorkRowDetail(props: {
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
       <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
-        {entries.map(({ id, question, text, attachments }) => (
+        {entries.map(({ id, question, text, parts, attachments }) => (
           <View key={id} layout={{ gap: 4 }}>
             {question ? (
               <Text fontSize={14} color={theme.muted}>
                 {question}
               </Text>
             ) : null}
-            {text ? (
+            {parts.some((part) => typeof part !== "string") ? (
+              <AnswerWithSecrets parts={parts} />
+            ) : text ? (
               <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
                 {text}
               </Text>

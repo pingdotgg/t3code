@@ -32,7 +32,6 @@ import {
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard";
 import { claudeSkillInvocation, commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import {
@@ -71,6 +70,7 @@ import { Button, InlineButton } from "../ui/button";
 import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -997,17 +997,32 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   );
 }
 
-// A copied key keeps its file reference. Other answers are plain text, which this would escape.
+// A copied key keeps its file reference; the text around it copies as shown.
 function copyAnswerWithSecrets(event: ClipboardEvent<HTMLElement>) {
-  const selection = event.currentTarget.ownerDocument.getSelection();
+  const { ownerDocument } = event.currentTarget;
+  const selection = ownerDocument.getSelection();
   if (!selection || selection.isCollapsed) return;
   const chips = event.currentTarget.querySelectorAll("[data-markdown-copy]");
   if (!Array.from(chips).some((chip) => selection.containsNode(chip, true))) return;
-  const payload = chatMarkdownClipboardPayload(selection);
-  if (!payload) return;
+  // `innerText` gives blocks their line breaks only while laid out.
+  const copy = ownerDocument.createElement("div");
+  copy.className = "fixed -start-full whitespace-pre-wrap";
+  for (let index = 0; index < selection.rangeCount; index += 1) {
+    const range = selection.getRangeAt(index);
+    const ancestor = range.commonAncestorContainer;
+    const element = isElementOfAnyWindow(ancestor) ? ancestor : ancestor.parentElement;
+    // A range inside a chip clones only its label.
+    const chip = element?.closest("[data-markdown-copy]");
+    copy.append(chip ? chip.cloneNode(true) : range.cloneContents());
+  }
+  for (const chip of copy.querySelectorAll("[data-markdown-copy]")) {
+    chip.replaceWith(chip.getAttribute("data-markdown-copy") ?? "");
+  }
+  ownerDocument.body.append(copy);
+  const text = copy.innerText;
+  copy.remove();
   event.preventDefault();
-  event.clipboardData.setData("text/plain", payload.text);
-  event.clipboardData.setData("text/html", payload.html);
+  event.clipboardData.setData("text/plain", text);
 }
 
 function QuestionAnswerHistory({
