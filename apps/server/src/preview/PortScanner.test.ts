@@ -1391,6 +1391,64 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
   },
 );
 
+// https://github.com/pingdotgg/t3code/issues/63190
+effectIt.effect("finds an agent's macOS server whose process.title hides its environment", () => {
+  const thread = ThreadId.make("thread-agent");
+  const marker = `${PortScanner.AGENT_THREAD_ENV}=${thread}`;
+  // `nohup next dev &`: the tool shell has exited, and Node's process.title leaves `ps -E` only
+  // the title of the process that listens.
+  const processes = [
+    { pid: 4300, parent: process.pid, group: 4300, command: "claude", environment: marker },
+    { pid: 4500, parent: 1, group: 4400, command: "node next dev", environment: marker },
+    { pid: 4600, parent: 4500, group: 4400, command: "next-server (v16.4.6)", environment: "" },
+  ];
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) => {
+            if (isLsofProbe(input)) {
+              return Effect.succeed(processOutput("p4600\ncnode\nn127.0.0.1:47101\n"));
+            }
+            const pidsAt = input.args.indexOf("-p");
+            const pids = pidsAt === -1 ? null : input.args[pidsAt + 1]!.split(",").map(Number);
+            const columns = input.args[input.args.indexOf("-o") + 1]!.split(",");
+            return Effect.succeed(
+              processOutput(
+                processes
+                  .filter(({ pid }) => pids === null || pids.includes(pid))
+                  .map((row) =>
+                    columns
+                      .map((column) => {
+                        if (column === "pid=") return row.pid;
+                        if (column === "ppid=") return row.parent;
+                        if (column === "pgid=") return row.group;
+                        return input.args.includes("-E")
+                          ? `${row.command} ${row.environment}`
+                          : row.command;
+                      })
+                      .join(" "),
+                  )
+                  .join("\n"),
+              ),
+            );
+          },
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    // Without this the idle release closes the session and kills the server with it.
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(Effect.provide(layer));
+});
+
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
   // macOS `U` state: the killed child never reports exit, so the spawner's release never ends.
   const spawner = ChildProcessSpawner.make(() =>
