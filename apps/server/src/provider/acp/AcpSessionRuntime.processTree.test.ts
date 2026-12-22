@@ -3,10 +3,15 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it, vi } from "@effect/vitest";
+import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 
@@ -294,6 +299,46 @@ describe("terminatePosixOwnedProcessTree", () => {
       });
       expect(fixture.processes.get(100)?.state).toBe("Z");
       expect(fixture.processes.get(110)?.state).toBe("Z");
+    }),
+  );
+
+  it.live("marks teardown before the force-kill finalizer stops an ACP scope", () =>
+    Effect.gen(function* () {
+      if (HostProcess.Platform.defaultValue() !== "linux") return;
+      const stopped = yield* Deferred.make<{
+        readonly unit: string;
+        readonly sigkill: boolean | undefined;
+      }>();
+      const scope = yield* Scope.make();
+      yield* AcpSessionRuntime.make({
+        cwd: process.cwd(),
+        clientInfo: { name: "t3-test", version: "0.0.0" },
+        ownDetachedProcessGroup: true,
+        processGroupPlatform: "linux",
+        spawn: {
+          command: "/bin/sh",
+          args: ["-c", "trap 'kill -KILL $$' TERM; exec sleep 60"],
+          shell: false,
+        },
+      }).pipe(
+        Effect.provideService(Scope.Scope, scope),
+        Effect.provideService(HostProcess.Platform, "linux"),
+        Effect.provideService(
+          SecureRandom.SecureRandom,
+          SecureRandom.make((size) => new Uint8Array(size).fill(8)),
+        ),
+        Effect.provideService(AgentScope, {
+          ...AgentScope.defaultValue(),
+          wrap: ({ command, args }) =>
+            Effect.succeed({ command, args, unit: "t3code-acp-finalizer.scope" }),
+          stop: (unit, options) =>
+            Deferred.succeed(stopped, { unit, sigkill: options?.sigkill }).pipe(Effect.asVoid),
+        }),
+        Effect.provide(NodeServices.layer),
+      );
+      yield* Scope.close(scope, Exit.void);
+      const result = yield* Deferred.await(stopped);
+      expect(result).toEqual({ unit: "t3code-acp-finalizer.scope", sigkill: false });
     }),
   );
 });

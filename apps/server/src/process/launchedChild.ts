@@ -4,6 +4,7 @@ import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
 
 import * as EffectNodeStream from "@effect/platform-node/NodeStream";
+import { exitSignalFromCause } from "@t3tools/shared/AgentScope";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -28,14 +29,12 @@ export type Spawn = (
 export const spawnNative: Spawn = (command, args, options) =>
   NodeChildProcess.spawn(command, args, { ...options, stdio: [...options.stdio] });
 
-// Effect reports a signal exit only as this message.
-const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
-
 /** A ChildProcess whose streams exist at once and connect when the command starts. */
 class LaunchedChild extends NodeEvents.EventEmitter {
   pid: number | undefined;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
+  exitStatusLost = false;
   killed = false;
   readonly stdio: ReadonlyArray<NodeStream.PassThrough | null>;
   pendingSignal: NodeJS.Signals | undefined;
@@ -141,19 +140,21 @@ export const makeLaunch =
       child.pid = handle.pid;
       child.emit("spawn");
       if (child.pendingSignal !== undefined) child.kill(child.pendingSignal);
-      const [code, exitSignal] = yield* handle.exitCode.pipe(
-        Effect.map((code): [number | null, NodeJS.Signals | null] => [code, null]),
-        Effect.catch((error) =>
-          Effect.succeed<[number | null, NodeJS.Signals | null]>([
+      const [code, exitSignal, exitStatusLost] = yield* handle.exitCode.pipe(
+        Effect.map((code): [number | null, NodeJS.Signals | null, boolean] => [code, null, false]),
+        Effect.catch((error) => {
+          const matched = exitSignalFromCause(error);
+          return Effect.succeed<[number | null, NodeJS.Signals | null, boolean]>([
             null,
-            (SIGNAL_EXIT.exec(String((error.cause as Error | undefined)?.message))?.[1] ??
-              "SIGKILL") as NodeJS.Signals,
-          ]),
-        ),
+            matched ?? "SIGKILL",
+            matched === undefined,
+          ]);
+        }),
       );
       signal?.removeEventListener("abort", abort);
       child.exitCode = code;
       child.signalCode = exitSignal;
+      child.exitStatusLost = exitStatusLost;
       // Node destroys a child's stdin on exit; ending each input closes its pipe.
       for (const [, stream] of inputs) stream.end();
       child.emit("exit", code, exitSignal);

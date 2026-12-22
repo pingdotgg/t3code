@@ -1,5 +1,8 @@
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
 export interface AgentProcess {
@@ -22,22 +25,30 @@ export interface AgentScopeShape {
     readonly env?: NodeJS.ProcessEnv | undefined;
     /** Terminals may survive restarts; agents must remain eligible for orphan cleanup. */
     readonly survivesRestart?: boolean | undefined;
-    /**
-     * Keep a shared process running after a tool OOM when supported.
-     * Falls back to ordinary scope behavior on older systemd.
-     */
+    /** Serves several threads: left out of per-thread memory reporting and never force-stopped by one thread. */
     readonly shared?: boolean | undefined;
   }) => Effect.Effect<AgentScopeCommand>;
   readonly oomKilled: (threadId: string) => Effect.Effect<boolean>;
   /**
    * Reaps processes left after the owning agent exits, including setsid
-   * descendants outside its process group. Preserves systemd OOM diagnosis.
+   * descendants outside its process group. Pass `sigkill: true` when the root
+   * process itself exited due to SIGKILL so a continuing scope can check OOM evidence.
+   * Pass `pid` when available to avoid racing an in-flight `hold()` call.
    */
-  readonly stop: (unit: string) => Effect.Effect<void>;
+  readonly stop: (
+    unit: string,
+    options?: {
+      readonly sigkill?: boolean | undefined;
+      readonly pid?: number | undefined;
+      /** Delays only the stop command so OOM evidence is checked immediately on exit. */
+      readonly stopDelay?: Duration.Input | undefined;
+    },
+  ) => Effect.Effect<void>;
   /**
    * Windows has no scope to launch into: once the agent is running, this puts it in a job
    * object that `stop` ends, so background work whose shell has exited ends with it.
-   * Elsewhere the scope already holds the agent.
+   * Elsewhere the scope already holds the agent; Linux records its PID to tell the agent's
+   * own OOM kill from a tool's.
    */
   readonly hold: (unit: string, pid: number) => Effect.Effect<void>;
   /** Windows only: the processes in the unit's job, including workers whose shell has exited. */
@@ -74,6 +85,60 @@ export function trackAgentProcess(
       Effect.flatMap((unregister) => Scope.addFinalizer(scope, Effect.sync(unregister))),
     ),
   );
+}
+
+// Effect reports a signal exit only as this message.
+const SIGNAL_EXIT = /receipt of signal: '(SIG[A-Z0-9]+)'/;
+
+/** Signal name from an Effect ChildProcess `exitCode` failure, if reported. */
+export function exitSignalFromCause(error: unknown): NodeJS.Signals | undefined {
+  const inner =
+    typeof error === "object" && error !== null && "cause" in error ? error.cause : error;
+  if (!(inner instanceof Error)) return undefined;
+  return SIGNAL_EXIT.exec(inner.message)?.[1] as NodeJS.Signals | undefined;
+}
+
+/** True when an Effect ChildProcess `exitCode` failure came from SIGKILL. */
+export function isSigkillExitCause(error: unknown): boolean {
+  return exitSignalFromCause(error) === "SIGKILL";
+}
+
+/** Ensures `agentScope.stop` runs once on success, uninterruptibly, retries after failure, and preserves unexpected SIGKILL intent. */
+export function createScopeStopper(agentScope: AgentScopeShape, unit: string | undefined) {
+  let done: Deferred.Deferred<void> | undefined;
+  let tearingDown = false;
+  return {
+    beginTeardown: Effect.sync(() => {
+      tearingDown = true;
+    }),
+    isTearingDown: () => tearingDown,
+    stop: (sigkill?: boolean, pid?: number, stopDelay?: Duration.Input) => {
+      if (unit === undefined) return Effect.void;
+      // Capture intent before deferring so a later beginTeardown() cannot erase an observed exit.
+      const unexpectedSigkill = sigkill === true && !tearingDown;
+      return Effect.uninterruptible(
+        Effect.suspend(() => {
+          if (done !== undefined) return Deferred.await(done);
+          const next = Deferred.makeUnsafe<void>();
+          done = next;
+          return agentScope
+            .stop(unit, {
+              sigkill: unexpectedSigkill,
+              ...(pid === undefined ? {} : { pid }),
+              ...(stopDelay === undefined ? {} : { stopDelay }),
+            })
+            .pipe(
+              Effect.onExit((exit) =>
+                Effect.sync(() => {
+                  if (Exit.isFailure(exit) && done === next) done = undefined;
+                  Deferred.doneUnsafe(next, exit);
+                }),
+              ),
+            );
+        }),
+      );
+    },
+  };
 }
 
 export interface AgentControlGroups {

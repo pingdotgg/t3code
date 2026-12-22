@@ -33,6 +33,8 @@ import {
   trackAgentProcess,
   AgentScope,
   AgentScopeThreadId,
+  createScopeStopper,
+  isSigkillExitCause,
   RAISE_OOM_SCORE_LINE,
 } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -1479,9 +1481,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       : { ...scopedLaunch, shell: false };
   // Finalizers run in reverse order: reap detached work after terminating the agent.
   const scopeUnit = scopedLaunch?.unit;
-  const stopScope =
-    scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
-  yield* Scope.addFinalizer(runtimeScope, stopScope);
+  const stopper = createScopeStopper(agentScope, scopeUnit);
+  yield* Scope.addFinalizer(runtimeScope, stopper.stop());
   const containedSpawnCommand =
     linuxCgroupLease === undefined
       ? scopedSpawnCommand
@@ -1524,12 +1525,17 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       ),
     );
 
+  // Reverse finalizer order: mark teardown before the spawner finalizer sends SIGKILL.
+  yield* Scope.addFinalizer(runtimeScope, stopper.beginTeardown);
   yield* trackAgentProcess(agentScope, runtimeScope, child.pid, "acp", yield* AgentScopeThreadId);
   // Detached children can keep stdout open, delaying protocol termination.
   if (scopeUnit !== undefined) {
     yield* agentScope.hold(scopeUnit, child.pid);
     yield* child.exitCode.pipe(
-      Effect.matchEffect({ onFailure: () => stopScope, onSuccess: () => stopScope }),
+      Effect.matchEffect({
+        onFailure: (cause) => stopper.stop(isSigkillExitCause(cause)),
+        onSuccess: () => stopper.stop(false),
+      }),
       Effect.forkIn(runtimeScope),
     );
   }
@@ -1635,6 +1641,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     },
   );
   const terminateOwnedProcessGroupImpl = Effect.gen(function* () {
+    yield* stopper.beginTeardown;
     if (options.ownDetachedProcessGroup !== true) return;
     if (options.processGroupPlatform === undefined) {
       return yield* new AcpProcessGroupTerminationError({
@@ -1685,7 +1692,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
             : signalOwnedProcessGroup("SIGKILL").pipe(Effect.asVoid);
     yield* Scope.addFinalizer(
       runtimeScope,
-      Effect.uninterruptible(forceTerminateOwnedProcessGroup).pipe(
+      stopper.beginTeardown.pipe(
+        Effect.andThen(Effect.uninterruptible(forceTerminateOwnedProcessGroup)),
         Effect.ignoreCause({ log: true }),
       ),
     );
@@ -1699,6 +1707,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
         ),
         Effect.catch((error) =>
           Effect.gen(function* () {
+            yield* stopper.beginTeardown;
             yield* recordTermination(error);
             yield* Deferred.fail(stderrFailure, error);
             yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
@@ -2591,6 +2600,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const retireRuntime = Effect.fn("AcpSessionRuntime.retireRuntime")(function* (
     error: EffectAcpErrors.AcpError,
   ) {
+    yield* stopper.beginTeardown;
     yield* recordTermination(error);
     yield* child.kill({ forceKillAfter: "1 second" }).pipe(Effect.ignore);
   });

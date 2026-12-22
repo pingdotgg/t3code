@@ -1,5 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- the SDK handshake is Promise-based and its startup deadline runs before an Effect resource exists
 // The SDK owns process shutdown; native deadlines cover initialize before an Effect resource exists.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- /proc/<pid>/stat must be checked synchronously inside close().
+import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.realPath is Node's JS realpath; museCanonicalPath needs the native one.
 import * as NodeFSP from "node:fs/promises";
 
@@ -62,6 +64,7 @@ export interface MuseSdkHostOptions {
   readonly startupTimeoutMs?: number;
   readonly onProcessExit?: (exit: ProcessExit) => void;
   readonly onProcessSpawn?: (pid: number) => void;
+  readonly onBeforeClose?: () => void;
 }
 
 import { makeMuseEnvironment } from "./capabilities.ts";
@@ -163,18 +166,47 @@ export async function createMuseSdkHost(
 ): Promise<MuseSdkHost> {
   options.signal?.throwIfAborted();
   const launch = options.launch ?? { command: options.binaryPath, args: [] };
+  let spawnedPid: number | undefined;
+  let childExited = false;
+  let closeRequested = false;
+  const isChildAlive = () => {
+    if (childExited) return false;
+    if (spawnedPid === undefined) return true;
+    try {
+      process.kill(spawnedPid, 0);
+    } catch {
+      return false;
+    }
+    try {
+      const stat = NodeFS.readFileSync(`/proc/${spawnedPid}/stat`, "utf8");
+      const state = stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
+      return state !== "Z" && state !== "X" && state !== "x";
+    } catch {
+      return true;
+    }
+  };
   const handshake = spawn({
     command: launch.command,
     args: [...launch.args, ...(options.launchArgs ?? []), ...museServeArgs(options)],
     ...(options.cwd ? { cwd: options.cwd } : {}),
     env: options.environment ?? makeMuseEnvironment(),
     shutdownTimeoutMs: 10_000,
-    ...(options.onProcessExit ? { onProcessExit: options.onProcessExit } : {}),
-    ...(options.onProcessSpawn ? { onProcessSpawn: options.onProcessSpawn } : {}),
+    onProcessExit: (exit) => {
+      childExited = true;
+      options.onProcessExit?.(exit);
+    },
+    onProcessSpawn: (pid) => {
+      spawnedPid = pid;
+      options.onProcessSpawn?.(pid);
+    },
   });
   let closePromise: Promise<void> | undefined;
   const close = () => {
     options.signal?.removeEventListener("abort", onAbort);
+    if (!closeRequested && isChildAlive()) {
+      closeRequested = true;
+      options.onBeforeClose?.();
+    }
     return (closePromise ??= handshake.close().then(() => undefined));
   };
   let rejectStartup: (reason: unknown) => void = () => {};

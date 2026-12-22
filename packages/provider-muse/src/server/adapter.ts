@@ -25,7 +25,7 @@ import {
 } from "@t3tools/contracts";
 import type { MuseSettings } from "../settings.ts";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
-import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
+import { trackAgentProcess, AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Cause from "effect/Cause";
@@ -1740,13 +1740,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         });
         // Finalizers run in reverse order: reap detached work after closing the host.
         const scopeUnit = launch.unit;
-        const stopScope =
-          scopeUnit === undefined ? Effect.void : yield* Effect.cached(agentScope.stop(scopeUnit));
-        yield* Scope.addFinalizer(scope, stopScope);
+        const stopper = createScopeStopper(agentScope, scopeUnit);
+        yield* Scope.addFinalizer(scope, stopper.stop());
         const runSync = Effect.runSyncWith(yield* Effect.context<never>());
         const processExited = yield* Deferred.make<ProcessExit>();
+        let exitTeardown: boolean | undefined;
         // Observe raw exit before acquisition: inherited stdout can also block startup cleanup.
-        yield* Deferred.await(processExited).pipe(Effect.andThen(stopScope), Effect.forkIn(scope));
+        yield* Deferred.await(processExited).pipe(
+          Effect.andThen((exit) =>
+            stopper.stop(exit.signal === "SIGKILL" && exitTeardown !== true),
+          ),
+          Effect.forkIn(scope),
+        );
         const created = yield* Effect.acquireRelease(
           createMuseSdkHostEffect(
             {
@@ -1756,7 +1761,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               environment,
               runtimeMode: input.runtimePolicy.runtimeMode,
               onProcessExit: (exit) => {
+                exitTeardown ??= stopper.isTearingDown();
                 Deferred.doneUnsafe(processExited, Effect.succeed(exit));
+              },
+              onBeforeClose: () => {
+                runSync(stopper.beginTeardown);
               },
               onProcessSpawn: (pid) =>
                 runSync(

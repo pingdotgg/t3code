@@ -110,7 +110,7 @@ import {
   MCP_APP_OUTPUT_KEY,
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
-import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
@@ -530,7 +530,7 @@ const CLAUDE_GROUP_WATCH_SCRIPT = [
  */
 export function spawnClaudeProcessGroup(
   options: ClaudeSpawnOptions,
-  onExit?: () => void,
+  onExit?: (sigkill?: boolean) => void,
   onStderr: (text: string) => void = () => {},
   onStderrClose: () => void = () => {},
   register?: (pid: number) => () => void,
@@ -558,14 +558,15 @@ export function spawnClaudeProcessGroup(
   let forget: (() => void) | undefined;
   // Always drained, so a chatty CLI never blocks on a full stderr pipe.
   child.stderr?.setEncoding("utf8").on("data", onStderr).once("close", onStderrClose);
-  child.once("exit", () => {
+  child.once("exit", (_code, signal) => {
     try {
       signalProcessGroup(child.pid ?? 0, "SIGKILL");
     } catch {}
     try {
       forget?.();
     } catch {}
-    onExit?.();
+    const lostExit = "exitStatusLost" in child && child.exitStatusLost === true;
+    onExit?.(!lostExit && signal === "SIGKILL");
   });
   const gate = child.stdio[4];
   const release = (pid: number) => {
@@ -1890,13 +1891,14 @@ export const makeClaudeQueryRunner = (
             };
       const unit = launch?.unit;
       let startedStdio = false;
+      const stopper = createScopeStopper(agentScope, unit);
+      let spawnedPid: number | undefined;
       const stopScope =
         unit === undefined
           ? undefined
-          : () => {
-              // Let MCP children handle EOF and SIGINT before stopping the whole scope.
-              const stop = agentScope.stop(unit);
-              runFork(startedStdio ? Effect.delay(stop, "2 seconds") : stop);
+          : (sigkill?: boolean) => {
+              // Let MCP children handle EOF and SIGINT before stopping; OOM diagnosis runs at once.
+              runFork(stopper.stop(sigkill, spawnedPid, startedStdio ? "2 seconds" : undefined));
             };
       // Only a CLI that fails before its first message explains itself on
       // stderr. The known root refusal becomes a curated failure; any other
@@ -1931,7 +1933,14 @@ export const makeClaudeQueryRunner = (
               providerProcesses.register,
               launchChild,
             );
-            if (unit === undefined) {
+            if (unit !== undefined) {
+              const hold = (pid: number) => {
+                spawnedPid = pid;
+                runFork(agentScope.hold(unit, pid));
+              };
+              if (child.pid !== undefined) hold(child.pid);
+              else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
+            } else {
               const track = (pid: number) => {
                 const unregister = agentScope.processes?.register(
                   pid,
@@ -1958,7 +1967,7 @@ export const makeClaudeQueryRunner = (
             const hold = (pid: number) => runFork(agentScope.hold(unit, pid));
             if (child.pid !== undefined) hold(child.pid);
             else child.once("spawn", () => child.pid !== undefined && hold(child.pid));
-            child.once("exit", stopScope);
+            child.once("exit", () => stopScope(false));
           }
           child.stderr.setEncoding("utf8").on("data", (chunk: string) => options.stderr?.(chunk));
           return child;
@@ -2161,7 +2170,8 @@ export const makeClaudeQueryRunner = (
               }),
             ).pipe(
               Effect.onError(() =>
-                Queue.shutdown(promptQueue).pipe(
+                stopper.beginTeardown.pipe(
+                  Effect.andThen(Queue.shutdown(promptQueue)),
                   // SDK disposal can return before process exit; await the owned child's exit before retrying.
                   Effect.andThen(
                     Effect.tryPromise({
@@ -2513,13 +2523,17 @@ export const makeClaudeQueryRunner = (
           ),
         ),
         // A job started since the last poll is recorded before the CLI is told to exit.
-        close: Effect.suspend(() => {
-          // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
-          // because the SDK then rejects every interrupt.
-          if (processExit && sessionId && !stopped && !closed) noteClosing(sessionId, processExit);
-          closed = true;
-          return processExited || descendants === undefined ? Effect.void : descendants.refresh;
-        }).pipe(
+        close: stopper.beginTeardown.pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              // A Stop waits for its own CLI, and a forced Stop gives it up. The first close decides,
+              // because the SDK then rejects every interrupt.
+              if (processExit && sessionId && !stopped && !closed)
+                noteClosing(sessionId, processExit);
+              closed = true;
+              return processExited || descendants === undefined ? Effect.void : descendants.refresh;
+            }),
+          ),
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeStdio),
           Effect.andThen(closeClaudeQuery(queryRuntime)),
