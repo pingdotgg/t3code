@@ -323,6 +323,19 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         },
       );
+      // A compatible gateway can return the HTTP code itself as the status.
+      assert.deepEqual(
+        yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, Buffer.from("\u0012+402 (code 402): insufficient credit balance\u001a")],
+        ]),
+        reusable({
+          class: "provider_error",
+          message: "insufficient credit balance",
+          code: "402",
+          retryable: false,
+        }),
+      );
       // A prompt the watchdog retired keeps an absolute reset time but drops a relative one.
       assert.deepEqual(
         (yield* turn(
