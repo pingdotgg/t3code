@@ -2797,6 +2797,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
     )
       return;
+    // Awake siblings can receive order keys too. Only project the rows that were snoozed.
+    const projectedAssignments =
+      target.section === "snoozed"
+        ? assignments.filter(({ id }) => sectionByThreadKey.get(id) === "snoozed")
+        : assignments;
     const drop = {
       key: activeKey,
       sourceSection: planned.source,
@@ -2819,7 +2824,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         target.section === "active" || target.section === "snoozed"
           ? new Map([...threadByKey].map(([key, thread]) => [key, thread.activeOrderKey ?? null]))
           : pinnedKeysById,
-      assignedKeys: new Map(assignments.map(({ id, orderKey }) => [id, orderKey])),
+      assignedKeys: new Map(projectedAssignments.map(({ id, orderKey }) => [id, orderKey])),
       ...(group ? { group } : {}),
     };
     setOptimisticDrop(drop);

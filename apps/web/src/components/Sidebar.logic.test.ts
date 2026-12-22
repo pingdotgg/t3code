@@ -663,9 +663,10 @@ describe("Working shelf (beta)", () => {
         { stored: "A", drag: "B", over: "A", before: "ABC", after: "BAC" },
         { stored: "B", drag: "A", over: "B", before: "ACDB", after: "CDBA" },
         { stored: "", drag: "A", over: "C", before: "ABCD", after: "BCAD" },
+        { stored: "", drag: "C", over: "A", before: "ABC", after: "CAB", awake: "B" },
       ])(
         "persists $before → $after with implied member positions",
-        ({ stored, drag, over, before, after }) => {
+        ({ stored, drag, over, before, after, awake }) => {
           const members = [...before].sort().map((id, index) => ({
             id,
             group: { id: "G", name: "Group" },
@@ -676,11 +677,15 @@ describe("Working shelf (beta)", () => {
           const sorted = sortActiveThreadsByOrderKey(members);
           expect(sorted.map((t) => t.id).join("")).toBe(before);
           const rows: SidebarListItem[] = [
+            marker("pinned-divider"),
+            ...(awake ? [heading("G"), member(awake, "G")] : []),
             marker("snoozed-header"),
             { kind: "group", section: "snoozed", group: "G", key: "heading:G" },
-            ...sorted.map(
-              ({ id }) => ({ kind: "thread", section: "snoozed", group: "G", key: id }) as const,
-            ),
+            ...sorted
+              .filter((t) => t.id !== awake)
+              .map(
+                ({ id }) => ({ kind: "thread", section: "snoozed", group: "G", key: id }) as const,
+              ),
           ];
           const target = resolveSidebarDropTarget(rows, drag, over)!;
           const plan = planSidebarThreadDrop({
@@ -688,7 +693,7 @@ describe("Working shelf (beta)", () => {
             activeSection: "snoozed",
             target,
             pinnedOrder: [],
-            activeOrder: [],
+            activeOrder: awake ? [awake] : [],
             pinnedKeysById: new Map(),
             activeKeysById: new Map([...activeSortKeys(members)].map(([t, key]) => [t.id, key])),
             impliedKeys: new Set(members.filter((t) => t.activeOrderKey === null).map((t) => t.id)),

@@ -266,6 +266,7 @@ type SidebarDropTarget = {
   readonly pinnedOrder: readonly string[];
   readonly activeOrder: readonly string[];
   readonly snoozedGroupOrder?: readonly string[];
+  readonly activeGroupMembers?: readonly string[];
   /** The headings and threads of the target section, in the order the drop gives them. */
   readonly rows: readonly string[];
   /** The group the dropped thread ends in. */
@@ -358,6 +359,12 @@ export function resolveSidebarDropTarget(
         .filter((item) => item.kind !== "marker" && item.section === section)
         .map(sidebarListItemId),
       snoozedGroupOrder,
+      activeGroupMembers: moved
+        .filter(
+          (item) =>
+            item.kind === "thread" && item.section === "active" && item.group === active.group,
+        )
+        .map(sidebarListItemId),
       bounds: {
         before: snoozedGroupOrder[position - 1] ?? null,
         after: snoozedGroupOrder[position + 1] ?? null,
@@ -617,6 +624,7 @@ export function planSidebarThreadDrop(input: {
     | "pinnedOrder"
     | "activeOrder"
     | "snoozedGroupOrder"
+    | "activeGroupMembers"
     | "bounds"
     | "heir"
     | "above"
@@ -758,13 +766,14 @@ export function planSidebarThreadDrop(input: {
       if (!moved?.length) return { kind: "none" };
       // Moving a group's first or oldest member can change the implied keys of its siblings.
       // Save those positions while the original anchors still define them.
-      const assignments = [...moved];
-      for (const id of order) {
+      const assignments = [];
+      for (const id of [...(target.activeGroupMembers ?? []), ...order]) {
         if (!input.impliedKeys?.has(id) || moved.some((write) => write.id === id)) continue;
         const orderKey = activeKeysById.get(id);
         if (orderKey == null || !writable.has(id)) return { kind: "none" };
         assignments.push({ id, orderKey });
       }
+      assignments.push(...moved);
       return {
         kind: "move-active",
         order,
