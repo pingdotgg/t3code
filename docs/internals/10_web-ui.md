@@ -28,7 +28,8 @@ Style with Tailwind classes in the component that renders the element.
 
 Names, titles and comments can be right to left in any interface language. `truncate`,
 `line-clamp-*`, tooltips, `Input` and `Textarea` already follow the first letter of their text, so a
-call site needs nothing. Do not add `dir` only to repeat that.
+call site needs nothing. Do not add `dir` only to repeat that. Monospace inputs stay left to right;
+set `dir="ltr"` on any other field that holds a path.
 
 Set `dir={textDirection(text)}` where the first letter is a poor guide or the default does not reach:
 

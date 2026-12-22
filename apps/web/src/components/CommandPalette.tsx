@@ -3701,6 +3701,7 @@ function OpenCommandPaletteDialog(props: {
                 : undefined,
         placeholder: inputPlaceholder,
         "aria-describedby": inputAccessory ? submitButtonId : undefined,
+        ...(isBrowsing ? { dir: "ltr" } : {}),
         ...(isSubmenu
           ? {
               startAddon: (
