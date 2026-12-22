@@ -44,7 +44,8 @@ const runServerCommand = Effect.fnUntraced(function* (
 ) {
   // First: a supervisor can also stop the server while it is still starting.
   yield* markServerRunning;
-  // Before config resolution, which claims a port and creates directories.
+  // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
+  // the application later, while the login shell runs.
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
     Promise.all([import("../serverStartup.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
