@@ -60,7 +60,10 @@ describe("mobile overview review status", () => {
 
   it("shows a comment-only review submitted after an earlier verdict was dismissed", () => {
     const dismissed = review("DISMISSED", "2026-01-01T01:00:00Z");
-    const commented = review("COMMENTED", "2026-01-02T01:00:00Z");
+    const commented = {
+      ...review("COMMENTED", "2026-01-02T01:00:00Z"),
+      body: "still worth a look",
+    };
     const result = pullRequestReviewSummary({ reviewers: [] }, activity([dismissed, commented]));
     expect(result.title).toBe("Reviews");
     expect(result.reviews.map((review) => review.id)).toEqual([commented.id]);

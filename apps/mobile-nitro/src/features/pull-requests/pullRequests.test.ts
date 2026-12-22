@@ -300,6 +300,26 @@ describe("pullRequestReviewSummary", () => {
       ).title,
     ).toBe("Awaiting review");
   });
+
+  it("shows a comment-only review submitted after an earlier verdict was dismissed", () => {
+    const dismissed = comment("reviewer", "2026-11-01T01:00:00Z", {
+      id: "dismissed",
+      kind: "review",
+      reviewState: "dismissed",
+    });
+    const commented = comment("reviewer", "2026-11-02T01:00:00Z", {
+      id: "commented",
+      kind: "review",
+      reviewState: "commented",
+    });
+    const result = pullRequestReviewSummary(
+      { reviewers: [] },
+      activity({ comments: [dismissed, commented] }),
+      mSource,
+    );
+    expect(result.title).toBe("Reviews");
+    expect(result.reviews.map((review) => review.id)).toEqual(["commented"]);
+  });
 });
 
 type ActionDetail = PullRequestActionSubject;
