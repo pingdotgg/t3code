@@ -2158,7 +2158,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   const runWithSshAuth = Effect.fn("ssh/tunnel.runWithSshAuth")(function* <T>(
     input: SshAuthOperationInput<T>,
-    retried = false,
+    /** Secrets the user entered in the logins before this one. Null for the first login. */
+    enteredBefore: number | null = null,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
     if (!promptService.isAvailable) {
@@ -2169,7 +2170,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const cache = authSecrets.get(input.key) ?? new Map<string, string>();
     // Try the logins that need no secret first: with a second key that works, the user is not
     // asked for the passphrase of the first.
-    const batchMode = !retried && cache.size === 0;
+    const batchMode = enteredBefore === null && cache.size === 0;
+    let entered = 0;
     authSecrets.set(input.key, cache);
     const openPrompts = yield* SubscriptionRef.make(0);
     const cancelled = yield* Deferred.make<never, SshPasswordPromptError>();
@@ -2190,6 +2192,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           return yield* new SshPasswordPromptError({
             message: `SSH authentication cancelled for ${hostSpec}.`,
           });
+        }
+        if (prompt.kind === "secret") {
+          entered += 1;
         }
         return answer;
       },
@@ -2216,15 +2221,18 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             yield* Effect.logWarning("ssh.auth.failed", {
               ...sshTargetLogFields(input.target),
               key: input.key,
-              retried,
+              entered,
               batchMode,
               cause: error,
             });
             authSecrets.delete(input.key);
-            if (retried || SshAuth.isSshAgentSigningFailure(error)) {
+            // An ssh that asks only once ends on the first typo, so one wrong answer gets another
+            // login.
+            const askAgain = enteredBefore === null || (enteredBefore === 0 && entered === 1);
+            if (!askAgain || SshAuth.isSshAgentSigningFailure(error)) {
               return yield* error;
             }
-            return yield* runWithSshAuth(input, true);
+            return yield* runWithSshAuth(input, entered);
           }),
         ),
         // ssh keeps waiting for a touch after the user cancelled, so stop it here.
@@ -2399,6 +2407,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return tunnelEntry;
   });
 
+  const startAskpassClient = Effect.forkDetach(SshAuth.prepareSshAskpassClient()).pipe(
+    Effect.map(Fiber.join),
+  );
+
   const ensureTunnelEntry = Effect.fn("ssh/tunnel.ensureTunnelEntry")(function* (
     key: string,
     resolvedTarget: DesktopSshEnvironmentTarget,
@@ -2476,6 +2488,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         remotePort: entry.remotePort,
         cause: readinessExit.cause,
       });
+      askpassClient ??= yield* startAskpassClient;
       // Closing a stale forward must not run the manager-owned remote stop.
       tunnels.delete(key);
       yield* closeTunnelEntry(entry);
@@ -2509,8 +2522,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...sshTargetLogFields(target),
       issuePairingToken: requestOptions?.issuePairingToken === true,
     });
-    // Ready by the time ssh has resolved the target, so no login waits for it.
-    const askpassClient = Fiber.join(yield* Effect.forkDetach(SshAuth.prepareSshAskpassClient()));
+    // Ready by the time ssh has resolved the target, so no login waits for it. A tunnel that is
+    // already open may need no login.
+    const alias = (target.alias || target.hostname).trim();
+    const hasTunnel = [...tunnels.values()].some((entry) => entry.target.alias === alias);
+    const askpassClient = hasTunnel ? undefined : yield* startAskpassClient;
     const baseResolved = yield* resolveSshTarget(target.alias || target.hostname);
     const resolvedTarget: DesktopSshEnvironmentTarget = {
       ...baseResolved,

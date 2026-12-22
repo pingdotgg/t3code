@@ -1948,6 +1948,39 @@ describe("ssh prompts", () => {
     }),
   );
 
+  it.effect("asks again after a mistyped password, and gives up after the second", () =>
+    Effect.gen(function* () {
+      for (const [typed, connects] of [
+        [["typo", "right"], true],
+        [["typo", "typo", "right"], false],
+      ] as const) {
+        const password = "julius@devbox's password: ";
+        let asked = 0;
+        // With NumberOfPasswordPrompts 1, ssh exits after one wrong answer.
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const args = commandArgs(command);
+            if (args.includes("-G")) return makeSuccessfulProcess("");
+            if (args.includes("BatchMode=yes") || (yield* askFrom(command, password)) !== "right") {
+              return failedProcess("Permission denied (password).\n");
+            }
+            return args.includes("-N")
+              ? makeRunningProcess(() => undefined)
+              : makeSuccessfulProcess('{"remotePort":3773}\n');
+          }),
+        );
+        const layer = promptLayer(spawner, () => Effect.sync(() => typed[asked++] ?? null));
+        const result = yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          return yield* Effect.result(manager.ensureEnvironment(target));
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        assert.equal(Result.isSuccess(result), connects);
+        assert.equal(asked, 2);
+      }
+    }),
+  );
+
   it.effect("reconnects with a key that needs no secret instead of asking for another's", () =>
     Effect.gen(function* () {
       const spawner = ChildProcessSpawner.make((command) =>
