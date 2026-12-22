@@ -452,6 +452,24 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps ODT Symbol font numbers raised or lowered", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "symbol-scripts.odt");
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles>' +
+          '<style:style style:name="Sup" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Sub" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="sub 58%"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p>10<text:span text:style-name="Sup">\uf032</text:span> H<text:span text:style-name="Sub">\uf032</text:span>O x<text:span text:style-name="Sup">\uf02d</text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "10\u00b2 H\u2082O x\u207b",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("keeps paragraphs apart around an empty table in an inline ODT text box", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
