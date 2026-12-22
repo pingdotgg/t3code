@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import * as ClientState from "@t3tools/client-runtime/state/client-state";
 import { Connection, type ConnectionTarget } from "@t3tools/client-runtime/connection";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
@@ -12,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
+import { readTimelinePosition } from "../components/chat/timelineScrollAnchoring";
 import { isGuestPage } from "../guestPage";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
@@ -45,6 +47,10 @@ const layerSnapshotLoader = Layer.mergeAll(
   ThreadHistoryController.layer,
   PullRequestDiffLoader.layer,
   Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true),
+  Layer.succeed(
+    ClientCapabilities.ThreadOpensAwayFromEnd,
+    (ref) => readTimelinePosition(scopedThreadKey(ref))?.atEnd === false,
+  ),
 );
 
 const layerClientState = ClientState.layer();

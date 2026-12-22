@@ -68,14 +68,14 @@ export function threadsThatWentIdle(
   const firstLooks = new Map<EnvironmentId, ThreadId[]>();
   if (idle.length > 1) {
     const leading = new Set<EnvironmentId>();
-    for (const [index, thread] of idle.slice(0, MAX_THREAD_FIRST_LOOKS).entries()) {
+    for (const [index, thread] of idle.entries()) {
       if (index < MAX_IDLE_PAGES_PER_UPDATE && !leading.has(thread.environmentId)) {
         leading.add(thread.environmentId);
         continue;
       }
       const threadIds = firstLooks.get(thread.environmentId) ?? [];
       firstLooks.set(thread.environmentId, threadIds);
-      threadIds.push(thread.id);
+      if (threadIds.length < MAX_THREAD_FIRST_LOOKS) threadIds.push(thread.id);
     }
   }
   return {

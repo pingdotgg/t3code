@@ -94,7 +94,9 @@ active connections stay manageable without extending the credential's lifetime.
   connection: most connections find nothing finished and must not pay for asking. A first look
   is held in memory only and is never saved or resumed from: its window is smaller than a page,
   so writing it would replace the longer copy an offline open reads. Opening one loads a
-  snapshot, and an offline open reads the saved copy.
+  snapshot, and an offline open reads the saved copy. So does a thread the client will reopen
+  at a remembered row above its end (`ThreadOpensAwayFromEnd`): the row is not in a first look,
+  and the web timeline restores its place once, on the first rows it gets.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

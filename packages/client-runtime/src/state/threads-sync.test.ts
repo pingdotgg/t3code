@@ -60,6 +60,7 @@ import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.t
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
 import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./threadHistoryMerge.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
 import {
   makeEnvironmentThreadState,
@@ -144,6 +145,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   ) => ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>;
   /** Held in memory for the harness's thread when it opens. */
   readonly firstLook?: OrchestrationV2ThreadDetailSnapshot;
+  /** Threads the client would reopen at a remembered row above their end. */
+  readonly opensAwayFromEnd?: ReadonlyArray<ThreadId>;
   /** The thread opens with no session. */
   readonly offline?: true;
   /** The test sends the completion marker itself instead of the fake server sending it first. */
@@ -366,6 +369,10 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
               Layer.succeed(Persistence.EnvironmentCacheStore, cache),
               Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
               Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
+              Layer.succeed(
+                ClientCapabilities.ThreadOpensAwayFromEnd,
+                (ref) => options?.opensAwayFromEnd?.includes(ref.threadId) === true,
+              ),
             ),
           ),
         ),
@@ -1377,6 +1384,63 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect("never queues a first look that Stop repaired, whatever replaces it", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached,
+          cachedHistory,
+          completionMarker: true,
+          firstLook: {
+            snapshotSequence: CACHED_SNAPSHOT_SEQUENCE + 4,
+            projection: cachedProjection([command("cached-command", "running")]),
+            historyCursor: "look",
+            hasMoreHistory: true,
+          },
+          ...serverItems({ "cached-command": command("cached-command", "completed", 0) }),
+        });
+        yield* awaitSubscriptionCount(harness, 1);
+        yield* harness.reconcilePendingWork;
+        expect(statuses(yield* SubscriptionRef.get(harness.threadState)).items).toEqual([
+          ["cached-command", "completed"],
+        ]);
+
+        // The page that replaces it has a run going, so it queues no save of its own.
+        yield* Queue.offer(
+          harness.inputs,
+          snapshot(
+            {
+              ...BASE_PROJECTION,
+              thread: { ...BASE_PROJECTION.thread, title: "Page" },
+              runs: [
+                {
+                  id: RunId.make("run-running"),
+                  threadId: THREAD_ID,
+                  ordinal: 1,
+                  providerInstanceId: BASE_PROJECTION.thread.providerInstanceId,
+                  modelSelection: BASE_PROJECTION.thread.modelSelection,
+                  providerThreadId: null,
+                  userMessageId: MessageId.make("message-running"),
+                  rootNodeId: null,
+                  activeAttemptId: null,
+                  status: "running",
+                  requestedAt: v2Now,
+                  startedAt: v2Now,
+                  completedAt: null,
+                  checkpointId: null,
+                  contextHandoffId: null,
+                },
+              ],
+            },
+            CACHED_SNAPSHOT_SEQUENCE + 5,
+          ),
+        );
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+        yield* TestClock.adjust("500 millis");
+        expect(yield* Ref.get(harness.savedThreads)).toEqual([]);
+      }),
+    );
+
     it.effect("keeps events that land while the server is asked", () =>
       Effect.gen(function* () {
         const asked = yield* Deferred.make<void>();
@@ -2378,8 +2442,10 @@ describe("EnvironmentThreads", () => {
     Effect.gen(function* () {
       const asked: Array<ReadonlyArray<ThreadId>> = [];
       const other = ThreadId.make("thread:other");
+      const scrolledUp = ThreadId.make("thread:scrolled-up");
       const harness = yield* makeHarness({
         socketSnapshots: true,
+        opensAwayFromEnd: [scrolledUp],
         httpSnapshot: {
           _tag: "present",
           snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
@@ -2409,8 +2475,8 @@ describe("EnvironmentThreads", () => {
       yield* harness.offerFirstLooks;
       yield* threads.loadFirstLooks(environmentId, [THREAD_ID]);
       expect(asked).toEqual([]);
-      yield* threads.loadFirstLooks(environmentId, [THREAD_ID, other]);
-      expect(asked).toEqual([[other]]);
+      yield* threads.loadFirstLooks(environmentId, [THREAD_ID, other, scrolledUp]);
+      expect(asked).toEqual([[other, scrolledUp]]);
       expect(yield* Ref.get(harness.backgroundSaves)).toEqual([]);
 
       const opened = yield* threads.changes({ environmentId, threadId: other }).pipe(
@@ -2418,6 +2484,17 @@ describe("EnvironmentThreads", () => {
         Stream.runHead,
       );
       expect(Option.getOrThrow(Option.getOrThrow(opened).data).thread.id).toBe(other);
+
+      // A first look holds only the end, so a thread left scrolled up opens as it would without.
+      const subscriptions = yield* SubscriptionRef.get(harness.subscriptionCount);
+      yield* Effect.forkScoped(
+        Stream.runDrain(threads.changes({ environmentId, threadId: scrolledUp })),
+      );
+      yield* awaitSubscriptionCount(harness, subscriptions + 1);
+      const reopened = yield* Stream.runHead(
+        threads.changes({ environmentId, threadId: scrolledUp }),
+      );
+      expect(Option.isNone(Option.getOrThrow(reopened).data)).toBe(true);
     }),
   );
 

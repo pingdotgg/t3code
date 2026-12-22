@@ -670,7 +670,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    if (shouldPersistThread(thread, next.history)) {
+    // A first look that an event or a repair changed is still a first look: never queue it.
+    if (!showsFirstLook && shouldPersistThread(thread, next.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -1107,7 +1108,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
+    if (
+      result._tag === "applied" &&
+      !showsFirstLook &&
+      shouldPersistThread(result.projection, result.history)
+    ) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -2026,12 +2031,18 @@ const make = Effect.gen(function* () {
   const isUnheld = (ref: ScopedThreadRef) =>
     activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
     SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
-  // One update's worth, oldest out first, so threads nobody opens cannot pile up.
-  const firstLooks = new Map<string, OrchestrationV2ThreadDetailSnapshot>();
-  const takeFirstLook = (key: string) => {
-    const look = firstLooks.get(key);
-    firstLooks.delete(key);
-    return look;
+  const opensAwayFromEnd = yield* ClientCapabilities.ThreadOpensAwayFromEnd;
+  // One update's worth per environment, oldest out first, so threads nobody opens cannot pile up.
+  const firstLooks = new Map<
+    EnvironmentIdType,
+    Map<ThreadIdType, OrchestrationV2ThreadDetailSnapshot>
+  >();
+  const takeFirstLook = (ref: ScopedThreadRef) => {
+    const looks = firstLooks.get(ref.environmentId);
+    const look = looks?.get(ref.threadId);
+    looks?.delete(ref.threadId);
+    // A first look holds only the thread's end, so the remembered row would not be in it.
+    return opensAwayFromEnd(ref) ? undefined : look;
   };
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
@@ -2069,9 +2080,7 @@ const make = Effect.gen(function* () {
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
-        for (const key of firstLooks.keys()) {
-          if (parseThreadKey(key).environmentId === environmentId) firstLooks.delete(key);
-        }
+        firstLooks.delete(environmentId);
       }),
     ),
     Effect.forkScoped,
@@ -2094,9 +2103,9 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume, () => takeFirstLook(key)).pipe(
-            Effect.map(SubscriptionRef.changes),
-          ),
+          makeEnvironmentThreadState(threadId, resume, () =>
+            takeFirstLook({ environmentId, threadId }),
+          ).pipe(Effect.map(SubscriptionRef.changes)),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2181,16 +2190,17 @@ const make = Effect.gen(function* () {
                 return;
               }
               const looks = yield* snapshotLoader.loadFirstLooks(prepared.value, wanted);
+              const held = firstLooks.get(environmentId) ?? new Map();
+              firstLooks.set(environmentId, held);
               for (const look of looks) {
-                const ref = { environmentId, threadId: look.projection.thread.id };
-                if (!isUnheld(ref)) continue;
-                const key = threadKey(ref);
-                firstLooks.delete(key);
-                firstLooks.set(key, look);
+                const threadId = look.projection.thread.id;
+                if (!isUnheld({ environmentId, threadId })) continue;
+                held.delete(threadId);
+                held.set(threadId, look);
               }
-              for (const key of firstLooks.keys()) {
-                if (firstLooks.size <= MAX_THREAD_FIRST_LOOKS) break;
-                firstLooks.delete(key);
+              for (const threadId of held.keys()) {
+                if (held.size <= MAX_THREAD_FIRST_LOOKS) break;
+                held.delete(threadId);
               }
             }),
           )

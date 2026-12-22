@@ -128,13 +128,16 @@ describe("threadsThatWentIdle", () => {
     expect(ids(threadsThatWentIdle(stillPaused.seen, [thread("a", "idle")], now))).toEqual(["a"]);
   });
 
-  it("asks for first looks only when several threads stop together, past each first page", () => {
+  it("asks for first looks when several threads stop together, each environment for its own", () => {
     const other = EnvironmentId.make("environment-2");
     const names = Array.from({ length: 14 }, (_, index) => `t${index}`);
-    const far = (state: "working" | "idle") => ({ ...thread("far", state), environmentId: other });
+    const far = (id: string, state: "working" | "idle") => ({
+      ...thread(`far-${id}`, state),
+      environmentId: other,
+    });
     const seen = threadsThatWentIdle(
       new Map(),
-      [...names.map((id) => thread(id, "working")), far("working")],
+      [...names.map((id) => thread(id, "working")), ...names.map((id) => far(id, "working"))],
       now,
     ).seen;
 
@@ -142,13 +145,16 @@ describe("threadsThatWentIdle", () => {
     expect(ids(one)).toEqual(["t0"]);
     expect(one.firstLooks.size).toBe(0);
 
+    // The sort is stable, so the first environment takes every page and the other gets none.
     const many = threadsThatWentIdle(
       seen,
-      [far("idle"), ...names.map((id) => thread(id, "idle"))],
+      [...names.map((id) => thread(id, "idle")), ...names.map((id) => far(id, "idle"))],
       now,
     );
-    expect(ids(many)).toHaveLength(8);
-    // The sort is stable: the other environment's only thread leads and needs no first look.
-    expect([...many.firstLooks]).toEqual([[environmentId, names.slice(1, 11)]]);
+    expect(ids(many)).toEqual(names.slice(0, 8));
+    expect([...many.firstLooks]).toEqual([
+      [environmentId, names.slice(1, 13)],
+      [other, names.slice(0, 12).map((id) => `far-${id}`)],
+    ]);
   });
 });
