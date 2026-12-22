@@ -212,7 +212,7 @@ describe("CommandPalette open intents", () => {
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
 
     openCommandPalette({ query: "lima" });
-    const input = page.getByRole("combobox");
+    const input = page.getByPlaceholder("Search commands, projects, and threads...");
     await expect.element(input).toHaveValue("lima");
     await expect.element(page.getByRole("option", { name: /lima/ }).first()).toBeVisible();
     const element = input.element() as HTMLInputElement;

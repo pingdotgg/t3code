@@ -12743,5 +12743,11 @@
   "a51bc05af73b61af": ["Informe a pasta de configuração do ", ["provider"], " com a qual esta conta está conectada."],
   "64de83dfff7365ff": "As configurações salvas dele, incluindo qualquer caminho de binário personalizado, serão removidas. Ele também será desativado.",
   "9b48dee535176302": ["O projeto selecionado não tem checkout em ", ["environment"], "."],
-  "80fc2800a419891f": "Ativado em alguns checkouts deste projeto e desativado em outros."
+  "80fc2800a419891f": "Ativado em alguns checkouts deste projeto e desativado em outros.",
+  "84173d68900b5a55": "Messages",
+  "8e4718c779c60cce": "Settled",
+  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
+  "675ace56292fd9f2": "Filter by project",
+  "addb4a09bd1feb56": "Show results",
+  "b4c25913cfafaa5e": "Include threads"
 }

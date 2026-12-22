@@ -12023,5 +12023,11 @@
   "a51bc05af73b61af": ["이 계정이 로그인된 ", ["provider"], " 구성 폴더를 입력하세요."],
   "64de83dfff7365ff": "사용자 지정 바이너리 경로를 포함한 저장된 설정이 제거됩니다. 또한 꺼집니다.",
   "9b48dee535176302": ["선택한 프로젝트의 체크아웃이 ", ["environment"], "에 없습니다."],
-  "80fc2800a419891f": "이 프로젝트의 일부 체크아웃에서는 켜져 있고 다른 곳에서는 꺼져 있습니다."
+  "80fc2800a419891f": "이 프로젝트의 일부 체크아웃에서는 켜져 있고 다른 곳에서는 꺼져 있습니다.",
+  "84173d68900b5a55": "Messages",
+  "8e4718c779c60cce": "Settled",
+  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
+  "675ace56292fd9f2": "Filter by project",
+  "addb4a09bd1feb56": "Show results",
+  "b4c25913cfafaa5e": "Include threads"
 }

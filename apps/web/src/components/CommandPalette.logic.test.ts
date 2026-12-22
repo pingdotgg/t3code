@@ -11,6 +11,8 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  type CommandPaletteSearchScope,
+  DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {
@@ -77,6 +79,55 @@ function makeThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe("buildThreadActionItems", () => {
+  it("lists message matches last, once, without moving the title matches above them", () => {
+    const threads = [
+      makeThread({ id: ThreadId.make("title"), title: "Disable Convex schema validation" }),
+      makeThread({ id: ThreadId.make("message"), title: "Fix schema validation" }),
+    ];
+    const items = buildThreadActionItems({
+      threads,
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const filter = (
+      threadMessageItems: typeof items,
+      scope: Partial<CommandPaletteSearchScope> = {},
+      query = "convex",
+    ) =>
+      filterCommandPaletteGroups({
+        activeGroups: [{ value: "actions", label: "Actions", items: [items[1]!] }],
+        query,
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: items,
+        threadMessageItems,
+        scope: { ...DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE, ...scope },
+      }).map((group) => [group.label, group.items.map((item) => item.value)]);
+
+    const before = filter([]);
+    // The server matched both; the title match stays where it was.
+    const after = filter([items[0]!, items[1]!].toReversed());
+    expect(before).toEqual([["Threads", ["thread:environment-local:title"]]]);
+    expect(after).toEqual([
+      ["Threads", ["thread:environment-local:title"]],
+      ["In messages", ["thread:environment-local:message"]],
+    ]);
+    // Each toggle hides its own results; a title match stays out of messages.
+    expect(filter([items[1]!], { threads: false })).toEqual([
+      ["In messages", ["thread:environment-local:message"]],
+    ]);
+    expect(filter([items[1]!], { messages: false })).toEqual([
+      ["Threads", ["thread:environment-local:title"]],
+    ]);
+    expect(filter([], {}, "")).toEqual([["Actions", ["thread:environment-local:message"]]]);
+    expect(filter([], { actions: false }, "")).toEqual([]);
+    // ">" lists actions whatever the toggles say.
+    expect(filter([], { actions: false }, ">")).toEqual([
+      ["Actions", ["thread:environment-local:message"]],
+    ]);
+  });
+
   it("orders groups by their best match, so a strong thread is not under a weak action", () => {
     const action = (value: string, title: string) => ({
       kind: "action" as const,

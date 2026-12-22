@@ -12852,5 +12852,11 @@
   "a51bc05af73b61af": ["Saisissez le dossier de configuration ", ["provider"], " avec lequel ce compte est connecté."],
   "64de83dfff7365ff": "Ses paramètres enregistrés, y compris un éventuel chemin de binaire personnalisé, seront supprimés. Il sera aussi désactivé.",
   "9b48dee535176302": ["Le projet sélectionné n’a aucun checkout sur ", ["environment"], "."],
-  "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres."
+  "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres.",
+  "84173d68900b5a55": "Messages",
+  "8e4718c779c60cce": "Settled",
+  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
+  "675ace56292fd9f2": "Filter by project",
+  "addb4a09bd1feb56": "Show results",
+  "b4c25913cfafaa5e": "Include threads"
 }

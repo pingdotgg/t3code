@@ -48,6 +48,23 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
+
+/** Which results the root palette lists. Settled threads are opt-in. */
+export interface CommandPaletteSearchScope {
+  readonly threads: boolean;
+  readonly messages: boolean;
+  readonly actions: boolean;
+  readonly settled: boolean;
+}
+
+export const DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE: CommandPaletteSearchScope = {
+  threads: true,
+  messages: true,
+  actions: true,
+  settled: false,
+};
+
+const THREAD_GROUP_VALUES = new Set(["recent-threads", "threads-search"]);
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
@@ -627,6 +644,8 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     /** The value of the message item that leads; see `leadFor`. */
     leadingMessageValue?: string | null;
+    /** Applies at the root only; submenus list what they were opened for. */
+    scope?: CommandPaletteSearchScope;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -648,15 +667,23 @@ export function filterCommandPaletteGroups(
   const isActionsFilter = input.query.startsWith(">");
   const searchQuery = isActionsFilter ? input.query.slice(1) : input.query;
   const normalizedQuery = foldSearchQuery(searchQuery);
+  const scope = input.isInSubmenu || isActionsFilter ? undefined : input.scope;
+  const inScope = (group: CommandPaletteGroup) =>
+    scope === undefined ||
+    (THREAD_GROUP_VALUES.has(group.value)
+      ? scope.threads
+      : group.value === "threads-messages"
+        ? scope.messages
+        : scope.actions);
 
   if (normalizedQuery.length === 0) {
     if (isActionsFilter) {
       return input.activeGroups.filter((group) => group.value === "actions");
     }
-    return [...input.activeGroups];
+    return input.activeGroups.filter(inScope);
   }
 
-  let baseGroups = [...input.activeGroups];
+  let baseGroups = input.activeGroups.filter(inScope);
   if (isActionsFilter) {
     baseGroups = baseGroups.filter((group) => group.value === "actions");
   } else if (!input.isInSubmenu) {
@@ -668,28 +695,32 @@ export function filterCommandPaletteGroups(
   // On equal match classes, groups keep this order: threads, what people search
   // for most, right after commands.
   if (searchesEverything) {
-    if (input.allOptions && input.allOptions.nestedItems.length > 0) {
+    if (scope?.actions !== false && input.allOptions && input.allOptions.nestedItems.length > 0) {
       searchableGroups.push({
         value: "nested-search",
         label: resolve(msg("Suggestions")),
         items: input.allOptions.nestedItems,
       });
     }
-    if (input.threadSearchItems.length > 0) {
+    if (scope?.threads !== false && input.threadSearchItems.length > 0) {
       searchableGroups.push({
         value: "threads-search",
         label: resolve(msg("Threads")),
         items: input.threadSearchItems,
       });
     }
-    if (input.projectSearchItems.length > 0) {
+    if (scope?.actions !== false && input.projectSearchItems.length > 0) {
       searchableGroups.push({
         value: "projects-search",
         label: resolve(msg("Projects")),
         items: input.projectSearchItems,
       });
     }
-    if (input.settingsSearchItems && input.settingsSearchItems.length > 0) {
+    if (
+      scope?.actions !== false &&
+      input.settingsSearchItems &&
+      input.settingsSearchItems.length > 0
+    ) {
       searchableGroups.push({
         value: "settings-search",
         label: resolve(msg("Settings")),
@@ -698,7 +729,8 @@ export function filterCommandPaletteGroups(
     }
   }
 
-  const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];
+  const messageItems =
+    searchesEverything && scope?.messages !== false ? (input.threadMessageItems ?? []) : [];
   const currentQuery = searchQuery.trim();
   const phraseItems = messageItems.filter(
     (item) =>

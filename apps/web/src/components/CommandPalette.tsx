@@ -221,6 +221,7 @@ import {
   browseInputEndPaddingClass,
   buildBrowseGroups,
   buildRootGroups,
+  DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE,
   buildLinkedThreadActionItems,
   buildCommandPaletteRows,
   enumerateCommandPaletteItems,
@@ -271,6 +272,7 @@ import {
   remoteProjectSourceIcon,
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
+import { CommandPaletteSearchScopeBar } from "./CommandPaletteSearchScope";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
 import {
   CommandPaletteThreadQueryContext,
@@ -535,6 +537,8 @@ function OpenCommandPaletteDialog(props: {
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(createPaletteHighlight);
   const setHighlightedItemValue = (value: string | null) => highlight.setState({ value });
+  const [searchScope, setSearchScope] = useState(DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE);
+  const [projectScopeKeys, setProjectScopeKeys] = useState<ReadonlyArray<string>>([]);
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
@@ -783,6 +787,10 @@ function OpenCommandPaletteDialog(props: {
   const [isRemoteProjectCloning, setIsRemoteProjectCloning] = useState(false);
   const { environmentLabelById, projectEnvironmentLocationById } = useEnvironmentLookups();
   const projectGroups = useSortedProjectGroups(environmentLabelById);
+  const pickableProjects = pickableProjectGroups(projectGroups);
+  const scopedProjects = pickableProjects.filter((group) =>
+    projectScopeKeys.includes(group.projectKey),
+  );
   const contextualProjectRef = resolveThreadActionProjectRef({
     activeDraftThread,
     activeThread: activeThread ?? undefined,
@@ -796,7 +804,7 @@ function OpenCommandPaletteDialog(props: {
     ),
   );
   const projectPickerEntries = buildSidebarProjectPickerEntries({
-    groups: pickableProjectGroups(projectGroups),
+    groups: pickableProjects,
     preferredProjectRef: contextualProjectRef,
     hasReadyProvider: ({ environmentId, id }) => {
       const providers = providersByEnvironment.get(environmentId);
@@ -1197,12 +1205,18 @@ function OpenCommandPaletteDialog(props: {
     leadingMessageValue,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
+    searchesMessages,
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
     threadSearchQuery,
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
+    scope: searchScope,
+    projectRefs:
+      scopedProjects.length === 0
+        ? null
+        : scopedProjects.flatMap((group) => group.memberProjectRefs),
   });
   // Recent means used recently: written in or opened, whichever is later. The
   // open thread would always lead that list, so it is left out.
@@ -2299,6 +2313,7 @@ function OpenCommandPaletteDialog(props: {
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
       leadingMessageValue,
+      ...(isLinkedThreadSearch ? {} : { scope: searchScope }),
       now: searchNow,
     },
     messages,
@@ -3691,10 +3706,9 @@ function OpenCommandPaletteDialog(props: {
     !isLinkedThreadSearch &&
     !isBrowsing &&
     resultRows.rows.length > 0 ? (
-    // In the footer, so the list keeps its height while message results may
-    // still arrive below it.
+    // Keep the list height stable while remote results arrive.
     <span className="text-muted-foreground text-xs">
-      <T>Searching messages…</T>
+      {searchesMessages ? <T>Searching messages…</T> : <T>Searching…</T>}
     </span>
   ) : null;
 
@@ -3706,6 +3720,19 @@ function OpenCommandPaletteDialog(props: {
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
       inputAccessory={inputAccessory}
+      {...(paletteMode === "root" && !isLinkedThreadSearch
+        ? {
+            belowInput: (
+              <CommandPaletteSearchScopeBar
+                scope={searchScope}
+                onScopeChange={setSearchScope}
+                projectGroups={pickableProjects}
+                projectKeys={projectScopeKeys}
+                onProjectKeysChange={setProjectScopeKeys}
+              />
+            ),
+          }
+        : {})}
       inputProps={{
         className:
           hasHighlightedNewProjectItem || workspaceFolder !== null
@@ -3826,9 +3853,17 @@ function OpenCommandPaletteDialog(props: {
                       emptyStateMessage: gt`Press Enter to create this folder and add it as a project.`,
                     }
                   : isThreadSearchPending
-                    ? { emptyStateMessage: gt`Searching thread messages…` }
+                    ? {
+                        emptyStateMessage: searchesMessages
+                          ? gt`Searching thread messages…`
+                          : gt`Searching…`,
+                      }
                     : isThreadSearchFailed
-                      ? { emptyStateMessage: gt`Couldn't search thread messages.` }
+                      ? {
+                          emptyStateMessage: searchesMessages
+                            ? gt`Couldn't search thread messages.`
+                            : gt`Search failed`,
+                        }
                       : {})}
         />
       </CommandPaletteThreadQueryContext>

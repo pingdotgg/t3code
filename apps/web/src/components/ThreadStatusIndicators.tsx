@@ -1209,7 +1209,11 @@ export function ThreadWorktreeIndicator({
   );
 }
 
-function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
+function ThreadStatusLabel({
+  status,
+}: {
+  status: Omit<ThreadStatusPill, "label"> & { readonly label: string };
+}) {
   const m = useMessages();
   const label = m(status.label);
   return (
@@ -1233,7 +1237,14 @@ function ThreadStatusLabel({ status }: { status: ThreadStatusPill }) {
   );
 }
 
-export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummary }) {
+export function ThreadRowLeadingStatus({
+  thread,
+  showSettled = false,
+}: {
+  thread: SidebarThreadSummary;
+  /** Shows Settled in place of the run status. */
+  readonly showSettled?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(false);
@@ -1291,12 +1302,14 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
-  const threadStatus = resolveThreadStatusPill({
-    thread: {
-      ...thread,
-      lastVisitedAt,
-    },
-  });
+  const threadStatus =
+    (showSettled && thread.settledOverride === "settled" ? SETTLED_LABEL : null) ??
+    resolveThreadStatusPill({
+      thread: {
+        ...thread,
+        lastVisitedAt,
+      },
+    });
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const pendingLink =
@@ -1345,6 +1358,13 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     </span>
   );
 }
+
+const SETTLED_LABEL = {
+  label: msg("Settled"),
+  colorClass: "text-muted-foreground",
+  dotClass: "bg-muted-foreground",
+  pulse: false,
+};
 
 export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSummary }) {
   const gt = useGT();

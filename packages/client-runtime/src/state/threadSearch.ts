@@ -196,9 +196,9 @@ export function filterSearchableThreads<
 }
 
 /**
- * The caller's project scope, which limits message hits on every environment, and how a search
- * reaches environments whose shells omit older settled threads (others ignore it): its names for
- * environments, which its own ranking matches, and whether to skip message search.
+ * Which threads a search reaches: the caller's project scope, whether settled threads are left
+ * out, and whether to skip message search. Environments whose shells omit older settled threads
+ * also get the caller's names for environments, which its own ranking matches.
  */
 export const ThreadSearchScope = Schema.Struct({
   /** Per-environment project filter; environments absent from this map are skipped. */
@@ -207,6 +207,7 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  excludeSettled: Schema.optionalKey(Schema.Boolean),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -295,9 +296,10 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
+        const before =
+          options.olderSettledBefore && scope.excludeSettled !== true
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
         if (!searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
@@ -308,6 +310,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
           options.getSearchAtom(environmentId, {
             query,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
+            ...(scope.excludeSettled === true ? { excludeSettled: true } : {}),
             ...(before === null
               ? {}
               : {

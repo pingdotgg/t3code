@@ -43,6 +43,8 @@ type CommandPaletteContentProps = Omit<ComponentProps<typeof Command>, "children
   readonly footerActionLabel?: ReactNode;
   readonly footerTrailing?: ReactNode;
   readonly inputAccessory?: ReactNode;
+  /** Controls between the input and the results, such as search filters. */
+  readonly belowInput?: ReactNode;
   readonly inputProps: ComponentProps<typeof CommandInput>;
   readonly pendingSelectionRef?: RefObject<PendingInputSelection | null>;
   readonly panelSize?: "list" | "tall-list" | "fill";
@@ -56,6 +58,7 @@ export function CommandPaletteContent({
   footerActionLabel,
   footerTrailing,
   inputAccessory,
+  belowInput,
   inputProps,
   pendingSelectionRef,
   panelSize = "list",
@@ -82,6 +85,7 @@ export function CommandPaletteContent({
           />
           {inputAccessory}
         </div>
+        {belowInput}
         <CommandPanel
           className={
             panelSize === "fill"

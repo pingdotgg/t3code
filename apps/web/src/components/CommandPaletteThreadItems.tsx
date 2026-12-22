@@ -1,9 +1,15 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedProjectKey,
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   leadFor,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
+  type ThreadSearchScope,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -13,7 +19,7 @@ import {
   pickedQuery,
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -38,7 +44,11 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import {
+  buildThreadActionItems,
+  type CommandPaletteSearchScope,
+  ITEM_ICON_CLASS,
+} from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
@@ -115,7 +125,10 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
   );
 }
 
-function useConnectedThreadSearch(query: string) {
+function useConnectedThreadSearch(
+  query: string,
+  scope: Omit<ThreadSearchScope, "environmentLabels">,
+) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
@@ -131,11 +144,10 @@ function useConnectedThreadSearch(query: string) {
           }),
         )
       : undefined;
-  return useThreadSearch(
-    environmentIds,
-    query,
-    environmentLabels === undefined ? {} : { environmentLabels },
-  );
+  return useThreadSearch(environmentIds, query, {
+    ...scope,
+    ...(environmentLabels === undefined ? {} : { environmentLabels }),
+  });
 }
 
 type PaletteActiveThread = {
@@ -172,7 +184,7 @@ function useThreadActionItems(input: {
       ...(activeThread ? { activeThread } : {}),
       projectByKey,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
-      renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
+      renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} showSettled />,
       renderTrailingContent: (thread) => (
         <>
           <PaletteThreadPullRequestNumber thread={thread} />
@@ -224,11 +236,39 @@ export function useCommandPaletteThreadItems(input: {
   readonly activeThread: PaletteActiveThread | null;
   readonly threadSearchQuery: string;
   readonly hasInteractedWithResults?: boolean;
+  readonly scope: CommandPaletteSearchScope;
+  /** The chosen projects, or null for every project. */
+  readonly projectRefs: ReadonlyArray<ScopedProjectRef> | null;
 }) {
-  const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const {
+    activeThread,
+    threadSearchQuery,
+    hasInteractedWithResults = false,
+    scope,
+    projectRefs,
+  } = input;
   const messages = useMessages();
   const navigate = useNavigate();
-  const messageSearch = useConnectedThreadSearch(threadSearchQuery);
+  const projectIdsByEnvironment =
+    projectRefs === null
+      ? undefined
+      : Object.fromEntries(
+          [...new Set(projectRefs.map((ref) => ref.environmentId))].map((environmentId) => [
+            environmentId,
+            projectRefs.flatMap((ref): ProjectId[] =>
+              ref.environmentId === environmentId ? [ref.projectId] : [],
+            ),
+          ]),
+        );
+  const messageSearch = useConnectedThreadSearch(
+    scope.threads || scope.messages ? threadSearchQuery : "",
+    {
+      ...(projectIdsByEnvironment === undefined ? {} : { projectIdsByEnvironment }),
+      ...(scope.messages ? {} : { titlesOnly: true }),
+      ...(scope.settled ? {} : { excludeSettled: true }),
+    },
+  );
+  const paletteThreads = usePaletteThreadShells();
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
@@ -267,7 +307,22 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const allThreadItems = useThreadActionItems({ activeThread, runThread });
+  // Settled threads are opt-in, and a project scope keeps only its projects.
+  const projectKeys = projectRefs === null ? null : new Set(projectRefs.map(scopedProjectKey));
+  const inScope = new Set(
+    paletteThreads
+      .filter(
+        (thread) =>
+          (scope.settled || thread.settledOverride !== "settled") &&
+          (projectKeys === null ||
+            projectKeys.has(
+              scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
+            )),
+      )
+      .map((thread) => `thread:${thread.environmentId}:${thread.id}`),
+  );
+  const threadItems = allThreadItems.filter((item) => inScope.has(item.value));
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
@@ -277,7 +332,8 @@ export function useCommandPaletteThreadItems(input: {
     (match) => itemForMatch(match)?.threadSearch,
     foldSearchQuery(threadSearchQuery),
     now,
-    { withoutTitleMatches: true },
+    // With thread titles hidden, a thread whose title matches is listed by its message instead.
+    { withoutTitleMatches: scope.threads },
   ).flatMap((match) => {
     const item = itemForMatch(match);
     if (!item) return [];
@@ -333,6 +389,7 @@ export function useCommandPaletteThreadItems(input: {
     leadingMessageValue: leadFor(order, threadSearchQuery),
     now,
     isSearchPending: messageSearch.isPending,
+    searchesMessages: messageSearch.searchesMessages,
     isSearchFailed: messageSearch.failed,
   };
 }

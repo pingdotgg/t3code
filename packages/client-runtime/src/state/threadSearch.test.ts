@@ -142,6 +142,29 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
 
+  // A caller hiding settled threads skips older settled rows and asks the server to drop them.
+  inputs.length = 0;
+  registry.get(search.results(makeThreadSearchKey([envA], "ui", { excludeSettled: true })));
+  expect(inputs).toEqual([]);
+  registry.get(
+    search.results(
+      makeThreadSearchKey([envA], "needle", {
+        projectIdsByEnvironment: scope.projectIdsByEnvironment,
+        excludeSettled: true,
+      }),
+    ),
+  );
+  expect(inputs).toEqual([
+    [
+      envA,
+      {
+        query: "needle",
+        projectIds: [projectA],
+        excludeSettled: true,
+      },
+    ],
+  ]);
+
   registry.dispose();
 });
 
