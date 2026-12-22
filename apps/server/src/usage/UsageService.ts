@@ -1003,6 +1003,14 @@ export const make = Effect.gen(function* () {
       let document = savedSnapshot.status === "ok" ? savedSnapshot.document : undefined;
       const snapshot = decodeSnapshot(document);
       let decoded = snapshot.files;
+      let historyChanged = false;
+      const mergeMissing = (files: ScanCache) => {
+        for (const [path, entry] of files) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          historyChanged = true;
+        }
+      };
       const loaded =
         snapshot.id === undefined ? undefined : scanCacheBase(snapshot.id, decoded, snapshot.paths);
       let complete = loaded !== undefined && snapshot.complete;
@@ -1011,6 +1019,7 @@ export const make = Effect.gen(function* () {
         complete = false;
       } else if (changes.status === "ok") {
         if (loaded !== undefined && typeof changes.document.baseId !== "string") {
+          mergeMissing(decodeSnapshot(changes.document).files);
           complete = false;
         } else if (loaded === undefined || changes.document.baseId === loaded.id) {
           const patch = decodeSnapshot(changes.document);
@@ -1024,36 +1033,27 @@ export const make = Effect.gen(function* () {
       }
       const current = savedSnapshot.status !== "missing" || changes.status !== "missing";
       const names = yield* fileSystem.readDirectory(config.stateDir).pipe(Effect.option);
-      let historyChanged = false;
+      const mayExist = (name: string) => Option.isNone(names) || names.value.includes(name);
       let hasAnyMergedLegacyToClean = false;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        const hasChanges = hasLegacyChanges(fileName);
-        if (Option.isSome(names) && !names.value.includes(fileName)) {
-          if (hasChanges && names.value.includes(`${fileName}.changes`))
-            hasAnyMergedLegacyToClean = true;
-          continue;
-        }
-        if (!hasChanges && (current || decoded.size > 0)) {
-          if (Option.isSome(names)) hasAnyMergedLegacyToClean = true;
-          break;
-        }
+        const hasSnapshot = mayExist(fileName);
+        const hasChanges = hasLegacyChanges(fileName) && mayExist(`${fileName}.changes`);
+        if (!hasSnapshot && !hasChanges) continue;
         const legacyPath = path.join(config.stateDir, fileName);
-        const saved = yield* readDocument(legacyPath);
-        if (saved.status === "missing") continue;
-        if (saved.status === "ioError") {
+        const saved = hasSnapshot ? yield* readDocument(legacyPath) : undefined;
+        if (saved?.status === "ioError") {
           unmergedLegacyPaths.add(legacyPath);
           continue;
         }
-        if (saved.status === "corrupt") {
-          hasAnyMergedLegacyToClean = true;
-          continue;
-        }
-        const legacy = decodeSnapshot(saved.document);
-        let legacyDocument = saved.document;
-        if (hasChanges && legacy.id !== undefined) {
+        let legacyDocument = saved?.status === "ok" ? saved.document : undefined;
+        const legacy = legacyDocument && decodeSnapshot(legacyDocument);
+        if (hasChanges) {
           const sidecar = yield* readDocument(`${legacyPath}.changes`);
-          if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
-            if (sidecar.document.baseId === legacy.id) {
+          if (sidecar.status === "ok" && legacy?.id === undefined) {
+            mergeMissing(decodeSnapshot(sidecar.document).files);
+            legacyDocument = sidecar.document;
+          } else if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
+            if (sidecar.document.baseId === legacy?.id) {
               for (const [path, entry] of decodeSnapshot(sidecar.document).files) {
                 // A previous start may have saved the snapshot while its changes were unreadable.
                 const existing = decoded.get(path);
@@ -1075,14 +1075,10 @@ export const make = Effect.gen(function* () {
             unmergedLegacyPaths.add(legacyPath);
           }
         }
-        for (const [path, entry] of legacy.files) {
-          if (decoded.has(path)) continue;
-          decoded.set(path, entry);
-          historyChanged = true;
-        }
+        if (legacy) mergeMissing(legacy.files);
         document ??= legacyDocument;
-        if (!unmergedLegacyPaths.has(legacyPath)) hasAnyMergedLegacyToClean = true;
-        if (!hasChanges) break;
+        if ((legacyDocument || saved?.status === "corrupt") && !unmergedLegacyPaths.has(legacyPath))
+          hasAnyMergedLegacyToClean = true;
       }
       const sources = decodeCachedSources(document);
       for (const [path, entry] of decoded) setFileCache(path, entry);

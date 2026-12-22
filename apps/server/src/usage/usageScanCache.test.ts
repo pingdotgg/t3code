@@ -98,7 +98,10 @@ describe("scan cache round trip", () => {
   });
 
   it("rejects damaged order ranges and changes outside the restored order", () => {
-    const files = cacheWith([["/base", 100, []]]);
+    const files = cacheWith([
+      ["/a", 100, [record(), record()]],
+      ["/b", 100, []],
+    ]);
     const base = scanCacheBase("base", files);
     const baseHash = hashCacheDiscriminator(JSON.stringify([...files.keys()]));
     const added = cacheWith([["/new", 200, []]]);
@@ -106,16 +109,23 @@ describe("scan cache round trip", () => {
     const overlaid = new Map([...files, ...added]);
     const restore = (
       order: number[][],
-      patch = added,
       orderHash = hashCacheDiscriminator(JSON.stringify([baseHash, paths, order])),
-    ) => base.restoreOrder(overlaid, { files: patch, paths, order, orderHash });
-    const last = [1, 1];
+    ) => base.restoreOrder(overlaid, { files: added, paths, order, orderHash });
+    const last = [2, 1];
     expect(restore([last])).toEqual(added);
-    expect(restore([[1, 2]])).toBeUndefined();
+    expect(restore([[2, 2]])).toBeUndefined();
     expect(restore([last, last])).toBeUndefined();
     expect(restore([[0, 1]])).toBeUndefined();
-    expect(restore([[0, 2]], added, "broken")).toBeUndefined();
-    expect(restore([[0, 2]], cacheWith([["/unknown", 300, []]]))).toBeUndefined();
+    expect(restore([[0, 3]], "broken")).toBeUndefined();
+
+    const reversed = new Map([...files].reverse());
+    const damaged = scanCacheBase("base", reversed);
+    for (const current of [overlaid, new Map([...added, ...files])]) {
+      const delta = base.changes(current)!;
+      const patch = { ...delta, paths: [...delta.files.keys()] };
+      expect([...base.restoreOrder(overlaid, patch)!.keys()]).toEqual([...current.keys()]);
+      expect(damaged.restoreOrder(new Map([...reversed, ...added]), patch)).toBeUndefined();
+    }
   });
 
   it("restores cached history unchanged except for Claude local placeholders", () => {
