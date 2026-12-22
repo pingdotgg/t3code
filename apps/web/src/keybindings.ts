@@ -331,19 +331,17 @@ function matchShortcutCommand(
 }
 
 /**
- * Keys for a view's own single-letter shortcuts. An active binding on the typed character keeps the
- * key, so the physical letter of a non-Latin layout is only a fallback.
+ * Keys for a view's own single-letter shortcuts. On a non-Latin layout the physical letter counts
+ * only when no active binding, on the typed character or on that letter, takes the key.
  */
 export function resolveViewLetterKeys(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   readContext: () => Partial<ShortcutMatchContext>,
 ): ReadonlySet<string> {
-  const typedKey = normalizeEventKey(event.key);
-  const typedBindings = keybindings.filter((binding) => binding.shortcut.key === typedKey);
-  return resolveShortcutCommand(event, typedBindings, { readContext }) === null
+  return resolveShortcutCommand(event, keybindings, { readContext }) === null
     ? resolveEventKeys(event)
-    : new Set([typedKey]);
+    : new Set([normalizeEventKey(event.key)]);
 }
 
 export function resolveChatShortcutCommand(
