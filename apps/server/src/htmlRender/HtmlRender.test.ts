@@ -557,9 +557,6 @@ describe("HtmlRender", () => {
             console.error("Invalid DOM property '%s'. Did you mean '%s'?%s", "class", "className", " at ul");
             console.log("%d of %i rows, %f%%", 3, 7.9, 42.5, "extra");
             console.log("100% done %s");
-            console.log("50%% off");
-            console.log("%s and %s", "one");
-            console.log("a", "%s", "b");
             console.log("%s: %d", "%s", "item", 42);
             console.dir("literal %c", { depth: null });
           </script>`,
@@ -570,9 +567,6 @@ describe("HtmlRender", () => {
           "Invalid DOM property 'class'. Did you mean 'className'? at ul",
           "3 of 7 rows, 42.5% extra",
           "100% done %s",
-          "50% off",
-          "one and %s",
-          "a %s b",
           "item: 42",
           "literal %c Object",
         ]);

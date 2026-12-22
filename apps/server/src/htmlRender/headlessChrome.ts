@@ -114,24 +114,27 @@ const remoteObjectText = (value: typeof RemoteObject.Type) =>
     ? value.value
     : (value.description ?? (value.value === undefined ? value.type : String(value.value)));
 
+const formatTokens = (format: string) => format.split(/(%[%sdifoOc])/).reverse();
+
 // Chrome sends a format string and its values apart; `%c` only styles the text.
-const consoleArgsText = ([first, ...rest]: ReadonlyArray<typeof RemoteObject.Type>) => {
-  if (!first) return "";
+const consoleArgsText = (args: ReadonlyArray<typeof RemoteObject.Type>) => {
+  const [first, ...rest] = args;
+  if (first?.type !== "string") return args.map(remoteObjectText).join(" ");
   let text = "";
-  let format = remoteObjectText(first);
-  let match = first.type === "string" ? /%[%sdifoOc]/.exec(format) : null;
-  while (match) {
-    const [specifier] = match;
-    const value = specifier === "%%" ? undefined : rest.shift();
-    text += format.slice(0, match.index);
-    format = format.slice(match.index + specifier.length);
-    if (!value) text += specifier === "%%" ? "%" : specifier;
-    // Text filled in by `%s` can hold placeholders of its own.
-    else if (specifier === "%s") format = remoteObjectText(value) + format;
-    else if (specifier !== "%c") text += remoteObjectText(value);
-    match = /%[%sdifoOc]/.exec(format);
+  const tokens = formatTokens(remoteObjectText(first));
+  for (let token = tokens.pop(); token !== undefined; token = tokens.pop()) {
+    if (token === "%%") text += "%";
+    else if (!/^%[sdifoOc]$/.test(token)) text += token;
+    else {
+      const value = rest.shift();
+      if (!value) text += token;
+      // Text filled in by `%s` can hold placeholders of its own.
+      else if (token === "%s") {
+        for (const nested of formatTokens(remoteObjectText(value))) tokens.push(nested);
+      } else if (token !== "%c") text += remoteObjectText(value);
+    }
   }
-  return [text + format, ...rest.map(remoteObjectText)].join(" ");
+  return [text, ...rest.map(remoteObjectText)].join(" ");
 };
 
 const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
