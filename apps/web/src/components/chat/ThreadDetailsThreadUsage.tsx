@@ -1,679 +1,624 @@
-import { threadUsageRuns } from "@t3tools/client-runtime/state/orchestration-v2-projection";
+import { useAtomValue } from "@effect/atom-react";
+import {
+  summarizeThreadUsage,
+  type ThreadUsageAccount,
+  type ThreadUsageTurn,
+} from "@t3tools/client-runtime/state/thread-usage";
 import type {
   EnvironmentId,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2DelegatedTaskUsage,
+  MessageId,
+  OrchestrationV2Run,
   ThreadId,
   ThreadLimitShares,
 } from "@t3tools/contracts";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { formatPercent } from "@t3tools/shared/usageFormat";
-import * as DateTime from "effect/DateTime";
+import { formatPercent, formatTokens } from "@t3tools/shared/usageFormat";
 import { useGT, useMessages } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, use, useRef, type ReactNode, type RefObject } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+} from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { formatDayAwareTimestamp } from "../../timestampFormat";
-import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { ThreadDetailsControl, ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import {
-  THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-  THREAD_DETAILS_PANEL_HEADING_CLASS,
-  THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-} from "./threadDetailsPanelStyles";
+import { THREAD_DETAILS_PANEL_HEADING_CLASS } from "./threadDetailsPanelStyles";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { userMessagePreview } from "./timelineMinimapItems";
 
-type Tokens = OrchestrationV2DelegatedTaskUsage["tokens"];
-type Account = ThreadLimitShares["accounts"][number];
-type TurnShares = ThreadLimitShares["turns"][number]["windows"];
-type Run = ReturnType<typeof threadUsageRuns>[number];
+type Tokens = ThreadUsageAccount["tokens"];
+type Turn = ThreadUsageTurn["turn"];
+type Window = ThreadUsageAccount["windows"][number];
+type WaitingWindow = ThreadUsageAccount["waiting"][number];
+type Fact = readonly [label: string, ...values: ReadonlyArray<string>];
 
-const RECENT_TURNS = 8;
+const FOCUS_CLASS =
+  "-m-1 rounded-md p-1 outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
 
-/** Every number column in the card, so figures line up from the limits down through the turns. */
-const FIGURE_CLASS = "w-12 shrink-0 text-end text-xs font-normal text-foreground tabular-nums";
-
-/** An estimate, so it is marked as one and keeps a decimal only while small. */
-function formatShare(percent: number, locale: string | undefined) {
-  const text = formatPercent(percent / 100, percent >= 10 ? 0 : 1, locale);
-  return text.startsWith("<") ? text : `~${text}`;
+/** Null while there is nothing to show, so the card around it can stay away as well. */
+export function useThreadUsage(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  thread: {
+    readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "completedAt" | "usage">>;
+    readonly threadTokens: Tokens | undefined;
+  } | null,
+) {
+  const finished = thread?.runs.filter((run) => run.completedAt !== null) ?? [];
+  const limits = useEnvironmentQuery(
+    finished.length > 0
+      ? serverEnvironment.threadLimitShares(
+          { environmentId, input: { threadId } },
+          finished.findLast((run) => run.usage)?.id,
+        )
+      : null,
+  );
+  if (finished.length === 0 || (!limits.data && !limits.error)) return null;
+  // The thread's total also covers turns from before each one kept its own count.
+  const total = thread?.threadTokens?.status === "unavailable" ? undefined : thread?.threadTokens;
+  const summary = limits.data && summarizeThreadUsage(limits.data);
+  return summary || total || limits.error ? { shares: limits.data, summary, total } : null;
 }
 
-// Providers count cached tokens as part of the input.
-function tokenShares({ inputTokens, cachedInputTokens, outputTokens }: Tokens) {
-  const cached = Math.min(cachedInputTokens, inputTokens);
-  return { cached, fresh: inputTokens - cached, output: outputTokens };
-}
+/** Above this, bars keep a fixed width in whole pixels, because fractions of one blur. */
+const STRETCHED_TURNS = 48;
 
-/** Bars share the accent colour, so a longer bar always means more tokens or more of a limit. */
-function Bar({ percent }: { readonly percent: number }) {
-  return percent > 0 ? (
-    <span
-      aria-hidden
-      className="block h-1.5 rounded-full bg-info forced-colors:bg-[Highlight]"
-      style={{ width: `max(${percent}%, 3px)` }}
-    />
-  ) : null;
-}
+const NO_VALUE = "–";
 
-function Rows({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+const HoverAnchorContext = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
+
+/** Opens beside the card rather than over it, so the figures being read stay in view. */
+function HoverText({ children }: { readonly children: ReactNode }) {
   return (
-    <ul
-      aria-label={label}
-      className="grid grid-cols-[minmax(4rem,auto)_minmax(0,1fr)_minmax(2.75rem,auto)] gap-x-2.5 text-xs text-foreground/80"
+    <TooltipPopup
+      anchor={use(HoverAnchorContext)}
+      side="right"
+      align="start"
+      sideOffset={28}
+      instantPosition
     >
-      {children}
-    </ul>
+      <div className="flex max-w-72 flex-col gap-1.5 py-0.5">{children}</div>
+    </TooltipPopup>
   );
 }
 
-function Row({
-  label,
-  bar,
-  value,
-  tooltip,
+function useFormat() {
+  const locale = useFormattingLocale();
+  return {
+    percent: (percent: number) => formatPercent(percent / 100, percent >= 10 ? 0 : 1, locale),
+    wholePercent: (percent: number) => formatPercent(percent / 100, 0, locale),
+    tokens: (count: number) => formatTokens(count, locale),
+  };
+}
+
+function Facts({
+  head,
+  groups,
 }: {
-  readonly label: ReactNode;
-  readonly bar?: ReactNode;
-  readonly value: string;
-  readonly tooltip?: ReactNode;
+  readonly head?: ReadonlyArray<string>;
+  readonly groups: ReadonlyArray<ReadonlyArray<Fact>>;
 }) {
-  const className = "col-span-full grid min-h-5 grid-cols-subgrid items-center";
+  return (
+    <table className="tabular-nums">
+      {head ? (
+        <thead>
+          <tr>
+            <td />
+            {head.map((label) => (
+              <th key={label} scope="col" className="ps-4 text-end font-normal">
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+      ) : null}
+      {groups
+        .filter((group) => group.length > 0)
+        .map((group, groupIndex) => (
+          <tbody key={group[0]![0]}>
+            {group.map(([label, ...values], index) => (
+              <tr key={label} className={cn(groupIndex > 0 && index === 0 && "[&>*]:pt-1.5")}>
+                <th scope="row" className="text-start align-top font-normal whitespace-nowrap">
+                  {label}
+                </th>
+                {values.map((value, column) => (
+                  <td
+                    key={head?.[column] ?? column}
+                    className="ps-4 text-end align-top font-medium"
+                  >
+                    {value}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        ))}
+    </table>
+  );
+}
+
+function useTokenFacts() {
+  const gt = useGT();
+  const format = useFormat();
+  return (tokens: Tokens): Fact[] => {
+    // Providers count cached tokens as part of the input.
+    const cached = Math.min(tokens.cachedInputTokens, tokens.inputTokens);
+    const other = tokens.otherUsage;
+    const facts: Fact[] = [
+      [gt`Cached`, format.tokens(cached)],
+      [gt`New input`, format.tokens(tokens.inputTokens - cached)],
+      [gt`Output`, format.tokens(tokens.outputTokens)],
+    ];
+    // Providers report these beside the turn's own counts, so no total here includes them.
+    if (other) {
+      facts.push([
+        gt`Subagents and compaction`,
+        `+${format.tokens(other.inputTokens + other.outputTokens)}`,
+      ]);
+    }
+    return facts;
+  };
+}
+
+function Figure({
+  value,
+  label,
+  mark,
+  large = false,
+  hoverText,
+}: {
+  readonly value: string;
+  readonly label: string;
+  /** Repeats how the chart draws this figure. */
+  readonly mark?: ReactNode;
+  readonly large?: boolean;
+  readonly hoverText?: ReactNode;
+}) {
+  const className = "flex min-w-0 flex-col-reverse justify-end tabular-nums";
   const content = (
     <>
-      <span className={cn("wrap-break-word", !bar && value.length < 8 && "col-span-2")}>
-        {label}
-      </span>
-      {bar}
-      <span
-        className={cn(
-          "text-end text-foreground tabular-nums",
-          !bar && value.length >= 8 && "col-span-2",
-        )}
-      >
-        {value}
-      </span>
+      <dt className="flex items-center gap-1.5 text-xs text-foreground/75">
+        {mark}
+        <span className="min-w-0 wrap-break-word">{label}</span>
+      </dt>
+      <dd className={large ? "text-xl font-semibold" : "text-sm font-medium"}>{value}</dd>
     </>
   );
-  return tooltip ? (
+  return hoverText ? (
     <Tooltip>
-      <TooltipTrigger
-        render={
-          <li
-            tabIndex={0}
-            className={cn(
-              className,
-              "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            )}
-          />
-        }
-      >
+      <TooltipTrigger render={<div tabIndex={0} className={cn(className, FOCUS_CLASS)} />}>
         {content}
       </TooltipTrigger>
-      <TooltipPopup side="right" sideOffset={16}>
-        {tooltip}
-      </TooltipPopup>
+      <HoverText>{hoverText}</HoverText>
     </Tooltip>
   ) : (
-    <li className={className}>{content}</li>
+    <div className={className}>{content}</div>
   );
 }
 
-function TokenRows({ tokens }: { readonly tokens: Tokens }) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  const shares = tokenShares(tokens);
-  const other = tokens.otherUsage;
-  const row = (label: string, count: number, part?: string | false) => {
-    const share = count / Math.max(1, tokens.totalTokens);
-    return (
-      <Row
-        label={label}
-        bar={<Bar percent={share * 100} />}
-        value={formatContextWindowTokens(count, locale)}
-        tooltip={
-          <div className="flex flex-col gap-0.5 tabular-nums">
-            <span>
-              {gt`${{ count: count.toLocaleString(locale) }} tokens, ${{ share: formatPercent(share, 1, locale) }}`}
-            </span>
-            {part ? <span>{part}</span> : null}
-          </div>
-        }
-      />
-    );
-  };
-  return (
-    <Rows label={gt`Tokens by type`}>
-      {row(gt`Cached`, shares.cached)}
-      {row(
-        gt`New input`,
-        shares.fresh,
-        tokens.cacheCreationTokens > 0 &&
-          gt`${{ count: tokens.cacheCreationTokens.toLocaleString(locale) }} saved to cache`,
-      )}
-      {row(
-        gt`Output`,
-        shares.output,
-        tokens.reasoningTokens > 0 &&
-          gt`${{ count: tokens.reasoningTokens.toLocaleString(locale) }} thinking`,
-      )}
-      {/* Providers report these beside the turn's own counts, so no total here includes them. */}
-      {other ? (
-        <Row
-          label={gt`Subagents and compaction`}
-          value={`+${formatContextWindowTokens(other.inputTokens + other.outputTokens, locale)}`}
-        />
-      ) : null}
-    </Rows>
-  );
+function promptOf({ prompt }: Turn) {
+  return prompt === null || isAttachmentOnlyBootstrapPrompt(prompt)
+    ? null
+    : userMessagePreview(prompt) || null;
 }
 
-function LimitRow({
-  label,
-  percent,
-  before,
+function TurnFacts({
+  turn,
+  windows,
 }: {
-  readonly label: string;
-  readonly percent: number;
-  /** What the whole account had used when the turn started. */
-  readonly before: number | null;
-}) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  return (
-    <Row
-      label={label}
-      bar={
-        <span
-          aria-hidden
-          className="flex h-1.5 overflow-hidden rounded-full bg-foreground/10 forced-colors:outline"
-        >
-          <span className="bg-foreground/35" style={{ width: `${before ?? 0}%` }} />
-          <span
-            className="min-w-0.5 bg-info forced-colors:bg-[Highlight]"
-            style={{ width: `${percent}%` }}
-          />
-        </span>
-      }
-      value={formatShare(percent, locale)}
-      tooltip={
-        before === null
-          ? null
-          : gt`The account was at ${{ percent: formatPercent(before / 100, 0, locale) }} when this turn started`
-      }
-    />
-  );
-}
-
-function FigureRow({
-  label,
-  values,
-  tooltip,
-}: {
-  readonly label: string;
-  readonly values: ReadonlyArray<{ readonly id: string; readonly value: string }>;
-  readonly tooltip?: string;
-}) {
-  const cells = (
-    <>
-      <th scope="row" className="h-5 text-start font-normal">
-        {label}
-      </th>
-      {values.map(({ id, value }) => (
-        <td key={id} className="w-14.5 text-end text-foreground tabular-nums">
-          {value}
-        </td>
-      ))}
-    </>
-  );
-  return tooltip ? (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <tr
-            tabIndex={0}
-            className="outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-          />
-        }
-      >
-        {cells}
-      </TooltipTrigger>
-      <TooltipPopup side="right" sideOffset={16}>
-        {tooltip}
-      </TooltipPopup>
-    </Tooltip>
-  ) : (
-    <tr>{cells}</tr>
-  );
-}
-
-function AccountLimits({
-  account,
-  shares,
-}: {
-  readonly account: Account;
-  readonly shares: ThreadLimitShares;
-}) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  const { finishedTurns, countedTurns, model, plan } = account;
-  const known = account.windows.flatMap(({ share, ...window }) =>
-    share ? [{ ...window, ...share }] : [],
-  );
-  const waiting =
-    countedTurns === 0
-      ? []
-      : account.windows.filter(
-          (window) => window.observedPercentagePoints < shares.neededPercentagePoints,
-        );
-  const tokens = known.flatMap(({ id, tokensPerPercent }) =>
-    tokensPerPercent ? [{ id, ...tokensPerPercent }] : [],
-  );
-  const percent = (value: number) => formatPercent(value / 100, 0, locale);
-  const basis = known
-    .map(
-      (window) =>
-        gt`${{ label: window.label }}: learned from ${{ percent: percent(window.observedPercentagePoints) }} of use in the last ${{ days: shares.lookbackDays }} days.`,
-    )
-    .concat(
-      gt`Use outside T3 Code makes these shares read too high.`,
-      known.some((window) => window.threadPercent > 100)
-        ? gt`Over 100% means the thread used more than one full limit.`
-        : [],
-    )
-    .join(" ");
-  const tokenRow = (label: string, kind: "mixed" | "cached" | "newInput" | "output") => (
-    <FigureRow
-      label={label}
-      values={tokens.map((window) => ({
-        id: window.id,
-        value: formatContextWindowTokens(window[kind], locale),
-      }))}
-    />
-  );
-  return (
-    <div className="mx-px flex flex-col gap-1 px-2.5 pb-1.5 text-xs text-foreground/80">
-      {known.length > 0 ? (
-        <table className="w-full">
-          <thead>
-            <tr className="h-8">
-              <th scope="col" className={cn("text-start", THREAD_DETAILS_PANEL_HEADING_CLASS)}>
-                {gt`Share of limits`}
-              </th>
-              {known.map((window) => (
-                <th key={window.id} scope="col" className="w-14.5 text-end font-normal">
-                  {window.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <FigureRow
-              label={gt`This thread`}
-              values={known.map((window) => ({
-                id: window.id,
-                value: formatShare(window.threadPercent, locale),
-              }))}
-              tooltip={basis}
-            />
-            <FigureRow
-              label={gt`Average turn`}
-              values={known.map((window) => ({
-                id: window.id,
-                value: formatShare(window.averageTurnPercent, locale),
-              }))}
-            />
-          </tbody>
-          {tokens.length === known.length ? (
-            <tbody>
-              <tr>
-                <th
-                  scope="rowgroup"
-                  colSpan={known.length + 1}
-                  className="pt-2.5 pb-1 text-start font-normal"
-                >
-                  <span
-                    className={cn("block", THREAD_DETAILS_PANEL_HEADING_CLASS)}
-                  >{gt`1% in tokens`}</span>
-                  {model === null
-                    ? plan
-                    : plan === null
-                      ? formatModelSlugName(model)
-                      : gt`${{ model: formatModelSlugName(model) }} on ${{ plan }}`}
-                </th>
-              </tr>
-              {tokenRow(gt`Mixed like this thread`, "mixed")}
-              {tokenRow(gt`Only cached`, "cached")}
-              {tokenRow(gt`Only new input`, "newInput")}
-              {tokenRow(gt`Only output`, "output")}
-            </tbody>
-          ) : null}
-        </table>
-      ) : (
-        <span
-          className={cn("flex h-8 items-center", THREAD_DETAILS_PANEL_HEADING_CLASS)}
-        >{gt`Share of limits`}</span>
-      )}
-      {waiting.map((window) => (
-        <span key={window.id}>
-          {gt`${{ label: window.label }} needs ${{ needed: percent(shares.neededPercentagePoints) }} of use to estimate, ${{ seen: percent(window.observedPercentagePoints) }} so far`}
-        </span>
-      ))}
-      {countedTurns < finishedTurns ? (
-        <span>
-          {gt`Counts ${{ counted: countedTurns }} of ${{ turns: finishedTurns }} turns. The rest have no token count or no known price.`}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function TurnDetails({
-  run,
-  shares,
-  labels,
-}: {
-  readonly run: Run;
-  readonly shares: TurnShares;
-  readonly labels: ReadonlyMap<string, string>;
+  readonly turn: Turn;
+  readonly windows: ReadonlyArray<Window>;
 }) {
   const gt = useGT();
   const m = useMessages();
+  const format = useFormat();
+  const tokenFacts = useTokenFacts();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
-  const { tokens, subscription } = run.usage ?? {};
-  const models = tokens?.models ?? [run.modelSelection.model];
+  const limitFacts = windows.flatMap(({ id, label }): Fact[] => {
+    const share = turn.shares.find(({ windowId }) => windowId === id);
+    return share ? [[label, format.percent(share.percent)]] : [];
+  });
   return (
-    <div className="flex flex-col gap-3 mx-px ps-6 pe-2.5 pt-1 pb-3">
-      {tokens && tokens.status !== "unavailable" ? <TokenRows tokens={tokens} /> : null}
-      {shares.length > 0 ? (
-        <div className="flex flex-col gap-0.5 text-xs">
-          <span className="font-medium text-foreground">{gt`Share of limits`}</span>
-          <Rows label={gt`Share of limits`}>
-            {shares.map(({ id, percent }) => (
-              <LimitRow
-                key={id}
-                label={labels.get(id) ?? id}
-                percent={percent}
-                before={
-                  subscription?.windows.find((window) => window.id === id)?.beforeUsedPercent ??
-                  null
-                }
+    <>
+      <span className="line-clamp-2 font-medium">
+        {promptOf(turn) ?? gt`Turn ${{ number: turn.ordinal }}`}
+      </span>
+      <Facts
+        groups={[
+          limitFacts,
+          turn.tokens ? tokenFacts(turn.tokens) : [[gt`Tokens`, gt`Unavailable`]],
+          [
+            [gt`Model`, turn.models.map(formatModelSlugName).join(", ")],
+            [
+              gt`Started`,
+              formatDayAwareTimestamp(turn.startedAt, timestampFormat, undefined, undefined, m),
+            ],
+            [
+              gt`Took`,
+              formatDuration(Date.parse(turn.completedAt) - Date.parse(turn.startedAt), m),
+            ],
+          ],
+        ]}
+      />
+    </>
+  );
+}
+
+function scrollToEnd(content: HTMLElement | null) {
+  content?.parentElement?.scrollTo({ left: content.scrollWidth, behavior: "instant" });
+}
+
+function TurnChart({
+  usage: { turns, windows },
+  average,
+  onShowMessage,
+}: {
+  readonly usage: ThreadUsageAccount;
+  readonly average: number;
+  readonly onShowMessage: (messageId: MessageId) => void;
+}) {
+  const gt = useGT();
+  const format = useFormat();
+  const latest = turns[0];
+  const highest = Math.max(...turns.map(({ amount }) => amount ?? 0), Number.MIN_VALUE);
+  const amountText = (amount: number | null) =>
+    amount === null
+      ? gt`Unavailable`
+      : windows.length > 0
+        ? format.percent(amount)
+        : format.tokens(amount);
+  const column = (entry: ThreadUsageTurn) => {
+    const { turn, amount } = entry;
+    return (
+      <TooltipTrigger
+        key={turn.runId}
+        payload={turn}
+        delay={0}
+        render={
+          <button
+            type="button"
+            tabIndex={entry === latest ? 0 : -1}
+            aria-label={gt`Turn ${{ number: turn.ordinal }}: ${{ amount: amountText(amount) }}`}
+            // Turns T3 Code started itself have no message to go to.
+            onClick={turn.prompt === null ? undefined : () => onShowMessage(turn.messageId)}
+            className={cn(
+              "group/turn flex h-full items-end rounded-t-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              turns.length > STRETCHED_TURNS ? "w-0.75 shrink-0 pe-px" : "max-w-5.5 flex-1 pe-0.5",
+            )}
+          />
+        }
+      >
+        {amount === null ? (
+          <span
+            className={cn("h-0.75 w-full", entry === latest ? "bg-info" : "bg-foreground/25")}
+          />
+        ) : (
+          <span
+            className={cn(
+              "min-h-0.75 w-full rounded-t-xs forced-colors:bg-[Highlight]",
+              entry === latest
+                ? "bg-info"
+                : "bg-info/45 group-hover/turn:bg-info/75 group-data-popup-open/turn:bg-info/75",
+            )}
+            style={{ height: `${(amount / highest) * 100}%` }}
+          />
+        )}
+      </TooltipTrigger>
+    );
+  };
+  const columns = turns.toReversed().map(column);
+  return (
+    <Tooltip<Turn>>
+      {({ payload }) => (
+        <>
+          <ScrollArea scrollFade scrollFadePadding={false} radius="none" focusRing={false}>
+            <div
+              // Each finished turn starts the chart anew, so a long one opens at its newest turn.
+              key={turns[0]!.turn.runId}
+              ref={scrollToEnd}
+              role="group"
+              aria-label={gt`Turns`}
+              className="relative flex h-14 w-max min-w-full border-b border-foreground/20"
+              onKeyDown={(event) => {
+                const step =
+                  event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : undefined;
+                if (step === undefined || !(event.target instanceof HTMLButtonElement)) return;
+                const buttons = [...event.currentTarget.querySelectorAll("button")];
+                event.preventDefault();
+                buttons[buttons.indexOf(event.target) + step]?.focus();
+              }}
+            >
+              {columns}
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-x-0 border-t border-dashed border-foreground/60"
+                style={{ bottom: `${(average / highest) * 100}%` }}
               />
-            ))}
-          </Rows>
-        </div>
-      ) : null}
-      <Rows label={gt`Turn details`}>
-        {models.map((model, index) => (
-          <Row
-            key={model}
-            label={index === 0 ? gt`Model` : null}
-            value={formatModelSlugName(model)}
+            </div>
+          </ScrollArea>
+          <HoverText>{payload ? <TurnFacts turn={payload} windows={windows} /> : null}</HoverText>
+        </>
+      )}
+    </Tooltip>
+  );
+}
+
+function AccountUsage({
+  usage,
+  shares,
+  total,
+  onShowMessage,
+}: {
+  readonly usage: ThreadUsageAccount;
+  readonly shares: ThreadLimitShares;
+  readonly total: Tokens | undefined;
+  readonly onShowMessage: (messageId: MessageId) => void;
+}) {
+  const gt = useGT();
+  const format = useFormat();
+  const tokenFacts = useTokenFacts();
+  const { account, windows, waiting, turns, tokens, countedTurns, unlistedTurns } = usage;
+  const latest = turns[0]!;
+  const average = windows[0]?.share.averageTurnPercent ?? tokens.totalTokens / countedTurns;
+  const amountText = windows.length > 0 ? format.percent : format.tokens;
+  const windowText = ({ kind, label }: WaitingWindow, general: boolean) =>
+    !general || kind === "other"
+      ? gt`of ${{ label }}`
+      : kind === "session"
+        ? gt`of a session`
+        : kind === "weekly"
+          ? gt`of the week`
+          : gt`of the month`;
+  const waitingText = ({ label, observedPercentagePoints }: WaitingWindow) =>
+    gt`${{ label }} needs ${{ needed: format.wholePercent(shares.neededPercentagePoints) }} of use to estimate, ${{ seen: format.wholePercent(observedPercentagePoints) }} so far`;
+  const latestShare = ({ id }: Window) =>
+    latest.turn.shares.find(({ windowId }) => windowId === id)?.percent;
+  // Two limits fit beside the tokens; hovering the first one lists any others.
+  const shown = windows.slice(0, 2);
+  const otherFacts = windows
+    .slice(2)
+    .map(({ label, share }): Fact => [label, `~${format.percent(share.threadPercent)}`]);
+  const priced = windows.flatMap(({ share, ...window }) =>
+    share.tokensPerPercent ? [{ ...window, ...share.tokensPerPercent }] : [],
+  );
+  const priceFact = (label: string, kind: "mixed" | "cached" | "newInput" | "output"): Fact => [
+    label,
+    ...priced.map((window) => format.tokens(window[kind])),
+  ];
+  return (
+    <div className="flex flex-col gap-3">
+      <dl className="grid grid-cols-3 gap-x-3">
+        {shown.map((window, index) => (
+          <Figure
+            key={window.id}
+            large
+            value={`~${format.percent(window.share.threadPercent)}`.replace("~<", "<")}
+            label={windowText(window, window.general)}
+            hoverText={
+              <>
+                <Facts
+                  groups={[
+                    [
+                      [
+                        gt`Last turn`,
+                        latestShare(window) === undefined
+                          ? NO_VALUE
+                          : format.percent(latestShare(window)!),
+                      ],
+                      [gt`Average turn`, format.percent(window.share.averageTurnPercent)],
+                    ],
+                    index === 0 ? otherFacts : [],
+                  ]}
+                />
+                <span>
+                  {gt`Estimated from ${{ percent: format.wholePercent(window.observedPercentagePoints) }} of use in the last ${{ days: shares.lookbackDays }} days. Use outside T3 Code makes it read too high.`}
+                </span>
+                {window.share.threadPercent > 100 ? (
+                  <span>{gt`Over 100% means the thread used more than one full limit.`}</span>
+                ) : null}
+              </>
+            }
           />
         ))}
-        {run.startedAt ? (
-          <Row
-            label={gt`Started`}
-            value={formatDayAwareTimestamp(
-              DateTime.formatIso(run.startedAt),
-              timestampFormat,
-              undefined,
-              undefined,
-              m,
-            )}
+        {account
+          ? waiting
+              .slice(0, 2 - shown.length)
+              .map((window) => (
+                <Figure
+                  key={window.id}
+                  large
+                  value={NO_VALUE}
+                  label={windowText(window, true)}
+                  hoverText={waitingText(window)}
+                />
+              ))
+          : null}
+        <div className={cn(account && "col-start-3")}>
+          <Figure
+            large
+            value={format.tokens(tokens.totalTokens)}
+            label={gt`tokens`}
+            hoverText={
+              <>
+                <Facts
+                  groups={[
+                    tokenFacts(tokens),
+                    total && total.totalTokens > tokens.totalTokens
+                      ? [[gt`Whole thread`, format.tokens(total.totalTokens)]]
+                      : [],
+                  ]}
+                />
+                {tokens.status === "partial" ? <span>{gt`Partial count`}</span> : null}
+                {account
+                  ? null
+                  : waiting.map((window) => <span key={window.id}>{waitingText(window)}</span>)}
+              </>
+            }
           />
-        ) : null}
-        {run.startedAt && run.completedAt ? (
-          <Row
-            label={gt`Took`}
-            value={formatDuration(
-              DateTime.toEpochMillis(run.completedAt) - DateTime.toEpochMillis(run.startedAt),
-              m,
-            )}
-          />
-        ) : null}
-      </Rows>
+        </div>
+      </dl>
+      {countedTurns > 1 ? (
+        <TurnChart usage={usage} average={average} onShowMessage={onShowMessage} />
+      ) : null}
+      {unlistedTurns > 0 ? (
+        <span className="text-xs text-foreground/75">
+          {gt`Bars show the newest ${{ turns: turns.length }} turns`}
+        </span>
+      ) : null}
+      {countedTurns > 1 || priced.length > 0 ? (
+        <dl className="grid grid-cols-3 gap-x-3">
+          {countedTurns > 1 ? (
+            <>
+              <Figure
+                value={latest.amount === null ? NO_VALUE : amountText(latest.amount)}
+                label={gt`Last turn`}
+                mark={<span aria-hidden className="size-2 shrink-0 rounded-xs bg-info" />}
+              />
+              <Figure
+                value={amountText(average)}
+                label={gt`Average`}
+                mark={
+                  <span
+                    aria-hidden
+                    className="w-2.5 shrink-0 border-t border-dashed border-foreground/60"
+                  />
+                }
+              />
+            </>
+          ) : null}
+          {priced[0] ? (
+            <div className="col-start-3">
+              <Figure
+                value={format.tokens(priced[0].mixed)}
+                label={gt`tokens = 1%`}
+                hoverText={
+                  <>
+                    {account?.model ? (
+                      <span className="font-medium">
+                        {account.plan
+                          ? gt`${{ model: formatModelSlugName(account.model) }} on ${{ plan: account.plan }}`
+                          : formatModelSlugName(account.model)}
+                      </span>
+                    ) : null}
+                    <Facts
+                      head={priced.map(({ label }) => label)}
+                      groups={[
+                        [
+                          priceFact(gt`Mixed like this thread`, "mixed"),
+                          priceFact(gt`Only cached`, "cached"),
+                          priceFact(gt`Only new input`, "newInput"),
+                          priceFact(gt`Only output`, "output"),
+                        ],
+                      ]}
+                    />
+                  </>
+                }
+              />
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
     </div>
   );
 }
 
-function Turn({
-  run,
-  prompt,
-  full,
-  shares,
-  labels,
-  shareWindowId,
-  open,
-  onOpenChange,
+function AccountName({
+  environmentId,
+  account,
 }: {
-  readonly run: Run;
-  readonly prompt: string | null;
-  readonly shares: TurnShares;
-  readonly labels: ReadonlyMap<string, string>;
-  /** The limit the list has a column for. */
-  readonly shareWindowId: string | undefined;
-  /** The token count a full-width bar stands for, so turns compare by length. */
-  readonly full: number;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
+  readonly environmentId: EnvironmentId;
+  readonly account: NonNullable<ThreadUsageAccount["account"]>;
 }) {
-  const gt = useGT();
-  const locale = useFormattingLocale();
-  const tokens = run.usage?.tokens;
-  const measured = tokens !== undefined && tokens.status !== "unavailable";
-  const running = run.completedAt === null;
-  const share = shares.find((window) => window.id === shareWindowId);
-  const status = running
-    ? gt({ context: "turn in progress" })`Running`
-    : !measured
-      ? gt`Unavailable`
-      : tokens.status === "partial"
-        ? gt`Partial count`
-        : null;
-  const summary = (
-    <span className="grid min-w-0 flex-1 gap-1 text-start">
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="min-w-0 flex-1 truncate">
-          {(prompt === null ? null : userMessagePreview(prompt)) ||
-            gt`Turn ${{ number: run.ordinal }}`}
-        </span>
-        {status ? <span className="shrink-0 text-xs font-normal">{status}</span> : null}
-        {running ? null : (
-          <ChevronDownIcon
-            aria-hidden
-            className={cn(
-              THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-              "-me-0.5 -rotate-90 group-aria-expanded/turn:rotate-0",
-            )}
-          />
-        )}
-      </span>
-      {measured && !running ? (
-        <span className="flex items-center gap-2.5">
-          <span className="min-w-0 flex-1">
-            <Bar percent={(tokens.totalTokens / full) * 100} />
-          </span>
-          <span className={FIGURE_CLASS}>
-            {formatContextWindowTokens(tokens.totalTokens, locale)}
-          </span>
-          {shareWindowId === undefined ? null : (
-            <span className={FIGURE_CLASS}>
-              {share ? formatShare(share.percent, locale) : null}
-            </span>
-          )}
-        </span>
-      ) : null}
-    </span>
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const provider = config?.providers.find(
+    ({ instanceId }) => instanceId === account.providerInstanceId,
   );
-  if (running) {
-    return (
-      <li className={cn(THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, "flex items-center")}>{summary}</li>
-    );
-  }
+  const [entry] =
+    config && provider
+      ? brandProviderInstanceEntries(deriveProviderInstanceEntries([provider]), config.settings)
+      : [];
   return (
-    <li>
-      <Collapsible open={open} onOpenChange={onOpenChange}>
-        <CollapsibleTrigger render={<ThreadDetailsControl multiline />} className="group/turn">
-          {summary}
-        </CollapsibleTrigger>
-        <CollapsiblePanel>
-          <TurnDetails run={run} shares={shares} labels={labels} />
-        </CollapsiblePanel>
-      </Collapsible>
-    </li>
+    <h4 className="text-xs font-medium">{entry?.displayName ?? account.providerInstanceId}</h4>
   );
 }
 
 export function ThreadDetailsThreadUsage({
   environmentId,
-  threadId,
-  threadTokens: tokens,
-  runs,
-  messages,
-  openTurns,
-  onTurnOpenChange,
-  showsAll,
-  onShowsAllChange,
-}: {
+  shares,
+  summary,
+  total,
+  onShowMessage,
+}: NonNullable<ReturnType<typeof useThreadUsage>> & {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-  readonly threadTokens: Tokens;
-  readonly runs: Parameters<typeof threadUsageRuns>[0];
-  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-  readonly openTurns: Readonly<Record<string, boolean>>;
-  readonly onTurnOpenChange: (runId: string, open: boolean) => void;
-  readonly showsAll: boolean;
-  readonly onShowsAllChange: (showsAll: boolean) => void;
+  readonly onShowMessage: (messageId: MessageId) => void;
 }) {
   const gt = useGT();
-  const locale = useFormattingLocale();
-  const turns = threadUsageRuns(runs);
-  const latest = turns.find((run) => run.completedAt !== null);
-  const limits = useEnvironmentQuery(
-    latest
-      ? serverEnvironment.threadLimitShares(
-          { environmentId, input: { threadId } },
-          turns.find((run) => run.usage)?.id,
-        )
-      : null,
-  );
-  const shares = limits.data;
-  const labels = new Map(
-    shares?.accounts.flatMap(({ windows }) => windows.map(({ id, label }) => [id, label] as const)),
-  );
-  const sharesByRun = new Map(shares?.turns.map(({ runId, windows }) => [runId, windows]));
-  const column = shares?.accounts[0]?.windows.find((window) => window.share);
-  const shown = showsAll ? turns : turns.slice(0, RECENT_TURNS);
-  const full = Math.max(1, ...shown.map((run) => run.usage?.tokens.totalTokens ?? 0));
-  const measured = tokens.status !== "unavailable";
-  const total = formatContextWindowTokens(tokens.totalTokens, locale);
-  const promptOf = (run: Run) => {
-    const message = messages.findLast((candidate) => candidate.id === run.userMessageId);
-    // Wake-ups and workflow scripts are written by T3 Code, not by whoever sent the turn.
-    return !message ||
-      message.notification ||
-      message.delegatedCompletion ||
-      message.workflowScript ||
-      isAttachmentOnlyBootstrapPrompt(message.text)
-      ? null
-      : message.text;
-  };
+  const format = useFormat();
+  const tokenFacts = useTokenFacts();
+  const contentRef = useRef<HTMLDivElement>(null);
   return (
-    <>
+    <HoverAnchorContext value={contentRef}>
       <ThreadDetailsSection
         headingId="thread-details-thread-usage-heading"
-        title={gt`Tokens in this thread`}
+        title={gt`Thread usage`}
         showHeading={false}
       >
-        <div>
-          <div
-            className={cn(
-              THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-              "flex items-center justify-between",
-            )}
-          >
-            <span>{gt`Tokens in this thread`}</span>
-            <span className="text-foreground tabular-nums">
-              {measured
-                ? tokens.status === "partial"
-                  ? gt`${{ total }} (partial)`
-                  : total
-                : latest
-                  ? gt`Unavailable`
-                  : null}
-            </span>
+        <div ref={contentRef} className="flex flex-col gap-3 px-2.5 pt-1 pb-1.5">
+          <div className="flex items-baseline justify-between gap-3 text-xs text-foreground/75">
+            <h3 className={cn("text-foreground", THREAD_DETAILS_PANEL_HEADING_CLASS)}>
+              {gt`This thread`}
+            </h3>
+            {!summary && !total ? <span>{gt`Unavailable`}</span> : null}
+            {summary && summary.countedTurns < summary.finishedTurns ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<span tabIndex={0} className={cn("tabular-nums", FOCUS_CLASS)} />}
+                >
+                  {gt`${{ counted: summary.countedTurns }} of ${{ turns: summary.finishedTurns }} turns counted`}
+                </TooltipTrigger>
+                <HoverText>
+                  {gt`The rest have no token count or no known price, or ran on an account without enough use to estimate.`}
+                </HoverText>
+              </Tooltip>
+            ) : null}
           </div>
-          {measured ? (
-            <div className="mx-px px-2.5 pb-1">
-              <TokenRows tokens={tokens} />
-            </div>
-          ) : null}
-          {shares?.accounts.map((account) => (
-            <AccountLimits key={account.providerInstanceId} account={account} shares={shares} />
-          ))}
-          {limits.error && !shares ? (
-            <div
-              className={cn(
-                THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
-                "flex items-center justify-between",
-              )}
-            >
-              <span>{gt`Share of limits`}</span>
-              <span className="text-foreground">{gt`Unavailable`}</span>
-            </div>
+          {summary && shares ? (
+            summary.accounts.map((usage, index) => (
+              <div
+                key={usage.account?.providerInstanceId ?? "tokens"}
+                className={cn("flex flex-col gap-1.5", index > 0 && "pt-2")}
+              >
+                {usage.account && summary.accounts.length > 1 ? (
+                  <AccountName environmentId={environmentId} account={usage.account} />
+                ) : null}
+                <AccountUsage
+                  usage={usage}
+                  shares={shares}
+                  total={total}
+                  onShowMessage={onShowMessage}
+                />
+              </div>
+            ))
+          ) : total ? (
+            <dl>
+              <Figure
+                large
+                value={format.tokens(total.totalTokens)}
+                label={gt`tokens`}
+                hoverText={<Facts groups={[tokenFacts(total)]} />}
+              />
+            </dl>
           ) : null}
         </div>
       </ThreadDetailsSection>
-      {turns.length > 0 ? (
-        <ThreadDetailsSection
-          headingId="thread-details-turn-usage-heading"
-          title={gt`Turns`}
-          showHeading={false}
-        >
-          <div data-thread-details-usage-list>
-            <div className={cn(THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS, "flex items-center")}>
-              <span className="min-w-0 flex-1">{gt`Turns`}</span>
-              <span className={cn(FIGURE_CLASS, "text-foreground/80")}>{gt`Tokens`}</span>
-              {column ? (
-                <span className={cn(FIGURE_CLASS, "text-foreground/80")}>{column.label}</span>
-              ) : null}
-            </div>
-            <ul className="flex flex-col">
-              {shown.map((run) => (
-                <Turn
-                  key={run.id}
-                  run={run}
-                  prompt={promptOf(run)}
-                  full={full}
-                  shares={sharesByRun.get(run.id) ?? []}
-                  labels={labels}
-                  shareWindowId={column?.id}
-                  open={openTurns[run.id] ?? false}
-                  onOpenChange={(open) => onTurnOpenChange(run.id, open)}
-                />
-              ))}
-            </ul>
-            {turns.length > RECENT_TURNS ? (
-              <ThreadDetailsMoreButton
-                expanded={showsAll}
-                remaining={turns.length - RECENT_TURNS}
-                onToggle={() => onShowsAllChange(!showsAll)}
-              />
-            ) : null}
-          </div>
-        </ThreadDetailsSection>
-      ) : null}
-    </>
+    </HoverAnchorContext>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  MessageId,
   OrchestrationV2DelegatedTaskUsage,
   OrchestrationV2UsageLimits,
   type ProviderInstanceId,
@@ -8,6 +9,7 @@ import {
   type ThreadLimitShares,
   UsageReadError,
 } from "@t3tools/contracts";
+import { sumTurnTokens } from "@t3tools/shared/turnTokens";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -32,11 +34,16 @@ const LOOKBACK_DAYS = 14;
 const NEEDED_PERCENTAGE_POINTS = 3;
 // Providers recompute a window's reset on each read, which moves it by seconds.
 const RESET_TOLERANCE_MS = 10 * 60_000;
+// Clients read the answer again after every turn, and a few threads have thousands of them.
+const LISTED_TURNS = 500;
+const PROMPT_LENGTH = 300;
 
 export interface AccountRun {
   readonly id: string;
   readonly threadId: string;
   readonly instanceId: string;
+  readonly ordinal: number;
+  readonly messageId: string;
   readonly startedAt: number;
   readonly completedAt: number | null;
   readonly model: string;
@@ -143,7 +150,6 @@ export function estimateLimitShares(input: {
   readonly rates: RateTable;
 }): ThreadLimitShares {
   const costs = new Map(input.runs.map((run) => [run.id, runCost(run, input.rates)]));
-  const turns = new Map<string, { readonly id: string; readonly percent: number }[]>();
   const accounts = input.accounts.flatMap(({ instanceIds, plan, limits }): Account[] => {
     const runs = input.runs.filter((run) => instanceIds.some((id) => id === run.instanceId));
     const own = runs
@@ -159,56 +165,79 @@ export function estimateLimitShares(input: {
       ),
     );
     const counted = own.filter((run) => costs.get(run.id));
+    const shares = new Map<string, Account["turns"][number]["shares"]>();
+    // A window without a reset, such as a spend cap, has no share to work out.
+    // Another model's own limit is not this thread's business.
+    const estimated = [...windows.values()]
+      .filter((window) => window.resetAt !== null && own.some((run) => counts(window, run)))
+      .map((window) => {
+        const { points, cost } = observeWindow(window, runs, costs, readings);
+        const base = {
+          id: window.id,
+          label: window.label,
+          kind: window.kind,
+          observedPercentagePoints: points,
+        };
+        const priced = counted.filter((run) => counts(window, run));
+        if (points < NEEDED_PERCENTAGE_POINTS || cost <= 0 || priced.length === 0)
+          return { ...base, share: null };
+        const costPerPercent = cost / points;
+        let threadPercent = 0;
+        for (const run of priced) {
+          const percent = costs.get(run.id)!.total / costPerPercent;
+          threadPercent += percent;
+          shares.set(run.id, [...(shares.get(run.id) ?? []), { windowId: window.id, percent }]);
+        }
+        return {
+          ...base,
+          share: {
+            threadPercent,
+            averageTurnPercent: threadPercent / priced.length,
+            tokensPerPercent: tokensPerPercent(
+              priced.filter((run) => run.model === latest.model),
+              costs,
+              costPerPercent,
+            ),
+          },
+        };
+      });
+    const measured = (run: AccountRun) =>
+      run.tokens === null || run.tokens.status === "unavailable" ? null : run.tokens;
+    const isCounted = (run: AccountRun) =>
+      shares.size > 0 ? shares.has(run.id) : measured(run) !== null;
+    const listed = Math.max(1, Math.min(LISTED_TURNS, own.findLastIndex(isCounted) + 1));
+    const older = own.slice(listed);
     return [
       {
         providerInstanceId: instanceIds.find((id) => id === latest.instanceId) ?? instanceIds[0]!,
         plan,
         model: latest.model,
-        finishedTurns: own.length,
-        countedTurns: counted.length,
-        // A window without a reset, such as a spend cap, has no share to work out.
-        // Another model's own limit is not this thread's business.
-        windows: [...windows.values()]
-          .filter((window) => window.resetAt !== null && own.some((run) => counts(window, run)))
-          .map((window) => {
-            const { points, cost } = observeWindow(window, runs, costs, readings);
-            const base = {
-              id: window.id,
-              label: window.label,
-              kind: window.kind,
-              observedPercentagePoints: points,
-            };
-            const priced = counted.filter((run) => counts(window, run));
-            if (points < NEEDED_PERCENTAGE_POINTS || cost <= 0 || priced.length === 0)
-              return { ...base, share: null };
-            const costPerPercent = cost / points;
-            let threadPercent = 0;
-            for (const run of priced) {
-              const percent = costs.get(run.id)!.total / costPerPercent;
-              threadPercent += percent;
-              turns.set(run.id, [...(turns.get(run.id) ?? []), { id: window.id, percent }]);
-            }
-            return {
-              ...base,
-              share: {
-                threadPercent,
-                averageTurnPercent: threadPercent / priced.length,
-                tokensPerPercent: tokensPerPercent(
-                  priced.filter((run) => run.model === latest.model),
-                  costs,
-                  costPerPercent,
-                ),
-              },
-            };
-          }),
+        windows: estimated,
+        turns: own.slice(0, listed).map((run) => ({
+          runId: RunId.make(run.id),
+          ordinal: run.ordinal,
+          messageId: MessageId.make(run.messageId),
+          prompt: null,
+          models: run.tokens?.models ?? [run.model],
+          startedAt: DateTime.formatIso(DateTime.makeUnsafe(run.startedAt)),
+          completedAt: DateTime.formatIso(DateTime.makeUnsafe(run.completedAt!)),
+          tokens: measured(run),
+          shares: shares.get(run.id) ?? [],
+        })),
+        older: {
+          finishedTurns: older.length,
+          countedTurns: older.filter(isCounted).length,
+          tokens: sumTurnTokens(older.flatMap((run) => (isCounted(run) && measured(run)) || [])),
+        },
       },
     ];
   });
   return {
     neededPercentagePoints: NEEDED_PERCENTAGE_POINTS,
     lookbackDays: LOOKBACK_DAYS,
-    accounts,
-    turns: Array.from(turns, ([runId, windows]) => ({ runId: RunId.make(runId), windows })),
+    accounts: accounts.sort((a, b) =>
+      b.turns[0]!.completedAt.localeCompare(a.turns[0]!.completedAt),
+    ),
   };
 }
 
@@ -302,22 +331,27 @@ export const make = Effect.gen(function* () {
       readonly id: string;
       readonly threadId: string;
       readonly instanceId: string;
+      readonly ordinal: number;
+      readonly messageId: string;
       readonly startedAt: string;
       readonly completedAt: string | null;
       readonly model: string;
       readonly usage: string | null;
       readonly start: string | null;
     }>`
-      SELECT run_id AS id, thread_id AS threadId, provider_instance_id AS instanceId,
-        json_extract(payload_json, '$.startedAt') AS startedAt, completed_at AS completedAt,
-        json_extract(payload_json, '$.modelSelection.model') AS model,
-        json_extract(payload_json, '$.usage') AS usage,
-        json_extract(payload_json, '$.usageLimitsAtStart') AS start
-      FROM orchestration_v2_projection_runs
-      WHERE json_valid(payload_json) AND json_extract(payload_json, '$.startedAt') IS NOT NULL
-        AND ((provider_instance_id IN ${sql.in(instanceIds)}
-            AND COALESCE(completed_at, 'infinity') >= ${since})
-          OR thread_id = ${threadId})
+      SELECT run.run_id AS id, run.thread_id AS threadId, run.provider_instance_id AS instanceId,
+        run.ordinal AS ordinal,
+        json_extract(run.payload_json, '$.userMessageId') AS messageId,
+        json_extract(run.payload_json, '$.startedAt') AS startedAt, run.completed_at AS completedAt,
+        json_extract(run.payload_json, '$.modelSelection.model') AS model,
+        json_extract(run.payload_json, '$.usage') AS usage,
+        json_extract(run.payload_json, '$.usageLimitsAtStart') AS start
+      FROM orchestration_v2_projection_runs AS run
+      WHERE json_valid(run.payload_json)
+        AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+        AND ((run.provider_instance_id IN ${sql.in(instanceIds)}
+            AND COALESCE(run.completed_at, 'infinity') >= ${since})
+          OR run.thread_id = ${threadId})
     `;
     return yield* Effect.forEach(rows, (row) =>
       Effect.gen(function* () {
@@ -326,6 +360,8 @@ export const make = Effect.gen(function* () {
           id: row.id,
           threadId: row.threadId,
           instanceId: row.instanceId,
+          ordinal: row.ordinal,
+          messageId: row.messageId,
           startedAt: Date.parse(row.startedAt),
           completedAt: row.completedAt === null ? null : Date.parse(row.completedAt),
           model: row.model,
@@ -334,6 +370,34 @@ export const make = Effect.gen(function* () {
         } satisfies AccountRun;
       }),
     );
+  });
+
+  const withPrompts = Effect.fn("ThreadLimitShares.withPrompts")(function* (
+    shares: ThreadLimitShares,
+  ) {
+    const messageIds = shares.accounts.flatMap(({ turns }) =>
+      turns.map(({ messageId }) => messageId),
+    );
+    const rows = yield* sql<{ readonly messageId: string; readonly prompt: string | null }>`
+      SELECT message_id AS messageId,
+        substr(json_extract(payload_json, '$.text'), 1, ${PROMPT_LENGTH}) AS prompt
+      FROM orchestration_v2_projection_messages
+      WHERE message_id IN ${sql.in(messageIds)}
+        AND json_extract(payload_json, '$.notification') IS NULL
+        AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
+        AND json_extract(payload_json, '$.workflowScript') IS NULL
+    `;
+    const prompts = new Map(rows.map((row) => [row.messageId, row.prompt]));
+    return {
+      ...shares,
+      accounts: shares.accounts.map((account) => ({
+        ...account,
+        turns: account.turns.map((turn) => ({
+          ...turn,
+          prompt: prompts.get(turn.messageId) ?? null,
+        })),
+      })),
+    };
   });
 
   return Effect.fn("ThreadLimitShares.read")(
@@ -368,7 +432,9 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: 2 },
       );
-      return estimateLimitShares({ threadId, runs, accounts: [...accounts.values()], rates });
+      return yield* withPrompts(
+        estimateLimitShares({ threadId, runs, accounts: [...accounts.values()], rates }),
+      );
     },
     Effect.mapError(
       (cause) =>

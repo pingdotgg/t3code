@@ -444,6 +444,10 @@
       "types": "./src/state/runtime.ts",
       "default": "./src/state/runtime.ts"
     },
+    "./state/thread-usage": {
+      "types": "./src/state/threadUsage.ts",
+      "default": "./src/state/threadUsage.ts"
+    },
     "./state/usage": {
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"

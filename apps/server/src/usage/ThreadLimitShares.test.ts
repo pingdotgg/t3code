@@ -30,6 +30,8 @@ const run = (
   id,
   threadId,
   instanceId: "claude",
+  ordinal: 1,
+  messageId: `message-${id}`,
   startedAt: minute(from),
   completedAt: to === null ? null : minute(to),
   model: "model",
@@ -79,8 +81,11 @@ it("splits the account's movement between threads by what their tokens cost", ()
   assert.closeTo(window!.share!.tokensPerPercent!.cached, 800_000, 1e-6);
   assert.closeTo(window!.share!.tokensPerPercent!.mixed, 1_010_000 / 3, 1e-6);
   assert.deepEqual(
-    shares.turns.map((turn) => turn.runId),
-    ["b", "a"],
+    shares.accounts[0]!.turns.map((turn) => [turn.runId, turn.shares.length]),
+    [
+      ["b", 1],
+      ["a", 1],
+    ],
   );
 });
 

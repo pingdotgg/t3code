@@ -1019,6 +1019,7 @@ export const ThreadLimitShares = Schema.Struct({
   /** Limit movement, in percentage points, an estimate needs before it is given. */
   neededPercentagePoints: Schema.Finite,
   lookbackDays: PositiveInt,
+  /** The account used last comes first. */
   accounts: Schema.Array(
     Schema.Struct({
       providerInstanceId: ProviderInstanceId,
@@ -1026,9 +1027,6 @@ export const ThreadLimitShares = Schema.Struct({
       plan: Schema.NullOr(TrimmedNonEmptyString),
       /** The model the token counts per percent are for. */
       model: Schema.NullOr(TrimmedNonEmptyString),
-      finishedTurns: NonNegativeInt,
-      /** Finished turns with a token count and a known price; only these are in the shares. */
-      countedTurns: NonNegativeInt,
       windows: Schema.Array(
         Schema.Struct({
           id: usageWindowFields.id,
@@ -1045,12 +1043,31 @@ export const ThreadLimitShares = Schema.Struct({
           ),
         }),
       ),
-    }),
-  ),
-  turns: Schema.Array(
-    Schema.Struct({
-      runId: RunId,
-      windows: Schema.Array(Schema.Struct({ id: usageWindowFields.id, percent: Schema.Finite })),
+      /** Finished turns, newest first. A client itself holds only the part of a thread it has open. */
+      turns: Schema.Array(
+        Schema.Struct({
+          runId: RunId,
+          ordinal: PositiveInt,
+          messageId: MessageId,
+          /** How its message starts; null when T3 Code wrote it, as for a wake-up. */
+          prompt: Schema.NullOr(Schema.String),
+          models: Schema.Array(TrimmedNonEmptyString),
+          startedAt: IsoDateTime,
+          completedAt: IsoDateTime,
+          tokens: Schema.NullOr(OrchestrationV2DelegatedTaskUsage.fields.tokens),
+          /** Empty without a token count, a known price, or enough use to estimate from. */
+          shares: Schema.Array(
+            Schema.Struct({ windowId: usageWindowFields.id, percent: Schema.Finite }),
+          ),
+        }),
+      ),
+      /** The finished turns that are not listed: far back, or before the first one with a count. */
+      older: Schema.Struct({
+        finishedTurns: NonNegativeInt,
+        /** Those with a share, or with a token count while the account has no share. */
+        countedTurns: NonNegativeInt,
+        tokens: Schema.NullOr(OrchestrationV2DelegatedTaskUsage.fields.tokens),
+      }),
     }),
   ),
 });

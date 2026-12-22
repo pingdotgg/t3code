@@ -3363,6 +3363,9 @@ export default function ChatView(props: ChatViewProps) {
 
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const turnNavigationRef = useRef<TimelineTurnNavigation>(null);
+  const showMessageStable = useStableCallback((messageId: MessageId) =>
+    turnNavigationRef.current?.show(messageId),
+  );
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
@@ -4839,12 +4842,12 @@ export default function ChatView(props: ChatViewProps) {
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
                   threadUsage={
-                    isSubagentThread || !serverProjection?.threadTokens
+                    isSubagentThread || !serverProjection
                       ? null
                       : {
-                          threadTokens: serverProjection.threadTokens,
                           runs: serverProjection.runs,
-                          messages: serverProjection.messages,
+                          threadTokens: serverProjection.threadTokens,
+                          onShowMessage: showMessageStable,
                         }
                   }
                   usage={{

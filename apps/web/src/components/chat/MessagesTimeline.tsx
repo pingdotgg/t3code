@@ -389,6 +389,12 @@ interface MessagesTimelineProps {
 export interface TimelineTurnNavigation {
   /** Jumps like the minimap arrows; false when there is no turn that way. */
   step(direction: "previous" | "next"): boolean;
+  /** Scrolls to a message, loading the history around it first when needed. */
+  show(messageId: MessageId): void;
+}
+
+function findMessageRowIndex(rows: ReadonlyArray<MessagesTimelineRow>, messageId: MessageId) {
+  return rows.findIndex((row) => row.kind === "message" && row.message.id === messageId);
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -1029,9 +1035,35 @@ const ConversationTimeline = memo(function ConversationTimeline({
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+  const scrollToTurn = (rowIndex: number) => {
+    navigateTimeline();
+    void listRef.current?.scrollToIndex({
+      index: rowIndex,
+      animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+    });
+  };
+  const soughtMessageRef = useRef<{ threadKey: string; id: MessageId } | null>(null);
   useImperativeHandle(turnNavigationRef, () => ({
     step: (direction) => minimapRef.current?.step(direction) ?? false,
+    show: (messageId) => {
+      const rowIndex = findMessageRowIndex(rows, messageId);
+      soughtMessageRef.current =
+        rowIndex === -1 ? { threadKey: listIdentityKey, id: messageId } : null;
+      if (rowIndex === -1) historyControls?.onLoadEarlier(messageId);
+      else scrollToTurn(rowIndex);
+    },
   }));
+  const revealSoughtMessage = useEffectEvent((loadedRows: typeof rows) => {
+    const sought = soughtMessageRef.current;
+    if (sought?.threadKey !== listIdentityKey) return;
+    const rowIndex = findMessageRowIndex(loadedRows, sought.id);
+    if (rowIndex === -1) return;
+    soughtMessageRef.current = null;
+    scrollToTurn(rowIndex);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list once the history page holding the message has rendered
+  useEffect(() => revealSoughtMessage(rows), [rows]);
   const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
     if (anchorMessageId !== null && info.anchorIndex !== undefined) {
       onAnchorReady(anchorMessageId, info.anchorIndex);
@@ -1981,14 +2013,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 hasPersistentGutter={minimapHasPersistentGutter}
                 hitStrip={minimapHitStrip}
                 stripMap={minimapStripMap}
-                onSelect={(item) => {
-                  navigateTimeline();
-                  void listRef.current?.scrollToIndex({
-                    index: item.rowIndex,
-                    animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-                    viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
-                  });
-                }}
+                onSelect={(item) => scrollToTurn(item.rowIndex)}
               />
             ) : null}
           </TooltipScrollDismissArea>
