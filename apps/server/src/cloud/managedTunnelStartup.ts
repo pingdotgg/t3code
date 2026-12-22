@@ -7,6 +7,7 @@ import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 
+import type { CloudManagedEndpointRecoveryRequest } from "./ManagedEndpointRuntime.ts";
 import { isRelayUnavailable, relayRetryAfterMillis } from "./relayResponse.ts";
 
 // Relinking revoked environments is the user's choice; startup takes no action.
@@ -184,14 +185,28 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
   const lock = yield* Semaphore.make(1);
   let lastRecoveryAtMillis = Number.NEGATIVE_INFINITY;
   let cooldown = MANAGED_TUNNEL_RECOVERY_COOLDOWN;
-  const waitForCooldown = Effect.gen(function* () {
+  const waitForCooldown = Effect.fn("ManagedTunnelRecovery.waitForCooldown")(function* (
+    request?: CloudManagedEndpointRecoveryRequest,
+  ) {
     const elapsed = (yield* Clock.currentTimeMillis) - lastRecoveryAtMillis;
-    const nextCooldown = nextManagedTunnelRecoveryCooldown({
-      current: cooldown,
-      sinceLastRecovery: Duration.millis(elapsed),
-    });
+    const nextCooldown = request?.tunnelRejected
+      ? MANAGED_TUNNEL_RECOVERY_COOLDOWN
+      : nextManagedTunnelRecoveryCooldown({
+          current: cooldown,
+          sinceLastRecovery: Duration.millis(elapsed),
+        });
     const wait = Duration.toMillis(nextCooldown) - elapsed;
-    if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
+    if (wait <= 0) return nextCooldown;
+    const sleep = Effect.sleep(Duration.millis(wait));
+    // Yield to a queued rejection only during exponential backoff. Repeated rejections
+    // must still wait out the base throttle, and never interrupt relay retries.
+    if (request && Duration.isGreaterThan(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)) {
+      return yield* Effect.raceFirst(
+        sleep.pipe(Effect.as(nextCooldown)),
+        request.nextRejection.pipe(Effect.as(null)),
+      );
+    }
+    yield* sleep;
     return nextCooldown;
   });
   // Measured from the end: a recovery that retried through a long relay
@@ -205,27 +220,32 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
         }),
       ),
     );
-  return (config: RelayManagedEndpointRuntimeConfig) =>
+  return (
+    config: RelayManagedEndpointRuntimeConfig,
+    request?: CloudManagedEndpointRecoveryRequest,
+  ) =>
     lock.withPermits(1)(
-      waitForCooldown.pipe(
+      waitForCooldown(request).pipe(
         Effect.flatMap((nextCooldown) =>
-          Effect.suspend(() => {
-            let contactedRelay = false;
-            const onRelayRequest = Effect.sync(() => {
-              contactedRelay = true;
-            });
-            return options.recover(config, { onRelayRequest }).pipe(
-              Effect.retry({
-                while: options.isRetryable,
-                schedule: managedTunnelRecoveryRetrySchedule,
+          nextCooldown === null
+            ? Effect.succeed(false)
+            : Effect.suspend(() => {
+                let contactedRelay = false;
+                const onRelayRequest = Effect.sync(() => {
+                  contactedRelay = true;
+                });
+                return options.recover(config, { onRelayRequest }).pipe(
+                  Effect.retry({
+                    while: options.isRetryable,
+                    schedule: managedTunnelRecoveryRetrySchedule,
+                  }),
+                  Effect.onExit((exit) =>
+                    Exit.isSuccess(exit) && !exit.value && !contactedRelay
+                      ? Effect.void
+                      : recordRecovery(nextCooldown),
+                  ),
+                );
               }),
-              Effect.onExit((exit) =>
-                Exit.isSuccess(exit) && !exit.value && !contactedRelay
-                  ? Effect.void
-                  : recordRecovery(nextCooldown),
-              ),
-            );
-          }),
         ),
       ),
     );
