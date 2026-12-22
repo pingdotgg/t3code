@@ -28,46 +28,13 @@ describe("scoreModelPickerSearch", () => {
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
 
-  it("matches accents whether they are precomposed or decomposed", () => {
+  it("matches accents whether they are precomposed, decomposed or left out", () => {
     const model = { driverKind: "pi", providerDisplayName: "Pi", name: "Caf\u00e9 Pro" };
     expect(scoreModelPickerSearch(model, "Cafe\u0301 Pro")).not.toBeNull();
+    expect(scoreModelPickerSearch(model, "cafe")).not.toBeNull();
     expect(
       scoreModelPickerSearch({ ...model, name: "Cafe\u0301 Pro" }, "Caf\u00e9 Pro"),
     ).not.toBeNull();
-  });
-
-  it("rejects wide fuzzy matches that collect letters from unrelated fields", () => {
-    const caveling = {
-      driverKind: "llama-local",
-      providerDisplayName: "llama-local",
-      name: "Caveling 2 Mini Q4_K_M · patched · cpu · 256k",
-    };
-
-    expect(scoreModelPickerSearch(caveling, "gpt")).toBeNull();
-  });
-
-  it("does not let the favorite boost outrank clearly better textual matches", () => {
-    const favoriteScore = scoreModelPickerSearch(
-      {
-        driverKind: "claudeAgent",
-        providerDisplayName: "Claude",
-        name: "Claude Opus 4.7",
-        isFavorite: true,
-      },
-      "opus 4.7",
-    );
-    const nonFavoriteExactScore = scoreModelPickerSearch(
-      {
-        driverKind: "cursor",
-        providerDisplayName: "Cursor",
-        name: "Opus 4.7",
-      },
-      "opus 4.7",
-    );
-
-    expect(favoriteScore).not.toBeNull();
-    expect(nonFavoriteExactScore).not.toBeNull();
-    expect(nonFavoriteExactScore!).toBeLessThan(favoriteScore!);
   });
 });
 
@@ -191,5 +158,34 @@ describe("rankModelPickerSearch", () => {
         { driverKind: "acp", providerDisplayName: "Work", name: "Alpha", subProvider: "Acme" },
       ]),
     ).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("ranks a direct match in a later field above a fuzzy match in the name", () => {
+    expect(
+      search("gpt", [
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Great Purple Toad" },
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Alpha", slug: "gpt-alpha" },
+      ]),
+    ).toEqual(["Alpha", "Great Purple Toad"]);
+  });
+
+  it("ranks an exact model slug ahead of a favorite partial match", () => {
+    expect(
+      search("gpt-5.6-sol", [
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol Fast",
+          slug: "gpt-5.6-sol-fast",
+          isFavorite: true,
+        },
+        {
+          driverKind: "codex",
+          providerDisplayName: "Codex",
+          name: "GPT-5.6 Sol",
+          slug: "gpt-5.6-sol",
+        },
+      ]),
+    ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
   });
 });

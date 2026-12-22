@@ -1,24 +1,17 @@
 {
   "name": "@t3tools/contracts",
-  "version": "0.1.16",
+  "version": "0.1.17",
   "private": true,
   "files": [
     "dist"
   ],
   "type": "module",
   "exports": {
-    ".": {
-      "types": "./src/index.ts",
-      "import": "./src/index.ts"
-    },
-    "./settings": {
-      "types": "./src/settings.ts",
-      "import": "./src/settings.ts"
-    },
-    "./relay": {
-      "types": "./src/relay.ts",
-      "import": "./src/relay.ts"
-    }
+    ".": "./src/index.ts",
+    "./settings": "./src/settings.ts",
+    "./relay": "./src/relay.ts",
+    "./baseSchemas": "./src/baseSchemas.ts",
+    "./environmentConnectHttp": "./src/environmentConnectHttp.ts"
   },
   "scripts": {
     "test": "vp test run --config ../../vite.config.ts --dir ."

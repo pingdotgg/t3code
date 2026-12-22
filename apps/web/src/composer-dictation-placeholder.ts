@@ -11,35 +11,12 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 const DICTATION_PLACEHOLDER_PREVIEW_CHARACTERS = 20;
 
-export interface DictationPlaceholder {
-  readonly start: number;
-  readonly end: number;
-  readonly source: string;
-  readonly id: string;
-  readonly text: string;
-  readonly live: boolean;
-}
+import {
+  collectDictationPlaceholders,
+  type DictationPlaceholder,
+} from "@t3tools/client-runtime/composer-editor/mentions";
 
-// The T3C Dictation daemon writes these into focused fields: <🔴={id}/> while waiting and
-// <🔴={id}>{text}</🔴> while streaming or after transcription.
-const DICTATION_PLACEHOLDER_PATTERN = /<🔴=([A-Za-z0-9_-]*)(?:\/>|>([^\r\n]*?)<\/🔴>)/g;
-
-export function collectDictationPlaceholders(text: string): DictationPlaceholder[] {
-  if (!text.includes("<🔴=")) return [];
-  const placeholders: DictationPlaceholder[] = [];
-  for (const match of text.matchAll(DICTATION_PLACEHOLDER_PATTERN)) {
-    const textMatch = match[2];
-    placeholders.push({
-      start: match.index,
-      end: match.index + match[0].length,
-      source: match[0],
-      id: match[1] ?? "",
-      text: textMatch ?? "",
-      live: textMatch !== undefined,
-    });
-  }
-  return placeholders;
-}
+export { collectDictationPlaceholders, type DictationPlaceholder };
 
 /** The human-visible preview of a placeholder, showing at most the first 20 transcription characters. */
 export function dictationPlaceholderPreview(text: string): string {

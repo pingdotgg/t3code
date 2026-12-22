@@ -32,6 +32,7 @@ import {
   observeSelectionActions,
   resolveSelectionToolbarMaxWidth,
   resolveSelectionToolbarPosition,
+  type SelectionPoint,
 } from "~/lib/selectionActions";
 import {
   completeSelectionQuery,
@@ -104,7 +105,7 @@ export function AssistantSelectionToolbar({
     attachment?: { readonly name: string; readonly url: string };
     placement: Pick<
       Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
+      "bounds" | "selection" | "anchorLeft" | "release"
     >;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
@@ -193,6 +194,7 @@ export function AssistantSelectionToolbar({
     toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
     const position = resolveSelectionToolbarPosition({
       ...selection.placement,
+      release: onCite ? (selection.placement.release ?? null) : null,
       size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
       viewport,
     });
@@ -217,7 +219,7 @@ export function AssistantSelectionToolbar({
       setChangeTarget(null);
       setHeldModifiers({ altKey: false, shiftKey: false });
     };
-    const update = () => {
+    const update = (release: SelectionPoint | null) => {
       const nativeSelection = view.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
@@ -301,6 +303,7 @@ export function AssistantSelectionToolbar({
           selection: rect,
           // The message's own edge, so every selection in it shows the actions in one column.
           anchorLeft: captured.source.getBoundingClientRect().left,
+          release,
         },
       });
     };
@@ -464,7 +467,14 @@ export function AssistantSelectionToolbar({
   // Every pick (row, bookmark, Arrow+Enter, a fully typed saved text) cites the current
   // selection with the saved text; otherwise the typed text goes in.
   const cite = (
-    modifiers: { readonly altKey: boolean; readonly shiftKey: boolean },
+    modifiers: {
+      readonly altKey: boolean;
+      readonly shiftKey: boolean;
+      readonly detail?: number;
+      readonly clientX?: number;
+      readonly clientY?: number;
+      readonly nativeEvent?: object;
+    },
     picked: SelectionQuoteEntry | null = pickedEntry,
   ) => {
     if (changeTarget) {
@@ -478,7 +488,25 @@ export function AssistantSelectionToolbar({
       selection.citation,
       picked ? selectionQuoteLabel(picked) : query,
     );
-    const anchor = selection.attachment ? undefined : selection.sourceAnchor;
+    // Keyboard activation reports detail 0, and a tapping finger should keep the editor clear.
+    const pointerType =
+      modifiers.nativeEvent !== undefined && "pointerType" in modifiers.nativeEvent
+        ? modifiers.nativeEvent.pointerType
+        : undefined;
+    const clickedAnchor =
+      modifiers.detail === 0 ||
+      pointerType === "touch" ||
+      modifiers.clientX === undefined ||
+      modifiers.clientY === undefined
+        ? selection.sourceAnchor
+        : {
+            ...selection.sourceAnchor,
+            clickedAt: {
+              x: modifiers.clientX - selection.sourceAnchor.source.getBoundingClientRect().left,
+              y: modifiers.clientY - selection.sourceAnchor.source.getBoundingClientRect().top,
+            },
+          };
+    const anchor = selection.attachment ? undefined : clickedAnchor;
     const image = selection.attachment;
     let done: boolean;
     if (image && shift) {

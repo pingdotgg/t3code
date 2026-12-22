@@ -243,7 +243,7 @@ function signInSteps(auth: ProviderAuthState | null): ReadonlyArray<AgentSetupSt
         {
           kind: "signIn",
           status: auth.phase === "verifying" ? "verifying" : "starting",
-          message: null,
+          message: auth.message,
         },
       ];
   }

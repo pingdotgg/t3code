@@ -27,19 +27,21 @@ export function resolveProviderInstanceDisplayName(
   return trimmedSnapshotName || kindLabel;
 }
 
+// Stripping punctuation from "#️⃣ Work" leaves marks that cannot supply an initial.
+const hasVisibleGlyph = (text: string) => /[^\p{M}\u200d]/u.test(text);
+
 /** Whole user-perceived characters: a flag, a joined or skin-toned emoji, or a letter with its marks. */
 export function providerInstanceGlyphs(text: string): string[] {
   const characters = Array.from(text);
   const ends = [...characters.keys(), characters.length].filter(
     (end) => end > 0 && (end === characters.length || graphemeCutIndex(characters, end) === end),
   );
-  // Marks left behind by stripped punctuation, as in "#️⃣ Work", have no letter to show.
   return ends
     .map((end, index) => characters.slice(ends[index - 1] ?? 0, end).join(""))
-    .filter((glyph) => !/^[\p{M}\u200d]+$/u.test(glyph));
+    .filter(hasVisibleGlyph);
 }
 
-export function providerInstanceInitials(label: string): string {
+function providerInstanceWords(label: string): string[] {
   // Punctuation separates words so "Codex (hub)" reads CH, not C(. An apostrophe
   // inside a word stays ("Theo's Codex" is TC); a quoting one does not
   // ("Codex 'hub'" is CH). A single camel-case word splits at its humps, so
@@ -48,9 +50,14 @@ export function providerInstanceInitials(label: string): string {
     text
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
-      .filter(Boolean);
+      .filter(hasVisibleGlyph);
   let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
+  return words;
+}
+
+export function providerInstanceInitials(label: string): string {
+  const words = providerInstanceWords(label);
   if (words.length === 0) return "";
   if (words.length === 1)
     return providerInstanceGlyphs(words[0]!).slice(0, 2).join("").toUpperCase();
@@ -58,6 +65,60 @@ export function providerInstanceInitials(label: string): string {
     .slice(0, 2)
     .map((word) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "")
     .join("");
+}
+
+type ProviderInstanceInitialsEntry = ProviderInstanceBadgeEntry & {
+  readonly instanceId: string;
+  readonly displayName: string;
+};
+
+/** Pairs that tell one of several same-initials siblings apart, best first. */
+function distinguishingInitials(
+  entry: ProviderInstanceInitialsEntry,
+  group: ReadonlyArray<ProviderInstanceInitialsEntry>,
+): string[] {
+  const [first = [], ...rest] = group.map((candidate) =>
+    providerInstanceWords(candidate.displayName).map((word) => word.toLowerCase()),
+  );
+  let shared = 0;
+  while (shared < first.length && rest.every((words) => words[shared] === first[shared])) shared++;
+  const words = providerInstanceWords(entry.displayName);
+  const ownWords = words.slice(shared);
+  if (shared === 0 || ownWords.length === 0) return [];
+  const firstGlyph = (word: string) => providerInstanceGlyphs(word)[0]?.toUpperCase() ?? "";
+  return [
+    providerInstanceInitials(ownWords.join(" ")),
+    firstGlyph(words[0]!) + firstGlyph(ownWords[0]!),
+    firstGlyph(words[shared - 1]!) + firstGlyph(ownWords[0]!),
+  ];
+}
+
+/**
+ * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
+ * are both JH), so their badges drop the words they all start with and read OW and AN. Every
+ * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ */
+export function resolveProviderInstanceInitials(
+  entry: ProviderInstanceInitialsEntry,
+  entries: Iterable<ProviderInstanceInitialsEntry>,
+): string {
+  const initials = providerInstanceInitials(entry.displayName);
+  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
+  const taken = new Set(siblingInitials);
+  for (const [index, sibling] of siblings.entries()) {
+    const own = siblingInitials[index]!;
+    const group = siblings.filter((_, other) => siblingInitials[other] === own);
+    const resolved =
+      group.length > 1
+        ? (distinguishingInitials(sibling, group).find(
+            (candidate) => candidate && !taken.has(candidate),
+          ) ?? own)
+        : own;
+    taken.add(resolved);
+    if (sibling.instanceId === entry.instanceId) return resolved;
+  }
+  return initials;
 }
 
 export function normalizeProviderAccentColor(value: string | undefined): string | undefined {
@@ -100,32 +161,66 @@ export function providerInstanceTabMetrics(iconSize: number) {
   } as const;
 }
 
+interface ProviderInstanceBadgeEntry {
+  readonly driverKind: ProviderDriverKind;
+  readonly acpRegistryAgentId?: string | undefined;
+  readonly enabled: boolean;
+}
+
+/** Instances whose logos look alike, so only their badges tell them apart. */
+function isBadgeSibling(entry: ProviderInstanceBadgeEntry, candidate: ProviderInstanceBadgeEntry) {
+  if (candidate.driverKind !== entry.driverKind) return false;
+  // Historical threads still need to distinguish accounts that are all disabled.
+  if (entry.enabled && !candidate.enabled) return false;
+  return (
+    entry.driverKind !== "acpRegistry" || candidate.acpRegistryAgentId === entry.acpRegistryAgentId
+  );
+}
+
 export function shouldShowInstanceBadge(
-  entry: {
-    readonly driverKind: ProviderDriverKind;
-    readonly accentColor?: string | undefined;
-    readonly acpRegistryAgentId?: string | undefined;
-    readonly enabled: boolean;
-  },
-  entries: Iterable<{
-    readonly driverKind: ProviderDriverKind;
-    readonly acpRegistryAgentId?: string | undefined;
-    readonly enabled: boolean;
-  }>,
+  entry: ProviderInstanceBadgeEntry & { readonly accentColor?: string | undefined },
+  entries: Iterable<ProviderInstanceBadgeEntry>,
 ): boolean {
   if (normalizeProviderAccentColor(entry.accentColor)) return true;
   let sharedProviderCount = 0;
   for (const candidate of entries) {
-    if (candidate.driverKind !== entry.driverKind) continue;
-    // Historical threads still need to distinguish accounts that are all disabled.
-    if (entry.enabled && !candidate.enabled) continue;
-    if (
-      entry.driverKind === "acpRegistry" &&
-      candidate.acpRegistryAgentId !== entry.acpRegistryAgentId
-    ) {
-      continue;
-    }
-    if (++sharedProviderCount > 1) return true;
+    if (isBadgeSibling(entry, candidate) && ++sharedProviderCount > 1) return true;
   }
   return false;
+}
+
+type ProviderReadinessSnapshot = Pick<
+  ServerProvider,
+  "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
+>;
+
+/** A warning still offers the models of sub-providers that report no problem of their own. */
+export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {
+  if (snapshot.status === "ready") return true;
+  if (snapshot.status !== "warning") return false;
+  const usable = new Set(
+    snapshot.subProviders?.flatMap((subProvider) =>
+      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+    ),
+  );
+  return snapshot.models.some(
+    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+  );
+}
+
+/**
+ * Whether pickers offer the models of an enabled, available provider. Also true after a check that
+ * only failed or ran late: an earlier check's models stay offered.
+ */
+export function isProviderSnapshotPickerReady(snapshot: ProviderReadinessSnapshot): boolean {
+  if (isProviderSnapshotHealthy(snapshot)) return true;
+  if (snapshot.subProviders !== undefined) return false;
+  if (snapshot.modelsRetained === true) return true;
+  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
+  return (
+    snapshot.status === "warning" &&
+    snapshot.installed &&
+    snapshot.auth.status === "authenticated" &&
+    snapshot.models.length > 0
+  );
 }

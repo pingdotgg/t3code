@@ -6,9 +6,9 @@ import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
-import PluginInstallations from "./Migrations/136_PluginInstallations.ts";
-import PluginEventCursors from "./Migrations/137_PluginEventCursors.ts";
-import PluginSettings from "./Migrations/138_PluginSettings.ts";
+import PluginInstallations from "./Migrations/179_PluginInstallations.ts";
+import PluginEventCursors from "./Migrations/180_PluginEventCursors.ts";
+import PluginSettings from "./Migrations/181_PluginSettings.ts";
 
 const previews = [
   [67, "PluginInstallations", PluginInstallations],
@@ -82,7 +82,7 @@ const memory = <A, E, R>(test: Effect.Effect<A, E, R>) =>
   test.pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 describe("plugin preview upgrade", () => {
-  it.effect.each([0, 68, 75, 76, 95, 98, 101, 105, 135])(
+  it.effect.each([0, 68, 75, 76, 95, 98, 101, 105, 135, 149, 178])(
     "upgrades fresh/main %s with canonical migration ids",
     (main) =>
       memory(
@@ -116,6 +116,8 @@ describe("plugin preview upgrade", () => {
     [98, 96],
     [101, 99],
     [108, 106],
+    [138, 136],
+    [152, 150],
   ] as const)("preserves preview %s data and timestamps and is reentrant", ([through, start]) =>
     memory(
       Effect.gen(function* () {
@@ -132,7 +134,7 @@ describe("plugin preview upgrade", () => {
             table,
           );
         assert.deepStrictEqual(
-          yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id BETWEEN 136 AND ${136 + through - start}`,
+          yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id BETWEEN 179 AND ${179 + through - start}`,
           Array.from({ length: through - start + 1 }, () => ({
             created_at: "2026-10-01 00:00:00",
           })),

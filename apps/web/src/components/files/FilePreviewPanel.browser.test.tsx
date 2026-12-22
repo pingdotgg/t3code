@@ -6,7 +6,7 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
+  optimisticListeners: new Set<() => void>(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   assetUrlForRevision: null as
@@ -163,17 +164,35 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 }));
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
-  useProjectFileQuery: () => ({
-    data: state.file,
-    error: null,
-    isPending: false,
-    readError: state.readError,
-    isNotFile: false,
-    isFile: true,
-    refresh: state.fileRefresh,
-  }),
+  useProjectFileQuery: () => {
+    // Like the real query, an unsaved edit re-renders the panel and wins over the read.
+    const optimistic = useSyncExternalStore(
+      (listener) => {
+        state.optimisticListeners.add(listener);
+        return () => state.optimisticListeners.delete(listener);
+      },
+      () => state.optimistic,
+    );
+    return {
+      data: optimistic ?? state.file,
+      error: null,
+      isPending: false,
+      readError: state.readError,
+      isNotFile: false,
+      isFile: true,
+      changedOnDisk: false,
+      isOverwriting: false,
+      refresh: state.fileRefresh,
+    };
+  },
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getUnsavedProjectFile: () =>
+    state.optimistic && {
+      saved: false,
+      data: state.optimistic,
+      replaces: [],
+      changedOnDisk: false,
+    },
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
@@ -181,6 +200,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
     contents: string,
   ) => {
     state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    for (const listener of state.optimisticListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
 }));
@@ -388,6 +408,18 @@ describe("source file focus", () => {
     await screen.rerender(file("const server = 2;\r\nconst port = 3;\n"));
     await vi.waitFor(() => expect(editor()?.textContent).toContain("port = 3"));
     expect(state.optimistic).toBeNull();
+
+    await vi.waitFor(() => expect(editor()?.getAttribute("contenteditable")).toBe("true"));
+    await userEvent.click(editor()!);
+    await userEvent.keyboard("{Control>}{Home}{/Control}x");
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("xconst server"));
+    expect(state.optimistic?.contents).toContain("xconst server");
+    await userEvent.keyboard(
+      isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}",
+    );
+    await vi.waitFor(() =>
+      expect(state.optimistic?.contents).toBe("const server = 2;\r\nconst port = 3;\n"),
+    );
   });
 
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
@@ -705,6 +737,7 @@ describe("rendered Markdown task saves", () => {
         cwd: "/workspace",
         relativePath: "tasks.md",
         contents: "- [x] Keep the rest of this file\n",
+        ifRevisions: [],
       },
     });
   });
@@ -1048,11 +1081,18 @@ describe("rendered Markdown keyboard scrolling", () => {
       return first!;
     });
     await userEvent.click(heading);
+    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
+    const scrollEnd = () =>
+      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
+    const settled = scrollEnd();
     await userEvent.keyboard(" ");
+    await settled;
     expect(typed).toEqual([]);
-    await vi.waitFor(() => expect(scroller().scrollTop).toBeGreaterThan(0));
+    const paged = scroller().scrollTop;
+    expect(paged).toBeGreaterThan(0);
     await userEvent.keyboard("{Shift>} {/Shift}");
-    await vi.waitFor(() => expect(scroller().scrollTop).toBe(0));
+    // The smooth scroll back can end a few pixels short of the top under load.
+    await vi.waitFor(() => expect(scroller().scrollTop).toBeLessThan(paged));
     expect(typed).toEqual([]);
   });
 

@@ -205,7 +205,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
         Effect.gen(function* () {
           const analytics = yield* AnalyticsService.AnalyticsService;
           linkedResult = yield* analytics.record("test.linked");
-          anonymousResult = yield* analytics.record("test.anonymous", {}, { anonymous: true });
+          // Main's rewrite dropped the anonymous option; the call still records nothing here.
+          anonymousResult = yield* analytics.record("test.anonymous");
           yield* analytics.flush;
         }),
       );

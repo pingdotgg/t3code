@@ -3,6 +3,7 @@ import {
   pullRequestReviewKey,
   reviewDraftReplacement,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -10,7 +11,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import {
   SplitInspector,
   type SplitInspectorConfig,
@@ -46,6 +47,7 @@ type FoldChoices = ReadonlyMap<string, boolean>;
 export function PullRequestDiffScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useLocale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
   const pullRequest = pullRequestTarget(params);
@@ -72,7 +74,10 @@ export function PullRequestDiffScreen() {
     setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
   const staleDiff = Boolean(diffHead.sha && detail?.headSha && diffHead.sha !== detail.headSha);
   const parsed = withoutTestFiles(diff.parsed, hideTests);
-  const baseData = useMemo(() => getCachedNativeReviewDiffData({ parsedDiff: parsed }), [parsed]);
+  const baseData = useMemo(
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, locale, resolve: m }),
+    [parsed, locale, m],
+  );
   const reviewThreads = activity?.reviewThreads;
   const data = useMemo(
     () =>
@@ -96,9 +101,23 @@ export function PullRequestDiffScreen() {
 
   const reload = () => {
     if (resetOnReload) navigation.setParams(resetOnReload);
-    diff.refresh();
-    appAtomRegistry.refresh(pullRequests.activity(pullRequest));
-    setDiffHead({ scopeKey, sha: detail?.headSha ?? null });
+    // The host keeps each file's revision for a while and would answer a changed file as viewed.
+    void runAtomCommand(
+      appAtomRegistry,
+      pullRequests.invalidate,
+      { environmentId: pullRequest.environmentId, input: { reference: pullRequest.input } },
+      { reportFailure: false },
+    ).finally(() => {
+      diff.refresh();
+      appAtomRegistry.refresh(pullRequests.activity(pullRequest));
+      // Set with the diff refresh, not before it: until then the old rows are still on screen and
+      // must stay marked stale so a tap cannot anchor a comment to them under the new head.
+      const head = AsyncResult.getOrElse(
+        appAtomRegistry.get(pullRequests.detail(pullRequest)),
+        () => null,
+      )?.headSha;
+      setDiffHead({ scopeKey, sha: head ?? null });
+    });
   };
   const commentOnLine = (rowId: string) => {
     const row = data.rows.find((entry) => entry.id === rowId);

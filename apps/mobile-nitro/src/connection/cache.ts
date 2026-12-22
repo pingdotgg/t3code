@@ -3,9 +3,11 @@ import {
   Persistence,
   decodeOrDiscardOrchestrationCache,
   decodeStoredThreadSnapshot,
+  makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
@@ -14,12 +16,15 @@ import { EnvironmentId, ServerConfig, ServerProviders } from "@t3tools/contracts
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { t3Platform } from "../platform/native.ts";
+import { t3Platform, toArrayBuffer } from "../platform/native.ts";
+import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
+import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
@@ -30,6 +35,12 @@ const waitUntilScrollIdle = Effect.suspend(() =>
       }).pipe(Effect.ignore)
     : Effect.void,
 );
+
+// Keep initial cache persistence off the cold-launch critical path while environments are still connecting.
+const waitForLaunchSettled = Effect.callback<void>((resume) => {
+  const stop = onLiveThreadShellDrawn(() => resume(Effect.void));
+  return Effect.sync(stop);
+}).pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid);
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
@@ -271,6 +282,17 @@ const sharedQueryStore = createEnvironmentQueryStore({
 
 export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
 
+export const imageStore = createImageStore({
+  readFile: (path) => t3Platform().readCacheFileBytes(path),
+  writeFile: (path, bytes) => t3Platform().writeCacheFileBytes(path, bytes),
+  removeFiles: (path) => t3Platform().removeCacheFiles(path),
+  filesSize: (path) => t3Platform().cacheFilesSize(path),
+  fileName: (key) =>
+    Hex.encode(
+      new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),
+    ),
+});
+
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
   t3Platform()
@@ -321,7 +343,11 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
-  const encodeThread = makeStoredThreadSnapshotEncoder({ format: "compact" });
+  const serverConfigReuse = makeServerConfigReuse();
+  const encodeThread = makeStoredThreadSnapshotEncoder({
+    format: "compact",
+    yieldToHost: yieldToScrollIdle,
+  });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("NitroCache.loadShell")((environmentId) =>
@@ -348,6 +374,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
+      yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeShell({
         schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
@@ -372,6 +399,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       const threadId = snapshot.projection.thread.id;
       yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
+          // Let thread open and live delta bursts settle before Schema-encoding large projections.
+          yield* Effect.sleep("1200 millis");
+          if (!isLatest()) return;
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
           const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
@@ -387,6 +417,23 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         }),
       );
     }),
+    saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilScrollIdle;
+        if (!wanted()) return false;
+        const encoded = yield* encodeThread({ environmentId, threadId, snapshot }).pipe(
+          Effect.mapError(persistenceError("save-thread")),
+        );
+        if (Option.isNone(encoded)) return false;
+        const path = paths.thread(environmentId, threadId);
+        const stored = yield* read(path, "save-thread");
+        // This app is the store's only writer, and `wanted` rules out its own readers.
+        if (!wanted() || !storedThreadIsOlderThan(stored, snapshot.snapshotSequence)) return false;
+        yield* write(path, encoded.value, "save-thread");
+        return true;
+      },
+    ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return remove(paths.thread(environmentId, threadId), "remove-thread");
@@ -395,20 +442,25 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
       read(paths.serverConfig(environmentId), "load-server-config").pipe(
         Effect.flatMap((raw) => {
           if (raw === undefined) return Effect.succeedNone;
-          const fast = tryFastDecodeStoredServerConfig(raw, environmentId);
-          if (fast !== null) return Effect.succeed(fast);
           return decodeOrDiscardOrchestrationCache(
-            decodeStoredServerConfig(raw).pipe(
-              Effect.map((stored) =>
-                stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
-              ),
-            ),
+            serverConfigReuse.load(environmentId, raw, (text) => {
+              const fast = tryFastDecodeStoredServerConfig(text, environmentId);
+              if (fast !== null) return Effect.succeed(fast);
+              return decodeStoredServerConfig(text).pipe(
+                Effect.map((stored) =>
+                  stored.environmentId === environmentId
+                    ? Option.some(stored.config)
+                    : Option.none(),
+                ),
+              );
+            }),
             remove(paths.serverConfig(environmentId), "load-server-config"),
           );
         }),
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
+      yield* waitForLaunchSettled;
       yield* waitUntilScrollIdle;
       const encoded = yield* encodeStoredServerConfig({
         schemaVersion: 1,
@@ -416,16 +468,19 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
         config,
       }).pipe(Effect.mapError(persistenceError("save-server-config")));
       yield* write(paths.serverConfig(environmentId), encoded, "save-server-config");
+      serverConfigReuse.forget(environmentId);
     }),
     // The trial has no git UI, so refs are never cached.
     loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")(() => Effect.succeedNone),
     saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
-    clear: Effect.fn("NitroCache.clear")((environmentId) => {
+    clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
       sharedQueryStore.clearEnvironment(environmentId);
-      return remove(paths.environment(environmentId), "clear-environment");
+      serverConfigReuse.forget(environmentId);
+      yield* Effect.promise(() => imageStore.clearEnvironment(environmentId));
+      yield* remove(paths.environment(environmentId), "clear-environment");
     }),
   });
 });
