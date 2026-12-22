@@ -7,6 +7,35 @@ export type Tweet = {
 
 export const tweets = [
   {
+    handle: "nutlope",
+    content:
+      "This didn't make it into the video since I recorded this a few weeks ago, but I've been using T3 Code quite a lot as my main orchestrator the last couple weeks.\n\nWould highly recommend trying it, @theo & team killed it!",
+    excerpt:
+      "...I've been using T3 Code quite a lot as my main orchestrator... @theo & team killed it!",
+    link: "https://x.com/nutlope/status/2132527865740873807",
+  },
+  {
+    handle: "NicolasZu",
+    content:
+      "Here is the current best setup to enjoy agentic AI\n- T3 Code to use all your subs in one place: Anthropic, OpenAI and Gemini\n- One always-on machine (Mac Mini for Computer Use, otherwise any Linux)\n- iPhone Duo with the T3 Code app and remote control of your machine \n- TailScale on all your machines \n- A VPS to deploy your apps \n\nAfter that life is just good \n\nE.g I am on the country side, near a fireplace, and through my Duo I have Neon working on my Mac Mini, currently running perf profiling of my game on my SteamDeck",
+    excerpt: "T3 Code to use all your subs in one place: Anthropic, OpenAI and Gemini",
+    link: "https://x.com/NicolasZu/status/2124433220007579860",
+  },
+  {
+    handle: "upstash",
+    content:
+      "More and more people on our team are trying T3 Code\n\nOne of my favorite features is remote environments. I can chat from my laptop/phone and have agents work on my Mac or in remote sandboxes\n\nQuick demo 👇",
+    excerpt: "More and more people on our team are trying T3 Code",
+    link: "https://x.com/upstash/status/2133227487479918764",
+  },
+  {
+    handle: "greenzeta",
+    content:
+      "The T3 Code mobile app by @t3dotcodes is amazing. I pushed three commits along while mowing the lawn. Incredible. @theo @jullerino",
+    excerpt: "...I pushed three commits along while mowing the lawn. Incredible.",
+    link: "https://x.com/greenzeta/status/2114006506140020864",
+  },
+  {
     handle: "jarrodwatts",
     content:
       "I spent months of my life and thousands of dollars looking for the best AI coding setup.\n\nI've finally found it - T3 Code.\n\nSo, I made a video showing my full $1,000/mo setup:",
