@@ -55,7 +55,7 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
   };
 }
 
-it("reconciles a relative Antigravity reset against third-party allowances", () => {
+it("matches Antigravity refills by reset and honors later third-party limits", () => {
   const weekly = {
     id: "3p-weekly",
     kind: "weekly",
@@ -85,7 +85,8 @@ it("reconciles a relative Antigravity reset against third-party allowances", () 
 
   const shifted = { ...weekly, resetsAt: "2026-09-03T14:03:00.000Z" };
   expect(cooldown([shifted])).toBeUndefined();
-  expect(cooldown([session, shifted])).toBeDefined();
+  expect(cooldown([session, shifted])).toBeUndefined();
+  expect(cooldown([session, weekly])).toEqual(weekly);
 
   const spentWeekly = { ...shifted, usedPercent: 100 };
   const gemini = { ...spentWeekly, id: "gemini-weekly", resetsAt: "2026-09-04T00:00:00.000Z" };

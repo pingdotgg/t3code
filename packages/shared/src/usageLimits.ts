@@ -157,15 +157,11 @@ export function modelCooldownWindow(
     // A different exhausted window can extend the hold but cannot shorten it.
     if (exhausted) return (resetMillis(exhausted) ?? 0) > reset ? exhausted : undefined;
 
-    const thirdParty = windows?.filter(({ id }) => id.startsWith("3p-")) ?? [];
     // "Resets in" is timed locally, while agy usage reports whole seconds.
-    // If both allowances have room, we don't need to identify which one ran out.
-    const bothAvailable =
-      thirdParty.some(({ kind }) => kind === "session") &&
-      thirdParty.some(({ kind }) => kind === "weekly");
-    return thirdParty.find((window) => {
+    return windows?.find((window) => {
+      if (!window.id.startsWith("3p-")) return false;
       const at = resetMillis(window);
-      return bothAvailable || (at !== null && Math.abs(at - reset) < 1_000);
+      return at !== null && Math.abs(at - reset) < 1_000;
     });
   }
   return windows?.find(
