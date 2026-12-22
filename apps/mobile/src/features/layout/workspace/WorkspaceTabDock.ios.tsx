@@ -5,7 +5,9 @@ import { requireNativeView } from "expo";
 import { View, useWindowDimensions, type NativeSyntheticEvent, type ViewProps } from "react-native";
 import { useControlTheme } from "../../../components/ui/useControlTheme";
 import { nativeSidebarColumnWidth } from "../../../lib/layout";
+import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../../native/native-glass";
 import { useDeviceType } from "../../../native/native-layout-metrics";
+import { workspaceTabDockHorizontalInsets } from "./floating-workspace-tabs";
 import {
   WORKSPACE_TAB_LABELS,
   useNavigationTabOrder,
@@ -59,12 +61,18 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
   const { colors, colorScheme } = useControlTheme();
   const barColors = workspaceBottomNavigationColors(colors);
   const compose = useWorkspaceCompose();
-  // Floating tabs carry compose beside them, and keep its room when it's gone so the tabs hold still.
+  // Floating tabs carry compose beside them, and center in its place when compose is absent.
   const compact = useFloatingWorkspaceTabs();
   // A split view keeps compose in its sidebar, beside the tabs, and never in the detail column.
   const sidebarPicker = useSidebarWorkspaceTabs() === "picker";
   const sidebarCompose = sidebarPicker || (deviceType === "pad" && layout.usesSplitView);
   const onCompose = compact || sidebarCompose ? compose?.onPress : undefined;
+  const horizontalInsets = workspaceTabDockHorizontalInsets({
+    compact,
+    sidebarCompose,
+    showsCompose: onCompose !== undefined,
+    liquidGlass: NATIVE_LIQUID_GLASS_SUPPORTED,
+  });
   const width =
     props.placement === "column"
       ? undefined
@@ -122,9 +130,9 @@ export function WorkspaceTabDock(props: { readonly placement: "column" | "window
         style={{
           position: "absolute",
           bottom: 0,
-          left: compact ? 8 : 0,
+          left: horizontalInsets.left,
           maxWidth: layout.variant === "medium" && !sidebarCompose ? 280 : undefined,
-          right: compact ? 12 + (onCompose ? 0 : 64) : sidebarCompose && !onCompose ? 74 : 0,
+          right: horizontalInsets.right,
           height: 128,
         }}
       />

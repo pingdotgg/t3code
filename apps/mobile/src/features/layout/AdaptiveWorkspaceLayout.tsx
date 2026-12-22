@@ -1074,6 +1074,7 @@ function AdaptiveWorkspaceLayoutContent(
             {/* Keep the pill under the content throughout the sidebar's clipping animation. */}
             {floatingTabsEnabled && !workspacePage ? (
               <FloatingWorkspaceTabs
+                sidebar
                 paneWidth={layout.listPaneWidth}
                 onNewThread={handleStartNewTask}
                 onSelect={revealPrimarySidebar}
