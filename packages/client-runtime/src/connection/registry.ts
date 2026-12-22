@@ -58,6 +58,7 @@ import {
   routesAfterRemoving,
   routesAfterSignOut,
   routesWithLabel,
+  sshTargetKey,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -1063,9 +1064,24 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded", discard: true },
     );
 
+    // The tunnel belongs to the SSH target. Another saved environment on that target, such as
+    // the reinstall that replaced this one, is still using it.
+    const targetsInUse = new Set<string>();
+    for (const saved of (yield* SubscriptionRef.get(entries)).values()) {
+      for (const route of connectionRoutes(saved)) {
+        const profile = Option.getOrNull(route.profile);
+        if (profile !== null && isSshConnectionProfile(profile)) {
+          targetsInUse.add(sshTargetKey(profile.target));
+        }
+      }
+    }
     for (const route of connectionRoutes(entry)) {
       const profile = Option.getOrNull(route.profile);
-      if (profile !== null && isSshConnectionProfile(profile)) {
+      if (
+        profile !== null &&
+        isSshConnectionProfile(profile) &&
+        !targetsInUse.has(sshTargetKey(profile.target))
+      ) {
         yield* disconnectSsh(environmentId, profile);
       }
     }

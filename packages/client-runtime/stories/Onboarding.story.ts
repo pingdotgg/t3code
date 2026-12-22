@@ -309,6 +309,46 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
   );
 
   it.effect(
+    "keeps the SSH tunnel of the install that replaced a removed environment on the same target",
+    () => {
+      const sshHost = Story.Host.define("env-ssh-lost", {
+        label: "SSH Devbox",
+        httpBaseUrl: "http://127.0.0.1:4102",
+        acceptedBearerTokens: ["ssh-token-1"],
+      });
+      const reinstalled = Story.Host.define("env-ssh-reinstalled", {
+        label: "SSH Devbox",
+        httpBaseUrl: "http://127.0.0.1:4103",
+      });
+      const provision = { label: "SSH Devbox", bearerToken: "ssh-token-1" };
+
+      return Story.make({ name: "ssh-replacement-keeps-tunnel", hosts: [sshHost] })(
+        Onboarding.configureSsh(sshHost, { provision, prepare: {} }),
+        Onboarding.registerSsh(),
+        Story.Client.awaitConnected(sshHost, { minGeneration: 1 }),
+
+        Auth.setIdentity(sshHost, reinstalled.environmentId),
+        Onboarding.configureSsh(sshHost, {
+          provision: { ...provision, environmentId: reinstalled.environmentId },
+        }),
+        Story.Host.dropSockets(sshHost),
+        Story.Client.awaitPhase(sshHost, "backoff"),
+        Onboarding.registerSsh(),
+        Story.settle(),
+        Connection.expectEntry(reinstalled, { present: true }),
+        Connection.expectEntry(sshHost, { present: false }),
+        Story.do("the shared tunnel stays open", (state) =>
+          Effect.sync(() => expect(state.platform.ssh.disconnectCalls).toHaveLength(0)),
+        ),
+      ).pipe(
+        Effect.provideService(ClientCapabilities.ReplacedEnvironmentPrompt, () =>
+          Effect.succeed(true),
+        ),
+      );
+    },
+  );
+
+  it.effect(
     "revokes PR routing consent atomically on SSH hostname change and cleans up state on removal",
     () => {
       const sshHost = Story.Host.define("env-ssh-pr", {

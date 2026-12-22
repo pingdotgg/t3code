@@ -195,6 +195,16 @@ function RootRouteBranch() {
     return hostedPromptLinkLanding;
   }
 
+  // Pairing can ask whether the new environment replaces a saved one.
+  if (authGateState.status === "hosted-pairing") {
+    return (
+      <>
+        <Outlet />
+        <ConfirmDialogHost />
+      </>
+    );
+  }
+
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
     return <Outlet />;
   }
