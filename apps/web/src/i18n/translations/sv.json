@@ -12524,10 +12524,10 @@
   "64de83dfff7365ff": "Dess sparade inställningar, inklusive en eventuell anpassad sökväg till binärfilen, tas bort. Den stängs också av.",
   "9b48dee535176302": ["Det valda projektet har ingen utcheckning på ", ["environment"], "."],
   "80fc2800a419891f": "På i vissa av projektets utcheckningar, av i andra.",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "Meddelanden",
+  "8e4718c779c60cce": "Klara",
+  "f3eeac6409237001": ["Filtrera efter projekt: ", ["projects"]],
+  "675ace56292fd9f2": "Filtrera efter projekt",
+  "addb4a09bd1feb56": "Visa resultat",
+  "b4c25913cfafaa5e": "Inkludera trådar"
 }

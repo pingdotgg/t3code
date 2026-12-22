@@ -13038,10 +13038,10 @@
   "64de83dfff7365ff": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt. Er wird außerdem ausgeschaltet.",
   "9b48dee535176302": ["Das ausgewählte Projekt hat keinen Checkout auf ", ["environment"], "."],
   "80fc2800a419891f": "In einigen Checkouts dieses Projekts an, in anderen aus.",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "Nachrichten",
+  "8e4718c779c60cce": "Erledigt",
+  "f3eeac6409237001": ["Nach Projekt filtern: ", ["projects"]],
+  "675ace56292fd9f2": "Nach Projekt filtern",
+  "addb4a09bd1feb56": "Ergebnisse anzeigen",
+  "b4c25913cfafaa5e": "Threads einbeziehen"
 }

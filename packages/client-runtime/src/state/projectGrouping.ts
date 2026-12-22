@@ -396,6 +396,19 @@ export interface ProjectGroup<TProject extends EnvironmentProject = EnvironmentP
   readonly archived: boolean;
 }
 
+export const ALL_PROJECTS = "all";
+
+/** With a query, "All projects" drops out and only matching projects stay. */
+export function filterProjectScopeItems<TItem extends { readonly value: string }>(input: {
+  items: readonly TItem[];
+  query: string;
+  matches: (item: TItem, query: string) => boolean;
+}): readonly TItem[] {
+  const query = input.query.trim();
+  if (query.length === 0) return input.items;
+  return input.items.filter((item) => item.value !== ALL_PROJECTS && input.matches(item, query));
+}
+
 /** The groups a project picker offers: archived groups left out, pinned ones first. */
 export function pickableProjectGroups<
   TGroup extends { readonly pinned: boolean; readonly archived: boolean },

@@ -11811,10 +11811,10 @@
   "64de83dfff7365ff": "其已保存的设置（包括任何自定义可执行文件路径）将被移除。它也会被关闭。",
   "9b48dee535176302": ["所选项目在 ", ["environment"], " 上没有工作副本。"],
   "80fc2800a419891f": "在此项目的部分工作副本中开启，在其他工作副本中关闭。",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "消息",
+  "8e4718c779c60cce": "已搞定",
+  "f3eeac6409237001": ["按项目筛选：", ["projects"]],
+  "675ace56292fd9f2": "按项目筛选",
+  "addb4a09bd1feb56": "显示结果",
+  "b4c25913cfafaa5e": "包含会话"
 }

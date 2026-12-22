@@ -1,3 +1,7 @@
+import {
+  type CommandPaletteSearchScope,
+  DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE,
+} from "@t3tools/client-runtime/state/thread-search";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import type { Thread } from "../types";
@@ -11,8 +15,6 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
-  type CommandPaletteSearchScope,
-  DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE,
 } from "./CommandPalette.logic";
 
 describe("reduceCommandPaletteUiState", () => {

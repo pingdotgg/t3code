@@ -12854,9 +12854,9 @@
   "9b48dee535176302": ["Le projet sélectionné n’a aucun checkout sur ", ["environment"], "."],
   "80fc2800a419891f": "Activé dans certains checkouts de ce projet, désactivé dans d’autres.",
   "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "8e4718c779c60cce": "Closes",
+  "f3eeac6409237001": ["Filtrer par projet : ", ["projects"]],
+  "675ace56292fd9f2": "Filtrer par projet",
+  "addb4a09bd1feb56": "Afficher les résultats",
+  "b4c25913cfafaa5e": "Inclure les conversations"
 }

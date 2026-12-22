@@ -1,12 +1,9 @@
-import {
-  scopedProjectKey,
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   leadFor,
+  type CommandPaletteSearchScope,
+  scopePaletteThreads,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ThreadSearchScope,
@@ -19,7 +16,7 @@ import {
   pickedQuery,
   rankMessageMatches,
 } from "@t3tools/shared/paletteSearch";
-import type { EnvironmentId, ProjectId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedProjectRef, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -44,11 +41,7 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import type { SidebarThreadSummary } from "../types";
-import {
-  buildThreadActionItems,
-  type CommandPaletteSearchScope,
-  ITEM_ICON_CLASS,
-} from "./CommandPalette.logic";
+import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
@@ -160,13 +153,13 @@ type PaletteActiveThread = {
  * threads alone and keep their identity while the query changes.
  */
 function useThreadActionItems(input: {
+  readonly threads: ReturnType<typeof usePaletteThreadShells>;
   readonly activeThread: PaletteActiveThread | null;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
-  const { activeThread, runThread } = input;
+  const { activeThread, runThread, threads } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = usePaletteThreadShells();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useAtomValue(
     providerEntryByEnvironmentAndInstanceIdAtom,
@@ -249,26 +242,15 @@ export function useCommandPaletteThreadItems(input: {
   } = input;
   const messages = useMessages();
   const navigate = useNavigate();
-  const projectIdsByEnvironment =
-    projectRefs === null
-      ? undefined
-      : Object.fromEntries(
-          [...new Set(projectRefs.map((ref) => ref.environmentId))].map((environmentId) => [
-            environmentId,
-            projectRefs.flatMap((ref): ProjectId[] =>
-              ref.environmentId === environmentId ? [ref.projectId] : [],
-            ),
-          ]),
-        );
+  const { threads, searchScope } = scopePaletteThreads(
+    usePaletteThreadShells(),
+    scope,
+    projectRefs,
+  );
   const messageSearch = useConnectedThreadSearch(
     scope.threads || scope.messages ? threadSearchQuery : "",
-    {
-      ...(projectIdsByEnvironment === undefined ? {} : { projectIdsByEnvironment }),
-      ...(scope.messages ? {} : { titlesOnly: true }),
-      ...(scope.settled ? {} : { excludeSettled: true }),
-    },
+    searchScope,
   );
-  const paletteThreads = usePaletteThreadShells();
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
@@ -307,22 +289,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const allThreadItems = useThreadActionItems({ activeThread, runThread });
-  // Settled threads are opt-in, and a project scope keeps only its projects.
-  const projectKeys = projectRefs === null ? null : new Set(projectRefs.map(scopedProjectKey));
-  const inScope = new Set(
-    paletteThreads
-      .filter(
-        (thread) =>
-          (scope.settled || thread.settledOverride !== "settled") &&
-          (projectKeys === null ||
-            projectKeys.has(
-              scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
-            )),
-      )
-      .map((thread) => `thread:${thread.environmentId}:${thread.id}`),
-  );
-  const threadItems = allThreadItems.filter((item) => inScope.has(item.value));
+  const threadItems = useThreadActionItems({ threads, activeThread, runThread });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>

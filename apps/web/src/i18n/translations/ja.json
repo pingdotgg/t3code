@@ -12875,10 +12875,10 @@
   "64de83dfff7365ff": "カスタムのバイナリパスを含め、保存された設定は削除されます。オフにもなります。",
   "9b48dee535176302": ["選択したプロジェクトのチェックアウトは ", ["environment"], " にありません。"],
   "80fc2800a419891f": "このプロジェクトの一部のチェックアウトではオン、他ではオフです。",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "メッセージ",
+  "8e4718c779c60cce": "対応済み",
+  "f3eeac6409237001": ["プロジェクトで絞り込む：", ["projects"]],
+  "675ace56292fd9f2": "プロジェクトで絞り込む",
+  "addb4a09bd1feb56": "検索結果を表示",
+  "b4c25913cfafaa5e": "スレッドを含める"
 }

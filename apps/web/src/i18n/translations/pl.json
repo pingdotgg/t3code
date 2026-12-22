@@ -13567,10 +13567,10 @@
   "64de83dfff7365ff": "Jego zapisane ustawienia, w tym niestandardowa ścieżka pliku binarnego, zostaną usunięte. Zostanie on również wyłączony.",
   "9b48dee535176302": ["Wybrany projekt nie ma checkoutu w ", ["environment"], "."],
   "80fc2800a419891f": "Włączone w niektórych checkoutach tego projektu, wyłączone w innych.",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "Wiadomości",
+  "8e4718c779c60cce": "Dokończone",
+  "f3eeac6409237001": ["Filtruj według projektu: ", ["projects"]],
+  "675ace56292fd9f2": "Filtruj według projektu",
+  "addb4a09bd1feb56": "Pokaż wyniki",
+  "b4c25913cfafaa5e": "Uwzględnij wątki"
 }

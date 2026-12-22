@@ -15,6 +15,8 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import {
+  type CommandPaletteSearchScope,
+  commandPaletteGroupInScope,
   filterSearchableThreads,
   insertLead,
   threadSearchSubject,
@@ -49,22 +51,6 @@ import type { Project, SidebarThreadSummary, Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
 
-/** Which results the root palette lists. Settled threads are opt-in. */
-export interface CommandPaletteSearchScope {
-  readonly threads: boolean;
-  readonly messages: boolean;
-  readonly actions: boolean;
-  readonly settled: boolean;
-}
-
-export const DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE: CommandPaletteSearchScope = {
-  threads: true,
-  messages: true,
-  actions: true,
-  settled: false,
-};
-
-const THREAD_GROUP_VALUES = new Set(["recent-threads", "threads-search"]);
 export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
 export const ADDON_ICON_CLASS = "size-4";
 
@@ -668,13 +654,7 @@ export function filterCommandPaletteGroups(
   const searchQuery = isActionsFilter ? input.query.slice(1) : input.query;
   const normalizedQuery = foldSearchQuery(searchQuery);
   const scope = input.isInSubmenu || isActionsFilter ? undefined : input.scope;
-  const inScope = (group: CommandPaletteGroup) =>
-    scope === undefined ||
-    (THREAD_GROUP_VALUES.has(group.value)
-      ? scope.threads
-      : group.value === "threads-messages"
-        ? scope.messages
-        : scope.actions);
+  const inScope = (group: CommandPaletteGroup) => commandPaletteGroupInScope(group.value, scope);
 
   if (normalizedQuery.length === 0) {
     if (isActionsFilter) {

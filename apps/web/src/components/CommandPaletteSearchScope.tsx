@@ -2,7 +2,11 @@ import { msg, part, plural, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, FolderIcon } from "lucide-react";
 import { type MouseEvent, useRef, useState } from "react";
 
-import type { CommandPaletteSearchScope } from "./CommandPalette.logic";
+import type { CommandPaletteSearchScope } from "@t3tools/client-runtime/state/thread-search";
+import {
+  ALL_PROJECTS,
+  filterProjectScopeItems,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { useSortedProjectGroups } from "./CommandPaletteLookups";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ProjectScopeRowIcon, ProjectScopeTriggerIcon } from "./ProjectScopeIcons";
@@ -18,17 +22,6 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
-
-/** With a query, "All projects" drops out and only matching projects stay. */
-function filterProjectScopeItems<TItem extends { readonly value: string }>(input: {
-  items: readonly TItem[];
-  query: string;
-  matches: (item: TItem, query: string) => boolean;
-}): readonly TItem[] {
-  const query = input.query.trim();
-  if (query.length === 0) return input.items;
-  return input.items.filter((item) => item.value !== "all" && input.matches(item, query));
-}
 
 type ProjectGroup = ReturnType<typeof useSortedProjectGroups>[number];
 
@@ -78,8 +71,6 @@ function ScopeToggleGroup(props: {
     </ToggleGroup>
   );
 }
-
-const ALL_PROJECTS = "all";
 
 function ProjectFilter(props: {
   readonly groups: ReadonlyArray<ProjectGroup>;
@@ -161,7 +152,7 @@ function ProjectFilter(props: {
           fallback={<FolderIcon />}
           className="bg-popover ring-popover"
         />
-        <span className="min-w-0 max-w-32 truncate">
+        <span dir="auto" className="min-w-0 max-w-32 truncate">
           {chosen.length === 0
             ? gt`All projects`
             : chosen.length === 1
@@ -213,7 +204,9 @@ function ProjectFilter(props: {
                     <FolderIcon className="size-4 shrink-0" />
                   )}
                 </ProjectScopeRowIcon>
-                <span className="min-w-0 truncate text-sm">{item.label}</span>
+                <span dir="auto" className="min-w-0 truncate text-sm">
+                  {item.label}
+                </span>
               </ComboboxItem>
             );
           }}

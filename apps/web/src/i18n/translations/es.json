@@ -12784,10 +12784,10 @@
   "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
   "9b48dee535176302": ["El proyecto seleccionado no tiene ningún checkout en ", ["environment"], "."],
   "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
-  "84173d68900b5a55": "Messages",
-  "8e4718c779c60cce": "Settled",
-  "f3eeac6409237001": ["Filter by project: ", ["projects"]],
-  "675ace56292fd9f2": "Filter by project",
-  "addb4a09bd1feb56": "Show results",
-  "b4c25913cfafaa5e": "Include threads"
+  "84173d68900b5a55": "Mensajes",
+  "8e4718c779c60cce": "Resueltos",
+  "f3eeac6409237001": ["Filtrar por proyecto: ", ["projects"]],
+  "675ace56292fd9f2": "Filtrar por proyecto",
+  "addb4a09bd1feb56": "Mostrar resultados",
+  "b4c25913cfafaa5e": "Incluir hilos"
 }

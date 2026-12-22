@@ -3,6 +3,7 @@ import {
   isListedThreadLineage,
   OrchestrationSearchThreadsInput,
   ProjectId,
+  type ScopedProjectRef,
   type OrchestrationThreadSearchMatch,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
@@ -23,6 +24,7 @@ import {
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
+import { scopedProjectKey } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
@@ -230,6 +232,64 @@ export function groupProjectIdsByEnvironment(
     result[environmentId] = ids;
   }
   return result;
+}
+
+/** Which results the root palette lists. Settled threads are opt-in. */
+export interface CommandPaletteSearchScope {
+  readonly threads: boolean;
+  readonly messages: boolean;
+  readonly actions: boolean;
+  readonly settled: boolean;
+}
+
+export const DEFAULT_COMMAND_PALETTE_SEARCH_SCOPE: CommandPaletteSearchScope = {
+  threads: true,
+  messages: true,
+  actions: true,
+  settled: false,
+};
+
+export function commandPaletteGroupInScope(
+  value: string,
+  scope: CommandPaletteSearchScope | undefined,
+) {
+  if (!scope) return true;
+  switch (value) {
+    case "recent-threads":
+    case "threads-search":
+      return scope.threads;
+    case "threads-messages":
+    case "threads-message-phrases":
+      return scope.messages;
+    default:
+      return scope.actions;
+  }
+}
+
+/** Apply the same project and settled filters to local rows and remote search. */
+export function scopePaletteThreads<
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "settledOverride">,
+>(
+  threads: ReadonlyArray<T>,
+  scope: CommandPaletteSearchScope,
+  projectRefs: ReadonlyArray<ScopedProjectRef> | null,
+) {
+  const projectKeys = projectRefs === null ? null : new Set(projectRefs.map(scopedProjectKey));
+  const searchScope: ThreadSearchScope = {
+    ...(projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) }),
+    ...(scope.messages ? {} : { titlesOnly: true }),
+    ...(scope.settled ? {} : { excludeSettled: true }),
+  };
+  return {
+    searchScope,
+    threads: threads.filter(
+      (thread) =>
+        (scope.settled || thread.settledOverride !== "settled") &&
+        (projectKeys === null || projectKeys.has(scopedProjectKey(thread))),
+    ),
+  };
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
