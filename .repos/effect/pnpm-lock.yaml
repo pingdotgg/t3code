@@ -519,7 +519,7 @@ importers:
     devDependencies:
       '@alchemy.run/cloudflare':
         specifier: 2.0.0-beta.87
-        version: 2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(@types/node@26.6.11)(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.24.6(@types/node@26.6.11))(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+        version: 2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(@types/node@26.6.11)(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.25.0(@types/node@26.6.11))(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
       alchemy:
         specifier: 2.0.0-beta.87
         version: 2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1)
@@ -684,8 +684,8 @@ importers:
   packages/sql/mysql2:
     dependencies:
       mysql2:
-        specifier: ^3.24.6
-        version: 3.24.6(@types/node@26.6.11)
+        specifier: ^3.25.0
+        version: 3.25.0(@types/node@26.6.11)
     devDependencies:
       '@testcontainers/mysql':
         specifier: ^12.2.2
@@ -6444,6 +6444,12 @@ packages:
     peerDependencies:
       '@types/node': '>= 8'
 
+  mysql2@3.25.0:
+    resolution: {integrity: sha512-uImBgrg4QjhwsTPT345hT0hBV55/QVX14AaO9J2H9qpVck6OCJ6w/j4tARZLdR0O0K91qtoE1C8YfTqg/I3j+A==}
+    engines: {node: '>= 8.0'}
+    peerDependencies:
+      '@types/node': '>= 8'
+
   mz@2.7.0:
     resolution: {integrity: sha512-z81GNO7nnYMEhrGh9LeymoE4+Yr0Wn5McHIZMK5cfQCl+NDX08sCZgUc9/6MHni9IWuFLm1Z3HTCXu2z9fN62Q==}
 
@@ -7241,6 +7247,10 @@ packages:
   sprintf-js@1.0.3:
     resolution: {integrity: sha512-D9cPgkvLlV3t3IzL0D0YLvGA9Ahk4PcvVwUbN0dSGr1aP0Nrt4AEnTUbuGvquEC0mA64Gqt1fzirlRs5ibXx8g==}
 
+  sql-escaper@1.10.5:
+    resolution: {integrity: sha512-DotNgN3M23/3vqZnryYwphKRx5gzKLgc/9jVQ73ZaD3JkgTvqLJh2dc+pXH//EbLbvORU9ibedWFbKUN389EFg==}
+    engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
+
   sql-escaper@1.5.2:
     resolution: {integrity: sha512-6CKD38c31SENivxOADeMNLdukOnUxUcflKtzVWzace7Riv1v7cAEym5Cx9Q7gYZ3ezIJI7ZpqecQq8cqNeSSFg==}
     engines: {bun: '>=1.0.0', deno: '>=2.0.0', node: '>=12.0.0'}
@@ -8009,12 +8019,12 @@ snapshots:
       - proxy-agent
       - typescript
 
-  '@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(@types/node@26.6.11)(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.24.6(@types/node@26.6.11))(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))':
+  '@alchemy.run/cloudflare@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(@types/node@26.6.11)(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.25.0(@types/node@26.6.11))(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
       '@alchemy.run/acme': 2.0.0-beta.87(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)
       '@alchemy.run/cloudflare-runtime': 2.0.0-beta.87(@distilled.cloud/cloudflare@1.0.0-rc.20(effect@packages+effect))(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/node@26.6.11)(effect@packages+effect)(rolldown@1.2.16)(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
       '@alchemy.run/docker': 2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)
-      '@alchemy.run/sql': 2.0.0-beta.87(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.24.6(@types/node@26.6.11))
+      '@alchemy.run/sql': 2.0.0-beta.87(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.25.0(@types/node@26.6.11))
       '@distilled.cloud/aws': 1.0.0-rc.20(effect@packages+effect)
       '@distilled.cloud/aws4signer': 1.0.0-rc.20(effect@packages+effect)
       '@distilled.cloud/cloudflare': 1.0.0-rc.20(effect@packages+effect)
@@ -8059,7 +8069,7 @@ snapshots:
       '@types/react': 19.3.3
       react-devtools-core: 6.1.5
 
-  '@alchemy.run/sql@2.0.0-beta.87(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.24.6(@types/node@26.6.11))':
+  '@alchemy.run/sql@2.0.0-beta.87(@effect/sql-libsql@4.2.0(effect@packages+effect))(@effect/sql-mysql2@4.2.0(@types/node@26.6.11)(effect@packages+effect))(@effect/sql-pg@4.2.0(effect@packages+effect))(alchemy@2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1))(effect@packages+effect)(mysql2@3.25.0(@types/node@26.6.11))':
     dependencies:
       alchemy: 2.0.0-beta.87(@effect/platform-bun@4.2.0(effect@packages+effect))(@effect/platform-node@4.2.0(effect@packages+effect)(redis@6.4.0(@opentelemetry/api@1.10.0)))(@types/react@19.3.3)(effect@packages+effect)(react-devtools-core@6.1.5)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))(ws@8.23.1)
       effect: link:packages/effect
@@ -8067,7 +8077,7 @@ snapshots:
       '@effect/sql-libsql': 4.2.0(effect@packages+effect)
       '@effect/sql-mysql2': 4.2.0(@types/node@26.6.11)(effect@packages+effect)
       '@effect/sql-pg': 4.2.0(effect@packages+effect)
-      mysql2: 3.24.6(@types/node@26.6.11)
+      mysql2: 3.25.0(@types/node@26.6.11)
 
   '@asamuzakjp/css-color@6.0.7':
     dependencies:
@@ -13352,6 +13362,17 @@ snapshots:
       lru.min: 1.1.5
       named-placeholders: 1.1.6
       sql-escaper: 1.5.2
+    optional: true
+
+  mysql2@3.25.0(@types/node@26.6.11):
+    dependencies:
+      '@types/node': 26.6.11
+      aws-ssl-profiles: 1.1.2
+      generate-function: 2.3.1
+      iconv-lite: 0.7.3
+      long: 5.3.2
+      lru.min: 1.1.5
+      sql-escaper: 1.10.5
 
   mz@2.7.0:
     dependencies:
@@ -13362,6 +13383,7 @@ snapshots:
   named-placeholders@1.1.6:
     dependencies:
       lru.min: 1.1.5
+    optional: true
 
   nan@2.30.0:
     optional: true
@@ -14339,7 +14361,10 @@ snapshots:
 
   sprintf-js@1.0.3: {}
 
-  sql-escaper@1.5.2: {}
+  sql-escaper@1.10.5: {}
+
+  sql-escaper@1.5.2:
+    optional: true
 
   ssh2@1.17.0:
     dependencies:
