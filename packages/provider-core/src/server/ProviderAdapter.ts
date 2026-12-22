@@ -82,6 +82,7 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   /**
    * Variables the workspace adds to the agent's processes, such as `GH_TOKEN` for the GitHub
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
+   * A `Redacted` label names the account, so a renewed token is not taken for another login.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
@@ -107,6 +108,17 @@ export function runtimePolicyEnvironmentKey(
         name,
         NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
       ]),
+  );
+}
+
+/** Whose variables these are, by `Redacted` label: unchanged when an account's token is renewed. */
+export function runtimePolicyEnvironmentAccountKey(
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment"> | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(policy?.environment ?? {})
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => [name, value.label ?? null]),
   );
 }
 

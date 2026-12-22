@@ -4716,6 +4716,20 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       );
       assert.strictEqual(h.claude.latestOptions(), originalOpts);
       assert.lengthOf(h.claude.offers(), 2);
+
+      // Another login must not run as the old one.
+      const switched = yield* h
+        .startTurn("Request 3", {
+          runtimePolicy: {
+            environment: { GH_TOKEN: Redacted.make("other-token", { label: "github.com/other" }) },
+          },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(
+        switched.cause,
+        ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+      );
+      assert.lengthOf(h.claude.offers(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
