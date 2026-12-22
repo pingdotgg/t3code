@@ -1,5 +1,5 @@
 import type { ThreadRepositoryTarget } from "@t3tools/contracts";
-import type { MouseEvent as ReactMouseEvent, Ref } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode, Ref } from "react";
 import type { DraftId } from "../composerDraftStore";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
@@ -56,7 +56,10 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { cn } from "../lib/utils";
 import { isSensitiveBranchName } from "../privacy/privacyMode";
-import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
+import {
+  THREAD_DETAILS_PANEL_ICON_CLASS,
+  THREAD_DETAILS_PANEL_INLINE_ACTIONS_CLASS,
+} from "./chat/threadDetailsPanelStyles";
 import { BranchIssueAssociationContext } from "./chat/branchIssueAssociation";
 import { ThreadDetailsPrRows } from "./chat/ThreadDetailsPrRows";
 import { ThreadDetailsThreadIssueRows } from "./chat/ThreadDetailsIssueRows";
@@ -126,6 +129,7 @@ interface BranchToolbarBranchSelectorProps {
   onStartFromOriginChange: (startFromOrigin: boolean) => void;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
+  panelActions?: ReactNode;
 }
 
 const WORKTREE_CHANGE_BLOCKED_MESSAGE = msg("Stop the current turn to switch worktrees.");
@@ -156,6 +160,7 @@ export function BranchToolbarBranchSelector({
   onStartFromOriginChange,
   onCheckoutPullRequestRequest,
   onComposerFocusRequest,
+  panelActions,
 }: BranchToolbarBranchSelectorProps) {
   const t = useUiTranslation();
   const gt = useGT();
@@ -1140,6 +1145,56 @@ export function BranchToolbarBranchSelector({
     );
   }
 
+  const branchTrigger = (
+    <span
+      className={cn(
+        "flex min-w-0 rounded-lg",
+        displayMode === "panel" && panelActions && "flex-1",
+        displayMode === "panel" &&
+          issueAssociation?.target?.environmentId === environmentId &&
+          issueAssociation.target.cwd === branchCwd &&
+          issueAssociation.target.branch === resolvedActiveBranch &&
+          "bg-primary/10 ring-1 ring-primary",
+      )}
+      onMouseDownCapture={(event) => {
+        if (event.button !== 0 || event.ctrlKey) {
+          event.stopPropagation();
+        }
+      }}
+      onContextMenu={(event) => handleBranchContextMenu(event, resolvedActiveBranch)}
+    >
+      <ComboboxTrigger
+        render={
+          displayMode === "panel" ? (
+            <ThreadDetailsControl part="row" />
+          ) : (
+            <ComposerControl size="xs" />
+          )
+        }
+        className="min-w-0 max-w-full active:scale-100"
+        disabled={isBranchActionPending}
+        // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
+        aria-label={t("Branch: {branch}", { branch: triggerLabel })}
+      >
+        <GitBranchIcon
+          className={cn(
+            "size-3 shrink-0",
+            displayMode === "panel" && THREAD_DETAILS_PANEL_ICON_CLASS,
+          )}
+        />
+        <ComposerContextLabel displayMode={displayMode}>
+          <MiddleTruncate
+            data-privacy={isSensitiveBranchName(resolvedActiveBranch) ? "title" : undefined}
+            value={triggerLabel}
+            variant="cap-aligned"
+            className="w-full"
+            aria-hidden
+          />
+        </ComposerContextLabel>
+      </ComboboxTrigger>
+    </span>
+  );
+
   return (
     <BranchPicker
       items={branchPickerItems}
@@ -1215,52 +1270,14 @@ export function BranchToolbarBranchSelector({
             onOpenList={() => useRightPanelStore.getState().open(threadRef, "pull-requests")}
           />
         ) : null}
-        <span
-          className={cn(
-            "flex min-w-0 rounded-lg",
-            displayMode === "panel" &&
-              issueAssociation?.target?.environmentId === environmentId &&
-              issueAssociation.target.cwd === branchCwd &&
-              issueAssociation.target.branch === resolvedActiveBranch &&
-              "bg-primary/10 ring-1 ring-primary",
-          )}
-          onMouseDownCapture={(event) => {
-            if (event.button !== 0 || event.ctrlKey) {
-              event.stopPropagation();
-            }
-          }}
-          onContextMenu={(event) => handleBranchContextMenu(event, resolvedActiveBranch)}
-        >
-          <ComboboxTrigger
-            render={
-              displayMode === "panel" ? (
-                <ThreadDetailsControl part="row" />
-              ) : (
-                <ComposerControl size="xs" />
-              )
-            }
-            className="min-w-0 max-w-full active:scale-100"
-            disabled={isBranchActionPending}
-            // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
-            aria-label={t("Branch: {branch}", { branch: triggerLabel })}
-          >
-            <GitBranchIcon
-              className={cn(
-                "size-3 shrink-0",
-                displayMode === "panel" && THREAD_DETAILS_PANEL_ICON_CLASS,
-              )}
-            />
-            <ComposerContextLabel displayMode={displayMode}>
-              <MiddleTruncate
-                data-privacy={isSensitiveBranchName(resolvedActiveBranch) ? "title" : undefined}
-                value={triggerLabel}
-                variant="cap-aligned"
-                className="w-full"
-                aria-hidden
-              />
-            </ComposerContextLabel>
-          </ComboboxTrigger>
-        </span>
+        {displayMode === "panel" && panelActions ? (
+          <div className="flex min-w-0 items-center">
+            {branchTrigger}
+            <div className={THREAD_DETAILS_PANEL_INLINE_ACTIONS_CLASS}>{panelActions}</div>
+          </div>
+        ) : (
+          branchTrigger
+        )}
         {displayMode === "panel" && prNumber !== undefined && prUrl !== undefined ? (
           <ThreadDetailsPrRows
             threadRef={threadRef}
