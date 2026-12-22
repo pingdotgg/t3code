@@ -35,6 +35,7 @@ import {
 } from "../../state/composerDrafts.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
 import {
+  moveNewChat,
   type NewChatDraft,
   newChatDraftAtom,
   newChatReadyAtom,
@@ -295,7 +296,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    updateNewChat({
+    moveNewChat({
       environmentId: result.value.environmentId,
       projectId: result.value.id,
       workspaceMode: "local",

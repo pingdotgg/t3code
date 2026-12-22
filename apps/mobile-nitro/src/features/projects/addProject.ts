@@ -23,7 +23,7 @@ import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { moveNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -139,7 +139,17 @@ export function openNewChatOnProject(
   };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
-    selectNewChatProject(ref.environmentId, ref.projectId);
+    // A linked prompt replaces the draft's text, so what was typed elsewhere stays there.
+    if (ref.prompt) {
+      selectNewChatProject(ref.environmentId, ref.projectId);
+    } else {
+      moveNewChat({
+        environmentId: ref.environmentId,
+        projectId: ref.projectId,
+        baseBranch: null,
+        repositories: null,
+      });
+    }
     applyPrompt();
     navigation.popTo("NewChat");
     return;

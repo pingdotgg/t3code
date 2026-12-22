@@ -65,9 +65,28 @@ interface NewChatSeed {
   readonly projectId: EnvironmentProject["id"] | null;
 }
 
+/** The project a draft opens on when its environment is chosen without one. */
+export function readNewChatFallbackProject(
+  environmentId: EnvironmentId | null,
+): EnvironmentProject | null {
+  const scratchRoot =
+    environmentId === null
+      ? undefined
+      : appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot;
+  return newChatFallbackProject({
+    environmentId,
+    projects: appAtomRegistry
+      .get(environmentProjects.projectsAtom)
+      .filter(
+        (entry) => entry.environmentId === environmentId && !isScratchProject(entry, scratchRoot),
+      ),
+    threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
+    useLastProject: readPreferences().useLastProjectForNewThreads,
+  });
+}
+
 /** `seed`, moved to another machine when the project the draft would open on has no provider. */
 export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
   const connectedIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
   const environmentId =
     seed.environmentId ??
@@ -75,22 +94,11 @@ export function readNewChatSeed(seed: NewChatSeed): NewChatSeed {
       connectedIds.includes(id),
     ) ??
     null;
-  const scratchRoot =
-    environmentId === null
-      ? undefined
-      : appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.scratchWorkspaceRoot;
   const project =
-    projects.find(
-      (entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId,
-    ) ??
-    newChatFallbackProject({
-      environmentId,
-      projects: projects.filter(
-        (entry) => entry.environmentId === environmentId && !isScratchProject(entry, scratchRoot),
-      ),
-      threads: appAtomRegistry.get(environmentThreadShells.navigationThreadShellsAtom),
-      useLastProject: readPreferences().useLastProjectForNewThreads,
-    });
+    appAtomRegistry
+      .get(environmentProjects.projectsAtom)
+      .find((entry) => entry.environmentId === seed.environmentId && entry.id === seed.projectId) ??
+    readNewChatFallbackProject(environmentId);
   if (project === null) return seed;
   const target = readNewThreadProject(project);
   return target === project ? seed : { environmentId: target.environmentId, projectId: target.id };

@@ -8,7 +8,13 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  moveNewChat,
+  type NewChatDraft,
+  newChatDraftAtom,
+  updateNewChat,
+} from "../../state/newChat.ts";
+import { readNewChatFallbackProject } from "../../state/newThreadProject.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -163,12 +169,11 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
           ? props.draft.baseBranch
           : null;
-      updateNewChat({
-        environmentId: chosen,
-        projectId: match?.id ?? null,
-        baseBranch: base,
-        repositories: null,
-      });
+      const target = { environmentId: chosen, baseBranch: base, repositories: null };
+      // Resolved here, not by the draft's fallback: what was typed goes to a chosen project only.
+      const destination = match ?? readNewChatFallbackProject(chosen);
+      if (destination === null) updateNewChat({ ...target, projectId: null });
+      else moveNewChat({ ...target, projectId: destination.id });
       if (match !== undefined && base !== null) {
         void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
           environmentId: chosen,

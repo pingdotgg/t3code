@@ -3,7 +3,8 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments } = vi.hoisted(() => ({
+  moveDraftAttachments: vi.fn(),
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -55,10 +56,16 @@ vi.mock("../platform/native.ts", () => ({
 }));
 vi.mock("./composerAttachments.ts", () => ({
   draftAttachmentsAtom: () => Atom.make([]),
+  draftImportsPending: () => false,
+  moveDraftAttachments,
   readDraftAttachments: () => [],
   restoreDraftAttachments,
 }));
-vi.mock("../features/modelPicker/modelOptions.ts", () => ({}));
+vi.mock("../features/modelPicker/modelOptions.ts", () => ({
+  buildModelOptions: () => [],
+  findModelOption: (_config: unknown, _options: unknown, selection: { readonly model: string }) =>
+    selection.model === "haiku" ? { supportedRuntimeModes: ["approval-required"] } : null,
+}));
 vi.mock("../features/notifications/pushRegistration.ts", () => ({
   armLiveActivityForLocalWork: () => {},
 }));
@@ -68,7 +75,7 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => config } }));
 vi.mock("./threadOutbox.ts", () => ({
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
@@ -93,6 +100,7 @@ vi.mock("./threads.ts", () => ({
 import * as drafts from "./composerDrafts.ts";
 import {
   beginNewChatFromPullRequest,
+  moveNewChat,
   newChatDraftAtom,
   newChatSent,
   pendingTasksAtom,
@@ -107,6 +115,7 @@ import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const config = Atom.make<object | null>(null).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
@@ -171,7 +180,48 @@ it("reopens only the unsent draft and leaves its content on its environment when
   expect(pending()).toMatchObject([
     { title: "Check the build", draftKey: "env:unsent", draft: saved },
   ]);
-  drafts.setComposerDraftText("env:unsent", " ");
+});
+
+it("takes the unsent draft to the environment the user chose, with the picks it can run", () => {
+  const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));
+  const env = EnvironmentId.make("env");
+  const other = EnvironmentId.make("other");
+  const next = ProjectId.make("next");
+  const picks = {
+    modelSelection: { instanceId: "claude", model: "haiku" },
+    runtimeMode: "approval-required",
+  };
+  appAtomRegistry.set(newChatDraftAtom, drafts.readComposerDraft("env:unsent").newChat!);
+  appAtomRegistry.set(unsentSettings, picks);
+
+  // The other environment's config is unread, so its defaults replace the picks.
+  moveNewChat({ environmentId: other, projectId: next, baseBranch: null });
+  expect(drafts.readComposerDraft("env:unsent")).toEqual({ text: "", records: [] });
+  expect(moveDraftAttachments).toHaveBeenCalledWith("env:unsent", "other:unsent", other);
+  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
+  expect(pending()).toMatchObject([
+    {
+      title: "Check the build",
+      draftKey: "other:unsent",
+      draft: { environmentId: other, projectId: next, baseBranch: null },
+    },
+  ]);
+
+  appAtomRegistry.set(config, {});
+  appAtomRegistry.set(unsentSettings, picks);
+  moveNewChat({ environmentId: env, projectId: ProjectId.make("project") });
+  expect(appAtomRegistry.get(unsentSettings)).toEqual(picks);
+  expect(pending()).toMatchObject([{ draftKey: "env:unsent" }]);
+
+  appAtomRegistry.set(unsentSettings, {
+    modelSelection: { instanceId: "antigravity", model: "neon" },
+    runtimeMode: "approval-required",
+  });
+  moveNewChat({ environmentId: other, projectId: next });
+  expect(appAtomRegistry.get(unsentSettings)).toEqual({});
+  appAtomRegistry.set(config, null);
+
+  drafts.setComposerDraftText("other:unsent", " ");
   expect(pending()).toEqual([]);
 });
 

@@ -27,6 +27,8 @@ import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -34,6 +36,10 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  moveComposerDraft,
+  readComposerDraft,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -41,14 +47,24 @@ import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import {
+  moveReviewComments,
+  readPendingReviewComments,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
-import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import {
+  type ComposerSettings,
+  composerSettingsAtom,
+  environmentProjects,
+  environmentThreadShells,
+} from "./threads.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -264,6 +280,96 @@ export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): v
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
+  });
+}
+
+/**
+ * The picks that hold on another environment: a model it offers, and a permission mode that
+ * model's provider and the policy allow. An unread config keeps none, so its defaults apply.
+ */
+function picksOn(
+  picks: ComposerSettings,
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+): ComposerSettings {
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+  if (config === null) return {};
+  const project = appAtomRegistry.get(
+    environmentProjects.projectAtom({ environmentId, projectId }),
+  );
+  const { modelSelection, runtimeMode } = picks;
+  const model = findModelOption(
+    config,
+    buildModelOptions(config, null, projectId),
+    modelSelection ?? defaultNewThreadModel(config, project),
+  );
+  if (model === null) return {};
+  return {
+    ...(modelSelection ? { modelSelection } : {}),
+    ...(runtimeMode !== undefined &&
+    model.supportedRuntimeModes?.includes(runtimeMode) !== false &&
+    managedRuntimeModeDenial(config.managedPolicy, runtimeMode) === undefined
+      ? { runtimeMode }
+      : {}),
+  };
+}
+
+/**
+ * Points the draft at a project the user chose. Its text, files, review comments and picks are
+ * kept by environment, so they and its Unsent entry follow it to another one. `updateNewChat`
+ * leaves them where they were written, as a target the app fell back to must.
+ */
+export function moveNewChat(
+  target: Partial<Omit<NewChatDraft, "threadId">> & {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  },
+): void {
+  const current = appAtomRegistry.get(newChatDraftAtom);
+  if (current === null) return;
+  const to = { environmentId: target.environmentId, threadId: current.threadId };
+  const toKey = `${to.environmentId}:${to.threadId}`;
+  const from = Object.values(appAtomRegistry.get(composerDraftsAtom)).find(
+    ({ newChat }) =>
+      newChat?.threadId === current.threadId && newChat.environmentId !== to.environmentId,
+  )?.newChat;
+  if (
+    from === undefined ||
+    // A file still being copied would be dropped by the move; it and the draft stay in Unsent.
+    draftImportsPending(`${from.environmentId}:${from.threadId}`) ||
+    !isEmptyComposerDraft(readComposerDraft(toKey)) ||
+    readDraftAttachments(toKey).length > 0 ||
+    readPendingReviewComments(to).length > 0
+  ) {
+    updateNewChat(target);
+    return;
+  }
+  const fromKey = `${from.environmentId}:${from.threadId}`;
+  Atom.batch(() => {
+    // First, so the text does not take the old target along.
+    forgetNewChatTarget(fromKey);
+    moveComposerDraft(fromKey, toKey);
+    moveDraftAttachments(fromKey, toKey, to.environmentId);
+    moveReviewComments(from, to);
+    const picks = picksOn(
+      appAtomRegistry.get(composerSettingsAtom(from)),
+      target.environmentId,
+      target.projectId,
+    );
+    appAtomRegistry.set(composerSettingsAtom(from), {});
+    appAtomRegistry.set(composerSettingsAtom(to), picks);
+    updateNewChat(target);
+    const attachments = readDraftAttachments(toKey);
+    const moved = appAtomRegistry.get(newChatDraftAtom);
+    if (
+      moved === null ||
+      (isEmptyComposerDraft(readComposerDraft(toKey)) && attachments.length === 0)
+    )
+      return;
+    setNewChatTarget(
+      { ...moved, environmentId: target.environmentId, projectId: target.projectId },
+      { ...picks, attachments },
+    );
   });
 }
 
