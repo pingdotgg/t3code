@@ -448,6 +448,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
     // The scanned folder and its parents are never tracked, however a symlink names them.
     if (seen.has(real) || isWithinRoot(path, realRoot, real)) return [];
     seen.add(real);
+    if (realIgnored.some((entry) => isWithinRoot(path, real, entry))) return [];
     // Submodules follow their parent repository.
     return submodules.has(path.relative(root, folder.path).split(path.sep).join("/"))
       ? []

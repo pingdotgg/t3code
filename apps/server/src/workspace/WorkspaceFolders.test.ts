@@ -448,6 +448,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* fileSystem.makeDirectory(path.join(outside, ".git"), { recursive: true });
       // A link to a repository elsewhere is not inside the project.
       yield* fileSystem.symlink(outside, path.join(workspaceRoot, "linked"));
+      // Discovery sees this alias before the ignored checkout.
+      yield* fileSystem.symlink(
+        path.join(workspaceRoot, "vendor", "big"),
+        path.join(workspaceRoot, "alias"),
+      );
       yield* fileSystem.writeFileString(
         path.join(workspaceRoot, "t3.json"),
         JSON.stringify({ ignoreRepositories: ["vendor/big"] }),
