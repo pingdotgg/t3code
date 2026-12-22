@@ -3,6 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -2048,7 +2049,12 @@ export const layerWithOptions = (
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+            // A delegate rarely gets a follow-up, so its ready copy waits only the idle timeout.
+            ((yield* Ref.get(entry.readyCompactions)).size > 0 &&
+              !(yield* Effect.forEach(entry.attachedThreadIds, projectionStore.getThread).pipe(
+                Effect.map((threads) => threads.every(isDelegatedAppThread)),
+                Effect.orElseSucceed(() => false),
+              ))) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>

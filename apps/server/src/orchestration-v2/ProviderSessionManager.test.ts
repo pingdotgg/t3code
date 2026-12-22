@@ -1797,7 +1797,7 @@ it.effect.each([
     }),
 );
 
-it.effect.each(["completed", "stalled"] as const)(
+it.effect.each(["completed", "delegated", "stalled"] as const)(
   "ProviderSessionManagerV2 defers idle release for a background compaction up to the pin limit (%s)",
   (outcome) =>
     Effect.gen(function* () {
@@ -1815,7 +1815,14 @@ it.effect.each(["completed", "stalled"] as const)(
           threadId,
         });
         yield* eventSink.write({
-          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator,
+              threadId,
+              now,
+              ...(outcome === "delegated" ? { delegatedBy: ThreadId.make("thread-parent") } : {}),
+            }),
+          ],
         });
         const runtime = yield* manager.open({
           threadId,
@@ -1837,12 +1844,14 @@ it.effect.each(["completed", "stalled"] as const)(
         yield* Deferred.await(started);
         yield* TestClock.adjust("2 minutes");
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        if (outcome === "completed") {
+        if (outcome !== "stalled") {
           yield* Deferred.succeed(finish, undefined);
           const prepared = yield* Fiber.join(preparing);
           // A ready copy is lost with its session, so the pin holds until the copy is discarded.
+          // A delegate rarely needs its copy, so its session closes at the idle timeout.
           yield* TestClock.adjust("2 minutes");
-          assert.isTrue(yield* manager.isLive(providerSessionId));
+          assert.strictEqual(yield* manager.isLive(providerSessionId), outcome === "completed");
+          if (outcome === "delegated") return;
           yield* runtime.discardPreparedCompaction!(prepared!);
         }
         yield* TestClock.adjust(outcome === "stalled" ? "4 minutes" : "2 minutes");
