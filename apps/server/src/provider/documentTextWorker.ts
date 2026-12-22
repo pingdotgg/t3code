@@ -2972,37 +2972,41 @@ function startsWithNumber(item: XmlNode, number: number): boolean {
 }
 
 // A reader draws the numbers that steps and cross-references name; the file only has their items.
-// Contents lists in a <nav> show no numbers.
+function numberItems(list: XmlNode) {
+  if ((list.attrs.type ?? "1") !== "1" || OTHER_LIST_MARKER.test(list.attrs.style ?? "")) return;
+  const items = children(list).filter((child) => child.name === "li");
+  const step = list.attrs.reversed === undefined ? 1 : -1;
+  let next = Number.parseInt(list.attrs.start ?? "", 10);
+  if (Number.isNaN(next)) next = step === 1 ? 1 : items.length;
+  for (const item of items) {
+    const value = Number.parseInt(item.attrs.value ?? "", 10);
+    if (!Number.isNaN(value)) next = value;
+    if (
+      item.hasText &&
+      !OTHER_LIST_MARKER.test(item.attrs.style ?? "") &&
+      !startsWithNumber(item, next)
+    ) {
+      // The number shares the line of the item's first paragraph.
+      let line = item;
+      for (;;) {
+        const first = line.children.find((child) =>
+          typeof child === "string" ? child.trim() : hasCellText(child),
+        );
+        if (typeof first !== "object" || !/^(?:p|div|section|h[1-6])$/.test(first.name)) break;
+        line = first;
+      }
+      line.children.unshift(`${next}. `);
+    }
+    next += step;
+  }
+}
+
+// Contents lists in a <nav> show no numbers. An outer list goes first, while its items' text is
+// still as the book wrote it.
 function numberListItems(root: XmlNode) {
   for (const list of all(root, "ol", ["nav"])) {
+    numberItems(list);
     numberListItems(list);
-    if ((list.attrs.type ?? "1") !== "1" || OTHER_LIST_MARKER.test(list.attrs.style ?? ""))
-      continue;
-    const items = children(list).filter((child) => child.name === "li");
-    const step = list.attrs.reversed === undefined ? 1 : -1;
-    let next = Number.parseInt(list.attrs.start ?? "", 10);
-    if (Number.isNaN(next)) next = step === 1 ? 1 : items.length;
-    for (const item of items) {
-      const value = Number.parseInt(item.attrs.value ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
-      if (
-        item.hasText &&
-        !OTHER_LIST_MARKER.test(item.attrs.style ?? "") &&
-        !startsWithNumber(item, next)
-      ) {
-        // The number shares the line of the item's first paragraph.
-        let line = item;
-        for (;;) {
-          const first = line.children.find((child) =>
-            typeof child === "string" ? child.trim() : hasCellText(child),
-          );
-          if (typeof first !== "object" || !/^(?:p|div|section|h[1-6])$/.test(first.name)) break;
-          line = first;
-        }
-        line.children.unshift(`${next}. `);
-      }
-      next += step;
-    }
   }
 }
 
