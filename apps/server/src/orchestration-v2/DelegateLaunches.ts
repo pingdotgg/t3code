@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { EffectOutboxError } from "./EffectOutbox.ts";
 
 // A provider accepts a turn before it sends the first retry. Count recent launches
@@ -163,6 +164,10 @@ interface QuotaHold {
   readonly model?: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">;
   readonly probeUntil?: number;
   readonly candidateUntil?: number;
+  /** A full usage report showed the limit, not just a failed turn. */
+  readonly confirmed?: true;
+  /** The model whose failure set an account hold, to find its hub routes. */
+  readonly failedModel?: string;
   readonly auth: ServerProvider["auth"] | undefined;
   readonly at: number;
   readonly reset: number;
@@ -263,6 +268,8 @@ function reconcileQuota(
       auth,
       reset,
       ...(model !== undefined && { model: typeof model === "string" ? model : window }),
+      // A partial update can extend a confirmed limit without confirming the new one.
+      ...((confirmed || next?.confirmed) && { confirmed: true }),
     };
   }
   return next;
@@ -312,19 +319,40 @@ function limit(account: Account, now: number, until = now) {
   });
 }
 
-function modelBlocked({ modelResets }: Account, model: string | undefined) {
+function holdLimitsModel(id: string, { model: window }: QuotaHold, model: string) {
   return (
-    model &&
-    modelResets.size &&
-    (modelResets.has(model) ||
-      modelResets
-        .values()
-        .some(
-          ({ model: window }) =>
-            typeof window === "object" &&
-            (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)),
-        ))
+    id === model ||
+    (typeof window === "object" &&
+      (window.modelIds?.includes(model) ?? windowLimitsModel(window, model)))
   );
+}
+
+function modelBlocked({ modelResets }: Account, model: string | undefined) {
+  return !!model && modelResets.entries().some(([id, hold]) => holdLimitsModel(id, hold, model));
+}
+
+// Foreground turns skip admission, but one that reached the model after a hold
+// was recorded proves it stale, e.g. when a pooled endpoint routes around the
+// login that ran out.
+function clearHoldsBefore(
+  account: Account,
+  served: { readonly model: string; readonly startedAt: number },
+  now: number,
+) {
+  let cleared = false;
+  // A model with its own allowance, such as Codex Spark, cannot lift a reported account limit.
+  if (account.quota && !account.quota.confirmed && served.startedAt > account.quota.at) {
+    delete account.quota;
+    account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+    cleared = true;
+  }
+  for (const [id, hold] of account.modelResets) {
+    if (served.startedAt <= hold.at || !holdLimitsModel(id, hold, served.model)) continue;
+    account.modelResets.delete(id);
+    limit(account, now);
+    cleared = true;
+  }
+  return cleared;
 }
 
 function nextJob(account: Account, waiting: ReadonlySet<string>) {
@@ -386,7 +414,16 @@ export class DelegateLaunches extends Context.Service<
           | undefined;
       },
     ) => Effect.Effect<void>;
-    readonly finish: (attemptId: RunAttemptId, succeeded: boolean) => Effect.Effect<void>;
+    /** `served` names a model turn that succeeded, so holds older than it are stale. */
+    readonly finish: (
+      attemptId: RunAttemptId,
+      succeeded: boolean,
+      served?: {
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly startedAt: number;
+      },
+    ) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegateLaunches") {}
 
@@ -394,6 +431,9 @@ const make = Effect.gen(function* () {
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = Option.getOrUndefined(
     yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  const hubs = Option.getOrUndefined(
+    yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources),
   );
   const accounts = new Map<string, Account>();
   const knownAccounts = new WeakMap<ProviderInstance, string>();
@@ -637,6 +677,44 @@ const make = Effect.gen(function* () {
             }
           }
           yield* signal;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+
+  // A pooled hub can refill (a redeemed credit, a new account) before the
+  // reset it reported when the turn failed.
+  if (hubs)
+    yield* hubs.streamChanges.pipe(
+      Stream.runForEach((sources) =>
+        Effect.gen(function* () {
+          if (!accounts.size) return;
+          const now = yield* Clock.currentTimeMillis;
+          let changed = false;
+          for (const { instanceId, snapshot } of yield* instances.listInstances) {
+            const provider = yield* snapshot.getSnapshot;
+            const endpoint = provider.auth.endpoint;
+            const routed = sources.filter((source) => source.origin === endpoint);
+            if (!endpoint || !routed.length) continue;
+            const { key } = yield* accountKey(instanceId, provider);
+            const account = accounts.get(key);
+            if (!account) continue;
+            const open = (hold: QuotaHold, model: string | undefined) =>
+              UsageLimitSources.hubRouteOpen(routed, provider.driver, model ?? null, hold.at, now);
+            const { quota } = account;
+            if (quota && typeof quota.model !== "object" && open(quota, quota.failedModel)) {
+              delete account.quota;
+              account.pressure = transition(account.pressure, now, { type: "quota-opened" });
+              changed = true;
+            }
+            for (const [id, hold] of account.modelResets) {
+              if (typeof hold.model !== "string" || !open(hold, hold.model)) continue;
+              account.modelResets.delete(id);
+              limit(account, now);
+              changed = true;
+            }
+          }
+          if (changed) yield* signal;
         }),
       ),
       Effect.forkScoped,
@@ -895,7 +973,8 @@ const make = Effect.gen(function* () {
       const snapshots = providers ? yield* providers.getProviders : [];
       const { latest, sources } = yield* accountSnapshots(snapshots);
       const source = sources.get(instanceId) ?? (yield* accountKey(instanceId));
-      const key = launchKey(source.key, restoring ? item.model : context?.model);
+      const observedModel = restoring ? item.model : context?.model;
+      const key = launchKey(source.key, observedModel);
       const current = latest.get(key);
       const account = accountFor(key);
       for (const report of current ?? []) updateLogin(account, report);
@@ -923,6 +1002,7 @@ const make = Effect.gen(function* () {
       const hold: QuotaHold = {
         ...(restoring && { candidateUntil: reset }),
         ...(awaitingProbe && { probeUntil: Math.min(reset || Infinity, now + OBSERVATION_MS) }),
+        ...(observedModel && { failedModel: observedModel }),
         auth: restoring ? undefined : auth,
         at,
         reset: restoring ? 0 : reset,
@@ -931,15 +1011,22 @@ const make = Effect.gen(function* () {
         const { model, resetAt, windowId } = modelCooldown;
         const end = Date.parse(resetAt);
         const id = windowId ?? model;
-        if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
+        const existing = account.modelResets.get(id);
+        if (end > Math.max(now, existing?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
+        // A later failure keeps the hold newer than turns that started before it.
+        else if (existing && at > existing.at) account.modelResets.set(id, { ...existing, at });
       }
       if (current) reconcileModels(account, current, now, at);
       if (!checkQuota) return yield* signal;
       const quota = current ? reconcileQuota(hold, current, now) : hold;
       if (quota) {
         const previous = account.quota;
-        if (!previous || quota.reset > previous.reset) account.quota = quota;
+        if (!previous || quota.reset > previous.reset)
+          account.quota =
+            previous?.confirmed && previous.reset > now ? { ...quota, confirmed: true } : quota;
+        else if (previous.reset && quota.at > previous.at)
+          account.quota = { ...previous, at: quota.at };
         else if (!previous.reset && !quota.reset) {
           account.quota = {
             ...(previous.at > quota.at ? previous : quota),
@@ -955,19 +1042,27 @@ const make = Effect.gen(function* () {
       else if (quota) account.pressure = transition(account.pressure, now, { type: "probe" });
       yield* signal;
     }),
-    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded) {
+    finish: Effect.fn("DelegateLaunches.finish")(function* (attemptId, succeeded, served) {
+      const now = yield* Clock.currentTimeMillis;
+      let changed = false;
       for (const account of accounts.values()) {
         const launch = account.launches.get(attemptId);
         if (!launch) continue;
         account.launches.delete(attemptId);
         if (succeeded && launch.phase !== "stale")
-          account.pressure = transition(account.pressure, yield* Clock.currentTimeMillis, {
+          account.pressure = transition(account.pressure, now, {
             type: "success",
             launchedAt: launch.launchedAt,
           });
-        yield* signal;
-        return;
+        changed = true;
+        break;
       }
+      if (succeeded && served && accounts.size) {
+        const { key } = yield* accountKey(served.instanceId);
+        const account = accounts.get(launchKey(key, served.model));
+        if (account && clearHoldsBefore(account, served, now)) changed = true;
+      }
+      if (changed) yield* signal;
     }),
   });
 });

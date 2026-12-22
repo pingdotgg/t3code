@@ -28,6 +28,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -1349,6 +1350,7 @@ export const layer: Layer.Layer<
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
         // Later root turns in one attempt are provider continuations, such as Codex goal turns.
         let firstRootProviderTurnId: ProviderTurnId | undefined;
+        let submittedAt: number | undefined;
         const analyticsContext = {
           runId: input.run.id,
           modelSelection: input.modelSelection,
@@ -2296,7 +2298,23 @@ export const layer: Layer.Layer<
           }
           if (event.type === "turn.terminal") {
             yield* Ref.set(rootTerminalSeen, true);
-            yield* launches.finish(input.attempt.id, event.status === "completed");
+            const rootTurn = yield* Ref.get(latestRootProviderTurn);
+            // A local command completes without reaching the model.
+            const servedByModel =
+              event.status === "completed" &&
+              event.localCommand !== true &&
+              rootTurn?.turnTokenUsage?.localCommand !== true;
+            yield* launches.finish(
+              input.attempt.id,
+              event.status === "completed",
+              servedByModel && submittedAt !== undefined
+                ? {
+                    instanceId: input.run.providerInstanceId,
+                    model: rootTurn?.model ?? input.run.modelSelection.model,
+                    startedAt: submittedAt,
+                  }
+                : undefined,
+            );
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2637,6 +2655,7 @@ export const layer: Layer.Layer<
         );
         if (prepared === null) return;
         const { providerEventFiber, appContext, shouldStart } = prepared;
+        submittedAt = yield* Clock.currentTimeMillis;
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
