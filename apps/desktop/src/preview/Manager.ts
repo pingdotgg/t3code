@@ -215,21 +215,6 @@ const artifactSiteSlug = (rawUrl: string): string => {
   }
 };
 
-export const PreviewAutomationSelectorKind = Schema.Literals([
-  "focused-element",
-  "selector",
-  "locator",
-]);
-export type PreviewAutomationSelectorKind = typeof PreviewAutomationSelectorKind.Type;
-
-export const PreviewAutomationEvaluationDetailKind = Schema.Literals([
-  "exception-description",
-  "exception-text",
-  "unknown",
-]);
-export type PreviewAutomationEvaluationDetailKind =
-  typeof PreviewAutomationEvaluationDetailKind.Type;
-
 interface PreviewOperationContext {
   readonly operation: string;
   readonly tabId?: string;
@@ -4047,10 +4032,6 @@ export class PreviewOperationError extends Schema.TaggedError<PreviewOperationEr
     cause: Schema.Defect(),
   },
 ) {
-  static toTimelineMessage(error: PreviewOperationError): string {
-    return error.cause instanceof Error ? error.cause.message : String(error.cause);
-  }
-
   override get message(): string {
     const context = [
       this.tabId === undefined ? undefined : `tab ${this.tabId}`,
