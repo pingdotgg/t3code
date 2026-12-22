@@ -1323,7 +1323,6 @@ const make = Effect.fn("makeHostResources")(function* () {
       yield* Effect.sleep("200 millis");
       cpu = yield* readServerCpu(cgroup);
     }
-    yield* Ref.set(lastSnapshotCpu, cpu);
     const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
     const totalDelta = cpu.total - previousCpu.total;
     const idleDelta = cpu.idle - previousCpu.idle;
@@ -1389,6 +1388,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }
     const { disk, disks } = yield* sampleDisks;
+    yield* Ref.set(lastSnapshotCpu, cpu);
     return {
       sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
       cpuUtilization,
