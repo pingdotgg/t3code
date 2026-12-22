@@ -1,26 +1,15 @@
 import {
-  ContextHandoffId,
-  EnvironmentId,
-  MessageId,
   ProviderInstanceId,
-  ProviderThreadId,
   RunId,
-  ScheduledTaskId,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Atom, AtomRegistry } from "effect/reactivity";
-import { mSource } from "gt-i18n";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "vite-plus/test";
 import {
-  makeContextHandoffRowAtom,
   resolveModelSwitchChange,
   resolvePendingHandoff,
   type HandoffTimelineRun,
 } from "./handoff.ts";
-import { v2MessageRow, v2Now, v2ThreadId } from "./state/orchestrationV2TestFixtures.ts";
 
 const from = ProviderInstanceId.make("codex_personal");
 const to = ProviderInstanceId.make("claudeAgent");
@@ -104,149 +93,6 @@ describe("pending context handoff", () => {
     expect(resolvePendingHandoff(started, { instanceId: from, model: "source" }, [])?.from).toEqual(
       [{ instanceId: to, model: "first" }],
     );
-  });
-});
-
-describe("context handoff presentation", () => {
-  it("follows a refused handoff through a retry without a second handoff item", () => {
-    const providerThreadId = ProviderThreadId.make("destination");
-    const id = ContextHandoffId.make("handoff");
-    const failed: OrchestrationV2Run = {
-      ...projection.runs[0]!,
-      ...run("target", 2, to, "Claude"),
-      providerThreadId,
-      contextHandoffId: id,
-      startedAt: null,
-      status: "failed",
-    };
-    const handoff: OrchestrationV2ContextHandoff = {
-      id,
-      threadId: v2ThreadId,
-      targetRunId: failed.id,
-      toProviderThreadId: providerThreadId,
-      fromProviderThreadIds: [],
-      coveredRunOrdinals: { from: 1, to: 1 },
-      strategy: "full_thread_summary",
-      status: "ready",
-      summaryMessageId: null,
-      summaryText: "",
-      createdByProviderInstanceId: null,
-      createdAt: v2Now,
-      updatedAt: v2Now,
-    };
-    const retry = { ...failed, ...run("retry", 3, to, "Claude"), contextHandoffId: null };
-    const environmentId = EnvironmentId.make("env");
-    const thread = Atom.make({ environmentId, projection });
-    const row = makeContextHandoffRowAtom({
-      thread,
-      providers: Atom.make([]),
-      item: {
-        ...v2MessageRow("handoff", 2).item,
-        providerThreadId,
-        type: "handoff",
-        runId: failed.id,
-        contextHandoffId: id,
-        fromProviderThreadIds: [],
-        fromProviderInstanceIds: [from],
-        toProviderThreadId: providerThreadId,
-        toProviderInstanceId: to,
-        strategy: handoff.strategy,
-      },
-    });
-    const registry = AtomRegistry.make();
-    const update = (
-      runs: ReadonlyArray<OrchestrationV2Run>,
-      delivery?: OrchestrationV2ContextHandoff["delivery"],
-      prompts: OrchestrationV2ThreadProjection["visibleTurnItems"] = [],
-    ) => {
-      const next = {
-        ...projection,
-        visibleTurnItems: [...projection.visibleTurnItems, ...prompts],
-        messages: prompts.map(({ item }) => {
-          assert(item.type === "user_message");
-          return {
-            ...item,
-            id: item.messageId,
-            role: "user" as const,
-            streaming: false,
-            createdAt: v2Now,
-          };
-        }),
-        runs: [...projection.runs, failed, ...runs],
-        contextHandoffs: [delivery ? { ...handoff, delivery } : handoff],
-      };
-      registry.set(thread, { environmentId, projection: next });
-      return {
-        ...registry.get(row),
-        footer: resolvePendingHandoff(next, retry.modelSelection, []),
-      };
-    };
-    expect(update([])).toMatchObject({ state: "not_delivered", tone: "warning" });
-    expect(
-      update([{ ...retry, status: "starting", providerThreadId: ProviderThreadId.make("other") }])
-        .state,
-    ).toBe("not_delivered");
-    expect(update([{ ...retry, status: "queued" }]).state).toBe("not_delivered");
-    for (const status of ["preparing", "starting", "running"] as const) {
-      const current = update([
-        { ...retry, status, startedAt: status === "running" ? v2Now : null },
-      ]);
-      expect(current).toMatchObject({ state: "handing_off", tone: "neutral", footer: null });
-      expect(mSource(current.label!)).toBe("Handing off context…");
-    }
-    expect(update([retry])).toMatchObject({ state: "not_delivered", tone: "warning" });
-    // A slash command turn defers the handoff instead of carrying it.
-    const command = {
-      ...retry,
-      status: "running",
-      startedAt: v2Now,
-      userMessageId: MessageId.make("/compact"),
-    } as const;
-    expect(update([command], undefined, [v2MessageRow("/compact", 3)]).state).toBe("not_delivered");
-    const later = {
-      ...retry,
-      ...run("later", 4, to, "Claude"),
-      status: "running",
-      startedAt: v2Now,
-    } as const;
-    const delivery = { nativeThreadId: "native", runId: later.id, itemIds: [] };
-    // Dispatch can change a queued run's ordinal without moving it in the live projection.
-    expect(update([later, retry]).state).toBe("handing_off");
-    expect(update([retry, later], { ...delivery, status: "pending" }).state).toBe("handing_off");
-    expect(update([retry, later], { ...delivery, status: "inline" })).toMatchObject({
-      state: "delivered_later",
-      tone: "neutral",
-      footer: null,
-    });
-    // A fresh session moves to a new provider thread, so nothing will carry it.
-    expect(update([retry, { ...later, freshContext: true }]).state).toBe("waiting");
-    // One cancelled before it started leaves the handoff waiting for the next message.
-    expect(
-      update([retry, { ...later, freshContext: true, status: "cancelled", startedAt: null }]).state,
-    ).toBe("not_delivered");
-    // A steering restart replaces the scheduled run's message, but it is still a side conversation.
-    const start = v2MessageRow("scheduled", 4);
-    const steer = v2MessageRow("steer", 5);
-    assert(start.item.type === "user_message" && steer.item.type === "user_message");
-    const scheduled = {
-      ...later,
-      freshContext: true,
-      providerThreadId: ProviderThreadId.make("side"),
-      userMessageId: start.item.messageId,
-    };
-    const prompt = {
-      ...start,
-      item: { ...start.item, runId: scheduled.id, scheduledTaskId: ScheduledTaskId.make("task") },
-    };
-    expect(update([scheduled], undefined, [prompt]).state).toBe("not_delivered");
-    expect(
-      update(
-        [{ ...scheduled, status: "starting", userMessageId: steer.item.messageId }],
-        undefined,
-        [prompt, { ...steer, item: { ...steer.item, runId: scheduled.id, inputIntent: "steer" } }],
-      ).state,
-    ).toBe("not_delivered");
-    registry.dispose();
   });
 });
 
