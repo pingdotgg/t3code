@@ -64,6 +64,7 @@ import {
   recordProjectionArrayReplacement,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
+import { makeSavedThreadLimit } from "./savedThreadLimit.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { removedEnvironmentIds } from "./environmentStreams.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
@@ -1999,10 +2000,20 @@ const make = Effect.gen(function* () {
             if (entries === undefined || entries.get(key) !== cache) return;
             entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
-          }),
-      ),
+          }).pipe(Effect.andThen(useSavedThread(parseThreadKey(key), "open"))),
+      ).pipe(Effect.tap(() => useSavedThread(parseThreadKey(key), "open"))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
+  const useSavedThread = yield* makeSavedThreadLimit((environmentId) =>
+    SubscriptionRef.getUnsafe(registry.entries).has(environmentId)
+      ? new Set(
+          Array.from(
+            activeResumes.get(environmentId)?.keys() ?? [],
+            (key) => parseThreadKey(key).threadId,
+          ),
+        )
+      : null,
+  );
   // Clear idle resume snapshots on explicit removal when no live thread sync owns them;
   // mounted thread syncs clear their own resume after stopping inside `onRemoved`.
   yield* removedEnvironmentIds(registry).pipe(
@@ -2086,6 +2097,7 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
+      yield* useSavedThread(ref, "save");
       // A resume entry outlives its readers by the idle TTL, so it covers both.
       const unheld = () =>
         activeResumes.get(ref.environmentId)?.has(key) !== true &&

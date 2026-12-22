@@ -418,6 +418,22 @@ function removeDatabaseValuesInRangeOnConnection(
   }).pipe(Effect.withSpan("web.connectionStorage.removeDatabaseValuesInRange"));
 }
 
+function listDatabaseKeysInRange(database: IDBDatabase, storeName: string, range: IDBKeyRange) {
+  return Effect.callback<ReadonlyArray<IDBValidKey>, ConnectionTransientError>((resume) => {
+    try {
+      const request = database.transaction(storeName).objectStore(storeName).getAllKeys(range);
+      request.addEventListener("error", () => {
+        resume(catalogFailure("read", request.error, msg("Unknown IndexedDB read error")));
+      });
+      request.addEventListener("success", () => {
+        resume(Effect.succeed(request.result));
+      });
+    } catch (cause) {
+      resume(Effect.fail(catalogError("read", cause)));
+    }
+  }).pipe(Effect.withSpan("web.connectionStorage.listDatabaseKeysInRange"));
+}
+
 // Mirrors mobile's pull-request cache bounds, per environment.
 function saveQueryOnConnection(
   database: IDBDatabase,
@@ -1188,6 +1204,23 @@ export const layer = Layer.effectContext(
             THREAD_STORE_NAME,
             threadCacheKey(environmentId, threadId),
           ).pipe(Effect.mapError((cause) => persistenceError("remove-thread", cause)));
+        },
+      ),
+      listThreadIds: Effect.fn("Persistence.EnvironmentCacheStore.listThreadIds")(
+        function (environmentId) {
+          const prefix = `${environmentId}:`;
+          return withDatabase(database, (opened) =>
+            listDatabaseKeysInRange(
+              opened,
+              THREAD_STORE_NAME,
+              IDBKeyRange.bound(prefix, `${prefix}\uffff`),
+            ),
+          ).pipe(
+            Effect.map((keys) =>
+              keys.map((key) => ThreadId.make(String(key).slice(prefix.length))),
+            ),
+            Effect.mapError((cause) => persistenceError("load-thread", cause)),
+          );
         },
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
