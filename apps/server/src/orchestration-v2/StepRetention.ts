@@ -181,6 +181,8 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       WHERE compaction.thread_id = item.thread_id AND ${oldCompaction}
         AND compaction.provider_thread_id IS item.provider_thread_id
         AND compaction.ordinal > item.ordinal
+        -- A command can start before a compaction and print its result after it.
+        AND compaction.updated_at >= item.updated_at
     )`;
     const threads = yield* sql<{
       readonly thread_id: string;
