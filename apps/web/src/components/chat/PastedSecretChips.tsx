@@ -56,7 +56,9 @@ export function PastedSecretChips(props: PastedSecretChipsProps) {
               }
             >
               <Icon aria-hidden className="text-warning-foreground" />
-              <span className="max-w-[min(55vw,14rem)] truncate">{item.name}</span>
+              <span dir="auto" className="max-w-[min(55vw,14rem)] truncate">
+                {item.name}
+              </span>
               <ChevronDownIcon aria-hidden />
             </PopoverTrigger>
             <PopoverPopup
