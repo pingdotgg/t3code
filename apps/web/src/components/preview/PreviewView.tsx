@@ -7,7 +7,10 @@ import type {
   DesktopPreviewAnnotationVoiceConfig,
   DesktopPreviewScreenshotArtifact,
 } from "@t3tools/contracts";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { previewStreamDownloadUrl } from "@t3tools/client-runtime/preview/server-browser-stream";
 import {
@@ -628,9 +631,15 @@ export function PreviewView({
       if (await byPath) return null;
       // Any other agent gets an upload of the recorder's bytes, where the route takes the size.
       if (artifact.blob === undefined || artifact.sizeBytes > maxBytes) {
-        return "error" in limit
-          ? limit.error
-          : fileAttachmentTooLargeMessage(name, artifact.blob ? maxBytes : readableBytes, m);
+        if ("error" in limit) return limit.error;
+        return artifact.blob
+          ? uploadTooLargeMessage(
+              { name, sizeBytes: artifact.sizeBytes },
+              maxBytes,
+              limit.indirectRoute,
+              m,
+            )
+          : fileAttachmentTooLargeMessage(name, readableBytes, m);
       }
       if (composerRef?.current?.getAttachmentTargetKey() !== draftKey) return wrongChat;
       file = new File([artifact.blob], name, { type: artifact.mimeType });

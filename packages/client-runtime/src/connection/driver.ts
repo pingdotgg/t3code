@@ -88,7 +88,7 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
-// that misses it connects over relay, then upgrades with a second reconnect.
+// that misses it connects over relay, then upgrades beside the live session.
 const ROUTE_CHECK_HEAD_START_MS = 500;
 
 export interface ConnectionDriverOptions {
@@ -98,6 +98,8 @@ export interface ConnectionDriverOptions {
   readonly silentRouteIds?: ReadonlySet<string>;
   /** Reports route probe outcomes so the supervisor shares silent-route backoff with preflight. */
   readonly onRouteChecked?: (routeId: string, result: RouteCheck) => Effect.Effect<void>;
+  /** Dials this route alone; the others stay in the entry for a credential it borrows. */
+  readonly onlyRouteId?: string;
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -124,9 +126,12 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
-  silentRouteIds?: ReadonlySet<string>,
+  options?: Pick<ConnectionDriverOptions, "silentRouteIds" | "onlyRouteId">,
 ) {
-  const routes = usableRoutes(entry);
+  const routes = usableRoutes(entry).filter(
+    (route) =>
+      options?.onlyRouteId === undefined || connectionRouteId(route.target) === options.onlyRouteId,
+  );
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -162,11 +167,11 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     return { ...result.success, refusedRouteIds };
   }
   const hasUnmutedRoute =
-    silentRouteIds !== undefined &&
-    silentRouteIds.size > 0 &&
-    routes.some((route) => !silentRouteIds.has(connectionRouteId(route.target)));
+    options?.silentRouteIds !== undefined &&
+    options.silentRouteIds.size > 0 &&
+    routes.some((route) => !options.silentRouteIds!.has(connectionRouteId(route.target)));
   const isDeferredSilent = (route: ConnectionRoute) =>
-    hasUnmutedRoute && silentRouteIds!.has(connectionRouteId(route.target));
+    hasUnmutedRoute && options!.silentRouteIds!.has(connectionRouteId(route.target));
   const checks = yield* Effect.forEach(routes, (route) =>
     isDeferredSilent(route) ? Effect.undefined : Effect.forkChild(checkRoute(route)),
   );
@@ -535,7 +540,9 @@ export const make = Effect.gen(function* () {
               expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
               ...(prepared.httpAuthorization.directConnection
                 ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
+                : prepared.target._tag === "RelayConnectionTarget"
+                  ? {}
+                  : { directEndpoint: { httpBaseUrl: prepared.httpBaseUrl } }),
               ...(prepared.bridgeAuth?.httpClient !== undefined
                 ? { httpClient: prepared.bridgeAuth.httpClient }
                 : {}),
@@ -550,7 +557,7 @@ export const make = Effect.gen(function* () {
         return { prepared, session } satisfies RouteConnection;
       }),
       routeOrder,
-      options?.silentRouteIds,
+      options,
     );
   });
 

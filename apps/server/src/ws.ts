@@ -2299,7 +2299,7 @@ export const runGitStackedActionStream = (
 export const layerServerConfigWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly settingsClient: ServerSettings.SettingsClient;
-  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  /** A direct connection can upload files above the usual limit. */
   readonly directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"] | undefined;
   readonly wsAckWindow?: number | undefined;
 }) =>
@@ -3613,7 +3613,7 @@ const layerWsRpc = (
   settingsClient: ServerSettings.SettingsClient,
   socketScope?: Scope.Scope,
   router?: HttpRouter.HttpRouter,
-  /** Set for a socket from this machine or over Tailscale: its uploads may pass the usual cap. */
+  /** A direct connection can upload files above the usual limit. */
   directFileAttachments?: ExecutionEnvironmentCapabilities["fileAttachments"],
   wsAckWindow?: number,
 ) =>

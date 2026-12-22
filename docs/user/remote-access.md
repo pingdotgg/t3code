@@ -4,7 +4,7 @@ Drive T3 Code from your phone, browser (`app.t3.codes`), or another desktop app 
 
 ## T3 Connect (recommended)
 
-T3 Connect links your host to your other devices without router port-forwarding.
+T3 Connect links your host to your other devices without router port-forwarding. When a device can reach the host over your LAN or Tailscale, the desktop and mobile apps connect directly instead, which is faster and allows attachments up to 2 GB. This needs no setup.
 
 - **Desktop host**: Open **Settings → Sharing & access**, sign in, and turn on **T3 Connect** (note: closing the desktop app's last window stops its local server—use the [background service](./background-service.md) for unattended access).
 - **CLI / headless host**: Run `t3 up` (or `t3 connect` / `t3 up --connect --lan --yes` for non-interactive scripts) and complete the printed sign-in link on any device. Check status with `t3 status [--json]`.
@@ -191,23 +191,22 @@ that machine does not have yet; add that address with **Add route** instead.
 Pairing again over an address the machine already has still works. A new route
 is placed by speed, in that order, and you can reorder routes at any time.
 
-While connected through T3 Connect or a paired address, T3 Code also learns the
-machine's current LAN and Tailscale addresses and adds them as routes, so
-pairing once through T3 Connect is enough to use the LAN at home. When the
-machine's LAN address changes, for example after it joins another Wi-Fi network,
-the learned route follows it. The machine must allow network access for its LAN
-address to be learned: **Network access** in the desktop app, or the
-[local network](./background-service.md#local-network-access) choice in `t3 up`.
-You can reorder a learned route, but not remove it; it
-goes away with the route it was learned through, or when the machine stops
-reporting that address.
+While connected through T3 Connect or a paired address, T3 Code learns the
+machine's current LAN and Tailscale addresses from any host that has T3 Connect or
+network access on, and adds them as routes, so pairing once through T3 Connect
+is enough to use the LAN at home. When the machine's LAN address changes, for
+example after it joins another Wi-Fi network, the learned route follows it.
+You can reorder a learned route, but not remove it; it goes away with the route
+it was learned through, or when the machine stops reporting that address.
 
-T3 Code connects over the first route that answers. Away from home, a LAN
-address that does not answer is checked briefly and skipped. It is only tried
-again, after the other routes, if none of them connect. While connected over a
-later route, T3 Code checks the earlier ones when your network changes, when you
-return to the app, and every minute, and moves back as soon as one works. A
-route whose machine refused this device's sign-in is marked **Sign-in
+T3 Code reconnects over the route that worked last, then moves to a
+higher-priority route once that one is connected, so switching never interrupts
+your session. Away from home, a LAN address that does not answer is checked
+briefly and skipped. It is only tried again, after the other routes, if none of
+them connect. While connected over a later route, T3 Code checks the earlier
+ones when your network changes, when you return to the app, and every minute,
+and moves back as soon as one works. A route whose machine refused this
+device's sign-in is marked **Sign-in
 refused**; pair that address again with **Add route** to use it.
 
 On web and desktop, select the route count under the machine's name in
