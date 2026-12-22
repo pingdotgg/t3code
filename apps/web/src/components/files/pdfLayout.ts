@@ -87,17 +87,10 @@ export function pdfResizedScrollTop(
   return pdfRestoredScrollTop(ratios, width, { page, offset }, from.width);
 }
 
-/** Find-ready text folded under the same rules as `pdfFindMatchRuns` (not for display or copy). */
 export function pdfPageText(
   items: readonly ({ str: string; hasEOL: boolean } | { type: string })[],
 ) {
-  return foldPdfFindCharacters(
-    items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join(""),
-  )
-    .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
-    .replace(CJK_WRAP, "$1")
-    .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
-    .replace(/\s+/g, " ");
+  return items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join("");
 }
 
 // Fold typeset hyphens, quotes and fractions to their typed forms, as pdf.js does. Final sigma folds
@@ -255,11 +248,21 @@ function pdfFindText(runs: readonly string[]) {
   return { text, owner };
 }
 
-/** Whether `pdfPageText` output holds the query, matching `pdfFindMatchRuns` without run offsets. */
-export function pdfFindIncludes(pageText: string, query: string) {
+/** A page's text folded under the same rules as `pdfFindMatchRuns`, without mapping characters back
+ * to runs: the page scan checks every page on each query. */
+export function foldPdfPageText(text: string) {
+  return foldPdfFindCharacters(text)
+    .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
+    .replace(CJK_WRAP, "$1")
+    .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
+    .replace(/\s+/g, " ");
+}
+
+/** Whether a page's `foldPdfPageText` holds the query. */
+export function pdfFindIncludes(foldedText: string, query: string) {
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
   if (!needle.trim()) return false;
-  return pageText.includes(needle);
+  return foldedText.includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
