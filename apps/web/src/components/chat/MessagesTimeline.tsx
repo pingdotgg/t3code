@@ -120,7 +120,7 @@ import {
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
-import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { FIND_MATCH_VIEW_MARGIN, useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -971,7 +971,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     reportLeftEnd,
     restoreReady,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the viewport's follow for find that a cold thread learns of only once its data loads, after it opened
+  useEffect(() => {
+    if (findOpen && !restoringThreadPosition) attachedViewport?.navigate({ releasesFollow: true });
+  }, [attachedViewport, findOpen, restoringThreadPosition]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the message or command a thread opened at in place as LegendList's rows resize
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = attachedViewport;
@@ -1031,6 +1035,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(heldOpeningTarget ? [heldOpeningTarget.target.rowId] : []),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1793,7 +1798,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rowIndex: activeFindRowIndex,
     listRef,
     contentInsetEndAdjustment,
-    onSettled: (shown) => finishThreadLanding(listIdentityKey, shown),
+    onSettled: (shown) => {
+      const row = rows[activeFindRowIndex];
+      // The jump used estimated heights, and no highlighted word is there to correct it.
+      if (finishThreadLanding(listIdentityKey, shown) && row)
+        setHeldOpeningTarget({
+          identity: listIdentityKey,
+          target: { rowId: row.id, offsetWithinRow: -FIND_MATCH_VIEW_MARGIN },
+        });
+    },
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.

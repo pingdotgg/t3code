@@ -207,17 +207,21 @@ export function openThreadSearchMatch(
   });
 }
 
-/** Lets go of a landing the timeline shows, or moves it to its fallback when it cannot. */
-export function finishThreadLanding(threadKey: string, shown: boolean): void {
+/**
+ * Lets go of a landing the timeline shows, or moves it to its fallback when it cannot.
+ * Returns whether the timeline shows a landing now.
+ */
+export function finishThreadLanding(threadKey: string, shown: boolean): boolean {
   const store = findStoreFor(threadKey);
   const { landing, navigationId } = store.getState();
-  if (landing?.threadKey !== threadKey) return;
+  if (landing?.threadKey !== threadKey) return false;
   if (shown || landing.fallbackEntryId === undefined) store.setState({ landing: null });
   else
     store.setState({
       navigationId: navigationId + 1,
       landing: { threadKey, entryId: landing.fallbackEntryId, fallbackEntryId: undefined },
     });
+  return shown;
 }
 
 /** Cmd+E changes the query without opening or focusing Find. */
