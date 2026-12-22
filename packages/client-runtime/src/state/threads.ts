@@ -42,6 +42,7 @@ export * as ThreadHistoryController from "./threadHistoryController.ts";
 export type { ThreadHistoryLoadEarlierResult } from "./threadHistoryController.ts";
 export * from "./threadHistoryAutoLoad.ts";
 export * from "./threadHistoryMerge.ts";
+export { MAX_IDLE_THREAD_SNAPSHOTS } from "./threadRetention.ts";
 export * from "./threadSnapshotHttp.ts";
 export * from "./composerPathSearch.ts";
 export * from "./threadCommands.ts";
