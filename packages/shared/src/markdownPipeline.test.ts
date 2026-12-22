@@ -210,6 +210,47 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   },
 );
 
+it("parses emphasis and code around script-punctuated URLs in quotes, tabbed text and tables", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  // Names each node, so literal `**` cannot pass for a strong node.
+  const nodes = (node: Root | RootContent): string => {
+    if (node.type === "text") return node.value;
+    if (node.type === "inlineCode") return `code(${node.value})`;
+    const children = "children" in node ? node.children.map(nodes).join("") : "";
+    return ["root", "blockquote", "paragraph", "table", "tableRow", "tableCell"].includes(node.type)
+      ? children
+      : `${node.type}(${children})`;
+  };
+  const bold = "strong(link(https://a.com)，link(https://b.com))。";
+  for (const [markdown, expected] of [
+    ["> 见\n> **https://a.com，https://b.com**。", `见\n${bold}`],
+    ["> > 见\n> > **https://a.com，https://b.com**。", `见\n${bold}`],
+    ["见\t**https://a.com，https://b.com**。", `见\t${bold}`],
+    ["| a |\n| - |\n| `x\\|y` **https://a.com，https://b.com**。 |", `acode(x|y) ${bold}`],
+    [
+      "> 见\n> https://a.com，`foo`，https://b.com。",
+      "见\nlink(https://a.com)，code(foo)，link(https://b.com)。",
+    ],
+    // Left alone: the code span would keep the quote's marker, and the `>` is not the quote's.
+    [
+      "> 见 `a\n> b` https://a.com，https://b.com。",
+      "见 code(a\nb) link(https://a.com)，https://b.com。",
+    ],
+    ["> 见\n>     > https://a.com，https://b.com。", "见\n> link(https://a.com)，https://b.com。"],
+  ] as const) {
+    expect(nodes(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
+      expected,
+    );
+  }
+  const quoted = "> 见\n> **https://a.com，https://b.com**。";
+  const [quote] = (processor.runSync(processor.parse(quoted), quoted) as Root).children;
+  const strong = quote?.type === "blockquote" ? quote.children[0] : undefined;
+  expect(strong?.type === "paragraph" ? strong.children[1]?.position : undefined).toEqual({
+    start: { line: 2, column: 3, offset: 6 },
+    end: { line: 2, column: 34, offset: 37 },
+  });
+});
+
 const insightRule = "─".repeat(20);
 const insightFence = (body: string, wrap = "") =>
   [`${wrap}★ Insight ${insightRule}${wrap}`, body, `${wrap}${insightRule}${wrap}`].join("\n");

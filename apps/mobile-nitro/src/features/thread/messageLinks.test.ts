@@ -99,20 +99,22 @@ describe("threadLinkRef", () => {
 });
 
 describe("bareUrls", () => {
+  const urls = (markdown: string) => Array.from(bareUrls(markdown), ([url]) => url);
+
   it("ends a URL where the Android renderer does", () => {
-    expect(bareUrls("见https://a.com，https://b.com/x.。然后 http://localhost:3000؟")).toEqual([
+    expect(urls("见https://a.com，https://b.com/x.。然后 http://localhost:3000؟")).toEqual([
       "https://a.com",
       "https://b.com/x.",
       "http://localhost:3000",
     ]);
-    expect(bareUrls("https://example.com/日本語，続き (https://a.com/b)")).toEqual([
+    expect(urls("https://example.com/日本語，続き (https://a.com/b)")).toEqual([
       "https://example.com/日本語，続き",
       "https://a.com/b",
     ]);
   });
 
   it("keeps a URL written as <url> whole", () => {
-    expect(bareUrls("<http://localhost:3000/search?q=a，b> <https://a.com，b")).toEqual([
+    expect(urls("<http://localhost:3000/search?q=a，b> <https://a.com，b")).toEqual([
       "http://localhost:3000/search?q=a，b",
       "https://a.com",
     ]);

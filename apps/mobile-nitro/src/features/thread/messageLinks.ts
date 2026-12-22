@@ -26,7 +26,7 @@ const BARE_URL = new RegExp(
 );
 
 /** The bare URLs the renderers autolink in `markdown`, before they drop a sentence's punctuation. */
-export const bareUrls = (markdown: string): string[] => markdown.match(BARE_URL) ?? [];
+export const bareUrls = (markdown: string) => markdown.matchAll(BARE_URL);
 const EXTERNAL_URL = /^(?:mailto|tel):/i;
 
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */

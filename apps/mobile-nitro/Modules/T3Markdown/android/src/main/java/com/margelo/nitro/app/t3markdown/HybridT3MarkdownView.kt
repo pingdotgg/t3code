@@ -672,17 +672,21 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
-    // A label or alt text holds no bracket of its own, so a run of unclosed `[` is scanned once
-    // and not again from each of them.
+    // A label or alt text ends at a bracket that is neither escaped nor, in a label, in a code
+    // span, so a run of unclosed `[` is scanned once and not again from each of them.
+    private const val ALT = "((?:\\\\.|[^\\[\\]\\\\])*)"
+    // A backtick with none after it is text; with one, the two hold a code span.
+    private const val LABEL = "((?:\\\\.|`[^`]*`|`(?![^`]*`)|[^\\[\\]\\\\`])+)"
+
     private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
         "|`([^`]+)`" +
         // 3: image alt, 4/5: its destination
-        "|!\\[([^\\[\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|!\\[$ALT\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
-        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|\\[$LABEL\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
         "|\\*\\*([^*]+)\\*\\*" +
         "|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])" +
@@ -706,11 +710,11 @@ private constructor(
     private val INLINE_REF_RE = Regex(
       INLINE_PATTERN +
         // 18: image alt, 19: its reference (absent or empty: the alt)
-        "|!\\[([^\\[\\]]*)\\](?:\\[([^\\]]*)\\])?" +
+        "|!\\[$ALT\\](?:\\[([^\\]]*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
-        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
+        "|\\[$LABEL\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
-        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]",
+        "|\\[$LABEL\\]",
     )
 
     private val ENTITIES = mapOf(
