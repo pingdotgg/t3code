@@ -311,12 +311,28 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
         ...key,
         watching: true,
+        checksPending: true,
+        pendingGateChecksAtStart: ["test"],
         link: { url, source: "agent" },
       });
       assert.equal(
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.source,
         "agent",
       );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make("pr-watch-rerun"),
+        threadId,
+      });
+      assert.isUndefined((yield* watchOf)?.checksPending);
+      assert.deepEqual((yield* watchOf)?.pendingGateChecksAtStart, ["test"]);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make("pr-watch-push"),
+        threadId,
+        afterPush: true,
+      });
+      assert.isUndefined((yield* watchOf)?.pendingGateChecksAtStart);
       const started = yield* watchOf;
       assert.isDefined(started);
       if (started === undefined) return;
@@ -336,6 +352,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         threadId,
         ...key,
         startedAt: started.startedAt,
+        pushedAtBefore: started.pushedAt,
         watch: recorded,
       });
       assert.deepEqual(yield* watchOf, recorded);

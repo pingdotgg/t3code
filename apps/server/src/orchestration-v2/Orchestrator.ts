@@ -1091,9 +1091,14 @@ function withUntil(
 }
 
 const withoutChecksAnswer = (
-  { checksPending: _answer, pendingGateChecksAtStart: _pending, ...watch }: ThreadPullRequestWatch,
+  { checksPending: _answer, ...watch }: ThreadPullRequestWatch,
   pushedAt?: string,
-): ThreadPullRequestWatch => (pushedAt === undefined ? watch : { ...watch, pushedAt });
+): ThreadPullRequestWatch => {
+  // A rerun on the same head still owes the checks seen at registration.
+  if (pushedAt === undefined) return watch;
+  const { pendingGateChecksAtStart: _pending, ...rest } = watch;
+  return { ...rest, pushedAt };
+};
 
 /**
  * Links stored before a forge's key canonicalization widened (a TanStack Source companion

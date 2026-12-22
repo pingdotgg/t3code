@@ -290,6 +290,27 @@ describe("evaluatePullRequestWatch", () => {
     );
   });
 
+  it("reports a required check once after an incomplete first read while an optional check runs", () => {
+    const required = { ...check("test", "pending"), required: true };
+    const bot = check("bot", "pending");
+    const incomplete = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true, pendingGateChecksAtStart: ["test"] }),
+      detail({
+        checks: [
+          required,
+          bot,
+          { ...check("Workflow approval status", "pending"), placeholder: true },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.deepEqual(incomplete.changes, []);
+    const green = detail({ checks: [{ ...required, status: "success" }, bot] });
+    const passed = evaluatePullRequestWatch(incomplete.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+  });
+
   it("reports remarks after the watch started while baselining checks and conflicts", () => {
     const green = detail({
       checks: [check("test", "success")],

@@ -358,7 +358,7 @@ export function evaluatePullRequestWatch(
           awaitingBaseline: "checks" as const,
         }),
       ...(pendingGateChecksAtStart !== undefined &&
-        (checks.length === 0 || (unread && passedNow)) && { pendingGateChecksAtStart }),
+        (checks.length === 0 || unread) && { pendingGateChecksAtStart }),
       checksAwaitedSince,
       checksPending,
       ...(watch.until !== undefined && { until: watch.until }),

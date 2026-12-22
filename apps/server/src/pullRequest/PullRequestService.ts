@@ -3976,33 +3976,32 @@ const make = Effect.gen(function* () {
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
-  const readChecks = (input: PullRequestRef, cacheKey?: string) =>
-    requireProject(input).pipe(
-      Effect.flatMap((project) =>
-        project.api.getChangeRequestChecks === undefined
-          ? Effect.succeed(null)
-          : project.api
-              .getChangeRequestChecks({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-              })
-              .pipe(
-                Effect.mapError(toPullRequestError("checks")),
-                observeRead,
-                Effect.map(({ value, observedAt }): HeldChecks => ({
-                  ...value,
-                  checks: value.checks.map(({ nativeId: _, ...check }) => check),
-                  observedAt,
-                })),
-                (read) =>
-                  cacheKey === undefined
-                    ? read
-                    : orChecksOfRunningDetail(project.api.kind, cacheKey, read),
-              ),
-      ),
-    );
+  const readChecks = Effect.fn("PullRequestService.readChecks")(function* (
+    input: PullRequestRef,
+    cacheKey?: string,
+  ) {
+    const project = yield* requireProject(input);
+    if (project.api.getChangeRequestChecks === undefined) return null;
+    const ref = { repository: project.repository, number: input.number };
+    // Registration must also bypass detail held by the provider, such as GitLab's merge request.
+    if (cacheKey === undefined && project.api.forgetChangeRequestReads !== undefined) {
+      yield* project.api.forgetChangeRequestReads(ref);
+    }
+    const read = project.api
+      .getChangeRequestChecks({ ...ref, cwd: project.project.workspaceRoot, host: project.host })
+      .pipe(
+        Effect.mapError(toPullRequestError("checks")),
+        observeRead,
+        Effect.map(({ value, observedAt }): HeldChecks => ({
+          ...value,
+          checks: value.checks.map(({ nativeId: _, ...check }) => check),
+          observedAt,
+        })),
+      );
+    return yield* cacheKey === undefined
+      ? read
+      : orChecksOfRunningDetail(project.api.kind, cacheKey, read);
+  });
 
   const checksCache = yield* Cache.makeWith((key: string) => readChecks(refOfCacheKey(key), key), {
     capacity: DETAIL_CACHE_CAPACITY,
