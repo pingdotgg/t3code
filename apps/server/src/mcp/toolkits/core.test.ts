@@ -366,18 +366,20 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
           Effect.provideService(McpSchema.McpServerClient, client),
           Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
         );
-    const localImagePages = [
-      '<img src="/t3-missing-dir/private.png">',
-      '<p title="<head>">"/t3-missing-dir/private.png"</p>',
-    ];
+    const localImagePage = '<img src="/t3-missing-dir/private.png">';
     for (const name of ["html_preview", "html_render"]) {
-      for (const html of localImagePages) {
-        expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
-          "Only full-access threads may pass a local image path",
-        );
-      }
+      expect(yield* withLocalImage(name, scope, localImagePage), name).toContain(
+        "Only full-access threads may pass a local image path",
+      );
     }
-    expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
+    expect(
+      yield* withLocalImage(
+        "html_render",
+        scope,
+        '<p title="<head>">"/t3-missing-dir/private.png"</p>',
+      ),
+    ).toBeUndefined();
+    expect(yield* withLocalImage("html_render", fullAccess, localImagePage)).toContain(
       "could not be read: /t3-missing-dir/private.png",
     );
   }).pipe(

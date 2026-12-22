@@ -61,10 +61,10 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
-        const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
-        expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
-      }
+      const error = yield* htmlRender.prepare(`<img src="${png}">`, false).pipe(Effect.flip);
+      expect(error._tag).toBe("HtmlRenderLocalImagesDeniedError");
+      const quotedInText = `<p title="<head>">"${png}"</p>`;
+      expect((yield* htmlRender.prepare(quotedInText, false)).endsWith(quotedInText)).toBe(true);
       yield* htmlRender.prepare(`<div title="Saved to '/t3-missing/a.png'"></div>`, false);
       yield* htmlRender.prepare(`<${"a".repeat(1_000_000)}<p>`, false);
       yield* htmlRender.prepare(

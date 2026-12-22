@@ -62,6 +62,50 @@ describe("injectHtmlRenderBootstrap", () => {
       expect(injected.match(/name="viewport"/g)).toHaveLength(1);
     },
   );
+
+  it.each(["title-bar", "style-guide", "script-card", "plaintext-view"])(
+    "finds the head and its meta tags after the custom element <%s>",
+    (name) => {
+      const html = `<!doctype html><${name}></${name}><html><head><meta charset="utf-8"><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<style id="t3-theme">')).toBe(
+        html.indexOf("<head>") + "<head>".length,
+      );
+      expect(injected.match(/<head>/g)).toHaveLength(1);
+      expect(injected.match(/charset/g)).toHaveLength(1);
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
+
+  it.each(["<head>", "<html>", "<script>", "<!--"])(
+    "does not read %s inside a quoted attribute value as markup",
+    (value) => {
+      const html = `<!doctype html><html data-example="${value}" data-other='${value}'><head><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("'><head>") + "'><head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
+
+  it.each(["Settings > Charset", "Settings < Charset"])(
+    "declares UTF-8 when only a description says %s",
+    (content) => {
+      const injected = injectHtmlRenderBootstrap(
+        `<html><head><meta name="description" content="${content}"></head><body>café</body></html>`,
+      );
+      expect(injected.startsWith('<html><head><meta charset="utf-8">')).toBe(true);
+    },
+  );
+
+  it.each(["<script/src=x>", "<title\n>", "<plaintext>"])(
+    "still skips a head inside the raw text of %s",
+    (open) => {
+      const html = `<html>${open}<head>`;
+      expect(injectHtmlRenderBootstrap(html).startsWith("<html><head><meta")).toBe(true);
+    },
+  );
 });
 
 describe("readHtmlRenderLinkRequest", () => {
