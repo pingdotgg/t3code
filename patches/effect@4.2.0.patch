@@ -4083,3 +4083,1137 @@ index 0000000..5b53d08
 +    size: Effect.sync(() => subscriptions.size)
 +  } satisfies Webhooks
 +})
+diff --git a/dist/Schema.js b/dist/Schema.js
+index c22e0af..cd884bc 100644
+--- a/dist/Schema.js
++++ b/dist/Schema.js
+@@ -8749,6 +8749,8 @@ const CryptoJsonWebKey = /*#__PURE__*/Struct({
+   dp: CryptoJsonWebKeyMember,
+   dq: CryptoJsonWebKeyMember,
+   qi: CryptoJsonWebKeyMember,
++  pub: CryptoJsonWebKeyMember,
++  priv: CryptoJsonWebKeyMember,
+   oth: /*#__PURE__*/optionalKey(/*#__PURE__*/ArraySchema(/*#__PURE__*/Struct({
+     r: CryptoJsonWebKeyMember,
+     d: CryptoJsonWebKeyMember,
+diff --git a/dist/crypto/KeyFormat.d.ts b/dist/crypto/KeyFormat.d.ts
+index 5eb4570..78a7ffb 100644
+--- a/dist/crypto/KeyFormat.d.ts
++++ b/dist/crypto/KeyFormat.d.ts
+@@ -33,13 +33,14 @@
+  *   uncompressed points.
+  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
+  *   `d` alone, and other runtimes reject it.
+- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+- *   checking the expanded key. One without the seed fails with an
++ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
++ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
++ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
++ *   seed without checking the expanded key. One without the seed fails with an
+  *   `Unsupported` reason.
+  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
+  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
+- *   material.
++ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
+  * - Callers parse and serialize JSON themselves.
+  *
+  * @stability unstable
+@@ -70,8 +71,9 @@ export type Role = "public" | "private" | "secret";
+  */
+ export type Direction = "decode" | "encode";
+ /**
+- * A JSON Web Key (RFC 7517) with the native Web Crypto field types and
+- * mutability, usable without DOM declarations.
++ * A JSON Web Key (RFC 7517), including the RFC 9964 `AKP` members, with the
++ * native Web Crypto field types and mutability, usable without DOM
++ * declarations.
+  *
+  * @stability unstable
+  * @category models
+@@ -95,6 +97,8 @@ export interface JsonWebKey {
+         t?: string;
+     }>;
+     p?: string;
++    priv?: string;
++    pub?: string;
+     q?: string;
+     qi?: string;
+     use?: string;
+@@ -144,9 +148,11 @@ export declare const pkcs8: Format<"private", Direction, Uint8Array>;
+  *
+  * **Details**
+  *
+- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
+- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
+- * contain only `kty`, `crv`, and the key material.
++ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
++ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
++ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
++ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
++ * ML-DSA.
+  *
+  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
+  * alone, but other runtimes reject it.
+@@ -256,7 +262,7 @@ export type RoleOf<K extends Key> = K extends PublicKey ? "public" : K extends P
+  * The format must hold public keys: {@link spki}, {@link jwk}, or
+  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
+  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
+- * `d` fails with an `InvalidKey` reason.
++ * `d` or `priv` fails with an `InvalidKey` reason.
+  *
+  * **Example** (Reading a PEM public key)
+  *
+@@ -282,7 +288,8 @@ export declare const decodePublic: <A extends AsymmetricAlgorithm, Data>(format:
+  * The format must hold private keys: {@link pkcs8}, {@link jwk},
+  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
+  * converted to PKCS#8 before the import. Malformed data, a key of another
+- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
++ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
++ * `InvalidKey` reason.
+  * An EC private key without its public point fails with an `Unsupported`
+  * reason on every runtime, because Safari and Firefox before 132 cannot import
+  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+@@ -318,8 +325,8 @@ export declare const decodeSecret: <A extends SecretAlgorithm, Data>(format: For
+  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
+  *
+  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
+- * the key material. A non-extractable `CryptoKey`-backed key fails with a
+- * `NotExtractable` reason.
++ * the key material, with `alg` instead of `crv` for ML-DSA. A
++ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
+  *
+  * **Example** (Writing a public key as JWK)
+  *
+diff --git a/dist/crypto/KeyFormat.js b/dist/crypto/KeyFormat.js
+index ee28a91..4fcf71d 100644
+--- a/dist/crypto/KeyFormat.js
++++ b/dist/crypto/KeyFormat.js
+@@ -33,13 +33,14 @@
+  *   uncompressed points.
+  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
+  *   `d` alone, and other runtimes reject it.
+- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+- *   checking the expanded key. One without the seed fails with an
++ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
++ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
++ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
++ *   seed without checking the expanded key. One without the seed fails with an
+  *   `Unsupported` reason.
+  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
+  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
+- *   material.
++ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
+  * - Callers parse and serialize JSON themselves.
+  *
+  * @stability unstable
+@@ -85,9 +86,11 @@ export const pkcs8 = {
+  *
+  * **Details**
+  *
+- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
+- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
+- * contain only `kty`, `crv`, and the key material.
++ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
++ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
++ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
++ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
++ * ML-DSA.
+  *
+  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
+  * alone, but other runtimes reject it.
+@@ -148,7 +151,6 @@ const invalidKey = (method, description) => internal.invalidKey("KeyFormat", met
+ const unsupported = (method, description) => internal.fail("KeyFormat", method, new CryptoError.Unsupported({
+   description
+ }));
+-const mlDsaJwk = "ML-DSA keys are not read or written as JWK";
+ const familyOf = algorithm => {
+   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
+     case "Ed25519":
+@@ -368,10 +370,21 @@ const joseOf = algorithm => {
+         crv: undefined,
+         algs: [algorithm.hash.name === "SHA-1" ? "RSA-OAEP" : `RSA-OAEP-${hashBits(algorithm.hash)}`]
+       };
++    case "MlDsa":
++      return {
++        kty: "AKP",
++        crv: undefined,
++        algs: [`ML-DSA-${algorithm.parameterSet}`]
++      };
+   }
+ };
+ const publicMembers = ["kty", "crv", "x", "y", "n", "e"];
+ const privateMembers = [...publicMembers, "d", "p", "q", "dp", "dq", "qi"];
++// RFC 9964: an `AKP` key's required `alg` names its parameter set, as `crv`
++// names a curve.
++const akpPublicMembers = ["kty", "alg", "pub"];
++const akpPrivateMembers = [...akpPublicMembers, "priv"];
++const membersOf = (kty, role) => kty === "AKP" ? role === "public" ? akpPublicMembers : akpPrivateMembers : role === "public" ? publicMembers : privateMembers;
+ const pick = (jwk, members) => {
+   const out = {};
+   for (const member of members) {
+@@ -391,22 +404,25 @@ const checkJwk = (data, algorithm, role) => {
+   if (data.crv !== undefined && data.crv !== expected.crv) {
+     return expected.crv === undefined ? `Expected a JWK without crv, not ${String(data.crv)}` : `Expected a JWK with crv ${expected.crv}, not ${String(data.crv)}`;
+   }
+-  if (data.alg !== undefined && !expected.algs.includes(data.alg)) {
++  if (expected.kty === "AKP" ? data.alg !== expected.algs[0] : data.alg !== undefined && !expected.algs.includes(data.alg)) {
+     return `Expected a JWK with alg ${expected.algs.join(" or ")}, not ${String(data.alg)}`;
+   }
+   switch (role) {
+     case "public":
+-      if (data.d !== undefined) return "A public JWK cannot contain d";
++      if (data.d !== undefined || data.priv !== undefined) return "A public JWK cannot contain d or priv";
+       return pick({
+         ...data,
+         kty: expected.kty
+-      }, publicMembers);
++      }, membersOf(expected.kty, role));
+     case "private":
+-      if (typeof data.d !== "string") return "A private JWK must contain d";
+-      return pick({
+-        ...data,
+-        kty: expected.kty
+-      }, privateMembers);
++      {
++        const member = expected.kty === "AKP" ? "priv" : "d";
++        if (typeof data[member] !== "string") return `A private JWK must contain ${member}`;
++        return pick({
++          ...data,
++          kty: expected.kty
++        }, membersOf(expected.kty, role));
++      }
+     case "secret":
+       if (typeof data.k !== "string") return "A secret JWK must contain k";
+       return {
+@@ -421,7 +437,6 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
+   const spec = family.specOf(algorithm);
+   let input;
+   if (format._tag === "jwk") {
+-    if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk);
+     const checked = checkJwk(data, algorithm, role);
+     if (typeof checked === "string") return invalidKey(method, checked);
+     input = {
+@@ -477,7 +492,7 @@ const decodeAsymmetric = (method, role, format, algorithm, data) => Effect.suspe
+  * The format must hold public keys: {@link spki}, {@link jwk}, or
+  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
+  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
+- * `d` fails with an `InvalidKey` reason.
++ * `d` or `priv` fails with an `InvalidKey` reason.
+  *
+  * **Example** (Reading a PEM public key)
+  *
+@@ -503,7 +518,8 @@ export const decodePublic = (format, algorithm, data) => decodeAsymmetric("decod
+  * The format must hold private keys: {@link pkcs8}, {@link jwk},
+  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
+  * converted to PKCS#8 before the import. Malformed data, a key of another
+- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
++ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
++ * `InvalidKey` reason.
+  * An EC private key without its public point fails with an `Unsupported`
+  * reason on every runtime, because Safari and Firefox before 132 cannot import
+  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+@@ -544,7 +560,6 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+     return internal.notExtractable("KeyFormat", "encode");
+   }
+   const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8";
+-  if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk);
+   if (stored._tag === "Bytes") {
+     // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
+     if (target === "pkcs8" && role === "private") {
+@@ -557,7 +572,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+   return internal.runWithReference("KeyFormat", "encode", key.algorithm.name, async subtle => {
+     const cryptoKey = stored._tag === "CryptoKey" ? stored.cryptoKey : role === "private" ? await Asymmetric.importPrivate(subtle, stored.bytes, spec, true) : await Asymmetric.importPublic(subtle, stored.bytes, spec);
+     if (target === "jwk") {
+-      return pick(await subtle.exportKey("jwk", cryptoKey), role === "private" ? privateMembers : publicMembers);
++      const exported = await subtle.exportKey("jwk", cryptoKey);
++      return pick(exported, membersOf(exported.kty, role));
+     }
+     return new Uint8Array(await subtle.exportKey(target, cryptoKey));
+   });
+@@ -572,8 +588,8 @@ const encodeAsymmetric = (format, key, family) => Effect.suspend(() => {
+  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
+  *
+  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
+- * the key material. A non-extractable `CryptoKey`-backed key fails with a
+- * `NotExtractable` reason.
++ * the key material, with `alg` instead of `crv` for ML-DSA. A
++ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
+  *
+  * **Example** (Writing a public key as JWK)
+  *
+diff --git a/dist/jose/Jwk.d.ts b/dist/jose/Jwk.d.ts
+index de5008e..a6fd534 100644
+--- a/dist/jose/Jwk.d.ts
++++ b/dist/jose/Jwk.d.ts
+@@ -24,13 +24,14 @@ import * as Schema from "../Schema.ts";
+ import type { JoseError } from "./JoseError.ts";
+ /**
+  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
+- * SHA-512, and EdDSA signatures with Ed25519.
++ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
++ * ML-DSA-87 signatures.
+  *
+  * @stability unstable
+  * @category schemas
+  * @since 4.1.1
+  */
+-export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
++export declare const AsymmetricAlgorithm: Schema.Literals<readonly ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
+ /**
+  * An asymmetric signature algorithm.
+  *
+@@ -47,7 +48,7 @@ export type AsymmetricAlgorithm = typeof AsymmetricAlgorithm.Type;
+  * @category schemas
+  * @since 4.1.1
+  */
+-export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]>;
++export declare const Algorithm: Schema.Literals<readonly ["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
+ /**
+  * A JWS algorithm.
+  *
+@@ -74,8 +75,8 @@ export type HmacAlgorithm = "HS256" | "HS384" | "HS512";
+  */
+ export type SecretAlgorithm = HmacAlgorithm | "dir";
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
+- * members, including RSA factors, are rejected.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
++ * Private and symmetric members, including RSA factors, are rejected.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -90,6 +91,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -106,6 +108,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -123,6 +126,7 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly qi: Schema.optionalKey<Schema.Never>;
+     readonly oth: Schema.optionalKey<Schema.Never>;
+     readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
+     readonly kid: Schema.optionalKey<Schema.String>;
+     readonly alg: Schema.optionalKey<Schema.String>;
+     readonly use: Schema.optionalKey<Schema.String>;
+@@ -130,9 +134,25 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly kty: Schema.Literal<"OKP">;
+     readonly crv: Schema.Literal<"Ed25519">;
+     readonly x: Schema.String;
++}>, Schema.Struct<{
++    readonly d: Schema.optionalKey<Schema.Never>;
++    readonly p: Schema.optionalKey<Schema.Never>;
++    readonly q: Schema.optionalKey<Schema.Never>;
++    readonly dp: Schema.optionalKey<Schema.Never>;
++    readonly dq: Schema.optionalKey<Schema.Never>;
++    readonly qi: Schema.optionalKey<Schema.Never>;
++    readonly oth: Schema.optionalKey<Schema.Never>;
++    readonly k: Schema.optionalKey<Schema.Never>;
++    readonly priv: Schema.optionalKey<Schema.Never>;
++    readonly kid: Schema.optionalKey<Schema.String>;
++    readonly use: Schema.optionalKey<Schema.String>;
++    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++    readonly kty: Schema.Literal<"AKP">;
++    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++    readonly pub: Schema.String;
+ }>]>;
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 public JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -140,8 +160,8 @@ export declare const PublicJwk: Schema.Union<readonly [Schema.Struct<{
+  */
+ export type PublicJwk = typeof PublicJwk.Type;
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
+- * members and cannot have more than two primes.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
++ * keys need their CRT members and cannot have more than two primes.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -181,9 +201,17 @@ export declare const PrivateJwk: Schema.Union<readonly [Schema.Struct<{
+     readonly crv: Schema.Literal<"Ed25519">;
+     readonly x: Schema.String;
+     readonly d: Schema.String;
++}>, Schema.Struct<{
++    readonly kid: Schema.optionalKey<Schema.String>;
++    readonly use: Schema.optionalKey<Schema.String>;
++    readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++    readonly kty: Schema.Literal<"AKP">;
++    readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++    readonly pub: Schema.String;
++    readonly priv: Schema.String;
+ }>]>;
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 private JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -351,6 +379,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -367,6 +396,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -384,6 +414,7 @@ export declare const importPublic: (jwk: {
+     readonly qi?: never;
+     readonly oth?: never;
+     readonly k?: never;
++    readonly priv?: never;
+     readonly kid?: string;
+     readonly alg?: string;
+     readonly use?: string;
+@@ -391,7 +422,23 @@ export declare const importPublic: (jwk: {
+     readonly kty: "OKP";
+     readonly crv: "Ed25519";
+     readonly x: string;
+-}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
++} | {
++    readonly d?: never;
++    readonly p?: never;
++    readonly q?: never;
++    readonly dp?: never;
++    readonly dq?: never;
++    readonly qi?: never;
++    readonly oth?: never;
++    readonly k?: never;
++    readonly priv?: never;
++    readonly kid?: string;
++    readonly use?: string;
++    readonly key_ops?: readonly string[];
++    readonly kty: "AKP";
++    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
++    readonly pub: string;
++}, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PublicKey, JoseError, never>;
+ /**
+  * Imports a private JWK for an asymmetric algorithm.
+  *
+@@ -436,7 +483,15 @@ export declare const importPrivate: (input: Redacted.Redacted<{
+     readonly crv: "Ed25519";
+     readonly x: string;
+     readonly d: string;
+-}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
++} | {
++    readonly kid?: string;
++    readonly use?: string;
++    readonly key_ops?: readonly string[];
++    readonly kty: "AKP";
++    readonly alg: "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
++    readonly pub: string;
++    readonly priv: string;
++}>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512") => Effect.Effect<PrivateKey, JoseError, never>;
+ /**
+  * Imports an SPKI public key from DER bytes or PEM text for an asymmetric algorithm.
+  *
+@@ -447,7 +502,7 @@ export declare const importPrivate: (input: Redacted.Redacted<{
+  * @category constructors
+  * @since 4.1.1
+  */
+-export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
++export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
+     readonly kid?: string | undefined;
+ } | undefined) => Effect.Effect<PublicKey, JoseError, never>;
+ /**
+@@ -460,7 +515,7 @@ export declare const importSpki: (input: string | Uint8Array<ArrayBufferLike>, a
+  * @category constructors
+  * @since 4.1.1
+  */
+-export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
++export declare const importPkcs8: (input: Redacted.Redacted<string | Uint8Array<ArrayBufferLike>>, algorithm: "ES256" | "ES384" | "ES512" | "EdDSA" | "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87" | "PS256" | "PS384" | "PS512" | "RS256" | "RS384" | "RS512", options?: {
+     readonly kid?: string | undefined;
+ } | undefined) => Effect.Effect<PrivateKey, JoseError, never>;
+ /**
+diff --git a/dist/jose/Jwk.js b/dist/jose/Jwk.js
+index bbb1274..7468d00 100644
+--- a/dist/jose/Jwk.js
++++ b/dist/jose/Jwk.js
+@@ -26,13 +26,14 @@ import * as Schema from "../Schema.js";
+ import { cryptoFailure, decodeSegment, hasPrivateMembers, invalidArgument, invalidKey, isCanonicalSegment, noPrivateMembers, publicKeyFailure, utf8 } from "./internal/compact.js";
+ /**
+  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
+- * SHA-512, and EdDSA signatures with Ed25519.
++ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
++ * ML-DSA-87 signatures.
+  *
+  * @stability unstable
+  * @category schemas
+  * @since 4.1.1
+  */
+-export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
++export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+ /**
+  * Schema for the JWS algorithms: HS256, HS384, HS512, and the asymmetric
+  * algorithms.
+@@ -41,7 +42,7 @@ export const AsymmetricAlgorithm = /*#__PURE__*/Schema.Literals(["RS256", "RS384
+  * @category schemas
+  * @since 4.1.1
+  */
+-export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"]);
++export const Algorithm = /*#__PURE__*/Schema.Literals(["HS256", "HS384", "HS512", "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]);
+ const metadata = {
+   kid: /*#__PURE__*/Schema.optionalKey(Schema.String),
+   alg: /*#__PURE__*/Schema.optionalKey(Schema.String),
+@@ -70,9 +71,16 @@ const okp = {
+   crv: /*#__PURE__*/Schema.Literal("Ed25519"),
+   x: base64url
+ };
++// RFC 9964: `alg` is required and names the parameter set.
++const akp = {
++  ...metadata,
++  kty: /*#__PURE__*/Schema.Literal("AKP"),
++  alg: /*#__PURE__*/Schema.Literals(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
++  pub: base64url
++};
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
+- * members, including RSA factors, are rejected.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
++ * Private and symmetric members, including RSA factors, are rejected.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -87,10 +95,13 @@ export const PublicJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct({
+ }), /*#__PURE__*/Schema.Struct({
+   ...okp,
+   ...noPrivateMembers
++}), /*#__PURE__*/Schema.Struct({
++  ...akp,
++  ...noPrivateMembers
+ })]);
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
+- * members and cannot have more than two primes.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
++ * keys need their CRT members and cannot have more than two primes.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -111,6 +122,9 @@ export const PrivateJwk = /*#__PURE__*/Schema.Union([/*#__PURE__*/Schema.Struct(
+ }), /*#__PURE__*/Schema.Struct({
+   ...okp,
+   d: base64url
++}), /*#__PURE__*/Schema.Struct({
++  ...akp,
++  priv: base64url
+ })]);
+ /**
+  * Schema for an octet-sequence JWK.
+@@ -164,6 +178,12 @@ const signatureAlgorithm = (algorithm, modulusLength = 2048) => {
+       return Signature.ecdsaP521;
+     case "EdDSA":
+       return Signature.ed25519;
++    case "ML-DSA-44":
++      return Signature.mlDsa44;
++    case "ML-DSA-65":
++      return Signature.mlDsa65;
++    case "ML-DSA-87":
++      return Signature.mlDsa87;
+   }
+ };
+ const hmacAlgorithms = {
+@@ -475,6 +495,13 @@ export const thumbprint = /*#__PURE__*/Effect.fnUntraced(function* (input, hash
+         x: jwk.x
+       };
+       break;
++    case "AKP":
++      required = {
++        alg: jwk.alg,
++        kty: jwk.kty,
++        pub: jwk.pub
++      };
++      break;
+     case "oct":
+       required = {
+         k: jwk.k,
+diff --git a/dist/jose/Jwks.d.ts b/dist/jose/Jwks.d.ts
+index 7192022..6e06a07 100644
+--- a/dist/jose/Jwks.d.ts
++++ b/dist/jose/Jwks.d.ts
+@@ -13,8 +13,8 @@ import type * as Jws from "./Jws.ts";
+  *
+  * **Details**
+  *
+- * Keys of other families or curves are kept but never selected. Private or
+- * symmetric members anywhere in the set fail decoding.
++ * Keys of other families, curves, or `AKP` algorithms are kept but never
++ * selected. Private or symmetric members anywhere in the set fail decoding.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -30,6 +30,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -46,6 +47,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -63,6 +65,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kid: Schema.optionalKey<Schema.String>;
+         readonly alg: Schema.optionalKey<Schema.String>;
+         readonly use: Schema.optionalKey<Schema.String>;
+@@ -70,6 +73,22 @@ export declare const KeySet: Schema.Struct<{
+         readonly kty: Schema.Literal<"OKP">;
+         readonly crv: Schema.Literal<"Ed25519">;
+         readonly x: Schema.String;
++    }>, Schema.Struct<{
++        readonly d: Schema.optionalKey<Schema.Never>;
++        readonly p: Schema.optionalKey<Schema.Never>;
++        readonly q: Schema.optionalKey<Schema.Never>;
++        readonly dp: Schema.optionalKey<Schema.Never>;
++        readonly dq: Schema.optionalKey<Schema.Never>;
++        readonly qi: Schema.optionalKey<Schema.Never>;
++        readonly oth: Schema.optionalKey<Schema.Never>;
++        readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
++        readonly kid: Schema.optionalKey<Schema.String>;
++        readonly use: Schema.optionalKey<Schema.String>;
++        readonly key_ops: Schema.optionalKey<Schema.$Array<Schema.String>>;
++        readonly kty: Schema.Literal<"AKP">;
++        readonly alg: Schema.Literals<readonly ["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]>;
++        readonly pub: Schema.String;
+     }>]>, Schema.StructWithRest<Schema.Struct<{
+         readonly d: Schema.optionalKey<Schema.Never>;
+         readonly p: Schema.optionalKey<Schema.Never>;
+@@ -79,6 +98,7 @@ export declare const KeySet: Schema.Struct<{
+         readonly qi: Schema.optionalKey<Schema.Never>;
+         readonly oth: Schema.optionalKey<Schema.Never>;
+         readonly k: Schema.optionalKey<Schema.Never>;
++        readonly priv: Schema.optionalKey<Schema.Never>;
+         readonly kty: Schema.String;
+         readonly crv: Schema.optionalKey<Schema.String>;
+     }>, readonly [Schema.$Record<Schema.String, Schema.Unknown>]>]>>;
+diff --git a/dist/jose/Jwks.js b/dist/jose/Jwks.js
+index 711dfc8..ef793b8 100644
+--- a/dist/jose/Jwks.js
++++ b/dist/jose/Jwks.js
+@@ -27,20 +27,20 @@ import * as Stream from "../Stream.js";
+ import { fail, invalidArgument, millis, noPrivateMembers, parseJsonObject } from "./internal/compact.js";
+ import * as JoseError from "./JoseError.js";
+ import { importPublic, PublicJwk } from "./Jwk.js";
+-// Any other key family or curve, with any other members. Private and
+-// symmetric members, including RSA factors, are still rejected.
++// Any other key family, curve, or `AKP` algorithm, with any other members.
++// Private and symmetric members, including RSA factors, are still rejected.
+ const UnsupportedJwk = /*#__PURE__*/Schema.StructWithRest(Schema.Struct({
+   kty: Schema.String,
+   crv: Schema.optionalKey(Schema.String),
+   ...noPrivateMembers
+-}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519")));
++}), [Schema.Record(Schema.String, Schema.Unknown)]).check(/*#__PURE__*/Schema.makeFilter(jwk => jwk.kty !== "oct" && jwk.kty !== "RSA" && (jwk.kty !== "EC" || jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521") && (jwk.kty !== "OKP" || jwk.crv !== undefined && jwk.crv !== "Ed25519") && (jwk.kty !== "AKP" || typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87")));
+ /**
+  * Schema for a set of public JWKs.
+  *
+  * **Details**
+  *
+- * Keys of other families or curves are kept but never selected. Private or
+- * symmetric members anywhere in the set fail decoding.
++ * Keys of other families, curves, or `AKP` algorithms are kept but never
++ * selected. Private or symmetric members anywhere in the set fail decoding.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -92,6 +92,15 @@ const keyTypes = {
+   EdDSA: {
+     kty: "OKP",
+     crv: "Ed25519"
++  },
++  "ML-DSA-44": {
++    kty: "AKP"
++  },
++  "ML-DSA-65": {
++    kty: "AKP"
++  },
++  "ML-DSA-87": {
++    kty: "AKP"
+   }
+ };
+ // The keys that can ever be selected, computed once per key set rather than
+diff --git a/dist/jose/index.d.ts b/dist/jose/index.d.ts
+index 973315c..cb99c77 100644
+--- a/dist/jose/index.d.ts
++++ b/dist/jose/index.d.ts
+@@ -6,8 +6,10 @@
+  * Encryption, and JSON Web Tokens respectively.
+  *
+  * The supported profile is compact serialization with HS256/384/512,
+- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
+- * (Ed25519) signatures, and `dir`/A256GCM encryption.
++ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
++ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
++ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
++ * and header size limits.
+  * Other algorithms and JSON serializations are outside this profile.
+  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
+  * and exports SPKI and PKCS#8 keys in DER or PEM form.
+diff --git a/dist/jose/index.js b/dist/jose/index.js
+index 78f3bb1..5b4174e 100644
+--- a/dist/jose/index.js
++++ b/dist/jose/index.js
+@@ -6,8 +6,10 @@
+  * Encryption, and JSON Web Tokens respectively.
+  *
+  * The supported profile is compact serialization with HS256/384/512,
+- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
+- * (Ed25519) signatures, and `dir`/A256GCM encryption.
++ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
++ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
++ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
++ * and header size limits.
+  * Other algorithms and JSON serializations are outside this profile.
+  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
+  * and exports SPKI and PKCS#8 keys in DER or PEM form.
+diff --git a/dist/jose/internal/compact.js b/dist/jose/internal/compact.js
+index 09114bf..2169d0e 100644
+--- a/dist/jose/internal/compact.js
++++ b/dist/jose/internal/compact.js
+@@ -66,7 +66,8 @@ export const noPrivateMembers = {
+   dq: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+   qi: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+   oth: /*#__PURE__*/Schema.optionalKey(Schema.Never),
+-  k: /*#__PURE__*/Schema.optionalKey(Schema.Never)
++  k: /*#__PURE__*/Schema.optionalKey(Schema.Never),
++  priv: /*#__PURE__*/Schema.optionalKey(Schema.Never)
+ };
+ /** @internal */
+ export const hasPrivateMembers = jwk => Object.keys(noPrivateMembers).some(name => Object.hasOwn(jwk, name));
+diff --git a/src/Schema.ts b/src/Schema.ts
+index bd8f3c2..cf15ff7 100644
+--- a/src/Schema.ts
++++ b/src/Schema.ts
+@@ -14499,6 +14499,8 @@ const CryptoJsonWebKey = Struct({
+   dp: CryptoJsonWebKeyMember,
+   dq: CryptoJsonWebKeyMember,
+   qi: CryptoJsonWebKeyMember,
++  pub: CryptoJsonWebKeyMember,
++  priv: CryptoJsonWebKeyMember,
+   oth: optionalKey(ArraySchema(Struct({
+     r: CryptoJsonWebKeyMember,
+     d: CryptoJsonWebKeyMember,
+diff --git a/src/crypto/KeyFormat.ts b/src/crypto/KeyFormat.ts
+index ab4bc64..f0b3e70 100644
+--- a/src/crypto/KeyFormat.ts
++++ b/src/crypto/KeyFormat.ts
+@@ -33,13 +33,14 @@
+  *   uncompressed points.
+  * - Ed25519 and X25519 private JWKs need a correct `x`. Bun and Deno accept
+  *   `d` alone, and other runtimes reject it.
+- * - ML-DSA keys have no JWK form. A PKCS#8 key holding both the seed and the
+- *   expanded key, as OpenSSL writes by default, is reduced to the seed without
+- *   checking the expanded key. One without the seed fails with an
++ * - ML-DSA JWKs are `AKP` keys (RFC 9964), whose required `alg` names the
++ *   parameter set and whose `priv` is the seed. A PKCS#8 key holding both the
++ *   seed and the expanded key, as OpenSSL writes by default, is reduced to the
++ *   seed without checking the expanded key. One without the seed fails with an
+  *   `Unsupported` reason.
+  * - JWK members other than `kty`, `crv`, `alg`, and the key material are
+  *   ignored on import, and written JWKs contain only `kty`, `crv`, and the key
+- *   material.
++ *   material, or `kty`, `alg`, and the key material for `AKP` keys.
+  * - Callers parse and serialize JSON themselves.
+  *
+  * @stability unstable
+@@ -81,8 +82,9 @@ export type Role = "public" | "private" | "secret"
+ export type Direction = "decode" | "encode"
+ 
+ /**
+- * A JSON Web Key (RFC 7517) with the native Web Crypto field types and
+- * mutability, usable without DOM declarations.
++ * A JSON Web Key (RFC 7517), including the RFC 9964 `AKP` members, with the
++ * native Web Crypto field types and mutability, usable without DOM
++ * declarations.
+  *
+  * @stability unstable
+  * @category models
+@@ -102,6 +104,8 @@ export interface JsonWebKey {
+   n?: string
+   oth?: Array<{ d?: string; r?: string; t?: string }>
+   p?: string
++  priv?: string
++  pub?: string
+   q?: string
+   qi?: string
+   use?: string
+@@ -157,9 +161,11 @@ export const pkcs8: Format<"private", Direction, Uint8Array> = { _tag: "pkcs8",
+  *
+  * **Details**
+  *
+- * `decodePublic` rejects a JWK with `d`, and `decodePrivate` requires it.
+- * `kty`, `crv`, and `alg` must match the algorithm when present. Written JWKs
+- * contain only `kty`, `crv`, and the key material.
++ * `decodePublic` rejects a JWK with `d` or `priv`, and `decodePrivate`
++ * requires `d`, or `priv` for ML-DSA. `kty`, `crv`, and `alg` must match the
++ * algorithm when present, and ML-DSA keys require `alg`. Written JWKs contain
++ * only `kty`, `crv`, and the key material, with `alg` instead of `crv` for
++ * ML-DSA.
+  *
+  * Ed25519 and X25519 private JWKs need a correct `x`: Bun and Deno accept `d`
+  * alone, but other runtimes reject it.
+@@ -291,8 +297,6 @@ const invalidKey = (method: string, description: string) => internal.invalidKey(
+ const unsupported = (method: string, description: string) =>
+   internal.fail("KeyFormat", method, new CryptoError.Unsupported({ description }))
+ 
+-const mlDsaJwk = "ML-DSA keys are not read or written as JWK"
+-
+ const familyOf = (algorithm: AsymmetricAlgorithm | SecretAlgorithm): Asymmetric.Family | undefined => {
+   switch ("_tag" in algorithm ? algorithm._tag : undefined) {
+     case "Ed25519":
+@@ -487,7 +491,7 @@ const secretAlgs: Record<SecretAlgorithm["name"], string> = {
+   aes256Kw: "A256KW"
+ }
+ 
+-type JoseAlgorithm = Exclude<AsymmetricAlgorithm, Signature.MlDsa> | SecretAlgorithm
++type JoseAlgorithm = AsymmetricAlgorithm | SecretAlgorithm
+ 
+ const joseOf = (algorithm: JoseAlgorithm): Jose => {
+   if (!("_tag" in algorithm) || algorithm._tag === "AesKw") {
+@@ -512,11 +516,24 @@ const joseOf = (algorithm: JoseAlgorithm): Jose => {
+         crv: undefined,
+         algs: [algorithm.hash.name === "SHA-1" ? "RSA-OAEP" : `RSA-OAEP-${hashBits(algorithm.hash)}`]
+       }
++    case "MlDsa":
++      return { kty: "AKP", crv: undefined, algs: [`ML-DSA-${algorithm.parameterSet}`] }
+   }
+ }
+ 
+ const publicMembers = ["kty", "crv", "x", "y", "n", "e"] as const
+ const privateMembers = [...publicMembers, "d", "p", "q", "dp", "dq", "qi"] as const
++// RFC 9964: an `AKP` key's required `alg` names its parameter set, as `crv`
++// names a curve.
++const akpPublicMembers = ["kty", "alg", "pub"] as const
++const akpPrivateMembers = [...akpPublicMembers, "priv"] as const
++
++const membersOf = (kty: unknown, role: "public" | "private"): ReadonlyArray<string> =>
++  kty === "AKP"
++    ? role === "public" ? akpPublicMembers : akpPrivateMembers
++    : role === "public"
++    ? publicMembers
++    : privateMembers
+ 
+ const pick = (jwk: JsonWebKey, members: ReadonlyArray<string>): JsonWebKey => {
+   const out: Record<string, unknown> = {}
+@@ -540,16 +557,22 @@ const checkJwk = (data: unknown, algorithm: JoseAlgorithm, role: Role): JsonWebK
+       ? `Expected a JWK without crv, not ${String(data.crv)}`
+       : `Expected a JWK with crv ${expected.crv}, not ${String(data.crv)}`
+   }
+-  if (data.alg !== undefined && !expected.algs.includes(data.alg as string)) {
++  if (
++    expected.kty === "AKP"
++      ? data.alg !== expected.algs[0]
++      : data.alg !== undefined && !expected.algs.includes(data.alg as string)
++  ) {
+     return `Expected a JWK with alg ${expected.algs.join(" or ")}, not ${String(data.alg)}`
+   }
+   switch (role) {
+     case "public":
+-      if (data.d !== undefined) return "A public JWK cannot contain d"
+-      return pick({ ...data, kty: expected.kty }, publicMembers)
+-    case "private":
+-      if (typeof data.d !== "string") return "A private JWK must contain d"
+-      return pick({ ...data, kty: expected.kty }, privateMembers)
++      if (data.d !== undefined || data.priv !== undefined) return "A public JWK cannot contain d or priv"
++      return pick({ ...data, kty: expected.kty }, membersOf(expected.kty, role))
++    case "private": {
++      const member = expected.kty === "AKP" ? "priv" : "d"
++      if (typeof data[member] !== "string") return `A private JWK must contain ${member}`
++      return pick({ ...data, kty: expected.kty }, membersOf(expected.kty, role))
++    }
+     case "secret":
+       if (typeof data.k !== "string") return "A secret JWK must contain k"
+       return { kty: "oct", k: data.k }
+@@ -570,7 +593,6 @@ const decodeAsymmetric = <K>(
+ 
+     let input: { readonly format: "spki" | "pkcs8" | "jwk"; readonly data: BufferSource | JsonWebKey }
+     if (format._tag === "jwk") {
+-      if (algorithm._tag === "MlDsa") return unsupported(method, mlDsaJwk)
+       const checked = checkJwk(data, algorithm, role)
+       if (typeof checked === "string") return invalidKey(method, checked)
+       input = { format: "jwk", data: checked }
+@@ -628,7 +650,7 @@ const decodeAsymmetric = <K>(
+  * The format must hold public keys: {@link spki}, {@link jwk}, or
+  * `pem(spki)`. The key is imported on the `WebCrypto` reference and stored as
+  * bytes. Malformed data, a key of another algorithm or curve, or a JWK with
+- * `d` fails with an `InvalidKey` reason.
++ * `d` or `priv` fails with an `InvalidKey` reason.
+  *
+  * **Example** (Reading a PEM public key)
+  *
+@@ -660,7 +682,8 @@ export const decodePublic = <A extends AsymmetricAlgorithm, Data>(
+  * The format must hold private keys: {@link pkcs8}, {@link jwk},
+  * {@link pkcs1}, {@link sec1}, or their PEM forms. PKCS#1 and SEC1 are
+  * converted to PKCS#8 before the import. Malformed data, a key of another
+- * algorithm or curve, or a JWK without `d` fails with an `InvalidKey` reason.
++ * algorithm or curve, or a JWK without `d` (`priv` for ML-DSA) fails with an
++ * `InvalidKey` reason.
+  * An EC private key without its public point fails with an `Unsupported`
+  * reason on every runtime, because Safari and Firefox before 132 cannot import
+  * it. An ML-DSA key holding the expanded key is reduced to its seed, and one
+@@ -720,7 +743,6 @@ const encodeAsymmetric = (
+       return internal.notExtractable("KeyFormat", "encode")
+     }
+     const target = format._tag === "jwk" ? "jwk" : format._tag === "spki" ? "spki" : "pkcs8"
+-    if (target === "jwk" && key.algorithm._tag === "MlDsa") return unsupported("encode", mlDsaJwk)
+     if (stored._tag === "Bytes") {
+       // Stored keys are PKCS#8 or SPKI after the spec's prefix, if any.
+       if (target === "pkcs8" && role === "private") {
+@@ -737,7 +759,8 @@ const encodeAsymmetric = (
+         ? await Asymmetric.importPrivate(subtle, stored.bytes, spec, true)
+         : await Asymmetric.importPublic(subtle, stored.bytes, spec)
+       if (target === "jwk") {
+-        return pick(await subtle.exportKey("jwk", cryptoKey), role === "private" ? privateMembers : publicMembers)
++        const exported = await subtle.exportKey("jwk", cryptoKey)
++        return pick(exported, membersOf(exported.kty, role))
+       }
+       return new Uint8Array(await subtle.exportKey(target, cryptoKey))
+     })
+@@ -753,8 +776,8 @@ const encodeAsymmetric = (
+  * and the PEM forms of SPKI and PKCS#8. PKCS#1 and SEC1 cannot be written.
+  *
+  * PEM output uses 64-column lines. JWK output contains only `kty`, `crv`, and
+- * the key material. A non-extractable `CryptoKey`-backed key fails with a
+- * `NotExtractable` reason.
++ * the key material, with `alg` instead of `crv` for ML-DSA. A
++ * non-extractable `CryptoKey`-backed key fails with a `NotExtractable` reason.
+  *
+  * **Example** (Writing a public key as JWK)
+  *
+diff --git a/src/jose/Jwk.ts b/src/jose/Jwk.ts
+index 4501992..a4cf6c2 100644
+--- a/src/jose/Jwk.ts
++++ b/src/jose/Jwk.ts
+@@ -38,7 +38,8 @@ import type { JoseError } from "./JoseError.ts"
+ 
+ /**
+  * Schema for RSA, RSA-PSS, and ECDSA signatures with SHA-256, SHA-384, or
+- * SHA-512, and EdDSA signatures with Ed25519.
++ * SHA-512, EdDSA signatures with Ed25519, and ML-DSA-44, ML-DSA-65, and
++ * ML-DSA-87 signatures.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -54,7 +55,10 @@ export const AsymmetricAlgorithm = Schema.Literals([
+   "ES256",
+   "ES384",
+   "ES512",
+-  "EdDSA"
++  "EdDSA",
++  "ML-DSA-44",
++  "ML-DSA-65",
++  "ML-DSA-87"
+ ])
+ 
+ /**
+@@ -87,7 +91,10 @@ export const Algorithm = Schema.Literals([
+   "ES256",
+   "ES384",
+   "ES512",
+-  "EdDSA"
++  "EdDSA",
++  "ML-DSA-44",
++  "ML-DSA-65",
++  "ML-DSA-87"
+ ])
+ 
+ /**
+@@ -138,10 +145,17 @@ const ec = {
+   y: base64url
+ }
+ const okp = { ...metadata, kty: Schema.Literal("OKP"), crv: Schema.Literal("Ed25519"), x: base64url }
++// RFC 9964: `alg` is required and names the parameter set.
++const akp = {
++  ...metadata,
++  kty: Schema.Literal("AKP"),
++  alg: Schema.Literals(["ML-DSA-44", "ML-DSA-65", "ML-DSA-87"]),
++  pub: base64url
++}
+ 
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 public JWK. Private and symmetric
+- * members, including RSA factors, are rejected.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
++ * Private and symmetric members, including RSA factors, are rejected.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -150,11 +164,12 @@ const okp = { ...metadata, kty: Schema.Literal("OKP"), crv: Schema.Literal("Ed25
+ export const PublicJwk = Schema.Union([
+   Schema.Struct({ ...rsa, ...noPrivateMembers }),
+   Schema.Struct({ ...ec, ...noPrivateMembers }),
+-  Schema.Struct({ ...okp, ...noPrivateMembers })
++  Schema.Struct({ ...okp, ...noPrivateMembers }),
++  Schema.Struct({ ...akp, ...noPrivateMembers })
+ ])
+ 
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 public JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA public JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -163,8 +178,8 @@ export const PublicJwk = Schema.Union([
+ export type PublicJwk = typeof PublicJwk.Type
+ 
+ /**
+- * Schema for an RSA, P-256, P-384, P-521, or Ed25519 private JWK. RSA keys need their CRT
+- * members and cannot have more than two primes.
++ * Schema for an RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK. RSA
++ * keys need their CRT members and cannot have more than two primes.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -182,11 +197,12 @@ export const PrivateJwk = Schema.Union([
+     oth: Schema.optionalKey(Schema.Never)
+   }),
+   Schema.Struct({ ...ec, d: base64url }),
+-  Schema.Struct({ ...okp, d: base64url })
++  Schema.Struct({ ...okp, d: base64url }),
++  Schema.Struct({ ...akp, priv: base64url })
+ ])
+ 
+ /**
+- * An RSA, P-256, P-384, P-521, or Ed25519 private JWK.
++ * An RSA, P-256, P-384, P-521, Ed25519, or ML-DSA private JWK.
+  *
+  * @stability unstable
+  * @category models
+@@ -325,6 +341,12 @@ const signatureAlgorithm = (algorithm: AsymmetricAlgorithm, modulusLength = 2048
+       return Signature.ecdsaP521
+     case "EdDSA":
+       return Signature.ed25519
++    case "ML-DSA-44":
++      return Signature.mlDsa44
++    case "ML-DSA-65":
++      return Signature.mlDsa65
++    case "ML-DSA-87":
++      return Signature.mlDsa87
+   }
+ }
+ 
+@@ -742,6 +764,9 @@ export const thumbprint = Effect.fnUntraced(function*(
+     case "OKP":
+       required = { crv: jwk.crv, kty: jwk.kty, x: jwk.x }
+       break
++    case "AKP":
++      required = { alg: jwk.alg, kty: jwk.kty, pub: jwk.pub }
++      break
+     case "oct":
+       required = { k: jwk.k, kty: jwk.kty }
+       break
+diff --git a/src/jose/Jwks.ts b/src/jose/Jwks.ts
+index e5fc7d9..30f45ed 100644
+--- a/src/jose/Jwks.ts
++++ b/src/jose/Jwks.ts
+@@ -31,8 +31,8 @@ import * as JoseError from "./JoseError.ts"
+ import { type AsymmetricAlgorithm, importPublic, PublicJwk, type PublicKey } from "./Jwk.ts"
+ import type * as Jws from "./Jws.ts"
+ 
+-// Any other key family or curve, with any other members. Private and
+-// symmetric members, including RSA factors, are still rejected.
++// Any other key family, curve, or `AKP` algorithm, with any other members.
++// Private and symmetric members, including RSA factors, are still rejected.
+ const UnsupportedJwk = Schema.StructWithRest(
+   Schema.Struct({
+     kty: Schema.String,
+@@ -44,7 +44,9 @@ const UnsupportedJwk = Schema.StructWithRest(
+   jwk.kty !== "oct" && jwk.kty !== "RSA" &&
+   (jwk.kty !== "EC" ||
+     (jwk.crv !== undefined && jwk.crv !== "P-256" && jwk.crv !== "P-384" && jwk.crv !== "P-521")) &&
+-  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519"))
++  (jwk.kty !== "OKP" || (jwk.crv !== undefined && jwk.crv !== "Ed25519")) &&
++  (jwk.kty !== "AKP" ||
++    (typeof jwk.alg === "string" && jwk.alg !== "ML-DSA-44" && jwk.alg !== "ML-DSA-65" && jwk.alg !== "ML-DSA-87"))
+ ))
+ 
+ /**
+@@ -52,8 +54,8 @@ const UnsupportedJwk = Schema.StructWithRest(
+  *
+  * **Details**
+  *
+- * Keys of other families or curves are kept but never selected. Private or
+- * symmetric members anywhere in the set fail decoding.
++ * Keys of other families, curves, or `AKP` algorithms are kept but never
++ * selected. Private or symmetric members anywhere in the set fail decoding.
+  *
+  * @stability unstable
+  * @category schemas
+@@ -112,7 +114,10 @@ const keyTypes: Record<AsymmetricAlgorithm, { readonly kty: string; readonly crv
+   ES256: { kty: "EC", crv: "P-256" },
+   ES384: { kty: "EC", crv: "P-384" },
+   ES512: { kty: "EC", crv: "P-521" },
+-  EdDSA: { kty: "OKP", crv: "Ed25519" }
++  EdDSA: { kty: "OKP", crv: "Ed25519" },
++  "ML-DSA-44": { kty: "AKP" },
++  "ML-DSA-65": { kty: "AKP" },
++  "ML-DSA-87": { kty: "AKP" }
+ }
+ 
+ // The keys that can ever be selected, computed once per key set rather than
+diff --git a/src/jose/index.ts b/src/jose/index.ts
+index 7097d68..f047f18 100644
+--- a/src/jose/index.ts
++++ b/src/jose/index.ts
+@@ -6,8 +6,10 @@
+  * Encryption, and JSON Web Tokens respectively.
+  *
+  * The supported profile is compact serialization with HS256/384/512,
+- * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), and EdDSA
+- * (Ed25519) signatures, and `dir`/A256GCM encryption.
++ * RS256/384/512, PS256/384/512, ES256/384/512 (P-256/P-384/P-521), EdDSA
++ * (Ed25519), and ML-DSA-44/65/87 signatures, and `dir`/A256GCM encryption.
++ * ML-DSA signatures add about 3 to 6 KB to a token, which can exceed cookie
++ * and header size limits.
+  * Other algorithms and JSON serializations are outside this profile.
+  * `Jwk` also generates symmetric keys, computes JWK thumbprints, and imports
+  * and exports SPKI and PKCS#8 keys in DER or PEM form.
+diff --git a/src/jose/internal/compact.ts b/src/jose/internal/compact.ts
+index 32484c1..b835425 100644
+--- a/src/jose/internal/compact.ts
++++ b/src/jose/internal/compact.ts
+@@ -64,7 +64,8 @@ export const noPrivateMembers = {
+   dq: Schema.optionalKey(Schema.Never),
+   qi: Schema.optionalKey(Schema.Never),
+   oth: Schema.optionalKey(Schema.Never),
+-  k: Schema.optionalKey(Schema.Never)
++  k: Schema.optionalKey(Schema.Never),
++  priv: Schema.optionalKey(Schema.Never)
+ }
+ 
+ /** @internal */
