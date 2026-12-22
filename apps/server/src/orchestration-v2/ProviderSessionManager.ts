@@ -3812,6 +3812,14 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
+              const target = {
+                providerSessionId: input.providerSessionId,
+                instanceId: input.modelSelection.instanceId,
+                expectedDriver: input.expectedDriver,
+              };
+              if (existing !== undefined) {
+                yield* checkDriver(target, existing.runtime.driver);
+              }
               if (existing?.runtime.releaseOnNetworkChange) {
                 const now = yield* internetAddress;
                 const last = existing.internetAddressByThread.get(input.threadId) ?? now;
@@ -3822,14 +3830,6 @@ export const layerWithOptions = (
                 }
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
-              }
-              const target = {
-                providerSessionId: input.providerSessionId,
-                instanceId: input.modelSelection.instanceId,
-                expectedDriver: input.expectedDriver,
-              };
-              if (existing !== undefined) {
-                yield* checkDriver(target, existing.runtime.driver);
               }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.
@@ -3853,6 +3853,14 @@ export const layerWithOptions = (
                   keepIfBusyOtherThan: { providerThreadIds: [], throughRunOrdinal: 0 },
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
+                if (workspaceChanged && existing !== undefined) {
+                  return yield* new ProviderSessionOpenError({
+                    instanceId: target.instanceId,
+                    providerSessionId: target.providerSessionId,
+                    cause:
+                      "The session is still busy in the previous working directory. Retry when the turn finishes.",
+                  });
+                }
               }
               if (existing !== undefined) {
                 const attached = existing.attachedThreadIds.has(input.threadId);

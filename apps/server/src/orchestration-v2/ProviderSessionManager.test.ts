@@ -2832,6 +2832,20 @@ it.effect.each([
         .pipe(Effect.flip);
       assert.equal(error._tag, "ProviderSessionOpenError");
       assert.strictEqual(yield* manager.open(input), original);
+      if (reopen) {
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now: yield* DateTime.now,
+        });
+        const busy = yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          manager.open(moved).pipe(Effect.flip),
+        );
+        assert.equal(busy._tag, "ProviderSessionOpenError");
+        assert.strictEqual(yield* manager.open(input), original);
+      }
       const replacement = yield* manager.open(moved);
       assert.equal(replacement !== original, reopen);
       assert.strictEqual(yield* manager.open(moved), replacement);
