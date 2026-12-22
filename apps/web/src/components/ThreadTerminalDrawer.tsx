@@ -61,12 +61,13 @@ import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
   type TerminalFindMatch,
-} from "~/terminal/ghostty/surface";
+} from "@t3tools/terminal-ghostty/surface";
+import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
-import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
+import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
-import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
+import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
@@ -101,7 +102,7 @@ import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
-import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import { isLegacyPlainWriteAbort, terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -117,6 +118,7 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
+import { isPressMove } from "~/lib/pressPointer";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
@@ -797,6 +799,7 @@ function TerminalSessionViewport({
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
       const terminalOptions = withLiveVisibility(visibleRef, {
+        host: webGhosttyHost,
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
         onData: (data) => handleData(data),
@@ -810,7 +813,6 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        linkFolder: cwd,
         onLinkHover: (text, ...fallbacks) =>
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
@@ -1118,15 +1120,20 @@ function TerminalSessionViewport({
             const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
             const pidGuard = expectedPid === undefined ? {} : { expectedPid };
             if (!bracketed) {
-              // Only releases the server's hold, which also ends when that process exits.
+              // A full resync advances lifecycleVersion even when the same PTY still holds the paste.
               if (terminalRef.current === terminal) {
                 const current = appAtomRegistry.get(terminalSessionAtom);
-                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
-                  return true;
+                if (current.version > 0) {
+                  if (current.status === "closed" || current.status === "exited") return true;
+                  if (current.pid !== null && current.pid !== session.pid) return true;
                 }
               }
-              await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
-              return true;
+              const result = await writeInputChunk("", undefined, {
+                plainWrite: "abort",
+                ...pidGuard,
+              });
+              if (result._tag === "Success" || isLegacyPlainWriteAbort(result)) return true;
+              return isTerminalProcessChanged(squashAtomCommandFailure(result));
             }
             if (!canWriteInput()) return false;
             if (!session.supportsConditionalWrites) {
@@ -1798,6 +1805,7 @@ export default function ThreadTerminalDrawer({
   // pointerup. The custom property outranks the rendered height while it is set.
   const resizeStateRef = useRef<{
     pointerId: number;
+    pointerType: string;
     startY: number;
     startHeight: number;
     height: number;
@@ -1998,6 +2006,7 @@ export default function ThreadTerminalDrawer({
     event.currentTarget.setPointerCapture(event.pointerId);
     resizeStateRef.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       startY: event.clientY,
       startHeight: drawerHeight,
       height: drawerHeight,
@@ -2007,7 +2016,7 @@ export default function ThreadTerminalDrawer({
 
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const resizeState = resizeStateRef.current;
-    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+    if (!resizeState || !isPressMove(resizeState, event)) return;
     event.preventDefault();
     const clampedHeight = clampDrawerHeight(
       resizeState.startHeight + (resizeState.startY - event.clientY),

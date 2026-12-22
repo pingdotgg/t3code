@@ -339,27 +339,40 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    let requestIds = ["request-1"];
     let questions: ReadonlyArray<Record<string, unknown>> = [];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
+      if (tool === "t3_thread_send") {
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            messageId: "message-1",
+            runId,
+            status: "queued",
+            delivery: "queued",
+          },
+        });
+      }
       if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
       const action = (args as { readonly action: string }).action;
       return Effect.succeed({
         structuredContent:
           action === "list"
-            ? { requestIds: ["request-1"] }
+            ? { requestIds }
             : action === "read"
               ? { requestId: "request-1", questions }
               : { sequence: 7 },
       });
     });
-    const send = (message: string) =>
+    const send = (message: string, ...flags: ReadonlyArray<string>) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "send",
         threadId,
         message,
         "--base-dir",
         baseDir,
+        ...flags,
       ]).pipe(withSession);
     const fixed = {
       id: "color",
@@ -424,6 +437,19 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         requestId: "request-1",
       });
     }
+
+    // An answer would continue the session --fresh asks to leave.
+    questions = [{ id: "color", options: [] }];
+    const refused = yield* Effect.flip(send("blue", "--fresh"));
+    assert.match(refused.message, /waiting on a question.*--fresh/);
+    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
+
+    requestIds = [];
+    yield* send("Start over", "--fresh");
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_send",
+      args: { threadId, message: "Start over", mode: "queue", freshContext: true },
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -434,6 +460,97 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
       ),
     ),
+  ),
+);
+
+it.effect("list resolves external tracked folders without overriding registered projects", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-tracked-path-" });
+    const baseDir = path.join(root, "state");
+    const primary = path.join(root, "primary");
+    const external = path.join(root, "shared");
+    const cwd = path.join(external, "src");
+    const unrelated = path.join(root, "shared-copy");
+    yield* fs.makeDirectory(primary);
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    yield* fs.makeDirectory(unrelated);
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+
+    const first = {
+      id: ProjectId.make("primary-project"),
+      title: "Primary project",
+      workspaceRoot: primary,
+      trackedFolders: [{ path: external, name: "Shared" }],
+    };
+    const other = {
+      ...first,
+      id: ProjectId.make("other-project"),
+      title: "Other project",
+      workspaceRoot: unrelated,
+    };
+    const registered = {
+      id: ProjectId.make("shared-project"),
+      title: "Shared project",
+      workspaceRoot: external,
+    };
+    let projects: ReadonlyArray<typeof first | typeof registered> = [first];
+    const calls: unknown[] = [];
+    const list = (project?: string) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--json",
+        "--base-dir",
+        baseDir,
+        ...(project === undefined ? [] : ["--project", project]),
+      ]).pipe(
+        provideToolSession((tool, args) => {
+          if (tool === "t3_project_list")
+            return Effect.succeed({ structuredContent: { projects, nextCursor: null } });
+          if (tool === "t3_thread_list") {
+            calls.push(args.projectId);
+            return Effect.succeed({
+              structuredContent: {
+                projectId: args.projectId,
+                currentThreadId: null,
+                threads: [],
+                nextCursor: null,
+                total: 0,
+              },
+            });
+          }
+          return Effect.die(`unexpected ${tool} call`);
+        }),
+        Effect.provideService(HostProcess.WorkingDirectory, cwd),
+      );
+
+    yield* list();
+    yield* list(path.join(external, "src", "not-created.ts"));
+    assert.deepStrictEqual(calls, [first.id, first.id]);
+    const notFound = yield* Effect.flip(list(unrelated));
+    assert.include(notFound.message, "No T3 Code project matches");
+
+    projects = [first, other];
+    const ambiguous = yield* Effect.flip(list());
+    assert.include(ambiguous.message, "Primary project (primary-project)");
+    assert.include(ambiguous.message, "Other project (other-project)");
+    assert.include(ambiguous.message, "Pass a project id instead.");
+
+    projects = [first, { ...other, trackedFolders: [{ path: cwd, name: "Nested" }] }];
+    yield* list();
+    projects = [first, other, registered];
+    yield* list();
+    assert.deepStrictEqual(calls, [first.id, first.id, other.id, registered.id]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
   ),
 );
 

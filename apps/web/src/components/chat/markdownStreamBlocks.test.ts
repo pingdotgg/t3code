@@ -2,7 +2,10 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
 import { wordsHast } from "~/markdown/wordsHast";
-import { splitMarkdownBlocks, splitMarkdownStreamBlocks } from "./markdownStreamBlocks";
+import {
+  splitMarkdownBlocks,
+  splitMarkdownStreamBlocks,
+} from "@t3tools/shared/markdownStreamBlocks";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const renderMarkdown = (source: string, math = false) =>
@@ -52,6 +55,21 @@ describe("splitMarkdownBlocks", () => {
     "## `foo`\n\ntext\n\n## **foo**\n\n[back](#foo-1)",
     '## `foo`\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
     'See <a id="foo">x</a>\n\n## `foo`\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id="foo">x</a>\n\n[foo](#foo)',
+    'See <a id="foo">x</a>\n\n## Foo\n\n[foo](#foo)',
+    "## Foo\n\nSee <span ID='foo'>x</span>\n\n[foo](#foo)",
+    "## Foo\n\nSee <span id=foo>x</span>\n\n[foo](#foo)",
+    '## Foo\n\nSee <a\n  id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a title="a > b" id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nLook at `a\nb` <span id="foo">x</span> `c`\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n> id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a\n>id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> > See <a\n> > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n- > See <a\n  > id="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id\n="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nSee <a id \n  ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\n> See <a id\n> ="foo">x</a>\n\n[foo](#foo)',
+    '## Foo\n\nIntro\n\n- > See <a id\n  > ="foo">x</a>\n\n[foo](#foo)',
     ...fencedHtmlAfterTwoBlocks,
     "## Install\n\n[Plugin](#install-1)\n\n- First line\nsecond line\n\n  ```sh\n  bun install\n\t```\n  ## Install",
     "## Install\n\n[Plugin](#install-1)\n\n- ```sh\n  bun install\n  ```\n  <h3>Install</h3>",
@@ -146,4 +164,18 @@ describe("splitMarkdownBlocks", () => {
       expect(splitMarkdownBlocks(text)).toBeNull();
     },
   );
+
+  it.each([
+    "When x < y and Array<string>, continue.\n\n",
+    'Use `<span id="title">x</span>` here.\n\n',
+    'See <span data-id="title">x</span> here.\n\n',
+    'See <a data-id\n="title">x</a> here.\n\n',
+    'See <a id\nfoo="bar">x</a> here.\n\n',
+    "See <a id\n  >x</a> here.\n\n",
+    'See <a href="https://example.com?id=title">link</a> here.\n\n',
+    "See <https://example.com/id=title>\n\n",
+    '    <a id="title">\n\n',
+  ])("keeps splitting a plain heading when no raw HTML id can renumber it: %j", (middle) => {
+    expect(splitMarkdownBlocks(`## Title\n\n${middle}Done.`)?.at(-1)).toBe("Done.");
+  });
 });

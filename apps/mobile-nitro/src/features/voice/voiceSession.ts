@@ -22,6 +22,7 @@ import { useSyncExternalStore } from "react";
 import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { useMessages } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { onFirstThreadRowsLoaded } from "../../platform/startupTrace.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { dictationEnabledAtom, getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
@@ -304,6 +305,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       recorder: this.recorder,
+      recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
       getTranscriber: () => {
@@ -456,10 +458,26 @@ let localSpeechProbed = false;
 let localSpeechProbeGeneration = 0;
 const localSpeechListeners = new Set<() => void>();
 
+// apps/mobile's whenLaunchSettled: the Android probe binds the system speech service on the main
+// thread, so it waits for the first Chats rows to draw, or 3 s on a launch that lists none.
+let launchSettled: Promise<void> | undefined;
+function whenLaunchSettled(): Promise<void> {
+  return (launchSettled ??= new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 3000);
+    onFirstThreadRowsLoaded(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  }));
+}
+
 function probeLocalSpeech(): void {
   const generation = ++localSpeechProbeGeneration;
-  void Promise.resolve()
-    .then(() => getNativeVoice().hasOnDeviceSpeech())
+  void whenLaunchSettled()
+    // Render and subscribe both ask at launch; only the newest probe reaches the service.
+    .then(() =>
+      generation === localSpeechProbeGeneration ? getNativeVoice().hasOnDeviceSpeech() : false,
+    )
     .catch(() => false)
     .then((available) => {
       if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;

@@ -15,13 +15,12 @@ describe("ExpandedImageDialog", () => {
   it("cancels unfinished images when advancing and closing the gallery", async () => {
     const session = cdp();
     // Await the CDP events themselves: on a busy runner they arrive later than waitFor's 1s.
-    const pausedRequests = [
-      Promise.withResolvers<string | undefined>(),
-      Promise.withResolvers<string | undefined>(),
-    ];
-    let pausedCount = 0;
-    const paused = (event: { networkId?: string }) => {
-      pausedRequests[pausedCount++]?.resolve(event.networkId);
+    const requests = [Promise.withResolvers<string>(), Promise.withResolvers<string>()];
+    let requestCount = 0;
+    const sent = (event: { requestId: string; request: { url: string } }) => {
+      if (event.request.url.includes("/__test-pending/")) {
+        requests[requestCount++]?.resolve(event.requestId);
+      }
     };
     const cancellations = new Map<string, PromiseWithResolvers<void>>();
     const cancellation = (requestId: string) => {
@@ -32,13 +31,12 @@ describe("ExpandedImageDialog", () => {
     const failed = (event: { requestId: string; canceled?: boolean }) => {
       if (event.canceled) cancellation(event.requestId).resolve();
     };
-    session.on("Fetch.requestPaused", paused);
+    session.on("Network.requestWillBeSent", sent);
     session.on("Network.loadingFailed", failed);
     await session.send("Network.enable");
     try {
-      await session.send("Fetch.enable", { patterns: [{ urlPattern: "*/gallery-pending-*.png" }] });
-      const first = { src: "/gallery-pending-one.png", name: "one.png" };
-      const images = [first, { src: "/gallery-pending-two.png", name: "two.png" }];
+      const first = { src: "/__test-pending/gallery-one.png", name: "one.png" };
+      const images = [first, { src: "/__test-pending/gallery-two.png", name: "two.png" }];
       // A discarded render must not keep the first slide's request alive.
       const Pending = lazy(() => Promise.withResolvers<never>().promise);
       await using screen = await render(
@@ -52,20 +50,17 @@ describe("ExpandedImageDialog", () => {
       await screen.rerender(
         <ExpandedImageDialog preview={{ images, index: 0 }} onClose={vi.fn()} />,
       );
-      const firstRequest = await pausedRequests[0]!.promise;
-      expect(firstRequest).toBeDefined();
-      expect(pausedCount).toBe(1);
+      const firstRequest = await requests[0]!.promise;
+      expect(requestCount).toBe(1);
       await userEvent.click(page.getByRole("button", { name: "Next media" }));
-      await cancellation(firstRequest!).promise;
-      const secondRequest = await pausedRequests[1]!.promise;
-      expect(secondRequest).toBeDefined();
+      await cancellation(firstRequest).promise;
+      const secondRequest = await requests[1]!.promise;
       await screen.unmount();
-      await cancellation(secondRequest!).promise;
-      expect(pausedCount).toBe(2);
+      await cancellation(secondRequest).promise;
+      expect(requestCount).toBe(2);
     } finally {
-      session.off("Fetch.requestPaused", paused);
+      session.off("Network.requestWillBeSent", sent);
       session.off("Network.loadingFailed", failed);
-      await session.send("Fetch.disable");
       await session.send("Network.disable");
     }
   });
@@ -146,6 +141,79 @@ describe("ExpandedImageDialog", () => {
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     await expect.element(done).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
+  });
+
+  it("undoes annotations with Mod+Z on non-Latin layouts and keeps Dvorak mappings", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 120;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
+    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    const edit = { file, name: "shot.png", mimeType: "image/png", save };
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src, name: "shot.png", mimeType: "image/png", edit }], index: 0 }}
+        onClose={vi.fn()}
+      />,
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
+    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await expect.element(overlay).toBeVisible();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + x,
+        y: frame.top + y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const strokeCount = () => overlay.element().querySelectorAll(":scope > path").length;
+    const drawStroke = async () => {
+      const before = strokeCount();
+      const box = overlay.element().getBoundingClientRect();
+      await mouse("mousePressed", box.left + 10, box.top + 20);
+      await mouse("mouseMoved", box.left + 45, box.top + 20);
+      await mouse("mouseReleased", box.left + 45, box.top + 20);
+      await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
+    };
+    const modMask = isMacPlatform(navigator.platform) ? 4 : 2;
+    const press = async (key: string, code: string, vk: number, modifiers: number) => {
+      await act(async () => {
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+      });
+    };
+
+    // Russian, Russian CapsLock and Greek layouts report a localized key with physical code KeyZ.
+    for (const key of ["я", "Я", "ζ"]) {
+      await drawStroke();
+      await press(key, "KeyZ", 90, modMask);
+      await vi.waitFor(() => expect(strokeCount()).toBe(0));
+    }
+
+    // On Dvorak physical KeyZ types ";", so it must not undo; physical Slash types "z" and does.
+    await drawStroke();
+    await press(";", "KeyZ", 186, modMask);
+    expect(strokeCount()).toBe(1);
+    await press("z", "Slash", 90, modMask);
+    await vi.waitFor(() => expect(strokeCount()).toBe(0));
   });
 
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {
