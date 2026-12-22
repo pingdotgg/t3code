@@ -367,6 +367,8 @@ type SshAskpassHandler = (request: {
 export interface SshAskpassSession {
   /** `cached` also receives the password and passphrase answers the user gives in this session. */
   readonly askpass: SshAskpassOptions;
+  /** Whether the user has typed an answer to a prompt of this session. */
+  readonly answered: () => boolean;
   /** Fails once the user cancels a prompt; never succeeds. */
   readonly cancelled: Effect.Effect<never, SshPasswordPromptError>;
 }
@@ -479,6 +481,7 @@ export const makeSshLiveAskpass = Effect.fn("ssh/auth.makeSshLiveAskpass")(
       const destination = input.target.alias.trim() || input.target.hostname.trim();
       const remembered = new Map(input.cached);
       const attempts = new Map<string, number>();
+      let answered = false;
       const cancellation = yield* Deferred.make<never, SshPasswordPromptError>();
       const cancel = (error: SshPasswordPromptError) =>
         Deferred.fail(cancellation, error).pipe(Effect.as(null));
@@ -508,6 +511,7 @@ export const makeSshLiveAskpass = Effect.fn("ssh/auth.makeSshLiveAskpass")(
             }),
           );
         }
+        answered ||= kind !== "notice";
         if (kind === "cacheable-secret") {
           remembered.set(request.prompt, answer);
         }
@@ -518,6 +522,7 @@ export const makeSshLiveAskpass = Effect.fn("ssh/auth.makeSshLiveAskpass")(
       yield* Effect.addFinalizer(() => Effect.sync(() => handlers.delete(token)));
       return {
         askpass: { endpoint: { url, token }, cached: remembered },
+        answered: () => answered,
         cancelled: Deferred.await(cancellation),
       };
     });

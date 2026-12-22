@@ -2170,6 +2170,8 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     input: SshAuthOperationInput<T>,
     batchMode: "yes" | "no",
     cached: ReadonlyMap<string, string>,
+    // Receives the session, so a refused login can tell what the user was asked.
+    seen: { session?: SshAuth.SshAskpassSession },
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const promptService = yield* SshAuth.SshPasswordPrompt;
     return yield* Effect.gen(function* () {
@@ -2178,10 +2180,12 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         cached,
         prompt: promptService,
       });
+      seen.session = session;
       const value = yield* input
         .operation({ batchMode, askpass: session.askpass })
         .pipe(Effect.raceFirst(session.cancelled));
-      if (batchMode === "no") {
+      // A batch login can still ask, through a jump host's own ssh; keep what it was given.
+      if (batchMode === "no" || session.askpass.cached.size > 0) {
         authAnswers.set(input.key, session.askpass.cached);
       }
       return value;
@@ -2190,9 +2194,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
 
   const runWithLiveSshAuth = Effect.fn("ssh/tunnel.runWithLiveSshAuth")(function* <T>(
     input: SshAuthOperationInput<T>,
+    retried = false,
   ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
     const cached = authAnswers.get(input.key) ?? new Map<string, string>();
-    const result = yield* runInAskpassSession(input, "no", cached).pipe(Effect.result);
+    const seen: { session?: SshAuth.SshAskpassSession } = {};
+    const result = yield* runInAskpassSession(input, "no", cached, seen).pipe(Effect.result);
     if (Result.isSuccess(result)) {
       return result.success;
     }
@@ -2206,12 +2212,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       cachedAnswers: cached.size,
       cause: error,
     });
-    if (cached.size === 0 || SshAuth.isSshAgentSigningFailure(error)) {
+    // One more login when a remembered answer may be stale or a typed one was refused.
+    const answerRefused = cached.size > 0 || seen.session?.answered() === true;
+    if (retried || !answerRefused || SshAuth.isSshAgentSigningFailure(error)) {
       return yield* error;
     }
-    // A remembered answer may be stale: forget them and let ssh ask again, once.
     authAnswers.set(input.key, new Map());
-    return yield* runWithLiveSshAuth(input);
+    return yield* runWithLiveSshAuth(input, true);
   });
 
   const runWithSshAuth = Effect.fn("ssh/tunnel.runWithSshAuth")(function* <T>(
@@ -2225,17 +2232,23 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     if (authAnswers.has(input.key)) {
       return yield* runWithLiveSshAuth(input);
     }
-    // In batch mode ssh asks for no secret, but it still waits for a security key held on disk
-    // to be touched, and says so only through the helper. So the first login has it too.
-    return yield* runInAskpassSession(input, "yes", new Map()).pipe(
+    // In batch mode ssh asks for no secret of its own, but it still waits for a security key held
+    // on disk to be touched, and says so only through the helper. So the first login has it too.
+    const seen: { session?: SshAuth.SshAskpassSession } = {};
+    return yield* runInAskpassSession(input, "yes", new Map(), seen).pipe(
       Effect.catchIf(
         (error) => SshAuth.isSshAuthFailure(error) && !SshAuth.isSshAgentSigningFailure(error),
-        (error) =>
-          Effect.logWarning("ssh.auth.failed", {
+        (error) => {
+          const typed = seen.session?.askpass.cached;
+          if (typed !== undefined && typed.size > 0) {
+            authAnswers.set(input.key, typed);
+          }
+          return Effect.logWarning("ssh.auth.failed", {
             ...sshTargetLogFields(input.target),
             key: input.key,
             cause: error,
-          }).pipe(Effect.andThen(runWithLiveSshAuth(input))),
+          }).pipe(Effect.andThen(runWithLiveSshAuth(input)));
+        },
       ),
     );
   });

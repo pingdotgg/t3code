@@ -98,7 +98,10 @@ const askpassPrompt = (url: string, token: unknown, prompt: string, hint = "") =
       headers: { authorization: `Bearer ${String(token)}` },
       body: JSON.stringify({ hint, prompt }),
       signal,
-    }).catch(() => undefined),
+    }).then(
+      (response) => response.text(),
+      () => "",
+    ),
   );
 
 const hangingHttpClient = HttpClient.make(() => Effect.never);
@@ -880,6 +883,133 @@ describe("ssh tunnel scripts", () => {
             assert.instanceOf(result.failure, SshPasswordPromptError);
           }
         }
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("asks once more when ssh refuses the password that was typed", () =>
+    Effect.gen(function* () {
+      const answers = ["wrong", "right"];
+      const prompts: Array<number> = [];
+      const logins: Array<string | undefined> = [];
+      const failure = (stderr: string) => ({
+        ...makeSuccessfulProcess(""),
+        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+        stderr: Stream.make(new TextEncoder().encode(stderr)),
+      });
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
+          const batchMode = args.find((arg) => arg.startsWith("BatchMode="));
+          logins.push(batchMode);
+          if (batchMode === "BatchMode=yes") {
+            return failure("julius@devbox: Permission denied (password).\r\n");
+          }
+          // A host with NumberOfPasswordPrompts 1: one prompt per ssh process.
+          const typed = yield* askpassPrompt(
+            String(env.T3_SSH_ASKPASS_URL),
+            env.T3_SSH_ASKPASS_TOKEN,
+            "julius@devbox's password: ",
+          );
+          return typed === "right"
+            ? failure("Connection closed by remote host\r\n")
+            : failure("julius@devbox: Permission denied (password).\r\n");
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: (request) =>
+              Effect.sync(() => {
+                prompts.push(request.attempt);
+                return answers.shift() ?? null;
+              }),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const result = yield* Effect.result(
+          manager.ensureEnvironment({
+            alias: "devbox",
+            hostname: "devbox",
+            username: null,
+            port: null,
+          }),
+        );
+        assert.isTrue(Result.isFailure(result));
+        if (Result.isFailure(result)) {
+          assert.include(result.failure.message, "Connection closed");
+        }
+        assert.deepEqual(logins, ["BatchMode=yes", "BatchMode=no", "BatchMode=no"]);
+        assert.equal(prompts.length, 2);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("remembers a jump host's passphrase asked for during the batch login", () =>
+    Effect.gen(function* () {
+      const jumpPrompt = "Enter passphrase for key '/home/julius/.ssh/jumpkey': ";
+      const prompts: Array<string> = [];
+      const replayed: Array<unknown> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          if (args.includes("-G")) return makeSuccessfulProcess("");
+          const env = command._tag === "StandardCommand" ? (command.options.env ?? {}) : {};
+          // The jump host's ssh inherits the helper but not BatchMode, so it asks either way.
+          if (env.T3_SSH_ASKPASS_PROMPT_0 === jumpPrompt) {
+            replayed.push(env.T3_SSH_ASKPASS_ANSWER_0);
+          } else {
+            yield* askpassPrompt(
+              String(env.T3_SSH_ASKPASS_URL),
+              env.T3_SSH_ASKPASS_TOKEN,
+              jumpPrompt,
+            );
+          }
+          return args.includes("-N")
+            ? makeRunningProcess(() => undefined)
+            : makeSuccessfulProcess('{"remotePort":3773,"credential":"test"}\n');
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: (request) =>
+              Effect.sync(() => {
+                prompts.push(request.prompt);
+                return "jump-passphrase";
+              }),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment(
+          { alias: "devbox", hostname: "devbox", username: null, port: null },
+          { issuePairingToken: true },
+        );
+        // Asked for the launch only; the tunnel and the pairing login replay the answer.
+        assert.deepEqual(prompts, [jumpPrompt.trim()]);
+        assert.deepEqual(replayed, ["jump-passphrase", "jump-passphrase"]);
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
