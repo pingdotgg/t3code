@@ -8982,6 +8982,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ),
         [archivedThreadId],
       );
+
+      const listedIds = (...args: Parameters<typeof projectionStore.listActiveThreads>) =>
+        projectionStore
+          .listActiveThreads(...args)
+          .pipe(Effect.map((threads) => threads.map((thread) => thread.id)));
+      const move = { handoffId: "move", environmentId: "environment:b", label: "B" };
+      for (const handoff of [
+        { ...move, state: "departing" },
+        { ...move, state: "failed", lastError: "Offline" },
+        { ...move, state: "departed", threadId: "thread:moved" },
+      ]) {
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.handoff', json(${encodeUnknownJsonString(handoff)}))
+          WHERE thread_id IN (${activeThreadId}, ${archivedThreadId})`;
+        const expected = handoff.state === "departed" ? [] : [activeThreadId];
+        assert.sameMembers(yield* listedIds(projectId), [...expected, forkThreadId], handoff.state);
+        assert.deepEqual(yield* listedIds(projectId, true), expected, handoff.state);
+        assert.deepEqual(yield* listedIds(projectId, false, activeThreadId), [activeThreadId]);
+        assert.deepEqual(yield* listedIds(projectId, false, undefined, true), [archivedThreadId]);
+      }
     }),
   );
 
