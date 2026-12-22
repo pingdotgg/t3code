@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  sidebarRowTitleLines,
+  type SidebarRowLayout,
+} from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -22,6 +26,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ENVIRONMENT_MACHINE_SYMBOLS, themeRowStyles } from "./ThreadListRow.tsx";
+import { WRAPPED_TITLE_STRUT } from "./ThreadRowLines.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const PROJECT_ICON_SIZE = 20;
@@ -146,6 +151,7 @@ export function PendingTaskRow(props: {
   readonly machine: EnvironmentMachineKind | undefined;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+  readonly rowLayout: SidebarRowLayout;
   /** On the split view's drawer surface: an inset rounded card, like the thread rows. */
   readonly sidebarPane?: boolean;
 }) {
@@ -178,6 +184,7 @@ export function PendingTaskRow(props: {
   const handleAction = (id: string): Promise<boolean> =>
     id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
 
+  const titleLines = sidebarRowTitleLines(props.rowLayout);
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
     <Pressable
@@ -213,7 +220,7 @@ export function PendingTaskRow(props: {
             lineHeight={TITLE_LINE_HEIGHT}
             fontWeight="medium"
             color={tone.foreground}
-            numberOfLines={2}
+            numberOfLines={titleLines.max}
             layout={{ flex: 1 }}
           >
             {task.title}
@@ -233,6 +240,7 @@ export function PendingTaskRow(props: {
               </Text>
             </View>
           ) : null}
+          {titleLines.reserved === 2 ? WRAPPED_TITLE_STRUT : null}
         </View>
         <Text
           fontSize={13}

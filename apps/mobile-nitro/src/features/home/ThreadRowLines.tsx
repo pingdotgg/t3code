@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
   resolveSidebarRowLines,
+  sidebarRowTitleLines,
   type SidebarRowLayout,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
@@ -72,6 +73,25 @@ const TITLE_TRAILING_LAYOUT = {
 // drew 2 pt lower than there. The margins cancel, so the row keeps its height.
 export const TITLE_TEXT_LAYOUT =
   Platform.OS === "ios" ? ({ marginTop: -2, marginBottom: 2 } as const) : undefined;
+// Takes no width: the margin cancels the line's gap.
+const WRAPPED_TITLE_STRUT_LAYOUT = { width: 0, marginLeft: -8 } as const;
+/**
+ * Ends a title line to hold two lines of title. Android scales text with the system font size,
+ * which a fixed height would not follow, so there the strut is itself two lines of text.
+ */
+export const WRAPPED_TITLE_STRUT =
+  Platform.OS === "ios" ? (
+    <View layout={{ ...WRAPPED_TITLE_STRUT_LAYOUT, height: 2 * TITLE_LINE_HEIGHT }} />
+  ) : (
+    <Text
+      fontSize={16}
+      lineHeight={TITLE_LINE_HEIGHT}
+      numberOfLines={2}
+      layout={WRAPPED_TITLE_STRUT_LAYOUT}
+    >
+      {" \n "}
+    </Text>
+  );
 const METADATA_TRAILING_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -485,6 +505,7 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
+  const reservesWrappedTitle = sidebarRowTitleLines(layout).reserved === 2;
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -606,6 +627,7 @@ export function ThreadRowLines(props: {
                   {trailing}
                 </View>
               ) : null}
+              {isTitleLine && reservesWrappedTitle ? WRAPPED_TITLE_STRUT : null}
             </View>
             {isTitleLine && props.belowTitle ? props.belowTitle : null}
           </View>

@@ -68,6 +68,7 @@ import {
   MOBILE_DEFAULT_STORED_LAYOUT,
   resolveSidebarRowLayout,
   withoutSidebarRowItem,
+  type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
   type EnvironmentId,
@@ -222,6 +223,7 @@ type Rows = {
     readonly environmentLabel: string | null;
     readonly machine: EnvironmentMachineKind | undefined;
     readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
+    readonly rowLayout: SidebarRowLayout;
     readonly sidebarPane: boolean;
   };
   projectFolder: {
@@ -275,6 +277,7 @@ const chatRenderers: ListRenderers<Rows> = {
       environmentLabel={item.data.environmentLabel}
       machine={item.data.machine}
       projectIconFallbacks={item.data.projectIconFallbacks}
+      rowLayout={item.data.rowLayout}
       sidebarPane={item.data.sidebarPane}
     />
   ),
@@ -403,6 +406,7 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   pending: (left, right) =>
     left.data.task === right.data.task &&
     left.data.showDivider === right.data.showDivider &&
+    left.data.rowLayout === right.data.rowLayout &&
     left.data.environmentLabel === right.data.environmentLabel &&
     left.data.machine === right.data.machine &&
     left.data.sidebarPane === right.data.sidebarPane &&
@@ -1453,6 +1457,7 @@ function ChatsContent() {
               environmentCount > 1 ? (labelByEnvironmentId.get(environmentId) ?? null) : null,
             machine: machineByEnvironmentId.get(environmentId),
             sidebarPane: inSidebar,
+            rowLayout: threadRowLayout,
             projectIconFallbacks: projectIconFallbacksByKey.get(
               `${environmentId}:${entry.pendingTask.projectId}`,
             ),
@@ -1575,6 +1580,7 @@ function ChatsContent() {
     labelByEnvironmentId,
     machineByEnvironmentId,
     projectIconFallbacksByKey,
+    threadRowLayout,
     operateScopes,
     listEnvironments,
     settlementEnvironmentIds,

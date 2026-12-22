@@ -304,6 +304,20 @@ export function resolveSidebarRowLines(input: {
 }
 
 /**
+ * The lines a mobile row's title may fill, and the lines each row holds for it. Under Same height a
+ * wrapping title holds both, so a short title's row is as tall as a long one's.
+ */
+export function sidebarRowTitleLines(layout: SidebarRowLayout): {
+  readonly max: 1 | 2;
+  readonly reserved: 1 | 2;
+} {
+  const wraps = SIDEBAR_ROW_LINES.some((line) =>
+    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+  );
+  return { max: wraps ? 2 : 1, reserved: wraps && layout.keepLines.length > 0 ? 2 : 1 };
+}
+
+/**
  * The newest layout an agent set on any connected server after `localSetAt`, when this device's
  * layout last changed. Each client applies it once, so later edits in Settings win.
  */

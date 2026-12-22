@@ -105,6 +105,7 @@ import {
   ThreadRowLines,
   type ThreadRowItemContent,
   TITLE_TEXT_LAYOUT,
+  WRAPPED_TITLE_STRUT,
 } from "./ThreadRowLines.tsx";
 
 // apps/mobile's ThreadListRow (features/threads/thread-list-items.tsx) and its metrics: body
@@ -1101,6 +1102,7 @@ function defaultThreadCard(
             onAcknowledgeWoke: live.onAcknowledgeWoke,
           })}
         </View>
+        {WRAPPED_TITLE_STRUT}
       </View>
       {context.searchMatch === undefined ? null : (
         <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
