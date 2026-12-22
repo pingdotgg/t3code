@@ -4410,8 +4410,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         dispatchMode: { type: "start_immediately" },
         deliveryIntent: "auto",
       });
-      const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+      const { thread, runs, visibleTurnItems } = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(thread.worktreePath);
+      assert.isTrue(
+        visibleTurnItems.some(
+          ({ item }) => item.type === "run_interrupt_result" && item.runId === runs[0]?.id,
+        ),
+        "clients show Retry on this row",
+      );
       assert.equal(runs[1]?.status, "queued");
       assert.isTrue(runs[1]?.queueHeld);
       yield* orchestrator.dispatch({
