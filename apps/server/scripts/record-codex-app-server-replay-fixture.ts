@@ -102,7 +102,7 @@ const SCENARIO_NAMES = [
 
 type ScenarioName = (typeof SCENARIO_NAMES)[number];
 type TurnStartParams = CodexSchema.ClientRequestParamsByMethod["turn/start"] & {
-  readonly collaborationMode?: CodexSchema.V2TurnStartParams__CollaborationMode;
+  readonly collaborationMode?: CodexSchema.V2CollaborationMode;
 };
 type TurnStartInput = TurnStartParams["input"];
 type TurnStartResponse = CodexSchema.ClientRequestResponsesByMethod["turn/start"];
@@ -329,7 +329,7 @@ function scenarioModel(scenario: ReplayScenario): string {
   return CODEX_REPLAY_MODEL_OVERRIDE ?? scenario.model ?? CODEX_REPLAY_DEFAULT_MODEL;
 }
 
-function planCollaborationMode(model: string): CodexSchema.V2TurnStartParams__CollaborationMode {
+function planCollaborationMode(model: string): CodexSchema.V2CollaborationMode {
   return {
     mode: "plan",
     settings: {
