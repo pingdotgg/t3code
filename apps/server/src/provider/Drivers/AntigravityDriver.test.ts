@@ -793,56 +793,70 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     );
   }
 
-  it.effect.skipIf(windowsHost)(
-    "checks a headless session failure against the provider profile before signing out (#55911)",
-    () =>
-      Effect.gen(function* () {
-        const h = yield* makeHarness();
-        yield* h.refresh();
-        const before = yield* h.instance.snapshot.getSnapshot;
-        const noBrowser = yield* h.makeExecutable("no browser", { noBrowser: true });
-        const open = (id: string) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const threadId = ThreadId.make(id);
-              const modelSelection = {
-                instanceId: h.instance.instanceId,
-                model: "gemini-test-low",
-              };
-              const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-                runtimeMode: "approval-required",
-                interactionMode: "default",
-                cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-headless-" }),
-              });
-              const session = yield* h.instance.orchestrationAdapter.openSession({
-                threadId,
-                providerSessionId: ProviderSessionId.make(id),
-                modelSelection,
-                runtimePolicy,
-              });
-              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
-            }),
-          );
+  for (const profile of [
+    { name: "Google account", config: {}, environment: [] },
+    // agy 1.5.29 stopped advertising `oauth-business`, so this profile signs in through Google.
+    {
+      name: "Gemini Enterprise",
+      config: {
+        authMethod: "oauth-business",
+        gcpProject: "test-project",
+        gcpLocation: "us-central1",
+      },
+      environment: [{ name: "T3_ACP_AUTH_METHOD_ID", value: "oauth-personal" }],
+    },
+  ] as const) {
+    it.effect.skipIf(windowsHost)(
+      `checks a headless session failure against the ${profile.name} profile before signing out (#55911)`,
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeHarness(profile);
+          yield* h.refresh();
+          const before = yield* h.instance.snapshot.getSnapshot;
+          const noBrowser = yield* h.makeExecutable("no browser", { noBrowser: true });
+          const open = (id: string) =>
+            Effect.scoped(
+              Effect.gen(function* () {
+                const threadId = ThreadId.make(id);
+                const modelSelection = {
+                  instanceId: h.instance.instanceId,
+                  model: "gemini-test-low",
+                };
+                const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+                  runtimeMode: "approval-required",
+                  interactionMode: "default",
+                  cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-headless-" }),
+                });
+                const session = yield* h.instance.orchestrationAdapter.openSession({
+                  threadId,
+                  providerSessionId: ProviderSessionId.make(id),
+                  modelSelection,
+                  runtimePolicy,
+                });
+                yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+              }),
+            );
 
-        h.controls.next = noBrowser;
-        yield* open("one-failed-session").pipe(Effect.flip);
-        const kept = yield* h.instance.snapshot.getSnapshot;
-        expect(kept.auth.status).toBe("authenticated");
-        expect(kept.models).toEqual(before.models);
-        expect((yield* h.readRequests).slice(-2).map((request) => request.method)).toEqual([
-          "initialize",
-          "auth/login",
-        ]);
+          h.controls.next = noBrowser;
+          yield* open("one-failed-session").pipe(Effect.flip);
+          const kept = yield* h.instance.snapshot.getSnapshot;
+          expect(kept.auth.status).toBe("authenticated");
+          expect(kept.models).toEqual(before.models);
+          expect((yield* h.readRequests).slice(-2).map((request) => request.method)).toEqual([
+            "initialize",
+            "auth/login",
+          ]);
 
-        h.controls.selected = noBrowser;
-        yield* open("confirmed-sign-out").pipe(Effect.flip);
-        const cleared = yield* h.instance.snapshot.getSnapshot;
-        expect(cleared.auth.status).toBe("unauthenticated");
-        expect(cleared.models).toEqual([]);
-        expect(h.acquisitions).toHaveLength(5);
-        yield* h.assertClosed;
-      }),
-  );
+          h.controls.selected = noBrowser;
+          yield* open("confirmed-sign-out").pipe(Effect.flip);
+          const cleared = yield* h.instance.snapshot.getSnapshot;
+          expect(cleared.auth.status).toBe("unauthenticated");
+          expect(cleared.models).toEqual([]);
+          expect(h.acquisitions).toHaveLength(5);
+          yield* h.assertClosed;
+        }),
+    );
+  }
 
   it.effect.skipIf(windowsHost)(
     "closes refresh processes and clears account metadata when Google sign-in is required",

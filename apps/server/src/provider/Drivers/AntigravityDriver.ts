@@ -1217,7 +1217,12 @@ export const AntigravityDriver: ProviderDriver<
           Scope.close(processScope, Exit.void),
           Effect.gen(function* () {
             const runtime = yield* makeDisposableRuntime({});
-            if (runtime.authenticate) yield* runtime.authenticate(auth.authMethod);
+            if (runtime.authenticate) {
+              // `start()` swaps a method the runtime no longer advertises, so this must too.
+              const { antigravityAuthMethodId } = yield* loadAcpSupport;
+              const initialized = yield* runtime.initialize();
+              yield* runtime.authenticate(antigravityAuthMethodId(auth.authMethod, initialized));
+            }
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, processScope));

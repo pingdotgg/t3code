@@ -311,9 +311,6 @@ const program = Effect.gen(function* () {
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
       if (antigravityProfile) {
-        if (antigravityNoBrowser) {
-          return yield* AcpError.AcpRequestError.internalError("No browser is available here");
-        }
         if (
           request.methodId !== "oauth-personal" &&
           !(request.methodId === "gemini-api-key" && geminiApiKey)
@@ -321,6 +318,9 @@ const program = Effect.gen(function* () {
           return yield* AcpError.AcpRequestError.invalidParams(
             `Mock Antigravity rejected auth method ${request.methodId}.`,
           );
+        }
+        if (antigravityNoBrowser) {
+          return yield* AcpError.AcpRequestError.internalError("No browser is available here");
         }
       } else if (advertisedAuthMethodId && request.methodId !== advertisedAuthMethodId) {
         return yield* AcpError.AcpRequestError.invalidParams(
