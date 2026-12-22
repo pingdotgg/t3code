@@ -168,6 +168,7 @@ import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
+  retainRemovedImage,
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
@@ -248,6 +249,7 @@ import {
 import {
   attachmentContextRecord,
   copyableAttachmentContextRecord,
+  imageContextReference,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
   reviewCommentContextId,
@@ -1718,8 +1720,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       appendReference: questionAttachmentTarget === null,
     });
 
+  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
+
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
+    const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
+    if (
+      image &&
+      collectInlineContextIds(promptRef.current).includes(imageContextReference(image).contextId)
+    ) {
+      retainRemovedImage(retainedContextPayloads, image);
+    }
     releaseAttachmentUpload(imageId);
     removeComposerDraftImage(attachmentDraftTarget, imageId);
   };
@@ -2077,8 +2088,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     syncComposerDraftPersistedAttachments,
   ]);
 
-  const retainedContextPayloads = useRetainedContextPayloads(composerDraftTargetKey);
-
   const onPromptChange = (
     nextPrompt: string,
     nextCursor: number,
@@ -2230,6 +2239,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (attachmentChanges.filesToRestore.length > 0) {
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
+    }
+    for (const imageId of attachmentChanges.imageIdsToRemove) {
+      removeComposerImageFromDraft(imageId);
+    }
+    if (attachmentChanges.imagesToRestore.length > 0) {
+      addComposerDraftImages(
+        attachmentDraftTarget,
+        // The removal revoked the old preview URL.
+        attachmentChanges.imagesToRestore.map((image) => ({
+          ...image,
+          previewUrl: URL.createObjectURL(image.file),
+        })),
+      );
     }
     for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
       onRemoveEditingQueuedAttachment(attachmentId);

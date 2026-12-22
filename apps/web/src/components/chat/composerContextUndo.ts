@@ -1,14 +1,19 @@
-import type {
-  ChatAttachment,
-  ComposerContextId,
-  EnvironmentContextRecord,
-  PreviewAnnotationPayload,
-  ThreadContextRecord,
+import {
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ChatAttachment,
+  type ComposerContextId,
+  type EnvironmentContextRecord,
+  type PreviewAnnotationPayload,
+  type ThreadContextRecord,
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { fileContextReference, previewAnnotationContextId } from "../../lib/composerContextRecords";
+import {
+  fileContextReference,
+  imageContextReference,
+  previewAnnotationContextId,
+} from "../../lib/composerContextRecords";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import {
@@ -32,6 +37,24 @@ export interface RetainedAttachmentContextPayloads {
   previewAnnotations: Map<string, RetainedPreviewAnnotation>;
   /** Queued images brought back because their chip reappeared. */
   restoredQueuedImageIds: Set<string>;
+  /** Images removed together with their chips, by context ID. */
+  images: Map<string, ComposerImageAttachment>;
+  /** Draft images brought back because their chip reappeared. */
+  restoredImageIds: Set<string>;
+}
+
+/** Keeps an image removed with its chips so undo can bring both back. */
+export function retainRemovedImage(
+  retained: RetainedAttachmentContextPayloads,
+  image: ComposerImageAttachment,
+): void {
+  const contextId = imageContextReference(image).contextId;
+  retained.images.delete(contextId);
+  retained.images.set(contextId, image);
+  // A draft never holds more attachments than this, so older removals cannot all come back.
+  while (retained.images.size > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    retained.images.delete(retained.images.keys().next().value!);
+  }
 }
 
 export interface RetainedContextPayloads extends RetainedAttachmentContextPayloads {
@@ -50,6 +73,8 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     files: new Map(),
     previewAnnotations: new Map(),
     restoredQueuedImageIds: new Set(),
+    images: new Map(),
+    restoredImageIds: new Set(),
   };
 }
 
@@ -100,6 +125,8 @@ export function reconcileAttachmentContextReferences(input: {
   queuedAttachmentsToRestore: ChatAttachment[];
   annotationIdsToRemove: string[];
   annotationsToRestore: RetainedPreviewAnnotation[];
+  imageIdsToRemove: string[];
+  imagesToRestore: ComposerImageAttachment[];
 } {
   const liveFileContextIds = new Set<string>(
     input.files.map((file) => fileContextReference(file).contextId),
@@ -154,7 +181,30 @@ export function reconcileAttachmentContextReferences(input: {
     return retained ? [retained] : [];
   });
 
+  // An image outlives a chip the user deletes. One removed with its chips comes back when undo
+  // returns a chip, and leaves again when redo takes that chip away.
+  const imageIdsToRemove: string[] = [];
+  const liveImageContextIds = new Set<string>();
+  for (const image of input.images) {
+    const contextId = imageContextReference(image).contextId;
+    liveImageContextIds.add(contextId);
+    if (input.referencedContextIds.has(contextId)) continue;
+    const wasRestored = input.retained.restoredImageIds.delete(image.id);
+    if (!wasRestored || !input.fromHistory) continue;
+    retainRemovedImage(input.retained, image);
+    imageIdsToRemove.push(image.id);
+  }
+  const imagesToRestore = [...input.referencedContextIds].flatMap((contextId) => {
+    if (liveImageContextIds.has(contextId)) return [];
+    const image = input.retained.images.get(contextId);
+    if (!image) return [];
+    input.retained.restoredImageIds.add(image.id);
+    return [image];
+  });
+
   return {
+    imageIdsToRemove,
+    imagesToRestore,
     filesToRemove,
     filesToRestore,
     queuedAttachmentIdsToRemove,

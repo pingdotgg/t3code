@@ -5,6 +5,7 @@ import type { ComposerImageAttachment } from "../../composerDraftStore";
 import { buildMessageContext, previewAnnotationContextId } from "../../lib/composerContextRecords";
 import {
   reconcileAttachmentContextReferences,
+  retainRemovedImage,
   type RetainedAttachmentContextPayloads,
 } from "./composerContextUndo";
 
@@ -37,7 +38,13 @@ const annotation = {
 } satisfies PreviewAnnotationPayload;
 
 function retention(): RetainedAttachmentContextPayloads {
-  return { files: new Map(), previewAnnotations: new Map(), restoredQueuedImageIds: new Set() };
+  return {
+    files: new Map(),
+    previewAnnotations: new Map(),
+    restoredQueuedImageIds: new Set(),
+    images: new Map(),
+    restoredImageIds: new Set(),
+  };
 }
 
 describe("reconcileAttachmentContextReferences", () => {
@@ -87,5 +94,36 @@ describe("reconcileAttachmentContextReferences", () => {
         attachmentId: "uploaded-screenshot",
       }),
     ]);
+  });
+
+  it("brings back an image removed with its chip on undo and removes it again on redo", () => {
+    const retained = retention();
+    const reconcile = (input: { chip: boolean; images: ComposerImageAttachment[] }) =>
+      reconcileAttachmentContextReferences({
+        referencedContextIds: new Set(input.chip ? ["image_annotation-1"] : []),
+        files: [],
+        fromHistory: true,
+        images: input.images,
+        previewAnnotations: [],
+        retained,
+      });
+    retainRemovedImage(retained, image);
+
+    expect(reconcile({ chip: true, images: [] }).imagesToRestore).toEqual([image]);
+    expect(reconcile({ chip: false, images: [image] }).imageIdsToRemove).toEqual([image.id]);
+    expect(reconcile({ chip: true, images: [] }).imagesToRestore).toEqual([image]);
+  });
+
+  it("keeps an image whose chip the user deletes", () => {
+    const retained = retention();
+    const changes = reconcileAttachmentContextReferences({
+      referencedContextIds: new Set(),
+      files: [],
+      images: [image],
+      previewAnnotations: [],
+      retained,
+    });
+    expect(changes.imageIdsToRemove).toEqual([]);
+    expect(retained.images.size).toBe(0);
   });
 });
