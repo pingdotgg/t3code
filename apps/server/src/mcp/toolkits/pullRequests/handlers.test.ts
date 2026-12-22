@@ -1351,11 +1351,19 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
                       layer(43, "open", "ddd"),
                     ],
                   }),
-            runAction: (input) => Effect.sync(() => void actions.push(input)),
-            summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+            runAction: (input) =>
+              Effect.sync(() => {
+                actions.push(input);
+                return input.replyWithSummary ? makeSummary({ state: "merged" }) : undefined;
+              }),
+            summary: () => Effect.die("the merge was already confirmed"),
           },
         });
-        yield* harness.call("pull_request_merge", { expectedHeadSha: "ccc", stack: true });
+        const result = yield* harness.call("pull_request_merge", {
+          expectedHeadSha: "ccc",
+          stack: true,
+        });
+        expect(result).toMatchObject({ number: 42, state: "merged" });
         expect(actions).toMatchObject([
           {
             number: 42,
