@@ -30,6 +30,11 @@ describe("mixed-height page layout", () => {
     const indexes = (scrollTop: number, height: number) =>
       visiblePdfPages(ratios, offsets, scrollTop, height).map((page) => page.index);
     expect(indexes(0, 100)).toEqual([0, 1]);
+    // Both edges are inclusive. Move one pixel past the first page to unmount it.
+    expect(indexes(272, 100)).toEqual([0, 1]);
+    expect(indexes(273, 100)).toEqual([1]);
+    expect(indexes(680, 100)).toEqual([1, 2]);
+    expect(indexes(2000, 100)).toEqual([]);
     expect(indexes(1100, 100)).toEqual([2]);
     expect(indexes(1100, 900)).toEqual([1, 2]);
     // Page 2 starts 180px (1.8 viewports) below the visible bottom of 800.
@@ -39,6 +44,13 @@ describe("mixed-height page layout", () => {
 });
 
 describe("pdfFindMatchRuns", () => {
+  it("marks non-overlapping matches across empty spans without crossing whitespace", () => {
+    expect(pdfFindMatchRuns(["a", "", "A", "a"], "aa")).toEqual([true, false, true, false]);
+    expect(pdfFindMatchRuns(["\tA", "a   a", "\na", "a"], "AA")).toEqual([true, true, true, true]);
+    expect(pdfFindMatchRuns(["A", " ", "a"], "aa")).toEqual([false, false, false]);
+    expect(pdfFindMatchRuns(["ab-", "\n", "cd"], "abcd")).toEqual([true, false, true]);
+  });
+
   it("highlights every run a match spans when a word is split across spans", () => {
     expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
       true,
@@ -53,9 +65,34 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, "quarterly report")).toBe(true);
     expect(pdfFindIncludes(page, "bud-get")).toBe(false);
     expect(pdfFindIncludes(page, " ")).toBe(false);
+    expect(pdfFindIncludes("Q3 Quarterly\noutlook", "QUARTERLY")).toBe(true);
+
+    expect(pdfFindIncludes("Milk: ½ cup", "1/2 cup")).toBe(true);
+    expect(pdfFindIncludes("1/4 cup", "¼ cup")).toBe(true);
+    expect(pdfFindMatchRuns(["¾", " cup", " flour"], "3/4 cup")).toEqual([true, true, false]);
 
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
     expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
+  });
+
+  it("finds fullwidth codes and pasted ligatures without folding superscripts", () => {
+    expect(pdfFindIncludes("Part ＸＲ１０７", "xr107")).toBe(true);
+    expect(pdfFindIncludes("XR107", "ｘｒ１０７")).toBe(true);
+    expect(pdfFindIncludes("office", "oﬃce")).toBe(true);
+    expect(pdfFindMatchRuns(["an ", "oﬃ", "ce", " job"], "office")).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(pdfFindMatchRuns(["Ｃａｆｅ", "\u0301", " noir"], "café")).toEqual([true, true, false]);
+    expect(pdfFindIncludes("10²", "102")).toBe(false);
+  });
+
+  it("finds a typeset hyphen typed as a plain one, as pdf.js does", () => {
+    expect(pdfFindIncludes("COVID\u201019 cases rose", "covid-19 cases")).toBe(true);
+    expect(pdfFindMatchRuns(["the post\u2010", "war years"], "post-war")).toEqual([true, true]);
+    expect(pdfFindIncludes("Wi\u2011Fi only", "wi-fi")).toBe(true);
   });
 
   it("finds a Turkish dotted capital I typed as a plain i", () => {
@@ -63,6 +100,30 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
     expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "STANBUL"], "İSTANBUL")).toEqual([true, true, true]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0307"], "i")).toEqual([true, true, false]);
+    expect(pdfFindMatchRuns(["İ", "\u0307"], "i")).toEqual([true, false]);
+    expect(pdfFindMatchRuns(["I", "\u0307", "\u0301", "x"], "íx")).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
+  it("finds and highlights an accent stored apart from its letter", () => {
+    expect(pdfFindIncludes("Cafe\u0301 au lait", "caf\u00e9")).toBe(true);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301 au lait"], "caf\u00e9")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(["Cafe", "\u0301"], "cafe")).toEqual([false, false]);
+    // NFC swaps the shadda and the fatha; neither joins the letter the match ends on.
+    expect(pdfFindMatchRuns(["مد\u0651", "\u064e النص"], "مد")).toEqual([true, false]);
+    // Capital iota takes only the diaeresis; lowercase iota takes the acute too.
+    expect(pdfFindIncludes("ΜΑΙ\u0308\u0301ΟΥ", "μα\u0390ου")).toBe(true);
+    expect(pdfFindMatchRuns(["ΜΑΙ", "\u0308", "\u0301ΟΥ"], "μαι\u0308\u0301ου")).toEqual([
+      true,
+      true,
+      true,
+    ]);
   });
 
   it("joins Chinese and Japanese words wrapped across lines without a space", () => {
@@ -92,5 +153,7 @@ describe("pdfFindMatchRuns", () => {
       false,
       false,
     ]);
+    expect(pdfFindIncludes("foo-\n-\nbar", "foo--bar")).toBe(true);
+    expect(pdfFindIncludes("foo-\n-\nbar", "- bar")).toBe(false);
   });
 });

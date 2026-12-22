@@ -1,12 +1,16 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
+
 import {
   ModelSelection,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
+  OrchestratorMcpThreadPullRequest,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   ProjectId,
+  ProjectTrackedFolders,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -30,6 +34,7 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -185,7 +190,12 @@ const decodeToolResult = Schema.decodeUnknownEffect(ToolResult);
 
 const ProjectListResult = Schema.Struct({
   projects: Schema.Array(
-    Schema.Struct({ id: ProjectId, title: Schema.String, workspaceRoot: Schema.String }),
+    Schema.Struct({
+      id: ProjectId,
+      title: Schema.String,
+      workspaceRoot: Schema.String,
+      trackedFolders: Schema.optional(ProjectTrackedFolders),
+    }),
   ),
   nextCursor: Schema.NullOr(Schema.Int),
 });
@@ -324,6 +334,41 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
   return text;
 });
 
+const ThreadPullRequestPage = Schema.Struct({
+  pullRequests: Schema.Array(
+    OrchestratorMcpThreadPullRequest.mapFields(Struct.omit(["watchStartedAt"])),
+  ),
+  nextCursor: Schema.NullOr(Schema.String),
+});
+
+/** Thread results preview at most 5 open pull requests; --json prints every linked one. */
+const withAllPullRequests = Effect.fn("cli.thread.withAllPullRequests")(function* <
+  T extends Pick<OrchestratorMcpThreadListItem, "threadId" | "pullRequests" | "pullRequestCount">,
+>(tools: ThreadTools, thread: T) {
+  const preview = thread.pullRequests ?? [];
+  if ((thread.pullRequestCount ?? 0) <= preview.length) return thread;
+  const linked: Array<(typeof ThreadPullRequestPage.Type)["pullRequests"][number]> = [];
+  let cursor: string | null = null;
+  do {
+    const page: typeof ThreadPullRequestPage.Type = yield* tools.call(
+      "list_thread_pull_requests",
+      { threadId: thread.threadId, ...(cursor === null ? {} : { cursor }) },
+      ThreadPullRequestPage,
+    );
+    linked.push(...page.pullRequests);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  const keyOf = (pr: { host: string; repository: string; number: number }) =>
+    `${pr.host}/${pr.repository}#${pr.number}`;
+  const previewByKey = new Map(preview.map((pr) => [keyOf(pr), pr]));
+  return {
+    ...thread,
+    pullRequests: linked.map(
+      (pr) => previewByKey.get(keyOf(pr)) ?? { ...pr, watchStartedAt: null },
+    ),
+  };
+});
+
 const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
@@ -368,10 +413,14 @@ const listGitCheckouts = Effect.fn("cli.thread.listGitCheckouts")(function* (dir
   });
 });
 
+const PROJECT_ID_PATTERN =
+  /^(?:[a-z][a-z0-9-]*:)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * A project id, or a path inside a project's folder (deepest project wins).
  * A path inside a git worktree resolves as the same path in the repository's
- * other checkouts.
+ * other checkouts. An explicitly tracked folder resolves to its project when
+ * neither a registered root nor a linked checkout already matches.
  */
 export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   tools: ThreadTools,
@@ -397,6 +446,10 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
       Effect.orElseSucceed(() => value),
     );
   const resolvedTarget = yield* resolveExisting(requestedPath);
+  // An unknown id would otherwise resolve as a not-yet-created path under the cwd's project.
+  if (resolvedTarget === undefined && PROJECT_ID_PATTERN.test(identifier)) {
+    return yield* new ThreadProjectNotFoundError({ identifier });
+  }
   const target = resolvedTarget ?? requestedPath;
   const roots = yield* Effect.forEach(projects, (project) =>
     Effect.map(resolveExisting(project.workspaceRoot), (resolved) => ({
@@ -466,6 +519,37 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   if (containingMatch?.absent) return containingMatch.project;
+
+  const resolveTrackedFolder = Effect.fnUntraced(function* () {
+    const depths = yield* Effect.forEach(projects, (project) =>
+      Effect.gen(function* () {
+        const trackedRoots = yield* Effect.forEach(
+          (project.trackedFolders ?? []).filter((folder) => folder.discovered !== true),
+          (folder) => realPath(folder.path),
+        );
+        const depth = trackedRoots.reduce(
+          (longest, root) =>
+            contains(root, checkoutTarget) ? Math.max(longest, root.length) : longest,
+          0,
+        );
+        return { project, depth };
+      }),
+    );
+    const deepest = Math.max(0, ...depths.map(({ depth }) => depth));
+    if (deepest === 0) return yield* projectNotFound();
+    const [match, ...others] = depths
+      .filter(({ depth }) => depth === deepest)
+      .map(({ project }) => project);
+    if (match === undefined) return yield* projectNotFound();
+    if (others.length > 0) {
+      const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
+      return yield* new ThreadUsageError({
+        detail: `'${identifier}' is in a folder tracked by several projects: ${names.join(", ")}. Pass a project id instead.`,
+      });
+    }
+    return match;
+  });
+
   const listed = yield* listGitCheckouts(gitDirectory).pipe(
     Effect.flatMap((paths) => Effect.forEach(paths, realPath)),
     Effect.provide(ProcessRunner.layer),
@@ -473,9 +557,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   const ownCheckout = listed
     .filter((checkout) => contains(checkout, checkoutTarget))
     .toSorted((left, right) => right.length - left.length)[0];
-  if (ownCheckout === undefined) {
-    return yield* projectNotFound();
-  }
+  if (ownCheckout === undefined) return yield* resolveTrackedFolder();
   const relative = path.relative(ownCheckout, checkoutTarget);
   const matches = new Map<ProjectId, (typeof projects)[number]>();
   for (const checkout of listed) {
@@ -488,9 +570,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
     }
   }
   const [match, ...others] = matches.values();
-  if (match === undefined) {
-    return yield* projectNotFound();
-  }
+  if (match === undefined) return yield* resolveTrackedFolder();
   if (others.length > 0) {
     const names = [match, ...others].map((project) => `${project.title} (${project.id})`);
     return yield* new ThreadUsageError({
@@ -850,8 +930,6 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-
 const titleFromMessage = (message: string) => {
   const firstLine =
     message
@@ -859,20 +937,7 @@ const titleFromMessage = (message: string) => {
       .split(/[\r\n\u2028\u2029]/, 1)[0]
       ?.trim() ?? "";
   if (firstLine.length <= TITLE_MAX_CHARS) return firstLine;
-  const kept: string[] = [];
-  let length = 0;
-  let next = "";
-  for (const { segment } of titleGraphemes.segment(firstLine)) {
-    if (length + segment.length > TITLE_MAX_CHARS - 1) {
-      next = segment;
-      break;
-    }
-    kept.push(segment);
-    length += segment.length;
-  }
-  // Some marks, such as Myanmar vowel signs, start their own grapheme; never cut one off its letter.
-  while (kept.length > 0 && /^\p{M}/u.test(next)) next = kept.pop() ?? "";
-  return `${kept.join("").trimEnd()}…`;
+  return `${graphemePrefix(firstLine, TITLE_MAX_CHARS - 1).trimEnd()}…`;
 };
 
 /** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
@@ -1025,7 +1090,9 @@ const threadListCommand = Command.make("list", {
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(threads);
+          return yield* printJson(
+            yield* Effect.forEach(threads, (thread) => withAllPullRequests(tools, thread)),
+          );
         }
         for (const thread of threads) {
           const status = thread.waitingForInput === true ? "needs input" : thread.status;
@@ -1134,15 +1201,16 @@ const PendingQuestions = Schema.Struct({
 const PendingRequestAnswered = Schema.Struct({ sequence: NonNegativeInt });
 
 /**
- * The message as the question's answer, or null when it is not one. A question that takes typed
- * text gets the message as sent; a fixed choice gets the one option the message names.
+ * A fixed choice or checkbox named by the message, or the original text when custom answers
+ * are allowed. A checkbox must be sent as a list so ACP forms don't treat it as "Other".
  */
 function messageAnswer(
   question: (typeof PendingQuestions.Type)["questions"][number],
   message: string,
 ) {
   if (question.multiSelect === true && (question.minSelections ?? 1) > 1) return null;
-  if (question.allowCustomAnswer !== false) return message;
+  const allowsCustomAnswer = question.allowCustomAnswer !== false;
+  if (allowsCustomAnswer && question.multiSelect !== true) return message;
   const options = question.options.map(({ label, value }) => ({ label, value: value ?? label }));
   // Provider values are exact: two options can differ only in whitespace.
   const exact = options.some(({ value }) => value === message);
@@ -1157,7 +1225,7 @@ function messageAnswer(
         ),
       ];
   const [value, ...others] = named;
-  if (value === undefined || others.length > 0) return null;
+  if (value === undefined || others.length > 0) return allowsCustomAnswer ? message : null;
   return question.multiSelect === true ? [value] : value;
 }
 
@@ -1304,7 +1372,11 @@ const threadShowCommand = Command.make("show", {
           );
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
-            return yield* printJson({ thread, messages, error });
+            return yield* printJson({
+              thread: yield* withAllPullRequests(tools, thread),
+              messages,
+              error,
+            });
           }
           yield* Console.log(thread.title);
           yield* Console.log(
