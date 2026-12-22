@@ -493,6 +493,55 @@ describe("providerMaintenanceRunner", () => {
     );
   });
 
+  it.effect.each(["1.0.0", "1.1.0"])(
+    "restarts the update wait after latest rolls back to %s",
+    (rollback) =>
+      Effect.gen(function* () {
+        const provider = { ...baseProvider, version: "1.0.0" };
+        const { registry, providersRef } = yield* makeRegistry(provider, {
+          installedVersionAfterUpdate: "1.2.0",
+        });
+        const runner = yield* makeTestRunner(registry);
+        const sweep = ProviderAutoUpdate.sweep(Effect.succeed(false)).pipe(
+          Effect.provideService(ProviderRegistry.ProviderRegistry, registry),
+          Effect.provideService(ProviderMaintenanceRunner.ProviderMaintenanceRunner, runner),
+        );
+        const check = (latestVersion: string) =>
+          Ref.update(providersRef, (providers) =>
+            providers.map((current) => ({
+              ...current,
+              versionAdvisory: createProviderVersionAdvisory({
+                driver: current.driver,
+                currentVersion: current.version,
+                latestVersion,
+                maintenanceCapabilities: lifecycleFor(current.driver),
+              }),
+            })),
+          ).pipe(Effect.andThen(sweep));
+        yield* check("1.2.0");
+        yield* TestClock.adjust("12 hours");
+        yield* check(rollback);
+        assert.equal((yield* registry.getProviders)[0]?.version, "1.0.0");
+        yield* TestClock.adjust("12 hours");
+        yield* check("1.2.0");
+        assert.equal((yield* registry.getProviders)[0]?.version, "1.0.0");
+        yield* TestClock.adjust("1 day");
+        yield* check("1.2.0");
+        assert.equal((yield* registry.getProviders)[0]?.version, "1.2.0");
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            SqlitePersistence.layerMemory,
+            Settings.ServerSettingsService.layerTest({ autoUpdateProviders: true }),
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.2.0"),
+            layerMockSpawner(() => ({ stdout: "updated" })),
+          ),
+        ),
+      ),
+  );
+
   it.effect("a release's one-day wait survives a server restart", () => {
     const installed: string[] = [];
     return Effect.gen(function* () {
