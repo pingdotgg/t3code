@@ -45,4 +45,20 @@ describe("mergeServers", () => {
       expect(result[0]?.requestedUrl).toBe("http://localhost:5173/dashboard?mode=test#results");
     },
   );
+
+  it("normalizes schemeless loopback configured URLs and rejects non-loopback URLs", () => {
+    const result = mergeServers({
+      scanner: [
+        scannerServer({ port: 5173, requestedUrl: "http://localhost:5173/" }),
+        scannerServer({ port: 9000, requestedUrl: "http://localhost:9000/" }),
+      ],
+      configuredUrls: ["localhost:5173/admin", "https://example.com:9000"],
+      configuredUrlProbing: false,
+    });
+
+    expect(result.map((server) => [server.port, server.source, server.requestedUrl])).toEqual([
+      [5173, "configured", "http://localhost:5173/admin"],
+      [9000, "scanner", "http://localhost:9000/"],
+    ]);
+  });
 });

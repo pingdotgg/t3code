@@ -5,7 +5,7 @@ import {
   type EnvironmentId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 
 import { previewEnvironment } from "./state/preview";
 import { useEnvironmentQuery } from "./state/query";
@@ -26,7 +26,7 @@ export function boundConfiguredLocalServerUrls(
     if (raw.length === 0 || raw.length > PREVIEW_URL_MAX_LENGTH || raw.trim().length !== raw.length)
       continue;
     try {
-      const url = new URL(raw);
+      const url = new URL(normalizePreviewUrl(raw));
       if (url.protocol !== "http:" && url.protocol !== "https:") continue;
       if (!isLoopbackHost(url.hostname) || url.href.length > PREVIEW_URL_MAX_LENGTH) continue;
       const resourceUrl = new URL(url.href);

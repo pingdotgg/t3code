@@ -20,4 +20,10 @@ describe("boundConfiguredLocalServerUrls", () => {
     expect(bounded).toHaveLength(CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS);
     expect(bounded.every((url) => url.startsWith("http://localhost:"))).toBe(true);
   });
+
+  it("normalizes schemeless loopback URLs and rejects untrimmed URLs", () => {
+    expect(boundConfiguredLocalServerUrls(["localhost:5173/admin", "  localhost:5174  "])).toEqual([
+      "http://localhost:5173/admin",
+    ]);
+  });
 });

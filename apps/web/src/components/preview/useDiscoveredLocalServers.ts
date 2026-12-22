@@ -1,5 +1,5 @@
 import type { DiscoveredLocalServer } from "@t3tools/contracts";
-import { isLoopbackHost } from "@t3tools/shared/preview";
+import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
 
 import type { EnvironmentId } from "@t3tools/contracts";
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
@@ -77,7 +77,7 @@ function canonicalKey(host: string, port: number): string {
 
 function parseLocalUrl(raw: string): { host: string; port: number; url: string } | null {
   try {
-    const parsed = new URL(raw);
+    const parsed = new URL(normalizePreviewUrl(raw));
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
     if (!isLoopbackHost(parsed.hostname)) return null;
     const port = parsed.port
