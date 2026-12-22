@@ -806,12 +806,12 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-// In "build my dir/a.ts:3", the first word might be a build label. Try the
-// spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
-// lookups even if a process prints a whole sentence before the path.
-function addSpacedAlternatives(match: TerminalLinkMatch, name: string, afterNote = false) {
-  if (ROOT.test(match.text)) return;
-  const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
+function matchFrom(
+  match: TerminalLinkMatch,
+  offset: number,
+  inner: TerminalLinkMatch[] = [],
+): TerminalLinkMatch {
+  return {
     kind: match.kind,
     start: match.start + offset,
     end: match.end,
@@ -819,31 +819,51 @@ function addSpacedAlternatives(match: TerminalLinkMatch, name: string, afterNote
     ...(match.fallback
       ? { fallback: { ...match.fallback, text: match.fallback.text.slice(offset) } }
       : {}),
-    ...(inner ? { inner: [inner] } : {}),
-  });
-  // Leading parentheses hold either a note or part of a folder's name; the filesystem decides.
-  // Only the first group is read, so a row of them adds one lookup.
-  const note = afterNote ? undefined : /^\([^()]*\) (?=\S)/u.exec(name)?.[0].length;
-  if (note && name.includes(" ", note)) {
-    const rest = from(note);
-    const inner = match.inner?.filter((path) => path.start >= rest.start);
-    if (inner?.length) rest.inner = inner;
-    addSpacedAlternatives(rest, name.slice(note), true);
-    match.inner = [...(match.inner ?? []).filter((path) => path.start < rest.start), rest];
-    return;
-  }
-  if ((match.inner?.length ?? 1) !== 1) return;
+    ...(inner.length > 0 ? { inner } : {}),
+  };
+}
+
+// In "build my dir/a.ts:3", the first word might be a build label. Try the
+// spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
+// lookups even if a process prints a whole sentence before the path.
+function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
+  if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
   // A name no ordinary matcher links, as `file.lua:3`, still stands in for `my file.lua:3`.
-  let tail = match.inner?.[0] ?? from(name.lastIndexOf(" ") + 1);
+  let tail = match.inner?.[0] ?? matchFrom(match, name.lastIndexOf(" ") + 1);
   if (tail.end !== match.end || ROOT.test(tail.text)) return;
   for (let count = 0; count < 2; count++) {
     const end = tail.start - match.start - 1;
     if (match.text.charAt(end) !== " ") break;
     const offset = match.text.lastIndexOf(" ", end - 1) + 1;
     if (!offset || !/^[\p{L}\p{N}._][^\s]*$/u.test(match.text.slice(offset, end))) break;
-    tail = from(offset, tail);
+    tail = matchFrom(match, offset, [tail]);
   }
   match.inner = [tail];
+}
+
+// Leading parentheses hold either a note or part of a folder's name, so the path after them is
+// one more alternative. Only the first group is read, so a row of them adds a single lookup.
+function addPathAfterNote(match: TerminalLinkMatch, name: string) {
+  const note = /^\([^()]*\) (?=\S)/u.exec(name)?.[0].length;
+  if (!note || !name.includes(" ", note)) return;
+  const start = match.start + note;
+  // Alternatives nest from longest to shortest; one may start inside the parentheses.
+  let parent = match;
+  let next = parent.inner?.[0];
+  while (next && next.start < start && next.end === match.end) {
+    parent = next;
+    next = parent.inner?.[0];
+  }
+  if (next?.start === start && next.end === match.end) return;
+  const inner = parent.inner ?? [];
+  parent.inner = [
+    ...inner.filter((path) => path.start < start),
+    matchFrom(
+      match,
+      note,
+      inner.filter((path) => path.start >= start),
+    ),
+  ];
 }
 
 // `continues` says the line goes on past the text given, as a wrapped row cut off by the viewport
@@ -1027,7 +1047,9 @@ function extractUnframedLinks(
   }
   for (const diagnostic of spaced) {
     const match = delimitedMatches.find((candidate) => candidate.start === diagnostic.index);
-    if (match) addSpacedAlternatives(match, diagnostic.name);
+    if (!match) continue;
+    addSpacedAlternatives(match, diagnostic.name);
+    addPathAfterNote(match, diagnostic.name);
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(

@@ -1607,10 +1607,18 @@ describe("extractTerminalLinks", () => {
     });
   });
 
-  it("offers the spaced path after a leading parenthesised note", () => {
-    const [link] = extractTerminalLinks("    (my_app 0.1.0) lib/my dir/x.ex:3: MyApp.run/0");
-    expect(link?.text).toBe("(my_app 0.1.0) lib/my dir/x.ex:3");
-    expect(link?.inner).toMatchObject([{ text: "lib/my dir/x.ex:3", start: 19, end: 36 }]);
+  it.each([
+    [
+      "    (my_app 0.1.0) lib/my dir/x.ex:3: MyApp.run/0",
+      ["lib/my dir/x.ex:3", "lib/my", "dir/x.ex:3"],
+    ],
+    // The closing parenthesis may belong to a folder's name instead.
+    [
+      "(see 1) My Project/src.ts:3",
+      ["1) My Project/src.ts:3", "My Project/src.ts:3", "Project/src.ts:3"],
+    ],
+  ])("offers the spaced paths around leading parentheses in %j", (line, inner) => {
+    expect(innerTexts(extractTerminalLinks(line)[0]!)).toEqual(inner);
   });
 
   it("offers few paths to look up on a row of parenthesised groups", () => {
