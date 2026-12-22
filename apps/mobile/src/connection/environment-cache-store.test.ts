@@ -6,17 +6,20 @@ import {
 } from "@t3tools/client-runtime/platform";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   RunId,
+  ServerConfig,
+  serverConfigSnapshotDigest,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadDetailSnapshot,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -36,6 +39,47 @@ const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
+const SERVER_CONFIG = Schema.decodeSync(ServerConfig)({
+  environment: {
+    environmentId: ENVIRONMENT_ID,
+    label: "Environment",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "1.0.0",
+    capabilities: {},
+  },
+  auth: {
+    policy: "loopback-browser",
+    bootstrapMethods: [],
+    sessionMethods: ["browser-session-cookie"],
+    sessionCookieName: "t3_session",
+  },
+  cwd: "/repo",
+  keybindingsConfigPath: "/keybindings.json",
+  keybindings: [],
+  issues: [],
+  providers: [
+    {
+      instanceId: PROVIDER_INSTANCE_ID,
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-07-29T12:00:00.000Z",
+      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+      catalogDigest: "catalog-1",
+    },
+  ],
+  availableEditors: [],
+  observability: {
+    logsDirectoryPath: "/logs",
+    localTracingEnabled: false,
+    otlpTracesEnabled: false,
+    otlpMetricsEnabled: false,
+  },
+  settings: {},
+});
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -554,6 +598,98 @@ describe("mobile SQLite environment cache store", () => {
       );
       const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
       expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
+    }),
+  );
+
+  it.effect("decodes an unchanged server config once across a launch and reconnects", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const makeStore = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      yield* (yield* makeStore).saveServerConfig(ENVIRONMENT_ID, SERVER_CONFIG);
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const launched = yield* makeStore;
+      using parse = vi.spyOn(JSON, "parse");
+      const decodes = () => parse.mock.calls.filter(([text]) => text === memory.values.get(id));
+
+      // The offline view and the connection each load the record at launch.
+      yield* launched.loadServerConfig(ENVIRONMENT_ID);
+      yield* launched.loadServerConfig(ENVIRONMENT_ID);
+      const launchDecodes = decodes().length;
+      yield* launched.saveServerConfig(ENVIRONMENT_ID, { ...SERVER_CONFIG, cwd: "/moved" });
+      yield* launched.loadServerConfig(ENVIRONMENT_ID);
+      yield* launched.loadServerConfig(ENVIRONMENT_ID);
+
+      expect(launchDecodes + decodes().length, "stored server config decodes").toBe(1);
+    }),
+  );
+
+  it.effect("loads the same server config as a fresh launch whatever happened to its record", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      let failWrites = false;
+      const makeStore = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, {
+          ...memory.database,
+          saveCache: (...args) =>
+            failWrites
+              ? Effect.fail(
+                  new MobileDatabase.MobileDatabaseError({
+                    operation: "save-cache",
+                    cause: "full",
+                  }),
+                )
+              : memory.database.saveCache(...args),
+        }),
+      );
+      const store = yield* makeStore;
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const expectFreshLoad = Effect.fnUntraced(function* (cwd: string | undefined) {
+        const loaded = Option.getOrUndefined(yield* store.loadServerConfig(ENVIRONMENT_ID));
+        const fresh = Option.getOrUndefined(
+          yield* (yield* makeStore).loadServerConfig(ENVIRONMENT_ID),
+        );
+        expect(loaded?.cwd).toBe(cwd);
+        expect(loaded).toEqual(fresh);
+        expect(loaded && serverConfigSnapshotDigest(loaded)).toBe(
+          fresh && serverConfigSnapshotDigest(fresh),
+        );
+      });
+
+      const saved: ServerConfig = {
+        ...SERVER_CONFIG,
+        settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+        providers: SERVER_CONFIG.providers.map((provider) => ({
+          ...provider,
+          displayName: undefined,
+          slashCommands: [{ name: "review" }],
+          loadedCatalogDigest: "catalog-1",
+        })),
+      };
+      yield* store.saveServerConfig(ENVIRONMENT_ID, saved);
+      yield* expectFreshLoad("/repo");
+
+      failWrites = true;
+      yield* Effect.flip(store.saveServerConfig(ENVIRONMENT_ID, { ...saved, cwd: "/unsaved" }));
+      yield* expectFreshLoad("/repo");
+      failWrites = false;
+
+      yield* (yield* makeStore).saveServerConfig(ENVIRONMENT_ID, { ...saved, cwd: "/elsewhere" });
+      yield* expectFreshLoad("/elsewhere");
+
+      const raw = memory.values.get(id)!;
+      const other = EnvironmentId.make("environment-2");
+      memory.values.set(cacheId(other, "server-config", "config"), raw);
+      expect(yield* store.loadServerConfig(other)).toEqual(Option.none());
+
+      memory.values.set(id, "{");
+      yield* expectFreshLoad(undefined);
+      expect(memory.removed).toContain(id);
+
+      yield* store.saveServerConfig(ENVIRONMENT_ID, saved);
+      yield* store.clear(ENVIRONMENT_ID);
+      yield* expectFreshLoad(undefined);
     }),
   );
 

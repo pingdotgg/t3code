@@ -504,6 +504,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ? DEFAULT_PING_INTERVAL
       : Duration.fromInputUnsafe(options.pingInterval);
   const pingCohort: PingCohort = new Set();
+  // Cache stores hand back the same immutable config while its record is unchanged.
+  const configDigests = new WeakMap<ServerConfig, string>();
+  const knownConfigDigest = (config: ServerConfig) => {
+    const known = configDigests.get(config);
+    if (known !== undefined) return known;
+    const digest = serverConfigSnapshotDigest(config);
+    configDigests.set(config, digest);
+    return digest;
+  };
   const withoutDeltaOptions = (
     input: ServerConfigSubscriptionInput,
   ): ServerConfigSubscriptionInput => {
@@ -880,7 +889,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             ? serverConfigInput
             : {
                 ...serverConfigInput,
-                knownConfigDigest: serverConfigSnapshotDigest(baselineConfig),
+                knownConfigDigest: knownConfigDigest(baselineConfig),
               };
         return openResolvedServerConfigStream(initialInput, baselineConfig);
       }),
