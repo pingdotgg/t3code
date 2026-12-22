@@ -67,7 +67,7 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-// Only the iOS renderer parses with md4c; Android's links bare URLs itself.
+// iOS renders with md4c; Android wraps bare URLs only when script punctuation appears.
 const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
   preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
 

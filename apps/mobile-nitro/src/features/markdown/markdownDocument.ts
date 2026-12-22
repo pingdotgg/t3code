@@ -15,6 +15,7 @@ import {
 import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
+  needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
@@ -1011,6 +1012,10 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
 /** Every bare URL written as `<url>`, so md4c links it where web does, like apps/mobile. */
 export const markdownWithNativeAutolinks = cached(wrapNativeAutolinks);
 
+/** iOS's md4c needs every bare URL as `<url>`; Android's matcher links them itself but runs a URL on past CJK punctuation. */
+export const markdownWithPlatformAutolinks = (markdown: string, ios: boolean): string =>
+  ios || needsOwnAutolinkParse(markdown) ? markdownWithNativeAutolinks(markdown) : markdown;
+
 /** The document with its inline HTML `<img>` tags as Markdown images. */
 export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
@@ -1025,30 +1030,46 @@ function wholePreparedMarkdown(
 ) {
   const markdown = markdownWithHtmlImages(text);
   return markdownWithMultilineFileLinks(
-    nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
+    markdownWithPlatformAutolinks(markdown, nativeAutolinks),
     windowsDrivePaths,
   );
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-  const prepared = (block: string) =>
-    multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
+  const prepared = (block: string, wrap: boolean) =>
+    multilineFileLinks(wrap ? wrapNativeAutolinks(block) : block, fileLink);
   const fold = createMarkdownBlockFold(
     // An `<img>` is rewritten with the link definitions of the whole document.
     (source) => {
       if (HTML_IMAGE.test(source)) return null;
-      const { markdown, closed } = prepared(source);
-      return closed ? { source, markdown } : null;
+      const plain = prepared(source, nativeAutolinks);
+      if (!plain.closed) return null;
+      let wrapped: string | undefined = nativeAutolinks ? plain.markdown : undefined;
+      return {
+        source,
+        needsWrap: nativeAutolinks || needsOwnAutolinkParse(source),
+        plain: plain.markdown,
+        wrapped: () => (wrapped ??= prepared(source, true).markdown),
+      };
     },
     (blocks) => {
       // A block that ends inside an HTML tag, which a later block's URL may be an attribute of.
       let opensTag = false;
-      for (const { source } of blocks) {
-        if (opensTag && mayShareUnfinishedHtmlTag.later(source)) return null;
-        opensTag ||= mayShareUnfinishedHtmlTag.earlier(source);
+      let needsWrap = nativeAutolinks;
+      for (const block of blocks) {
+        if (opensTag && mayShareUnfinishedHtmlTag.later(block.source)) return null;
+        opensTag ||= mayShareUnfinishedHtmlTag.earlier(block.source);
+        needsWrap ||= block.needsWrap;
       }
-      return { opensTag, markdown: blocks.map((block) => block.markdown).join("") };
+      let plain: string | undefined;
+      let wrapped: string | undefined;
+      return {
+        opensTag,
+        needsWrap,
+        plain: () => (plain ??= blocks.map((block) => block.plain).join("")),
+        wrapped: () => (wrapped ??= blocks.map((block) => block.wrapped()).join("")),
+      };
     },
   );
   return cached((text: string): string => {
@@ -1060,7 +1081,11 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
     }
-    return blocks.finished.markdown + prepared(blocks.tail).markdown;
+    const wrap = nativeAutolinks || blocks.finished.needsWrap || needsOwnAutolinkParse(blocks.tail);
+    return (
+      (wrap ? blocks.finished.wrapped() : blocks.finished.plain()) +
+      prepared(blocks.tail, wrap).markdown
+    );
   });
 }
 
