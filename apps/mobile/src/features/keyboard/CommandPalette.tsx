@@ -4,6 +4,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
   claimThreadOpen,
+  leadFor,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -13,6 +14,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   projectSearchPathTerm,
   rankMessageMatches,
@@ -544,8 +546,13 @@ export function CommandPalette(props: {
     search.query,
     rankedMessageKeys,
     PALETTE_MESSAGE_LIMIT,
+    (key) =>
+      isMessageWordMatch(contentMatchByKey.get(key)?.quality) &&
+      (activeThread == null ||
+        key !== scopedThreadKey(activeThread.environmentId, activeThread.id)),
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, query);
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
     [messageOrder.keys, messageOrder.shown],
@@ -557,13 +564,14 @@ export function CommandPalette(props: {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
+      leadKey,
     );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [activeThread, contentMatchByKey, items, messageMatchKeys, now, query, search.query]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
       item.kind === "thread" && query.trim() && !query.startsWith(">")
@@ -757,7 +765,7 @@ export function CommandPalette(props: {
                 }
                 renderItem={({ item, index }) => (
                   <>
-                    {item.fromMessages && !results[index - 1]?.fromMessages ? (
+                    {item.fromMessages && !item.leads && !results[index - 1]?.fromMessages ? (
                       <Text
                         className="px-5 pt-2 text-xs text-foreground-muted"
                         style={{ height: SECTION_LABEL_HEIGHT }}

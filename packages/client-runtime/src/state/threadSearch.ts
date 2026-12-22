@@ -330,13 +330,34 @@ export interface ShownOrder {
   readonly keys: ReadonlyArray<string>;
   /** How many of `keys` are on screen; only those hold their places. */
   readonly shown: number;
+  /** The match that leads; see `leadFor`. */
+  readonly lead: string | null;
 }
 
 // Rows past the limit a slower environment's best matches may take.
 const LATE_ROOM = 3;
 
 /**
- * Keep shown rows in place so late results cannot move the pointer or keyboard target.
+ * The message match to list above threads matched only by project or environment name, or null
+ * while the results on screen are for another query than `typed`. Keeping it for a longer query
+ * could drop it after the user has moved into the rows below, which would then move.
+ */
+export function leadFor(order: ShownOrder, typed: string): string | null {
+  return order.query === typed.trim() ? order.lead : null;
+}
+
+/** `rows` with `lead` directly above the first one matched only by name. */
+export function insertLead<T>(
+  rows: ReadonlyArray<T>,
+  lead: T,
+  onlyByName: (row: T) => boolean,
+): ReadonlyArray<T> {
+  const to = rows.findIndex(onlyByName);
+  return to === -1 ? rows : [...rows.slice(0, to), lead, ...rows.slice(to)];
+}
+
+/**
+ * Keep shown rows and the lead in place so late results cannot move the pointer or keyboard target.
  * Allow up to LATE_ROOM extra rows so late best matches remain visible.
  * Reuse `previous` when unchanged to avoid a React state update.
  */
@@ -345,11 +366,19 @@ export function nextShownOrder(
   query: string,
   ranked: ReadonlyArray<string>,
   limit: number,
+  /** Whether a match may lead: a word match in another thread than the open one. */
+  canLead?: (key: string) => boolean,
 ): ShownOrder {
   if (previous?.query !== query) {
-    return { query, keys: ranked, shown: Math.min(limit, ranked.length) };
+    return {
+      query,
+      keys: ranked,
+      shown: Math.min(limit, ranked.length),
+      lead: ranked.find((key) => canLead?.(key)) ?? null,
+    };
   }
   const listed = new Set(ranked);
+  const lead = previous.lead !== null && listed.has(previous.lead) ? previous.lead : null;
   const kept = previous.keys.slice(0, previous.shown).filter((key) => listed.has(key));
   const held = new Set(kept);
   const seen = new Set(previous.keys);
@@ -363,9 +392,10 @@ export function nextShownOrder(
   );
   const unchanged =
     shown === previous.shown &&
+    lead === previous.lead &&
     keys.length === previous.keys.length &&
     keys.every((key, index) => key === previous.keys[index]);
-  return unchanged ? previous : { query, keys, shown };
+  return unchanged ? previous : { query, keys, shown, lead };
 }
 
 export interface SettledThreadSearch {

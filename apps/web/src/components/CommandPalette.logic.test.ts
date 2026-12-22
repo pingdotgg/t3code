@@ -342,6 +342,41 @@ describe("buildThreadActionItems", () => {
     ]);
   });
 
+  it("lists the leading message match above threads matched only by project name", () => {
+    const items = buildThreadActionItems({
+      threads: [
+        makeThread({ id: ThreadId.make("name"), title: "Fix login" }),
+        makeThread({ id: ThreadId.make("title"), title: "Move acme to v2" }),
+        makeThread({
+          id: ThreadId.make("lead"),
+          title: "Deploy notes",
+          projectId: ProjectId.make("elsewhere"),
+        }),
+      ],
+      projectByKey: new Map([[`${LOCAL_ENVIRONMENT_ID}:${PROJECT_ID}`, { title: "acme" }]]),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const filter = (leadingMessageValue: string | null) =>
+      filterCommandPaletteGroups({
+        activeGroups: [],
+        query: "acme",
+        isInSubmenu: false,
+        projectSearchItems: [],
+        threadSearchItems: items,
+        threadMessageItems: items.slice(2),
+        leadingMessageValue,
+      }).map((group) => [group.label, group.items.map((item) => item.value.split(":").at(-1))]);
+
+    expect(filter("thread:environment-local:lead")).toEqual([
+      ["Threads", ["title", "lead", "name"]],
+    ]);
+    expect(filter(null)).toEqual([
+      ["Threads", ["title", "name"]],
+      ["In messages", ["lead"]],
+    ]);
+  });
+
   it("keeps an active thread first while its title is typed, above settings and actions", () => {
     const now = Date.parse("2026-10-23T00:00:00.000Z");
     const action = (value: string, title: string, searchTerms: string[] = [title]) => ({

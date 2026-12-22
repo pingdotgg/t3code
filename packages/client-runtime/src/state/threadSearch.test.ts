@@ -12,7 +12,9 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   claimThreadOpen,
+  leadFor,
   nextShownOrder,
+  type ShownOrder,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   threadSearchMatchKey,
@@ -274,6 +276,23 @@ it("keeps shown message rows in place and leaves room for a slower environment",
   expect(third.keys.slice(0, 13)).toEqual(second.keys.slice(0, 13));
   // A new query starts from its own ranking.
   expect(nextShownOrder(second, "rusty", ["b0"], 10).keys).toEqual(["b0"]);
+});
+
+it("holds the leading match, and never adds one above rows already shown", () => {
+  const canLead = (key: string) => key !== "weak";
+  const next = (previous: ShownOrder | null, query: string, ranked: string[]) =>
+    nextShownOrder(previous, query, ranked, 10, canLead);
+
+  const first = next(null, "acme", ["weak", "a"]);
+  expect(first.lead).toBe("a");
+  expect(next(first, "acme", ["b", "a"]).lead).toBe("a");
+  expect(next(first, "acme", ["b"]).lead).toBeNull();
+  const none = next(null, "acme", ["weak"]);
+  expect(next(none, "acme", ["b", "weak"]).lead).toBeNull();
+
+  // A longer query hides it at once.
+  expect(leadFor(first, "acme ")).toBe("a");
+  expect(leadFor(first, "acmel")).toBeNull();
 });
 
 it("sends one open per thread every ten minutes by this client's clock", () => {

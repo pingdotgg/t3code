@@ -53,4 +53,27 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(filterCommandPaletteItems(items, "> layout", ["siva:one"], NOW)).toEqual([]);
   });
+
+  it("lists the leading message match above threads matched only by project name", () => {
+    const named = (key: string, title: string): CommandPaletteItem => ({
+      ...item(key, title, "thread"),
+      threadSearch: { title, projectTitle: "acme", activityAt: NOW },
+    });
+    const threads = [
+      named("name", "Fix login"),
+      named("title", "Move acme to v2"),
+      item("lead", "Deploy notes", "thread"),
+      item("other", "Standup", "thread"),
+    ];
+    const search = (leadKey: string | null) =>
+      filterCommandPaletteItems(threads, "acme", ["lead", "other"], NOW, undefined, leadKey);
+
+    expect(search("lead").map((entry) => [entry.key, entry.leads ?? false])).toEqual([
+      ["title", false],
+      ["lead", true],
+      ["name", false],
+      ["other", false],
+    ]);
+    expect(keys(search(null))).toEqual(["title", "name", "lead", "other"]);
+  });
 });
