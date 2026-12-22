@@ -6657,6 +6657,25 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([true]);
       expect(newActions).toEqual([]);
+
+      // The upstream still resolves, but it no longer points to a commit Git can compare.
+      yield* runGit(repoDir, [
+        "update-ref",
+        "refs/remotes/origin/feature/unpushed",
+        "HEAD:README.md",
+      ]);
+      const uncompared = yield* Effect.flip(
+        fresh.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        }),
+      );
+      expect(uncompared).toMatchObject({
+        _tag: "GitCommandError",
+        detail: "Could not compare feature/unpushed with origin/feature/unpushed.",
+      });
     }),
   );
 

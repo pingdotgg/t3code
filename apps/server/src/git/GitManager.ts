@@ -3397,7 +3397,10 @@ export const make = Effect.gen(function* () {
   const pushAndOpenPullRequest = Effect.fn("GitManager.pushAndOpenPullRequest")(function* (
     input: Parameters<GitManager["Service"]["createPullRequest"]>[0],
   ) {
-    const status = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
+    const status = yield* gitCore.statusDetailsRemote(input.cwd, {
+      includeAheadOfDefault: false,
+      requireUpstreamDivergence: true,
+    });
     const needsPush = yield* createPrNeedsPush(input.cwd, status);
     if (needsPush && status.branch) {
       const hooks = yield* requireApprovedPushHooks(input.cwd, status.branch).pipe(
