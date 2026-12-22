@@ -765,7 +765,12 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "ADMIN",
-            pullRequest: { viewerCanUpdate: true, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: true,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ),
@@ -777,6 +782,7 @@ describe("viewer permission decoding", () => {
       canUpdate: true,
       didAuthor: false,
       canDeleteBranch: false,
+      headSha: "abc123",
     });
 
     expect(
@@ -784,7 +790,12 @@ describe("viewer permission decoding", () => {
         decodeViewerPermissionsJson(
           viewerJson({
             viewerPermission: "WRITE",
-            pullRequest: { viewerCanUpdate: true, viewerDidAuthor: false, headRepository: null },
+            pullRequest: {
+              headRefOid: "abc123",
+              viewerCanUpdate: true,
+              viewerDidAuthor: false,
+              headRepository: null,
+            },
           }),
         ),
       ).canAdminister,
