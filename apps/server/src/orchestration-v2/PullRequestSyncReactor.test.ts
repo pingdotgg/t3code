@@ -367,12 +367,19 @@ function commandRan(
   );
 }
 
-/** The command as Codex reports one that was declined before it ran. */
-function declined(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent {
+/** The command as a provider reports one that was refused before it ran. */
+function refused(
+  event: OrchestrationV2DomainEvent,
+  toolNonExecutionKind: "declined" | "user-rejected",
+): OrchestrationV2DomainEvent {
   return event.type === "turn-item.updated"
     ? {
         ...event,
-        payload: { ...event.payload, status: "cancelled", toolNonExecutionKind: "declined" },
+        payload: {
+          ...event.payload,
+          status: toolNonExecutionKind === "declined" ? "cancelled" : "failed",
+          toolNonExecutionKind,
+        },
       }
     : event;
 }
@@ -1032,7 +1039,14 @@ describe("PullRequestSyncReactor", () => {
           commandRan(agentPush, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
           commandRan(agentPush, "pwsh -Command 'function F { git push }'", undefined, "defined"),
-          declined(commandRan(agentPush, "pwsh -Command 'git push'", undefined, "declined")),
+          refused(
+            commandRan(agentPush, "pwsh -Command 'git push'", undefined, "declined"),
+            "declined",
+          ),
+          refused(
+            commandRan(agentPush, "pwsh -Command 'git push'", undefined, "rejected"),
+            "user-rejected",
+          ),
           commandRan(agentPush, "pwsh -NoProfile -Command 'git push'", undefined, "powershell"),
         ]);
         for (const [threadId, item] of [
@@ -1156,6 +1170,15 @@ describe("PullRequestSyncReactor", () => {
         if (settled.type !== "turn-item.updated") return;
 
         const links = yield* linksFrom(fixture, reactor, [
+          refused(
+            commandRan(
+              ThreadId.make("agent"),
+              "pwsh -Command 'gh pr create --fill'",
+              "Auto-review denied this command: This duplicates the existing PR.\nhttps://github.com/owner/repository/pull/120",
+              "denied",
+            ),
+            "declined",
+          ),
           { ...settled, payload: { ...settled.payload, status: "running" } },
           settled,
           settled,

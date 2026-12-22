@@ -329,6 +329,11 @@ const isPushCommand = (input: string) => PUSH_COMMAND.test(shellRun(input, PUSH_
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
+// A command the user or an approval reviewer refused never ran: it pushed nothing, and its output
+// is the refusal, which can name a pull request. Codex marks it `declined`, Claude `user-rejected`.
+const wasRefused = (item: CommandExecution) =>
+  item.toolNonExecutionKind === "declined" || item.toolNonExecutionKind === "user-rejected";
+
 /**
  * The change requests a shell command opened: URLs on lines of their own in the output of a
  * command that runs a host's create command. One the command also names, as `gh pr view 12`
@@ -1001,11 +1006,7 @@ export const make = Effect.gen(function* () {
   // thread never shows as done in between.
   const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
     function* (threadId: ThreadId, item: CommandExecution) {
-      // A command the user or an approval reviewer declined ends cancelled without having run.
-      if (isOrchestrationV2WorkActive(item.status) || item.toolNonExecutionKind === "declined") {
-        return;
-      }
-      if (!isPushCommand(item.input)) return;
+      if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
       const watching = threads.some((thread) =>
         thread.pullRequests?.some((link) => link.watch !== undefined),
@@ -1071,10 +1072,12 @@ export const make = Effect.gen(function* () {
           case "turn-item.updated": {
             const item = event.payload;
             if (item.type !== "command_execution") return Effect.void;
-            let reaction = Effect.andThen(
-              linkCreatedChangeRequests(event.threadId, item),
-              reopenWatchedChecks(event.threadId, item),
-            );
+            let reaction = wasRefused(item)
+              ? Effect.void
+              : Effect.andThen(
+                  linkCreatedChangeRequests(event.threadId, item),
+                  reopenWatchedChecks(event.threadId, item),
+                );
             const active = isOrchestrationV2WorkActive(item.status);
             if (isChangeRequestCloseCommand(item.input)) {
               const ended = closeCommands.get(event.threadId) ?? new Set<string>();
