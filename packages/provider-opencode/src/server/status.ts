@@ -940,7 +940,7 @@ function openCode2AgentDescriptors(
 ): ReadonlyArray<ProviderOptionDescriptor> {
   const primary = primaryAgents(agents);
   const defaultAgent = primary[0]?.id;
-  // The Plan toggle owns the plan agent; picked here it would run without T3's plan mode.
+  // Clients no longer offer plan mode, and this agent would run without its read-only rules.
   const options = primary
     .filter((agent) => agent.id !== "plan")
     .map((agent) => ({

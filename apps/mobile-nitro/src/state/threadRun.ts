@@ -24,6 +24,7 @@ import {
   type ThreadId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import {
   type ChatAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -207,7 +208,7 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
-    interactionMode: projection.thread.interactionMode,
+    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
     modelSelection,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
