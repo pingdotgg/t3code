@@ -76,11 +76,11 @@ function scoreSkillText(
   const scoreTyped = () => scoreQueryMatch({ ...bases, value: value.typed, query: query.typed });
   const scoreFolded = () => scoreQueryMatch({ ...bases, value: value.folded, query: query.folded });
   if (query.typed !== query.folded) {
-    // Typed accents are deliberate: those matches keep their own score and all come first.
+    // Typed accents are deliberate: those matches come first, even ones deep in a long description.
     const typed = scoreTyped();
     if (typed !== null) return typed;
     const folded = scoreFolded();
-    return folded === null ? null : folded + 1000;
+    return folded === null ? null : folded + 1_000_000;
   }
   const folded = scoreFolded();
   if (folded === null || value.typed === value.folded) return folded;
