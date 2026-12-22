@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -10,7 +12,12 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { buildSshChildEnvironment, isSshAuthFailure } from "./auth.ts";
+import {
+  buildSshChildEnvironment,
+  decodeSshStderr,
+  isSshAuthFailure,
+  type SshSecurityKeyEvent,
+} from "./auth.ts";
 
 describe("ssh auth", () => {
   it.effect("detects ssh auth failures from common permission denied messages", () =>
@@ -74,6 +81,48 @@ describe("ssh auth", () => {
       );
       assert.notInclude(output, "key-passphrase");
     }).pipe(
+      Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
+    ),
+  );
+
+  it.live("reports a security key touch from batch mode until ssh stops waiting", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-askpass-test-" });
+      const events: Array<SshSecurityKeyEvent["_tag"]> = [];
+      const touchStarted = yield* Deferred.make<void>();
+      const securityKey = {
+        pin: null,
+        onEvent: (event: SshSecurityKeyEvent) =>
+          Effect.sync(() => events.push(event._tag)).pipe(
+            Effect.andThen(Deferred.succeed(touchStarted, undefined)),
+            Effect.asVoid,
+          ),
+      };
+      const env = yield* buildSshChildEnvironment({
+        askpassDirectory: directory,
+        baseEnv: {},
+        securityKey,
+      });
+      const helper = yield* spawner.spawn(
+        ChildProcess.make(env.SSH_ASKPASS ?? "", ["Confirm user presence for key ED25519-SK"], {
+          env: { ...env, SSH_ASKPASS_PROMPT: "none" },
+          extendEnv: true,
+        }),
+      );
+      const stderr = yield* decodeSshStderr(helper.stderr, securityKey).pipe(
+        Stream.mkString,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(touchStarted);
+      assert.deepEqual(events, ["TouchStarted"]);
+
+      yield* helper.kill({ killSignal: "SIGTERM" });
+      assert.equal(yield* Fiber.join(stderr), "");
+      assert.deepEqual(events, ["TouchStarted", "TouchEnded"]);
+    }).pipe(
+      Effect.scoped,
       Effect.provide(Layer.merge(NodeServices.layer, Layer.succeed(HostProcess.Platform, "linux"))),
     ),
   );
@@ -161,7 +210,23 @@ describe("ssh auth", () => {
       }
 
       assert.equal(yield* fs.exists(`${dir}\\ssh-askpass.cmd`), false);
-      assert.notInclude(yield* fs.readFileString(`${dir}\\ssh-askpass.cjs`), "process.argv");
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const pinPrompt = "Enter PIN for ED25519-SK key C:\\Users\\me\\.ssh\\id_ed25519_sk: ";
+      const askForPin = (pinEnv: Record<string, string>) =>
+        spawner.string(
+          ChildProcess.make(process.execPath, [`${dir}\\ssh-askpass.cjs`, pinPrompt], {
+            env: { T3_SSH_AUTH_SECRET: "super-secret", ...pinEnv },
+            extendEnv: true,
+          }),
+        );
+      assert.equal(yield* askForPin({}), "");
+      assert.equal(
+        yield* askForPin({
+          T3_SSH_SECURITY_KEY_PIN_PROMPT: pinPrompt,
+          T3_SSH_SECURITY_KEY_PIN: "135790",
+        }),
+        "135790\n",
+      );
       assert.include(
         yield* fs.readFileString(`${dir}\\ssh-askpass.sh`),
         'printf "%s\\n" "$T3_SSH_AUTH_SECRET"',

@@ -13100,6 +13100,32 @@
   "be40f211fbbc30c2": "Monit weryfikacji SSH nie powiódł się.",
   "525b4957642458df": "Ten monit weryfikacji SSH wygasł. Spróbuj połączyć się ponownie.",
   "f76ea65218a25f9f": "Wymagana weryfikacja SSH",
+  "cab47ebb90dc4fcd": [
+    "Dotknij klucza bezpieczeństwa, aby zalogować się do",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "cb791fbd24f0cd27": [
+    "Wpisz PIN klucza bezpieczeństwa, którego używasz dla",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". T3 Code przekazuje Twoją odpowiedź do lokalnego procesu SSH i trzyma ją w pamięci, aby ponownie użyć dla tego hosta. T3 Code nie zapisuje jej na dysk."
+  ],
   "cfbb06329c48922a": [
     "Wpisz hasło lub kod weryfikacyjny wymagany przez",
     " ",

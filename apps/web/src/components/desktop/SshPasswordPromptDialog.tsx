@@ -171,69 +171,94 @@ function ActiveSshPasswordPrompt({
             <T>SSH verification required</T>
           </DialogTitle>
           <DialogDescription>
-            <T>
-              Enter the password or verification code required by{" "}
-              <code>
-                <Var>{target}</Var>
-              </code>
-              . T3 Code passes your response to the local SSH process and keeps it in memory to
-              reuse for this host. T3 Code does not write it to disk.
-            </T>
+            {request.securityKey === "touch" ? (
+              <T>
+                Touch your security key to sign in to{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                .
+              </T>
+            ) : request.securityKey === "pin" ? (
+              <T>
+                Enter the PIN of the security key you use for{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. T3 Code does not write it to disk.
+              </T>
+            ) : (
+              <T>
+                Enter the password or verification code required by{" "}
+                <code>
+                  <Var>{target}</Var>
+                </code>
+                . T3 Code passes your response to the local SSH process and keeps it in memory to
+                reuse for this host. T3 Code does not write it to disk.
+              </T>
+            )}
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel scrollFade={false}>
-          <form
-            className="space-y-3"
-            id={formId}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void respond(password);
-            }}
-          >
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-sm font-medium text-foreground">{request.prompt}</p>
-                {remainingLabel ? (
-                  <span
-                    className={
-                      isExpired
-                        ? "shrink-0 text-xs font-medium text-destructive"
-                        : "shrink-0 text-xs text-muted-foreground"
-                    }
-                  >
-                    {isExpired ? gt`Expired` : remainingLabel}
-                  </span>
-                ) : null}
+        {request.securityKey === "touch" ? null : (
+          <DialogPanel scrollFade={false}>
+            <form
+              className="space-y-3"
+              id={formId}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void respond(password);
+              }}
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <p className="min-w-0 text-sm font-medium wrap-anywhere text-foreground">
+                    {request.prompt}
+                  </p>
+                  {remainingLabel ? (
+                    <span
+                      className={
+                        isExpired
+                          ? "shrink-0 text-xs font-medium text-destructive"
+                          : "shrink-0 text-xs text-muted-foreground"
+                      }
+                    >
+                      {isExpired ? gt`Expired` : remainingLabel}
+                    </span>
+                  ) : null}
+                </div>
+                <Input
+                  ref={inputRef}
+                  autoComplete={request.securityKey === "pin" ? "off" : "current-password"}
+                  disabled={isResponding || isExpired}
+                  name="ssh-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
               </div>
-              <Input
-                ref={inputRef}
-                autoComplete="current-password"
-                disabled={isResponding || isExpired}
-                name="ssh-password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </div>
-            {visibleResponseError ? (
-              <p className="text-sm text-destructive">{visibleResponseError}</p>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                <T>
-                  SSH keys may replace a password, but your server can still require a verification
-                  code.
-                </T>
-              </p>
-            )}
-          </form>
-        </DialogPanel>
+              {visibleResponseError ? (
+                <p className="text-sm text-destructive">{visibleResponseError}</p>
+              ) : request.securityKey === "pin" ? null : (
+                <p className="text-sm text-muted-foreground">
+                  <T>
+                    SSH keys may replace a password, but your server can still require a
+                    verification code.
+                  </T>
+                </p>
+              )}
+            </form>
+          </DialogPanel>
+        )}
         <DialogFooter>
           <Button disabled={isResponding} type="button" variant="outline" onClick={cancelPrompt}>
             {isExpired ? gt`Dismiss` : gt`Cancel`}
           </Button>
-          <Button disabled={isResponding || isExpired} form={formId} type="submit">
-            <T>Continue</T>
-          </Button>
+          {request.securityKey === "touch" ? null : (
+            <Button disabled={isResponding || isExpired} form={formId} type="submit">
+              <T>Continue</T>
+            </Button>
+          )}
         </DialogFooter>
       </DialogPopup>
     </Dialog>

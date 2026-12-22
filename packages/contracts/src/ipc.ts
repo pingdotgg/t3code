@@ -456,6 +456,8 @@ export interface DesktopSshPasswordPromptRequest {
   destination: string;
   username: string | null;
   prompt: string;
+  /** Asks for a security key's PIN, or for a touch, which needs no answer. */
+  securityKey?: "pin" | "touch";
   expiresAt: string;
 }
 

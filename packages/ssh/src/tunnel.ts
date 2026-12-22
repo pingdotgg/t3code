@@ -22,10 +22,12 @@ import { satisfiesSemverRange } from "@t3tools/shared/semver";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -68,6 +70,8 @@ const SSH_READY_PROBE_TIMEOUT_MS = 1_000;
 // Probes through the forward pay several link round trips, about 4s at a 1s RTT.
 const SSH_TUNNEL_READY_PROBE_TIMEOUT_MS = 5_000;
 const TUNNEL_SHUTDOWN_TIMEOUT_MS = 2_000;
+// ssh also announces a touch right before a key turns out to need its PIN; that one ends at once.
+const SECURITY_KEY_TOUCH_NOTICE_DELAY_MS = 300;
 const TUNNEL_STDERR_TAIL_CHARS = 16_384;
 const REMOTE_READY_TIMEOUT_MS = 60_000;
 const REMOTE_MIGRATION_GRACE_MS = 120_000;
@@ -186,6 +190,7 @@ interface SshAuthOperationInput<T> {
 
 interface SshAuthAttemptInput<T> extends SshAuthOperationInput<T> {
   readonly promptCount: number;
+  readonly pinPromptCount: number;
   readonly authSecret: string | null;
 }
 
@@ -1540,6 +1545,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+      ...(input?.securityKey === undefined ? {} : { securityKey: input.securityKey }),
     });
     if (!getLastNonEmptyOutputLine(result.stdout)) {
       return yield* new SshLaunchError({
@@ -1600,6 +1606,7 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    ...(input?.securityKey === undefined ? {} : { securityKey: input.securityKey }),
   });
   if (!getLastNonEmptyOutputLine(result.stdout)) {
     return yield* new SshPairingError({
@@ -1652,6 +1659,7 @@ const stopRemoteServer = Effect.fn("ssh/tunnel.stopRemoteServer")(function* (
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    ...(input?.securityKey === undefined ? {} : { securityKey: input.securityKey }),
   });
   yield* Effect.logInfo("ssh.remoteServer.stop.succeeded", {
     ...sshTargetLogFields(target),
@@ -1674,6 +1682,7 @@ const readRemoteServerLogTail = Effect.fn("ssh/tunnel.readRemoteServerLogTail")(
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
+    ...(input?.securityKey === undefined ? {} : { securityKey: input.securityKey }),
   });
   return result.stdout.trim();
 });
@@ -1816,6 +1825,9 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     ...(input.authOptions.interactiveAuth === undefined
       ? {}
       : { interactiveAuth: input.authOptions.interactiveAuth }),
+    ...(input.authOptions.securityKey === undefined
+      ? {}
+      : { securityKey: input.authOptions.securityKey }),
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -1955,8 +1967,10 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   };
   // Readiness cancels the exit waiter, but diagnostics must drain until the tunnel closes.
   let stderrTail = "";
-  const stderrDrain = yield* child.stderr.pipe(
-    Stream.decodeText(),
+  const stderrDrain = yield* SshAuth.decodeSshStderr(
+    child.stderr,
+    input.authOptions.securityKey,
+  ).pipe(
     Stream.runForEach((chunk) =>
       Effect.sync(() => {
         stderrTail = (stderrTail + chunk).slice(-TUNNEL_STDERR_TAIL_CHARS);
@@ -2035,7 +2049,13 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
           net.canListenOnHost(input.localPort, "127.0.0.1"),
         );
         const remoteLogTailExit = yield* Effect.exit(
-          readRemoteServerLogTail(input.resolvedTarget, input.authOptions),
+          readRemoteServerLogTail(input.resolvedTarget, {
+            ...input.authOptions,
+            // The PIN may be why the tunnel failed, and sending it again costs another attempt.
+            ...(input.authOptions.securityKey === undefined
+              ? {}
+              : { securityKey: { ...input.authOptions.securityKey, pin: null } }),
+          }),
         );
         const processRunning = Exit.isSuccess(processRunningExit) ? processRunningExit.value : null;
         const localPortAvailable = Exit.isSuccess(localPortAvailableExit)
@@ -2089,6 +2109,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const pendingClaims = new Map<SshTunnelEntry, { claims: Set<string>; retained: boolean }>();
   const targetLocks = yield* KeyedLock.make<string>();
   const authSecrets = new Map<string, string>();
+  const securityKeyPins = new Map<string, SshAuth.SshSecurityKeyPin>();
   const resolveLauncherId = options.resolveLauncherId ?? Effect.succeed(null);
 
   // Keep one lock per target so reconnect cannot reuse a server while stop is pending.
@@ -2165,6 +2186,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,
     attempt: number,
+    securityKey?: { readonly kind: "pin"; readonly prompt: string } | { readonly kind: "touch" },
   ): Effect.fn.Return<
     string,
     SshInvalidTargetError | SshPasswordPromptError,
@@ -2190,7 +2212,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       attempt,
       destination: target.alias.trim() || target.hostname.trim(),
       username: target.username,
-      prompt: `Enter the SSH password or verification code for ${hostSpec}.`,
+      prompt:
+        securityKey === undefined
+          ? `Enter the SSH password or verification code for ${hostSpec}.`
+          : securityKey.kind === "pin"
+            ? securityKey.prompt.replace(/: ?$/u, "")
+            : `Touch your security key to sign in to ${hostSpec}.`,
+      ...(securityKey === undefined ? {} : { securityKey: securityKey.kind }),
     });
     if (password === null) {
       yield* Effect.logWarning("ssh.auth.passwordPrompt.cancelled", {
@@ -2212,6 +2240,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     function* <T>(
       input: SshAuthAttemptInput<T> & {
         readonly error: SshEnvironmentEffectError;
+        readonly pinPrompt: string | null;
       },
     ): Effect.fn.Return<T, SshEnvironmentEffectError, SshEnvironmentEffectContext> {
       if (!SshAuth.isSshAuthFailure(input.error)) {
@@ -2227,6 +2256,19 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       const promptService = yield* SshAuth.SshPasswordPrompt;
       if (!promptService.isAvailable) {
         return yield* input.error;
+      }
+      securityKeyPins.delete(input.key);
+      if (input.pinPrompt !== null) {
+        if (input.pinPromptCount >= 2) {
+          return yield* input.error;
+        }
+        const pinPromptCount = input.pinPromptCount + 1;
+        const pin = yield* promptForPassword(input.target, pinPromptCount, {
+          kind: "pin",
+          prompt: input.pinPrompt,
+        });
+        securityKeyPins.set(input.key, { prompt: input.pinPrompt, pin });
+        return yield* runWithSshAuthAttempt({ ...input, pinPromptCount });
       }
       if (input.authSecret !== null) {
         authSecrets.delete(input.key);
@@ -2262,9 +2304,55 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             interactiveAuth: true,
           };
 
-    return yield* input
-      .operation(authOptions)
-      .pipe(Effect.catch((error) => handleSshAuthFailure({ ...input, error })));
+    const pin = securityKeyPins.get(input.key) ?? null;
+    let sentPin = false;
+    let withheldPinPrompt: string | null = null;
+    const attempt = promptService.isAvailable
+      ? Effect.gen(function* () {
+          const cancelled = yield* Deferred.make<never, SshEnvironmentEffectError>();
+          const touchNotice = yield* FiberHandle.make<void>();
+          const showTouchNotice = Effect.sleep(SECURITY_KEY_TOUCH_NOTICE_DELAY_MS).pipe(
+            Effect.andThen(
+              promptForPassword(input.target, input.promptCount + 1, { kind: "touch" }),
+            ),
+            Effect.catch((error) => Deferred.fail(cancelled, error)),
+            Effect.asVoid,
+            Effect.provideService(SshAuth.SshPasswordPrompt, promptService),
+          );
+          const onEvent = (event: SshAuth.SshSecurityKeyEvent): Effect.Effect<void> => {
+            switch (event._tag) {
+              case "TouchStarted":
+                return FiberHandle.run(touchNotice, showTouchNotice).pipe(Effect.asVoid);
+              case "TouchEnded":
+                return FiberHandle.clear(touchNotice);
+              case "PinRequested":
+                return Effect.sync(() => {
+                  if (event.prompt === pin?.prompt) sentPin = true;
+                  else withheldPinPrompt ??= event.prompt;
+                });
+            }
+          };
+          return yield* input
+            .operation({
+              ...authOptions,
+              securityKey: { pin, onEvent },
+            })
+            .pipe(Effect.raceFirst(Deferred.await(cancelled)));
+        }).pipe(Effect.scoped)
+      : input.operation(authOptions);
+
+    return yield* attempt.pipe(
+      Effect.catch((error) =>
+        handleSshAuthFailure({
+          ...input,
+          error,
+          pinPrompt:
+            pin !== null && sentPin && SshAuth.isSshWrongSecurityKeyPin(error)
+              ? pin.prompt
+              : withheldPinPrompt,
+        }),
+      ),
+    );
   });
 
   const runWithSshAuth = Effect.fn("ssh/tunnel.runWithSshAuth")(function* <T>(
@@ -2273,6 +2361,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     return yield* runWithSshAuthAttempt({
       ...input,
       promptCount: 0,
+      pinPromptCount: 0,
       authSecret: authSecrets.get(input.key) ?? null,
     });
   });

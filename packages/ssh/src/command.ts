@@ -11,7 +11,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { buildSshChildEnvironment, decodeSshStderr, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -151,12 +151,11 @@ interface SshCommandOutput {
 
 // Appends as chunks arrive so a timeout can still report what was printed.
 const collectProcessOutput = <E>(
-  stream: Stream.Stream<Uint8Array, E>,
+  stream: Stream.Stream<string, E>,
   output: SshCommandOutput,
   key: keyof SshCommandOutput,
 ): Effect.Effect<void, E> =>
   stream.pipe(
-    Stream.decodeText(),
     Stream.runForEach((chunk) =>
       Effect.sync(() => {
         output[key] += chunk;
@@ -252,6 +251,7 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   const environment = yield* buildSshChildEnvironment({
     ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
     ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input.securityKey === undefined ? {} : { securityKey: input.securityKey }),
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -317,8 +317,8 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
 
   const [, , exitCode] = yield* Effect.all(
     [
-      collectProcessOutput(child.stdout, output, "stdout"),
-      collectProcessOutput(child.stderr, output, "stderr"),
+      collectProcessOutput(child.stdout.pipe(Stream.decodeText()), output, "stdout"),
+      collectProcessOutput(decodeSshStderr(child.stderr, input.securityKey), output, "stderr"),
       child.exitCode.pipe(Effect.map(Number)),
     ],
     { concurrency: "unbounded" },

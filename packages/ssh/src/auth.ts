@@ -18,6 +18,24 @@ export interface SshPasswordRequest {
   readonly username: string | null;
   readonly prompt: string;
   readonly attempt: number;
+  /** A PIN for the key `prompt` names, or a touch notice that stands until it is interrupted. */
+  readonly securityKey?: "pin" | "touch";
+}
+
+/** ssh's own PIN prompt names the key, so the PIN only ever answers that exact prompt. */
+export interface SshSecurityKeyPin {
+  readonly prompt: string;
+  readonly pin: string;
+}
+
+export type SshSecurityKeyEvent =
+  | { readonly _tag: "TouchStarted" }
+  | { readonly _tag: "TouchEnded" }
+  | { readonly _tag: "PinRequested"; readonly prompt: string };
+
+export interface SshSecurityKeyOptions {
+  readonly pin: SshSecurityKeyPin | null;
+  readonly onEvent: (event: SshSecurityKeyEvent) => Effect.Effect<void>;
 }
 
 interface SshAskpassFile {
@@ -35,6 +53,7 @@ export interface SshAuthOptions {
   readonly authSecret?: string | null;
   readonly batchMode?: "yes" | "no";
   readonly interactiveAuth?: boolean;
+  readonly securityKey?: SshSecurityKeyOptions;
 }
 
 export interface SshPasswordPromptShape {
@@ -63,6 +82,7 @@ export interface SshChildEnvironmentOptions {
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly askpassDirectory?: string;
   readonly authSecret?: string | null;
+  readonly securityKey?: SshSecurityKeyOptions;
 }
 
 const SSH_ASKPASS_DIR_NAME = "t3code-ssh-askpass";
@@ -76,10 +96,38 @@ function joinSshAskpassPath(
   return platform === "win32" ? `${trimmed}\\${fileName}` : `${trimmed}/${fileName}`;
 }
 
+// The helpers report to T3 Code through the stderr they share with ssh.
+const ASKPASS_MARKER = "T3_SSH_ASKPASS_";
+const ASKPASS_TOUCH_STARTED = `${ASKPASS_MARKER}TOUCH_STARTED`;
+const ASKPASS_TOUCH_ENDED = `${ASKPASS_MARKER}TOUCH_ENDED`;
+const ASKPASS_PIN_REQUESTED = `${ASKPASS_MARKER}PIN_REQUESTED `;
+const MAX_ASKPASS_MARKER_LENGTH = 8_192;
+
 const ASKPASS_POSIX_SCRIPT = `#!/bin/sh
-# Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-# from the renderer's in-app prompt. We never expose a native dialog here - if
+# Invoked by ssh via SSH_ASKPASS when T3 Code runs ssh with answers from the
+# renderer's in-app prompt. We never expose a native dialog here - if
 # T3_SSH_AUTH_SECRET is missing, that's a caller bug and we fail loudly.
+if [ "\${SSH_ASKPASS_PROMPT-}" = "none" ]; then
+  # ssh waits for a security key touch and sends SIGTERM when the wait is over.
+  trap 'echo "${ASKPASS_TOUCH_ENDED}" >&2; exit 0' TERM
+  echo "${ASKPASS_TOUCH_STARTED}" >&2
+  while kill -0 "$PPID" 2>/dev/null; do
+    sleep 1 >/dev/null 2>&1 &
+    wait "$!"
+  done
+  exit 0
+fi
+case "\${1-}" in
+  "Enter PIN for E"*-SK*" key "*)
+    # A wrong PIN uses up one of the key's few attempts, so no other secret goes here.
+    printf '${ASKPASS_PIN_REQUESTED}%s\\n' "$1" >&2
+    if [ "\${T3_SSH_SECURITY_KEY_PIN_PROMPT-}" = "$1" ]; then
+      printf "%s\\n" "$T3_SSH_SECURITY_KEY_PIN"
+      exit 0
+    fi
+    exit 1
+    ;;
+esac
 if [ "\${T3_SSH_AUTH_SECRET+x}" = "x" ]; then
   printf "%s\\n" "$T3_SSH_AUTH_SECRET"
   exit 0
@@ -90,11 +138,21 @@ exit 1
 
 // Windows has no helper form every ssh can start. Win32-OpenSSH starts `"<node>" "<this file>"`
 // directly; Cygwin/MSYS ssh (Git for Windows) execs ssh-askpass.sh through its own sh. Either
-// way ssh appends the prompt as a plain trailing argument, which the helpers never read.
-const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when T3 Code re-runs ssh with a cached password
-// from the renderer's in-app prompt. Answers from T3_SSH_AUTH_SECRET only and
-// never reads its arguments; if the secret is missing, that's a caller bug and
-// we fail loudly.
+// way ssh appends the prompt as a plain trailing argument, which the helpers only compare.
+const ASKPASS_WINDOWS_NODE_SCRIPT = `// Invoked by ssh via SSH_ASKPASS when T3 Code runs ssh with answers from the
+// renderer's in-app prompt; if the secret is missing, that's a caller bug and
+// we fail loudly. Windows shows its own dialog for a security key touch.
+if (process.env.SSH_ASKPASS_PROMPT === "none") {
+  process.exit(0);
+}
+// A wrong PIN uses up one of the key's few attempts, so no other secret goes here.
+const pinPrompt = /Enter PIN for E[A-Z0-9]*-SK\\S* key .*/.exec(process.argv.join(" "));
+if (pinPrompt) {
+  process.stderr.write("${ASKPASS_PIN_REQUESTED}" + pinPrompt[0] + "\\n");
+  if (process.env.T3_SSH_SECURITY_KEY_PIN_PROMPT !== pinPrompt[0]) process.exit(1);
+  process.stdout.write((process.env.T3_SSH_SECURITY_KEY_PIN || "") + "\\n");
+  process.exit(0);
+}
 if ("T3_SSH_AUTH_SECRET" in process.env) {
   process.stdout.write((process.env.T3_SSH_AUTH_SECRET || "") + "\\n");
   process.exit(0);
@@ -102,6 +160,44 @@ if ("T3_SSH_AUTH_SECRET" in process.env) {
 process.stderr.write("T3 Code ssh-askpass invoked without T3_SSH_AUTH_SECRET.\\n");
 process.exit(1);
 `;
+
+function parseSecurityKeyEvent(line: string): SshSecurityKeyEvent | null {
+  const text = line.replace(/\r?\n$/u, "");
+  if (text === ASKPASS_TOUCH_STARTED) return { _tag: "TouchStarted" };
+  if (text === ASKPASS_TOUCH_ENDED) return { _tag: "TouchEnded" };
+  return text.startsWith(ASKPASS_PIN_REQUESTED)
+    ? { _tag: "PinRequested", prompt: text.slice(ASKPASS_PIN_REQUESTED.length) }
+    : null;
+}
+
+/** Decodes ssh's stderr, taking the askpass helpers' reports out of it. */
+export const decodeSshStderr = <E>(
+  stderr: Stream.Stream<Uint8Array, E>,
+  securityKey: SshSecurityKeyOptions | undefined,
+): Stream.Stream<string, E> => {
+  const text = stderr.pipe(Stream.decodeText());
+  if (securityKey === undefined) return text;
+  return text.pipe(
+    Stream.mapAccum(
+      () => "",
+      (held, chunk) => {
+        const lines = (held + chunk).split(/(?<=\n)/u);
+        const last = lines.at(-1) ?? "";
+        const maybeMarker =
+          !last.endsWith("\n") &&
+          last.length <= MAX_ASKPASS_MARKER_LENGTH &&
+          (last.startsWith(ASKPASS_MARKER) || ASKPASS_MARKER.startsWith(last));
+        return maybeMarker ? [last, lines.slice(0, -1)] : ["", lines];
+      },
+      { onHalt: (held) => [held] },
+    ),
+    // Runs per stderr line inside the ssh command's own span.
+    Stream.mapEffect((line) => {
+      const event = parseSecurityKeyEvent(line);
+      return event === null ? Effect.succeed(line) : securityKey.onEvent(event).pipe(Effect.as(""));
+    }),
+  );
+};
 
 const buildSshAskpassHelperDescriptor = Effect.fn("ssh/auth.buildSshAskpassHelperDescriptor")(
   function* (input: {
@@ -220,11 +316,17 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const baseEnv = { ...input.baseEnv };
+  const platform = yield* HostProcess.Platform;
   if (!input.interactiveAuth) {
-    return baseEnv;
+    // Even in batch mode ssh reports a security key touch and asks for its PIN through askpass.
+    // Windows shows its own dialogs for both, and so does an askpass the user has set up.
+    if (input.securityKey === undefined || platform === "win32") return baseEnv;
+    const userAskpass = input.baseEnv
+      ? input.baseEnv.SSH_ASKPASS
+      : yield* Config.String("SSH_ASKPASS").pipe(Effect.orElseSucceed(() => undefined));
+    if (userAskpass) return baseEnv;
   }
 
-  const platform = yield* HostProcess.Platform;
   const hostDisplay = input.baseEnv
     ? input.baseEnv.DISPLAY
     : yield* Config.String("DISPLAY").pipe(
@@ -237,8 +339,16 @@ export const buildSshChildEnvironment = Effect.fn("ssh/auth.buildSshChildEnviron
       ? yield* ensureDefaultSshAskpassHelpers()
       : yield* ensureSshAskpassHelpers({ directory: input.askpassDirectory });
 
-  const authSecretEnv =
-    input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" };
+  const securityKeyPin = input.securityKey?.pin ?? null;
+  const authSecretEnv = {
+    ...(input.authSecret === undefined ? {} : { T3_SSH_AUTH_SECRET: input.authSecret ?? "" }),
+    ...(securityKeyPin === null
+      ? {}
+      : {
+          T3_SSH_SECURITY_KEY_PIN_PROMPT: securityKeyPin.prompt,
+          T3_SSH_SECURITY_KEY_PIN: securityKeyPin.pin,
+        }),
+  };
 
   if (platform === "win32") {
     if (!(yield* isWin32OpenSsh())) {
@@ -285,6 +395,12 @@ export function isSshAuthFailure(error: unknown): boolean {
     /authentication failed/u.test(normalized) ||
     /too many authentication failures/u.test(normalized)
   );
+}
+
+// Only tells about a PIN that was sent: for one that was withheld, ssh's text depends on the key.
+export function isSshWrongSecurityKeyPin(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes(": incorrect passphrase supplied to decrypt private key");
 }
 
 // A local agent signing failure cannot be remedied by the remote account password.

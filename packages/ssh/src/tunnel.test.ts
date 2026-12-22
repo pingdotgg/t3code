@@ -859,6 +859,74 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
+  it.effect(
+    "asks for a security key PIN apart from the password and never repeats a wrong one",
+    () =>
+      Effect.gen(function* () {
+        const pinPrompt = "Enter PIN for ED25519-SK key /home/julius/.ssh/id_sk: ";
+        // libfido2 refuses the empty PIN ssh passes on when the helper withholds one.
+        const stderr = (pin: unknown) =>
+          [
+            `T3_SSH_ASKPASS_PIN_REQUESTED ${pinPrompt}\n`,
+            `sign_and_send_pubkey: signing failed for ED25519-SK "/home/julius/.ssh/id_sk": ${pin === undefined ? "invalid format" : "incorrect passphrase supplied to decrypt private key"}\r\n`,
+            "julius@devbox: Permission denied (publickey).\r\n",
+          ].join("");
+        const requests: Array<string> = [];
+        const sentPins: Array<unknown> = [];
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            if (commandArgs(command).includes("-G")) return makeSuccessfulProcess("");
+            const pin =
+              command._tag === "StandardCommand"
+                ? command.options.env?.T3_SSH_SECURITY_KEY_PIN
+                : undefined;
+            sentPins.push(pin);
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(new TextEncoder().encode(stderr(pin))),
+            };
+          }),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(HostProcess.Platform, "linux"),
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: (request) =>
+                Effect.sync(() => {
+                  requests.push(`${request.securityKey}: ${request.prompt}`);
+                  return `wrong-${request.attempt}`;
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const error = yield* Effect.flip(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+            }),
+          );
+          const request = "pin: Enter PIN for ED25519-SK key /home/julius/.ssh/id_sk";
+          assert.deepEqual(requests, [request, request]);
+          assert.deepEqual(sentPins, [undefined, "wrong-1", "wrong-2"]);
+          assert.instanceOf(error, SshCommandError);
+          assert.notInclude(error.message, "T3_SSH_ASKPASS");
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
+  );
+
   it.effect.each(["local tunnel", "remote server"] as const)(
     "waits for %s shutdown before reconnecting the same target",
     (stalledStep) =>

@@ -12104,6 +12104,32 @@
   "be40f211fbbc30c2": "Échec de la demande de vérification SSH.",
   "525b4957642458df": "Cette demande de vérification SSH a expiré. Essayez de vous reconnecter.",
   "f76ea65218a25f9f": "Vérification SSH requise",
+  "cab47ebb90dc4fcd": [
+    "Touchez votre clé de sécurité pour vous connecter à",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "cb791fbd24f0cd27": [
+    "Saisissez le code PIN de la clé de sécurité que vous utilisez pour",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". T3 Code transmet votre réponse au processus SSH local et la garde en mémoire pour la réutiliser avec cet hôte. T3 Code ne l’écrit pas sur le disque."
+  ],
   "cfbb06329c48922a": [
     "Saisissez le mot de passe ou le code de vérification demandé par",
     " ",

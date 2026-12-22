@@ -12156,6 +12156,32 @@
   "be40f211fbbc30c2": "SSH-Verifizierungsabfrage fehlgeschlagen.",
   "525b4957642458df": "Diese SSH-Verifizierungsabfrage ist abgelaufen. Versuche erneut, dich zu verbinden.",
   "f76ea65218a25f9f": "SSH-Verifizierung erforderlich",
+  "cab47ebb90dc4fcd": [
+    "Berühre deinen Sicherheitsschlüssel, um dich bei",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " anzumelden."
+  ],
+  "cb791fbd24f0cd27": [
+    "Gib die PIN des Sicherheitsschlüssels ein, den du für",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " verwendest. T3 Code gibt deine Antwort an den lokalen SSH-Prozess weiter und hält sie im Arbeitsspeicher, um sie für diesen Host wiederzuverwenden. T3 Code schreibt sie nicht auf die Festplatte."
+  ],
   "cfbb06329c48922a": [
     "Gib das Passwort oder den Verifizierungscode ein, den",
     " ",

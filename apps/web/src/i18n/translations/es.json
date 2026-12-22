@@ -12020,6 +12020,32 @@
   "be40f211fbbc30c2": "Falló la solicitud de verificación SSH.",
   "525b4957642458df": "Esta solicitud de verificación SSH caducó. Vuelve a intentar conectarte.",
   "f76ea65218a25f9f": "Verificación SSH necesaria",
+  "cab47ebb90dc4fcd": [
+    "Toca tu llave de seguridad para iniciar sesión en",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "cb791fbd24f0cd27": [
+    "Introduce el PIN de la llave de seguridad que usas para",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    ". T3 Code pasa tu respuesta al proceso SSH local y la mantiene en memoria para reutilizarla con este host. T3 Code no la escribe en el disco."
+  ],
   "cfbb06329c48922a": [
     "Introduce la contraseña o el código de verificación que pide",
     " ",

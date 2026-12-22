@@ -329,6 +329,7 @@ export const make = Effect.fn("desktop.sshPasswordPrompts.make")(function* (
       destination: input.destination,
       username: input.username,
       prompt: input.prompt,
+      ...(input.securityKey === undefined ? {} : { securityKey: input.securityKey }),
       expiresAt,
     };
     const deferred = yield* Deferred.make<string, DesktopSshPasswordPromptRequestError>();
