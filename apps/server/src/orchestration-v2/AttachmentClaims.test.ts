@@ -47,7 +47,8 @@ describe("AttachmentClaims", () => {
     Effect.gen(function* () {
       const pending = yield* stagePendingUpload({
         name: "screenshot.png",
-        bytes: new Uint8Array([1, 2, 3, 4]),
+        // A PNG signature and IHDR for a 1600x900 image.
+        bytes: Buffer.from("89504e470d0a1a0a0000000d494844520000064000000384", "hex"),
         mimeType: "image/png",
       });
       const config = yield* ServerConfig.ServerConfig;
@@ -61,6 +62,7 @@ describe("AttachmentClaims", () => {
       const attachment = claimed.attachments[0]!;
       expect(attachmentIsPendingUpload(attachment)).toBe(false);
       expect(parseThreadSegmentFromAttachmentId(attachment.id)).toBe("thread-claims-1");
+      expect(attachment).toHaveProperty("imageDimensions", { width: 1600, height: 900 });
       expect(claimed.claimedPaths).toHaveLength(1);
       expect(NodeFS.existsSync(claimed.claimedPaths[0]!)).toBe(true);
       const pendingFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
