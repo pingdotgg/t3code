@@ -1080,6 +1080,25 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows ballot-box checkboxes on ODT task-list items", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"';
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles><text:list-style style:name="Tasks"><text:list-level-style-bullet text:level="1" text:bullet-char="&#x2610;"/><text:list-level-style-bullet text:level="2" text:bullet-char="&#x2611;"/></text:list-style><text:list-style style:name="Done"><text:list-level-style-bullet text:level="1" text:bullet-char="&#x2611;"/><text:list-level-style-bullet text:level="2" text:bullet-char="&#x2612;"/></text:list-style><text:list-style style:name="Plain"><text:list-level-style-bullet text:level="1" text:bullet-char="&#x2022;"/></text:list-style></office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><text:list-style style:name="Mixed"><text:list-level-style-number text:level="1" style:num-format="1"/><text:list-level-style-bullet text:level="2" text:bullet-char="&#x2610;"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="Tasks"><text:list-item><text:p>Open</text:p><text:p>Detail</text:p><text:list><text:list-item><text:p>Sub done</text:p></text:list-item><text:list-item text:style-override="Done"><text:p>Sub x</text:p></text:list-item></text:list></text:list-item><text:list-item text:style-override="Done"><text:p>Checked</text:p><draw:frame><draw:text-box><text:list text:style-name="Tasks"><text:list-item><text:p>Box</text:p></text:list-item></text:list></draw:text-box></draw:frame></text:list-item><text:list-item text:style-override="Plain"><text:p>Bullet</text:p></text:list-item></text:list><text:list text:style-name="Mixed"><text:list-item><text:p>One</text:p><text:list><text:list-item><text:p>Nested task</text:p></text:list-item></text:list></text:list-item></text:list></office:text></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      `<ul><li data-odf-bullet="\u2610"><p>Open</p><p>Detail</p><ul><li data-odf-bullet="\u2611"><p>Sub done</p></li><li data-odf-bullet="\u2612"><p>Sub x</p></li></ul></li><li data-odf-bullet="\u2611"><p>Checked</p><ul><li data-odf-bullet="\u2610"><p>Box</p></li></ul></li><li><p>Bullet</p></li></ul><ol><li><p>One</p><ul><li data-odf-bullet="\u2610"><p>Nested task</p></li></ul></li></ol>`,
+    );
+  });
+
   it("keeps an EPUB stylesheet imported with a media type under a linked stylesheet's media", async () => {
     const archive = new JSZip()
       .file(

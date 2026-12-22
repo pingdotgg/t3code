@@ -67,6 +67,9 @@ p[data-rtf-whitespace] {
 ul[data-odf-unmarked] > li {
   list-style: none;
 }
+li[data-odf-bullet]::marker {
+  content: attr(data-odf-bullet) " ";
+}
 li[data-odf-suffix]::marker {
   content: attr(data-odf-prefix) counter(list-item, var(--odf-counter, decimal))
     attr(data-odf-suffix) " ";

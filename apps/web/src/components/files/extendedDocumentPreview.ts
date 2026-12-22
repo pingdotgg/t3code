@@ -501,6 +501,18 @@ async function odfHtml(
   );
   if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
     attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
+  const bulletChar =
+    tag === "li" && !orderedLevel
+      ? listStyles
+          .get(node.attrs["text:style-override"] || list[0])
+          ?.children.find(
+            (entry) =>
+              entry.name === "text:list-level-style-bullet" &&
+              entry.attrs["text:level"] === String(list[1]),
+          )?.attrs["text:bullet-char"]
+      : undefined;
+  if (bulletChar && ["\u2610", "\u2611", "\u2612"].includes(bulletChar))
+    attributes += ` data-odf-bullet="${escape(bulletChar)}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
