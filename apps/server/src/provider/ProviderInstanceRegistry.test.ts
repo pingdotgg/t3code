@@ -486,6 +486,27 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("reports an enabled instance that fails to start as an error, not as disabled", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("codex_2");
+      const { registry } = yield* makeProviderInstanceRegistry({
+        drivers: [CodexDriver],
+        configMap: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            // The shadow home must differ from the shared home, so creation fails.
+            config: makeCodexConfig({ homePath: "/codex-home", shadowHomePath: "/codex-home" }),
+          },
+        },
+      });
+
+      const [unavailable] = yield* registry.listUnavailable;
+      expect(unavailable?.unavailableReason).toContain("failed to create instance");
+      expect(unavailable?.status).toBe("error");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("runs Codex and Claude readiness probes from configured tilde paths", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
