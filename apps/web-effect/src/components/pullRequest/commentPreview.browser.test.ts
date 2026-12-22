@@ -16,3 +16,12 @@ it.each([
 ])("previews %s as one line of readable text", (body, expected) => {
   expect(pullRequestCommentPreview(body, "github")).toBe(expected);
 });
+
+it("expands emoji shortcodes from GitLab comments too, as apps/web (#62541)", () => {
+  expect(
+    pullRequestCommentPreview(
+      ":bulb: *Suggestion:* keep `:bulb:` and :custom_team_icon:",
+      "gitlab",
+    ),
+  ).toBe("💡 Suggestion: keep :bulb: and :custom_team_icon:");
+});
