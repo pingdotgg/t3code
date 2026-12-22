@@ -978,10 +978,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* manager.invalidateLocalStatus(repoDir);
       gitCommands.length = 0;
       yield* manager.localStatus({ cwd: repoDir }, { includeBranchChanges: false });
-      expect(
-        gitCommands.filter((args) => args.startsWith("config ")).length,
-        "redundant git config processes per status refresh",
-      ).toBe(1);
+      expect(gitCommands.filter((args) => args.startsWith("config "))).toHaveLength(1);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];

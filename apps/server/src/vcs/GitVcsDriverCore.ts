@@ -4970,7 +4970,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 }),
               ),
               // Thousands of branches can exceed the output limit; status still needs its own keys.
-              Effect.catch(() => readConfig()),
+              Effect.catchIf(
+                (error) => error.outputLength !== undefined,
+                () => readConfig(),
+              ),
             )
         ).pipe(Effect.orElseSucceed(() => null)),
         readPaths(
