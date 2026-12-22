@@ -89,6 +89,10 @@ const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown
   result._tag === "Success" && result.value === null;
 
 const ROW_CARD_COLLISION_AVOIDANCE = { fallbackAxisSide: "start" } as const;
+// Beside its row the card clears the panel's edge. Above or below it stays close: the tooltip stays
+// open while the pointer rests in the gap, which there lies over the next row.
+const rowCardSideOffset = ({ side }: { side: string }) =>
+  side === "top" || side === "bottom" ? 4 : 16;
 
 export function ThreadDetailsPrRow({
   environmentId,
@@ -102,6 +106,8 @@ export function ThreadDetailsPrRow({
   onActed,
   onStopWatching,
   composerTarget,
+  rowAbove = false,
+  rowBelow = false,
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
@@ -115,6 +121,9 @@ export function ThreadDetailsPrRow({
   onStopWatching?: (() => void) | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
+  /** Whether the pull request list continues above or below this row. */
+  rowAbove?: boolean;
+  rowBelow?: boolean;
 }) {
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -343,12 +352,15 @@ export function ThreadDetailsPrRow({
       : ({
           side: "left",
           align: "start",
-          sideOffset: 16,
+          sideOffset: rowCardSideOffset,
           collisionAvoidance: ROW_CARD_COLLISION_AVOIDANCE,
           variant: "glass",
-          // Above or below its row the card covers other rows, so there it lets the pointer through.
-          className:
-            "max-w-80 text-left whitespace-normal data-[side=bottom]:pointer-events-none data-[side=top]:pointer-events-none",
+          // Where the card covers other rows of the list, it lets the pointer through to them.
+          className: cn(
+            "max-w-80 text-left whitespace-normal",
+            rowAbove && "data-[side=top]:pointer-events-none",
+            rowBelow && "data-[side=bottom]:pointer-events-none",
+          ),
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
