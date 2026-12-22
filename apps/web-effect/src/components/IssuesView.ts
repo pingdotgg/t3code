@@ -347,13 +347,16 @@ function navigate($: Current, patch: IssueSearchPatch) {
     JSON.stringify(preferences) === JSON.stringify(currentPreferences($))
       ? []
       : [issueListPreferencesStore.save(preferences)];
+  // As apps/web, the view the menu shows stays chosen, so a change away from it reads as modified.
+  const activeViewId = viewSelection($).selected?.id ?? "";
   if (route !== undefined) {
     return {
+      activeViewId,
       localRoute: $.model.localRoute,
       commands: [Router.patchSearch(IssuesRoutes, route, patch).pipe(Command.asNoop), ...remember],
     };
   }
-  return { localRoute: next, commands: remember };
+  return { activeViewId, localRoute: next, commands: remember };
 }
 
 interface HeldList {
@@ -511,9 +514,10 @@ export const IssuesView = Html.component({
         const at = visible.findIndex((issue) => issueRefKey(issue) === selectedKey);
         const next = visible[Math.min(visible.length - 1, Math.max(0, at + delta))];
         if (next === undefined) return $;
-        const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(entryRef(next)));
         return $.evolve({
           localRoute,
+          activeViewId,
           tabs: withTab(openTabs($), entryRef(next)),
           scrollRequest: (count) => count + 1,
         }).run(...commands);
@@ -631,8 +635,8 @@ export const IssuesView = Html.component({
         // Checkbox submenus stay open for the next pick.
         const menu = group === "projects" || group === "label" ? $.model.menu : CLOSED_MENU;
         if (patch === null) return $.evolve({ menu });
-        const { localRoute, commands } = navigate($, patch);
-        return $.evolve({ localRoute, menu }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, patch);
+        return $.evolve({ localRoute, activeViewId, menu }).run(...commands);
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
@@ -649,16 +653,18 @@ export const IssuesView = Html.component({
       UpdatedOptionQuery: ($, { group, query }) =>
         $.evolve({ optionSearch: { group, typed: query } }),
       PressedClearFilters: ($) => {
-        const { localRoute, commands } = navigate($, CLEAR_FILTERS);
-        return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, CLEAR_FILTERS);
+        return $.evolve({ localRoute, activeViewId, sentQuery: "" }).run(...commands);
       },
       PressedShowAllProjects: ($) => {
-        const { localRoute, commands } = navigate($, { hideProjects: undefined });
-        return $.evolve({ localRoute }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, { hideProjects: undefined });
+        return $.evolve({ localRoute, activeViewId }).run(...commands);
       },
       UpdatedQuery: ($, { query }) => {
-        const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
-        return $.evolve({ localRoute }).run(
+        const { localRoute, activeViewId, commands } = navigate($, {
+          q: query.length === 0 ? undefined : query,
+        });
+        return $.evolve({ localRoute, activeViewId }).run(
           ...commands,
           WaitBeforeSearch.make({ query: query.trim() }).pipe(
             Command.map(() => IssuesMessage.CompletedWaitBeforeSearch({ query: query.trim() })),
@@ -669,9 +675,10 @@ export const IssuesView = Html.component({
       PressedRefresh: ($) => $.run(RefreshIssues.make({})),
       PressedLoadMore: ($) => $.loadMore("list"),
       SelectedIssue: ($, { reference }) => {
-        const { localRoute, commands } = navigate($, selectPatch(reference));
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(reference));
         return $.evolve({
           localRoute,
+          activeViewId,
           panelOpen: true,
           tabs: withTab(openTabs($), reference),
         }).run(...commands);
@@ -679,8 +686,8 @@ export const IssuesView = Html.component({
       PressedPanelTab: ($, { key }) => {
         const tab = openTabs($).find((ref) => issueRefKey(ref) === key);
         if (tab === undefined) return $;
-        const { localRoute, commands } = navigate($, selectPatch(tab));
-        return $.evolve({ localRoute, tabs: openTabs($) }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(tab));
+        return $.evolve({ localRoute, activeViewId, tabs: openTabs($) }).run(...commands);
       },
       // apps/web closes a tab; closing the shown one shows its neighbour, the last closes the panel.
       ClosedIssueTab: ($, { key }) => {
@@ -696,9 +703,10 @@ export const IssuesView = Html.component({
           return $.evolve({ tabs: rest }).run(remember);
         }
         const next = rest[Math.min(at, rest.length - 1)] ?? null;
-        const { localRoute, commands } = navigate($, selectPatch(next));
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(next));
         return $.evolve({
           localRoute,
+          activeViewId,
           tabs: rest,
           ...(next === null ? { panelMaximized: false } : {}),
         }).run(remember, ...commands);
@@ -717,7 +725,7 @@ export const IssuesView = Html.component({
       ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
       // The close-panel key closes every tab, as apps/web's.
       ClosedPanelTab: ($) => {
-        const { localRoute, commands } = navigate($, selectPatch(null));
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(null));
         // apps/web remembers each closed tab, the one in front last so it reopens first.
         const tabs = openTabs($);
         const selected = selectedOf(routeOf($).search);
@@ -726,7 +734,7 @@ export const IssuesView = Html.component({
           ...tabs.filter((ref) => issueRefKey(ref) !== front),
           ...tabs.filter((ref) => issueRefKey(ref) === front),
         ];
-        return $.evolve({ localRoute, panelMaximized: false, tabs: [] }).run(
+        return $.evolve({ localRoute, activeViewId, panelMaximized: false, tabs: [] }).run(
           ...(ordered.length === 0 ? [] : [rememberIssueTabs(ordered)]),
           ...commands,
         );

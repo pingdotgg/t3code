@@ -587,9 +587,12 @@ const WaitBeforeSearch = Command.make(
 
 /** A typed query: written to the search now, and searched once typing pauses. */
 function updateQuery($: Current, query: string) {
-  const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
+  const { localRoute, activeViewId, commands } = navigate($, {
+    q: query.length === 0 ? undefined : query,
+  });
   return {
     localRoute,
+    activeViewId,
     commands: [
       ...commands,
       WaitBeforeSearch.make({ query: query.trim() }).pipe(
@@ -835,8 +838,11 @@ function navigate($: Current, patch: SearchPatch) {
     JSON.stringify(preferences) === JSON.stringify(preferencesOfSearch(routeOf($).search))
       ? []
       : [pullRequestListPreferencesStore.save(preferences)];
+  // As apps/web, the view the menu shows stays chosen, so a change away from it reads as modified.
+  const activeViewId = viewSelection($).selected?.id ?? "";
   if (route !== undefined) {
     return {
+      activeViewId,
       localRoute: $.model.localRoute,
       commands: [
         Router.patchSearch(PullRequestsRoutes, route, patch).pipe(Command.asNoop),
@@ -844,7 +850,7 @@ function navigate($: Current, patch: SearchPatch) {
       ],
     };
   }
-  return { localRoute: next, commands: remember };
+  return { activeViewId, localRoute: next, commands: remember };
 }
 
 interface HeldList {
@@ -1211,13 +1217,16 @@ export const PullRequestsView = Html.component({
       PickedFilter: ($, { group, value }) => {
         if (group === "labels") {
           // A label is a checkbox: the menu stays open for the next one.
-          const { localRoute, commands } = navigate($, toggleLabel(routeOf($).search, value));
-          return $.evolve({ localRoute }).run(...commands);
+          const { localRoute, activeViewId, commands } = navigate(
+            $,
+            toggleLabel(routeOf($).search, value),
+          );
+          return $.evolve({ localRoute, activeViewId }).run(...commands);
         }
         const patch = pickFilter(group, value, routeOf($).search);
         if (patch === null) return $.evolve({ menu: CLOSED_MENU });
-        const { localRoute, commands } = navigate($, patch);
-        return $.evolve({ localRoute, menu: CLOSED_MENU }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, patch);
+        return $.evolve({ localRoute, activeViewId, menu: CLOSED_MENU }).run(...commands);
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
@@ -1250,17 +1259,20 @@ export const PullRequestsView = Html.component({
             })
           : $,
       PressedClearFilters: ($) => {
-        const { localRoute, commands } = navigate($, CLEAR_FILTERS);
-        return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, CLEAR_FILTERS);
+        return $.evolve({ localRoute, activeViewId, sentQuery: "" }).run(...commands);
       },
       UpdatedQuery: ($, { query }) => {
-        const { localRoute, commands } = updateQuery($, query);
-        return $.evolve({ localRoute }).run(...commands);
+        const { localRoute, activeViewId, commands } = updateQuery($, query);
+        return $.evolve({ localRoute, activeViewId }).run(...commands);
       },
       PastedQuery: ($, { query }) => {
-        const { localRoute, commands } = updateQuery($, query);
+        const { localRoute, activeViewId, commands } = updateQuery($, query);
         const resolve = resolveLink($, query);
-        return $.evolve({ localRoute }).run(...commands, ...(resolve === null ? [] : [resolve]));
+        return $.evolve({ localRoute, activeViewId }).run(
+          ...commands,
+          ...(resolve === null ? [] : [resolve]),
+        );
       },
       PressedSearchEnter: ($) => {
         const query = routeOf($).search.q ?? "";
@@ -1268,7 +1280,10 @@ export const PullRequestsView = Html.component({
         return resolve === null ? $.evolve({ sentQuery: query.trim() }) : $.run(resolve);
       },
       ResolvedPullRequestLink: ($, { reference, url }) => {
-        const { localRoute, commands } = navigate($, { q: undefined, ...selectPatch(reference) });
+        const { localRoute, activeViewId, commands } = navigate($, {
+          q: undefined,
+          ...selectPatch(reference),
+        });
         const panelReveal =
           parsePullRequestAnchor(url) === null
             ? ($.model.panelReveal ?? null)
@@ -1277,9 +1292,13 @@ export const PullRequestsView = Html.component({
                 key: pullRequestRefKey(reference),
                 url,
               };
-        return $.evolve({ localRoute, panelOpen: true, sentQuery: "", panelReveal }).run(
-          ...commands,
-        );
+        return $.evolve({
+          localRoute,
+          activeViewId,
+          panelOpen: true,
+          sentQuery: "",
+          panelReveal,
+        }).run(...commands);
       },
       CompletedWaitBeforeSearch: ($, { query }) => $.evolve({ sentQuery: query }),
       PointedAtRow: ($, { reference }) => $.run(PrefetchPullRequest.make({ reference })),
@@ -1294,17 +1313,17 @@ export const PullRequestsView = Html.component({
         ),
       PressedLoadMore: ($) => $.loadMore("list"),
       SelectedPullRequest: ($, { reference }) => {
-        const { localRoute, commands } = navigate($, selectPatch(reference));
-        return $.evolve({ localRoute, panelOpen: true }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(reference));
+        return $.evolve({ localRoute, activeViewId, panelOpen: true }).run(...commands);
       },
       ResizedPanel: ($, { width }) =>
         $.evolve({ panelWidth: width }).run(panelWidthStore.save(width)),
       ToggledPanelMaximized: ($) => $.evolve({ panelMaximized: (maximized) => !maximized }),
       ClosedPanelTab: ($) => {
-        const { localRoute, commands } = navigate($, selectPatch(null));
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(null));
         const closing = selectedOf(routeOf($).search);
         // apps/web remembers the closed tab, which Reopen Closed Tab brings back.
-        return $.evolve({ localRoute, panelMaximized: false }).run(
+        return $.evolve({ localRoute, activeViewId, panelMaximized: false }).run(
           ...(closing === null
             ? []
             : [
@@ -1324,8 +1343,8 @@ export const PullRequestsView = Html.component({
       ToggledRightPanel: ($) =>
         selectedOf(routeOf($).search) === null ? $ : $.evolve({ panelOpen: (open) => !open }),
       PickedSort: ($, { sort }) => {
-        const { localRoute, commands } = navigate($, { sort });
-        return $.evolve({ localRoute, menu: CLOSED_MENU }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, { sort });
+        return $.evolve({ localRoute, activeViewId, menu: CLOSED_MENU }).run(...commands);
       },
       PressedListKey: ($, { key }) => {
         const delta = listNavigationStep(key);
@@ -1345,8 +1364,10 @@ export const PullRequestsView = Html.component({
         const at = ordered.findIndex((entry) => pullRequestRefKey(entry) === selectedKey);
         const next = ordered[Math.min(ordered.length - 1, Math.max(0, at + delta))];
         if (next === undefined) return $;
-        const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
-        return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, selectPatch(entryRef(next)));
+        return $.evolve({ localRoute, activeViewId, scrollRequest: (count) => count + 1 }).run(
+          ...commands,
+        );
       },
       OpenedRowMenu: ($, { key, x, y, provider }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -1576,8 +1597,8 @@ export const PullRequestsView = Html.component({
       },
       RequestedStackLayerFromDetail: ($, { number }) => {
         if (selectedOf(routeOf($).search) === null) return $;
-        const { localRoute, commands } = navigate($, { number });
-        return $.evolve({ localRoute }).run(...commands);
+        const { localRoute, activeViewId, commands } = navigate($, { number });
+        return $.evolve({ localRoute, activeViewId }).run(...commands);
       },
       RequestedCheckoutFromDetail: ($, input) =>
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
