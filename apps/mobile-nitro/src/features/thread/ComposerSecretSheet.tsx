@@ -4,6 +4,7 @@ import {
   detectPastedSecret,
   pastedSecretNameProblem,
   pastedSecretReference,
+  pastedSecretValueProblem,
   secretRequestFailureMessage,
   secretRequestPrivacyNote,
   secretRequestReference,
@@ -96,12 +97,14 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const value = useRef("");
   const field = useRef<SecureTextFieldView | null>(null);
   const [hasValue, setHasValue] = useState(false);
+  const [valueProblem, setValueProblem] = useState<string | null>(null);
   const [name, setName] = useState("");
   const nameEdited = useRef(false);
   // Remounts the name field so a name read from the key's shape replaces its default value.
   const [nameField, setNameField] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const shownError = valueProblem ?? error;
   const problem = name === "" ? null : pastedSecretNameProblem(name, target.takenNames);
   const configAtom = serverEnvironment.configValueAtom(target.environmentId);
   const supportsReferences = useAtomValue(
@@ -129,6 +132,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
     setSourceId(id);
     value.current = "";
     setHasValue(false);
+    setValueProblem(null);
     setReference("");
     setError(null);
   };
@@ -136,6 +140,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const changeValue = (text: string) => {
     value.current = text.trim();
     setHasValue(value.current !== "");
+    setValueProblem(pastedSecretValueProblem(value.current, m));
     setError(null);
     if (nameEdited.current) return;
     const detected = detectPastedSecret(value.current)?.name ?? "";
@@ -146,7 +151,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   };
   const add = async () => {
     const typed = value.current;
-    if (!filled || name === "" || problem !== null || saving) return;
+    if (!filled || valueProblem !== null || name === "" || problem !== null || saving) return;
     const parsed = source === null ? undefined : secretRequestReference(source, reference);
     if (source !== null && parsed === undefined) {
       setError(source.invalidReferenceMessage);
@@ -259,9 +264,13 @@ function SheetContent(props: { readonly target: SheetTarget }) {
           />
         </View>
       </GroupedSection>
-      {problem !== null || error !== null ? (
-        <Text fontSize={13} lineHeight={18} color={error !== null ? theme.danger : theme.muted}>
-          {error ??
+      {problem !== null || shownError !== null ? (
+        <Text
+          fontSize={13}
+          lineHeight={18}
+          color={shownError !== null ? theme.danger : theme.muted}
+        >
+          {shownError ??
             (problem === "taken"
               ? m(msg("This message already has a key with that name."))
               : m(
@@ -273,7 +282,7 @@ function SheetContent(props: { readonly target: SheetTarget }) {
         label={m(msg("Add to message"))}
         tone="primary"
         fullWidth
-        disabled={!filled || name === "" || problem !== null || saving}
+        disabled={!filled || valueProblem !== null || name === "" || problem !== null || saving}
         onPress={() => void add()}
       />
     </ScrollPage>

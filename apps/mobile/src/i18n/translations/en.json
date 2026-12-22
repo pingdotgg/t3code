@@ -3157,6 +3157,7 @@
   "be8d454af1a073e6": "The key was taken out of your draft. Paste it again to retry.",
   "5b9acf8a434c232e": "Saved securely and kept private",
   "383ec0d25615ca90": ["Use a 1Password reference like ", ["example"], "."],
+  "cbc7c2decca1a04d": ["This secret is longer than the limit of ", ["max"], " characters."],
   "6e0ac92f285866e9": ["Not available on this server: ", ["hint"]],
   "a033a865a7861bfe": ["Authenticated as ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Authenticated as ", ["account"]],

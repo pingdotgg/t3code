@@ -32,11 +32,13 @@ export const SecretRequestAnswerInput = Schema.Struct({
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
+export const PASTED_SECRET_MAX_LENGTH = 4_096;
+
 /** A key pasted into the composer, kept out of chat in an owner-only file like a `file` answer. */
 export const SecretStorePastedInput = Schema.Union([
   Schema.Struct({
     threadId: ThreadId,
-    value: TrimmedNonEmptyString.check(Schema.isMaxLength(4096)),
+    value: TrimmedNonEmptyString.check(Schema.isMaxLength(PASTED_SECRET_MAX_LENGTH)),
   }),
   /** Read once through a configured secret provider; only servers advertising `pastedSecretReferences` accept it. */
   Schema.Struct({ threadId: ThreadId, reference: SecretReference }),

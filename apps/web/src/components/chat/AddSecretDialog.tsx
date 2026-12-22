@@ -2,6 +2,7 @@ import {
   configuredSecretSources,
   detectPastedSecret,
   pastedSecretNameProblem,
+  pastedSecretValueProblem,
   secretRequestPrivacyNote,
   secretRequestReference,
   type PastedSecretSource,
@@ -79,8 +80,9 @@ export function AddSecretDialog(props: {
   const trimmedName = name.trim();
   const problem =
     trimmedName === "" ? null : pastedSecretNameProblem(trimmedName, props.takenNames);
+  const valueError = source === null ? pastedSecretValueProblem(value, messages) : referenceError;
   const canAdd =
-    (source === null ? trimmedValue !== "" : reference.trim() !== "") &&
+    (source === null ? trimmedValue !== "" && valueError === null : reference.trim() !== "") &&
     trimmedName !== "" &&
     problem === null;
   const submit = () => {
@@ -140,8 +142,8 @@ export function AddSecretDialog(props: {
                       id={`${formId}-value`}
                       autoFocus
                       placeholder={gt`Paste the secret`}
-                      maxLength={4096}
                       value={value}
+                      aria-invalid={valueError !== null || undefined}
                       onChange={(event) => {
                         const next = event.currentTarget.value;
                         setValue(next);
@@ -169,9 +171,9 @@ export function AddSecretDialog(props: {
                   )}
                 </div>
               </div>
-              {referenceError !== null ? (
+              {valueError !== null ? (
                 <p role="alert" className="text-sm text-destructive">
-                  {referenceError}
+                  {valueError}
                 </p>
               ) : null}
             </div>
