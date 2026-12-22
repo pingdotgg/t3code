@@ -735,7 +735,11 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(applying.next, applied, noRemarks).changes, [
       { kind: "checks-passed", count: 2, required: true },
     ]);
-    const broken = { ...gate, status: "failure" as const, description: "Apply failed" };
+    const broken = {
+      ...gate,
+      status: "failure" as const,
+      description: "Apply failed, comment /apply to retry",
+    };
     assert.deepEqual(
       evaluatePullRequestWatch(applying.next, at("success", "success", broken), noRemarks).changes,
       [
