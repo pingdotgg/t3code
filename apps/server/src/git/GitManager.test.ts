@@ -4308,6 +4308,73 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect.each([
+    { initialBranch: "main", expectedBranch: "feature/initial-commit" },
+    { initialBranch: "feature/initial-commit", expectedBranch: "feature/initial-commit-2" },
+  ])(
+    "creates a feature branch and initial commit from unborn $initialBranch",
+    ({ initialBranch, expectedBranch }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* runGit(repoDir, ["init", "-b", initialBranch]);
+        yield* runGit(repoDir, ["config", "user.name", "Test User"]);
+        yield* runGit(repoDir, ["config", "user.email", "test@example.com"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "staged.txt"), "staged\n");
+        yield* runGit(repoDir, ["add", "staged.txt"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello unborn\n");
+
+        const { manager } = yield* makeManager();
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          featureBranch: true,
+          commitMessage: "Initial commit",
+        });
+
+        expect(result.branch).toEqual({ status: "created", name: expectedBranch });
+        expect(result.commit.status).toBe("created");
+        expect((yield* runGit(repoDir, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe(
+          expectedBranch,
+        );
+        expect((yield* runGit(repoDir, ["log", "-1", "--format=%s"])).stdout.trim()).toBe(
+          "Initial commit",
+        );
+        expect((yield* runGit(repoDir, ["branch", "--list", initialBranch])).stdout.trim()).toBe(
+          "",
+        );
+        expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+      }),
+  );
+
+  it.effect("does not create a feature branch when an unborn repository gains a commit first", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.name", "Test User"]);
+      yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(
+        manager,
+        { cwd, action: "commit", featureBranch: true, commitMessage: "Initial commit" },
+        {
+          beforeCheckout: Effect.sync(() => {
+            NodeChildProcess.execFileSync(
+              "git",
+              ["commit", "--allow-empty", "-m", "External initial commit"],
+              { cwd, stdio: "ignore" },
+            );
+          }),
+        },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain(`main is no longer checked out at ${cwd}`);
+      expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
+      expect((yield* runGit(cwd, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe("main");
+    }),
+  );
+
+  it.effect.each([
     {
       name: "a branch switch",
       start: ["switch", "main"],

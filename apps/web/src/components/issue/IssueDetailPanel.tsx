@@ -77,6 +77,7 @@ import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayou
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
+  PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
@@ -558,6 +559,13 @@ function IssueDetailContent({
     return <IssueDetailGhost seed={listEntry} />;
   }
 
+  const markdownContext = {
+    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    lineBreaks: false,
+    threadRef,
+    repository: null,
+  };
+
   const timeline: ReadonlyArray<TimelineItem> = [
     ...comments.map((c): TimelineItem => ({ kind: "comment", at: c.createdAt, comment: c })),
     ...detail.events.map((e): TimelineItem => ({ kind: "event", at: e.createdAt, event: e })),
@@ -935,14 +943,16 @@ function IssueDetailContent({
               </div>
             ) : (
               <div data-privacy={detail.body.trim().length > 0 ? "message" : undefined}>
-                <PullRequestMarkdown
-                  text={
-                    detail.body.trim().length > 0 ? detail.body : t("_No description provided._")
-                  }
-                  cwd={cwd}
-                  environmentId={environmentId}
-                  threadRef={threadRef}
-                />
+                <PullRequestMarkdownContext value={markdownContext}>
+                  <PullRequestMarkdown
+                    text={
+                      detail.body.trim().length > 0 ? detail.body : t("_No description provided._")
+                    }
+                    cwd={cwd}
+                    environmentId={environmentId}
+                    threadRef={threadRef}
+                  />
+                </PullRequestMarkdownContext>
               </div>
             )}
             {detail.reactions !== undefined ? (
@@ -1104,13 +1114,15 @@ function IssueDetailContent({
                         )}
                       </PullRequestMetaLine>
                     </h3>
-                    <PullRequestCommentBody
-                      expandedKey={`${scrollKey}:${item.comment.id}`}
-                      text={item.comment.body}
-                      cwd={cwd}
-                      environmentId={environmentId}
-                      threadRef={threadRef}
-                    />
+                    <PullRequestMarkdownContext value={markdownContext}>
+                      <PullRequestCommentBody
+                        expandedKey={`${scrollKey}:${item.comment.id}`}
+                        text={item.comment.body}
+                        cwd={cwd}
+                        environmentId={environmentId}
+                        threadRef={threadRef}
+                      />
+                    </PullRequestMarkdownContext>
                     {item.comment.reactions !== undefined ? (
                       <IssueReactionBar
                         reactions={item.comment.reactions}
