@@ -72,19 +72,83 @@ export function textDirectionIsolate(text: string): string {
 const TILDE_FENCE =
   /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<tildes>~{3,})[\s\S]*?(?:[\n\r][ \t>]*\k<tildes>|$)/
     .source;
-const BACKTICK_FENCE = /(?<!\\)(?:\\\\)*(?<!`)(?<fence>`{3,})[\s\S]*?(?:\k<fence>|$)/.source;
-// A backslash pair is literal. An odd one escapes only the first backtick of a run.
-// A span can cross a soft break, but not a blank line, including one inside a quote.
-const INLINE_CODE =
-  /(?<!\\)(?:\\\\)*(?:\\`|(?<!`))(?<span>`+)(?!`)(?:(?!(?:\r(?!\n)|\n)(?:[ \t]*>)*[ \t]*[\r\n])[\s\S])*?(?<!`)\k<span>(?!`)/
-    .source;
-const MARKDOWN_CODE_OR_URL = new RegExp(
-  `${TILDE_FENCE}|${BACKTICK_FENCE}|${INLINE_CODE}|${/<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
+const TILDE_FENCE_OR_URL = new RegExp(
+  `${TILDE_FENCE}|${/<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
   "gi",
 );
+const BLANK_LINE = /(?:\r(?!\n)|\n)(?:[ \t]*>)*[ \t]*[\r\n]/g;
 
+interface BacktickRun {
+  readonly start: number;
+  readonly end: number;
+}
+
+// Backtick code is found from an index of backtick runs, not a regex, because a regex rescans
+// the rest of the paragraph for every delimiter that never closes.
+// A backslash pair is literal. An odd one escapes only the first backtick of a run.
+// A span can cross a soft break, but not a blank line, including one inside a quote.
 function markdownProse(markdown: string): string {
-  return markdown.replace(MARKDOWN_CODE_OR_URL, " ");
+  const runs: BacktickRun[] = Array.from(markdown.matchAll(/`+/g), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  const runsByLength = new Map<number, number[]>();
+  runs.forEach((run, index) => {
+    const length = run.end - run.start;
+    const sameLength = runsByLength.get(length);
+    if (sameLength) sameLength.push(index);
+    else runsByLength.set(length, [index]);
+  });
+  const nextByLength = new Map<number, number>();
+  let blankLine = -1;
+  let prose = "";
+  let position = 0;
+
+  const blankLineFrom = (index: number) => {
+    if (blankLine < index) {
+      BLANK_LINE.lastIndex = index;
+      blankLine = BLANK_LINE.exec(markdown)?.index ?? markdown.length;
+    }
+    return blankLine;
+  };
+
+  const codeAt = (index: number): readonly [number, number] | undefined => {
+    const run = runs[index]!;
+    let codeStart = run.start;
+    while (codeStart > position && markdown[codeStart - 1] === "\\") codeStart -= 1;
+    const escaped = (run.start - codeStart) % 2 === 1;
+    const length = run.end - run.start - (escaped ? 1 : 0);
+    if (!escaped && length >= 3) {
+      let close = index + 1;
+      while (close < runs.length && runs[close]!.end - runs[close]!.start < length) close += 1;
+      return [codeStart, close < runs.length ? runs[close]!.start + length : markdown.length];
+    }
+    const sameLength = runsByLength.get(length);
+    if (!sameLength) return undefined;
+    let next = nextByLength.get(length) ?? 0;
+    while (next < sameLength.length && sameLength[next]! <= index) next += 1;
+    nextByLength.set(length, next);
+    const close = sameLength[next] === undefined ? undefined : runs[sameLength[next]!];
+    return close && close.start < blankLineFrom(run.end) ? [codeStart, close.end] : undefined;
+  };
+
+  let other: RegExpExecArray | null | undefined;
+  let runIndex = 0;
+  for (;;) {
+    if (other === undefined || (other && other.index < position)) {
+      TILDE_FENCE_OR_URL.lastIndex = position;
+      other = TILDE_FENCE_OR_URL.exec(markdown);
+    }
+    const otherStart = other?.index ?? markdown.length;
+    let code: readonly [number, number] | undefined;
+    for (; !code && runIndex < runs.length && runs[runIndex]!.start < otherStart; runIndex += 1) {
+      if (runs[runIndex]!.start >= position) code = codeAt(runIndex);
+    }
+    const [start, end] = code ?? (other ? [other.index, other.index + other[0].length] : []);
+    if (start === undefined || end === undefined) return prose + markdown.slice(position);
+    prose += `${markdown.slice(position, start)} `;
+    position = end;
+  }
 }
 
 /**
