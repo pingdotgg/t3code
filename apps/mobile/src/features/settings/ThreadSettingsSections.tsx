@@ -1,5 +1,5 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -25,6 +25,8 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { planAutoSettleSettingsSync, type AutoSettleSettings } from "./autoSettleSettingsSync";
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
@@ -122,6 +124,7 @@ export function SettingsLabsRouteScreen() {
             {gt`Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.`}
           </Text>
         </View>
+        <ToolCallVisibilitySection />
         <MachineBetaSection
           title={gt`Thread groups`}
           icon="square.grid.2x2"
@@ -152,6 +155,7 @@ export function SettingsLabsRouteScreen() {
           setting="mcpGatewayEnabled"
           description={gt`T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.`}
         />
+        <LegacySettingsSection />
       </ScrollView>
     </SettingsScreen>
   );
@@ -429,6 +433,77 @@ function MachineBetaSection({
         })}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
+const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
+  readonly value: ToolCallVisibility;
+  readonly label: string;
+}> = [
+  { value: "showAll", label: msg("Show all") },
+  { value: "hideSuccessful", label: msg("Hide successful") },
+  { value: "hideAll", label: msg("Hide all") },
+  { value: "viewedImagesOnly", label: msg("Only viewed images") },
+  { value: "zen", label: msg("Zen") },
+];
+
+function ToolCallVisibilitySection() {
+  const gt = useGT();
+  const m = useMessages();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const selected = AsyncResult.isSuccess(preferences)
+    ? (preferences.value.toolCallVisibility ?? "showAll")
+    : null;
+
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt`Beta: Tool calls in chat`}>
+        {TOOL_CALL_VISIBILITY_OPTIONS.map((option, index) => (
+          <ListChoiceRow
+            key={option.value}
+            label={m(option.label)}
+            selected={selected === option.value}
+            separated={index > 0}
+            disabled={selected === null}
+            onPress={() => savePreferences({ toolCallVisibility: option.value })}
+          />
+        ))}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen
+          shows only final answers. Approvals, questions, and errors always show.
+        </T>
+      </Text>
+    </View>
+  );
+}
+
+function LegacySettingsSection() {
+  const gt = useGT();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const planModeEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.planModeEnabled === true;
+
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt`Legacy`}>
+        <SettingsSwitchRow
+          icon="hammer"
+          label={gt`Plan Mode`}
+          value={planModeEnabled}
+          onValueChange={(value) => savePreferences({ planModeEnabled: value })}
+        />
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        <T>
+          Opt into retired interfaces kept for compatibility. Plan Mode restores the Build/Plan
+          control; otherwise every task runs in Build mode.
+        </T>
+      </Text>
     </View>
   );
 }

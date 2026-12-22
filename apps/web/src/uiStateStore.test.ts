@@ -1,4 +1,5 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -18,6 +19,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectOrder: [],
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
+    lastNewThreadProjectRef: null,
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -66,6 +68,18 @@ describe("uiStateStore pure functions", () => {
 });
 
 describe("parsePersistedState", () => {
+  it("restores a valid new-thread project choice", () => {
+    const projectRef = scopeProjectRef(EnvironmentId.make("env-1"), ProjectId.make("project-1"));
+    expect(
+      parsePersistedState({ lastNewThreadProjectRef: projectRef }).lastNewThreadProjectRef,
+    ).toEqual(projectRef);
+    expect(
+      parsePersistedState({
+        lastNewThreadProjectRef: { environmentId: "", projectId: "project-1" },
+      }).lastNewThreadProjectRef,
+    ).toBeNull();
+  });
+
   it("hydrates raw UI-owned state without server entities", () => {
     const parsed = parsePersistedState({
       sidebarExcludedEnvironmentIds: ["studio", "", " ", "offline-host", "studio"],
@@ -92,6 +106,7 @@ describe("parsePersistedState", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
+      lastNewThreadProjectRef: null,
       pullRequestMergeMethod: "merge",
     });
   });
@@ -194,10 +209,20 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
       sidebarExcludedEnvironmentIds: ["studio"],
+      lastNewThreadProjectRef: null,
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("persists the last project used for a new thread", () => {
+    const projectRef = scopeProjectRef(EnvironmentId.make("env-1"), ProjectId.make("project-1"));
+    persistState(makeUiState({ lastNewThreadProjectRef: projectRef }));
+    const persisted = JSON.parse(
+      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
+    ) as PersistedUiState;
+    expect(parsePersistedState(persisted).lastNewThreadProjectRef).toEqual(projectRef);
   });
 });

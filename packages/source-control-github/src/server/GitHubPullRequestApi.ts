@@ -1936,12 +1936,19 @@ export const make = Effect.gen(function* () {
         100,
         (requestedReviewers) => readCore(detailedChecks, requestedReviewers),
       );
+      if (result.repository?.pullRequest?.baseRef?.requiredCheckRules?.pageInfo.hasNextPage) {
+        return yield* readError(
+          input.cwd,
+          target.operation,
+          new Error("Required checks read is incomplete."),
+        );
+      }
       let core = yield* found(target)(toPullRequestCore(result));
       if (core.checksTruncated) {
         const all = yield* readAllCheckContexts(input, toPullRequestCheckContextsPage(result)!);
         core = {
           ...core,
-          ...pullRequestChecksFromContexts(all.contexts),
+          ...pullRequestChecksFromContexts(all.contexts, core.requiredCheckContexts),
           checksTruncated: all.truncated,
         };
       }

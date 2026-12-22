@@ -4,6 +4,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  formatCreditBalance,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -246,6 +247,9 @@ function SegmentPopover({
               ? gt`${{ elapsed: usageLimitDisplayPercent(timeLeft, true) }}% used by now`
               : gt`${{ timeLeft }}% left by now`}
           </Row>
+        ) : null}
+        {account.limits.credits ? (
+          <Row label={gt`Credits`}>{formatCreditBalance(account.limits.credits)}</Row>
         ) : null}
         {reset && reset.restoresPercent > 0 ? (
           <Row label={gt({ context: "a reset credit restores part of the pool" })`Restores`}>
@@ -780,10 +784,12 @@ function ExternalUsageInfo({ link }: { readonly link: ExternalUsageLink }) {
 
 function PoolSection({
   pool,
+  presentations,
   now,
   links,
 }: {
   readonly pool: LimitPool;
+  readonly presentations: LimitPresentations;
   readonly now: number;
   readonly links: readonly ExternalUsageLink[];
 }) {
@@ -822,6 +828,28 @@ function PoolSection({
           />
         );
       })}
+      {pool.accounts.flatMap((account) =>
+        account.limits.credits
+          ? [
+              <div
+                key={account.key}
+                className="flex items-center justify-between gap-4 rounded-xl border p-4 text-sm"
+              >
+                <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
+                  <AccountAvatar
+                    account={account}
+                    badgeText={pickerInitials(account, presentations)}
+                  />
+                  {pool.accounts.length > 1 ? <AccountName account={account} /> : null}
+                  <T>Credits remaining</T>
+                </span>
+                <span className="font-medium tabular-nums">
+                  {formatCreditBalance(account.limits.credits)}
+                </span>
+              </div>,
+            ]
+          : [],
+      )}
     </section>
   );
 }
@@ -860,6 +888,7 @@ export function UsageLimitsPooled({
           <Fragment key={pool.driver}>
             <PoolSection
               pool={pool}
+              presentations={presentations}
               now={now}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />

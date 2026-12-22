@@ -1,7 +1,10 @@
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
+import { readPreparedConnection } from "../../state/session";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { prepareRevertedMessageAttachments } from "../ChatView.logic";
+import { randomUUID } from "../../lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunEditStore,
@@ -35,7 +38,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { Atom } from "effect/reactivity";
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
 import {
   composerDraftHasUserContent,
@@ -65,7 +68,6 @@ import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
-import { readPreparedConnection } from "../../state/session";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -85,6 +87,7 @@ import {
   isQueuedFileAttachment,
   prepareQueuedEditAttachments,
   recoverQueuedMessageEdit,
+  restoreQueuedMessage,
 } from "./queuedMessageEdit";
 import type { EditQueuedRunRequest } from "./QueuedRunsControl";
 import type { QueuedMessageStashMove } from "./useComposerStash";
@@ -238,6 +241,10 @@ export function useQueuedRunEdit(input: {
   readonly serverProjection: ThreadStructure | null;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
+  readonly createAttachmentAssetUrl: Parameters<
+    typeof prepareRevertedMessageAttachments
+  >[0]["createAssetUrl"];
+  readonly setThreadError: (threadId: ThreadId, error: string | null) => void;
 }) {
   const m = useMessages();
   const {
@@ -249,14 +256,27 @@ export function useQueuedRunEdit(input: {
     serverProjection,
     promptRef,
     composerRef,
+    createAttachmentAssetUrl,
+    setThreadError,
   } = input;
   const editQueuedRunCommand = useEditQueuedRunCommand();
   const promoteQueuedRun = useAtomCommand(threadEnvironment.promoteQueuedRun);
-  const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const cancelQueuedRunCommand = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    reportFailure: false,
+  });
+  const cancelEditedQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const currentThreadIdRef = useRef(activeThreadId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Publishes the committed thread for asynchronous queue commands to reject navigation races.
+  useEffect(() => {
+    currentThreadIdRef.current = activeThreadId;
+  }, [activeThreadId]);
+  const saveInFlightRef = useRef(false);
+  const [isPausing, setIsSaving] = useState(false);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
   const editing = activeThreadId === null ? null : storedEdit;
-  const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const saving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
+  const isSaving = isPausing || saving;
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
@@ -325,16 +345,53 @@ export function useQueuedRunEdit(input: {
   const isSaveInFlight = () => editKey in appAtomRegistry.get(queuedRunEdits.savingAtom);
 
   // `resume` reopens an edit whose draft outlived it, keeping what the draft holds.
-  const openEdit = (request: EditQueuedRunRequest, resume: boolean) => {
-    if (activeThreadId === null || isSaveInFlight()) return;
+  const openEdit = async (request: EditQueuedRunRequest, resume: boolean) => {
+    if (activeThreadId === null || isSaveInFlight() || saveInFlightRef.current) return;
+    if (!resume && editing !== null && !isSaving) return;
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
-    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     // Another mount of the thread, or a StrictMode replay, may have reopened or settled it already.
     if (
       resume &&
-      (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
+      (queuedRunEdits.get(editKey) !== null ||
+        !composerDraftHasUserContent(useComposerDraftStore.getState().getComposerDraft(target)))
     )
       return;
+    // The queue pauses while a message is edited; a reloaded edit may still hold that pause.
+    if (serverProjection?.runs.find((run) => run.id === request.runId)?.queueEditing !== true) {
+      saveInFlightRef.current = true;
+      setIsSaving(true);
+      const result = await editQueuedRunCommand({
+        environmentId,
+        input: {
+          threadId: activeThreadId,
+          runId: request.runId,
+          text: request.text,
+          editing: true,
+        },
+      });
+      saveInFlightRef.current = false;
+      setIsSaving(false);
+      if (result._tag === "Failure") {
+        setThreadError(
+          activeThreadId,
+          m(msg("Could not pause the queue for editing. The message may have already started.")),
+        );
+        return;
+      }
+      if (currentThreadIdRef.current !== activeThreadId) {
+        await editQueuedRunCommand({
+          environmentId,
+          input: {
+            threadId: activeThreadId,
+            runId: request.runId,
+            text: request.text,
+            editing: false,
+          },
+        });
+        return;
+      }
+    }
+    const savedDraft = useComposerDraftStore.getState().getComposerDraft(target);
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
@@ -486,7 +543,7 @@ export function useQueuedRunEdit(input: {
   useEffect(() => {
     if (savedEditRun === undefined || savedEditMessage === undefined) return;
     if (activeThreadId === null || resumeBlocked) return;
-    resumeEdit({
+    void resumeEdit({
       runId: savedEditRun.id,
       messageId: savedEditMessage.id,
       text: savedEditMessage.text,
@@ -494,8 +551,26 @@ export function useQueuedRunEdit(input: {
     });
   }, [savedEditRun, savedEditMessage, activeThreadId, resumeBlocked, resumeEdit]);
 
-  const cancelEdit = useStableCallback(() => {
-    if (editing === null || isSaveInFlight()) return;
+  const cancelEdit = useStableCallback(async () => {
+    if (editing === null || isSaveInFlight() || saveInFlightRef.current) return;
+    saveInFlightRef.current = true;
+    const result = await editQueuedRunCommand({
+      environmentId,
+      input: {
+        threadId: editing.threadId,
+        runId: editing.runId,
+        text: editing.originalText,
+        editing: false,
+      },
+    });
+    saveInFlightRef.current = false;
+    if (result._tag === "Failure") {
+      setThreadError(
+        editing.threadId,
+        m(msg("Could not cancel the edit. Try again after reconnecting.")),
+      );
+      return;
+    }
     clearEditDraft(editing.runId);
     queuedRunEdits.end(editKey);
     focusComposerSoon();
@@ -503,14 +578,15 @@ export function useQueuedRunEdit(input: {
   /** Cancels the queued run of an edit already written to the stash. */
   const removeEditedRun = useStableCallback(async (move: QueuedMessageStashMove) => {
     // Keeps the edit open, and out of the run-left-queue recovery, until the cancel settles.
-    const finishRemoval = editing === null ? null : queuedRunEdits.startSave(editKey);
+    const finishRemoval =
+      editing === null || saveInFlightRef.current ? null : queuedRunEdits.startSave(editKey);
     if (editing === null || finishRemoval === null) {
       move.unstash();
       return false;
     }
     const { threadId, runId } = editing;
     const draftBeforeCancel = useComposerDraftStore.getState().getComposerDraft(draftTarget);
-    const result = await cancelQueuedRun({ environmentId, input: { threadId, runId } });
+    const result = await cancelEditedQueuedRun({ environmentId, input: { threadId, runId } });
     if (result._tag !== "Success") {
       move.unstash();
       finishRemoval(false);
@@ -540,6 +616,108 @@ export function useQueuedRunEdit(input: {
     }
     return true;
   });
+  const removeQueuedRun = async (request: EditQueuedRunRequest) => {
+    if (activeThreadId === null || editing !== null || saveInFlightRef.current) return;
+    const input = {
+      threadId: activeThreadId,
+      runId: request.runId,
+      text: request.text,
+    };
+    const paused = await editQueuedRunCommand({
+      environmentId,
+      input: {
+        ...input,
+        editing: true,
+      },
+    });
+    if (paused._tag === "Failure") return;
+    await (async () => {
+      const connection = readPreparedConnection(environmentId);
+      if (!connection) throw new Error("The environment is not connected.");
+      const files = await prepareRevertedMessageAttachments({
+        message: {
+          attachments: request.attachments,
+        },
+        environmentId,
+        httpBaseUrl: connection.httpBaseUrl,
+        createAssetUrl: createAttachmentAssetUrl,
+      });
+      const draft = useComposerDraftStore.getState().getComposerDraft(threadDraftTarget);
+      if (
+        (draft?.images.length ?? 0) + (draft?.files.length ?? 0) + files.length >
+        PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+      )
+        throw new Error("Make room for this message's attachments in the composer first.");
+      const result = await cancelQueuedRunCommand({
+        environmentId,
+        input,
+      });
+      if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+      const images: ComposerImageAttachment[] = [];
+      const restoredFiles: ComposerFileAttachment[] = [];
+      files.forEach((file, index) => {
+        const original = request.attachments[index]!;
+        const attachment = {
+          id: randomUUID(),
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+        };
+        if (original.type === "image")
+          images.push({
+            ...attachment,
+            type: "image",
+            previewUrl: URL.createObjectURL(file),
+            ...("source" in original
+              ? {
+                  source: original.source,
+                }
+              : {}),
+          });
+        else
+          restoredFiles.push({
+            ...attachment,
+            type: "file",
+            ...(original.type === "file" && "source" in original
+              ? {
+                  source: original.source,
+                }
+              : {}),
+          });
+      });
+      const prompt = restoreQueuedMessage({
+        threadId: activeThreadId,
+        target: threadDraftTarget,
+        text: request.text,
+        context: serverProjection?.messages.find((message) => message.id === request.messageId)
+          ?.context,
+        images,
+        files: restoredFiles,
+      });
+      if (currentThreadIdRef.current === activeThreadId) {
+        promptRef.current = prompt;
+        composerRef.current?.resetCursorState({
+          prompt,
+          cursor: prompt.length,
+        });
+        focusComposerSoon();
+      }
+    })().catch(async (error) => {
+      await editQueuedRunCommand({
+        environmentId,
+        input: {
+          ...input,
+          editing: false,
+        },
+      });
+      setThreadError(
+        activeThreadId,
+        thrownErrorMessage(error, m) ??
+          m(msg("Could not return the queued message to the composer.")),
+      );
+    });
+  };
   const removeEditingAttachment = useStableCallback((attachmentId: string) => {
     const removed = editing?.existingAttachments.find(
       (attachment) => attachment.id === attachmentId,
@@ -717,6 +895,7 @@ export function useQueuedRunEdit(input: {
     editingAttachments,
     removedEditingAttachments,
     beginEdit,
+    removeQueuedRun,
     cancelEdit,
     canMoveEditToStash,
     removeEditedRun,

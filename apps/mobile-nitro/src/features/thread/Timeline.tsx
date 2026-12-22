@@ -2046,8 +2046,8 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
       return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
-    case "viewed-images":
-      return <ViewedImagesEntry images={entry.images} />;
+    case "viewed-image":
+      return <ViewedImagesEntry images={[{ path: entry.imagePath, pending: false }]} />;
     case "html-render":
       return <HtmlRenderEntry entry={entry} />;
     case "home-widget":
@@ -2096,7 +2096,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
 }
 
 function ViewedImagesEntry(props: {
-  readonly images: Extract<ThreadFeedEntry, { type: "viewed-images" }>["images"];
+  readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
 }) {
   const { threadRef } = useActions();
   return <ViewedImages threadRef={threadRef} images={props.images} />;

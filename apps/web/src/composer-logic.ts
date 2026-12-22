@@ -1,5 +1,7 @@
 import "./composer-markdown-math";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import { mSource, msg } from "gt-react";
+import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type {
   AssistantCitation,
   EnvironmentId,
@@ -19,18 +21,56 @@ import {
 } from "@t3tools/client-runtime/composer-editor/mentions";
 
 import {
+  formatShortcutLabel,
   resolveShortcutCommand,
   type ShortcutEventLike,
   type ShortcutMatchContext,
 } from "./keybindings";
+import { isMacPlatform } from "./lib/utils";
+import type { MessageResolver } from "./i18n/messages";
 
 export {
   detectComposerTrigger,
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "plan"
+  | "default"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+
+export function shouldHandleComposerMenuKey(
+  event: ShortcutEventLike,
+  submissionIntent: ComposerSubmissionIntent | null,
+): boolean {
+  // Plain Enter accepts suggestions even when new threads start in the background.
+  const isPlainEnter =
+    event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+  return (
+    isPlainEnter ||
+    submissionIntent === null ||
+    (submissionIntent === "foreground" && !event.metaKey && !event.ctrlKey)
+  );
+}
+
+export function isQueuedComposerDispatchMode(mode: ComposerDispatchMode): boolean {
+  return mode === "queue" || mode === "next-tool";
+}
+
+/** The alternate shortcut swaps the configured timing with after-turn delivery. */
+export function followUpBehaviorForSubmission(
+  preference: ClientSettings["followUpBehavior"],
+  intent: ComposerSubmissionIntent,
+): ClientSettings["followUpBehavior"] {
+  if (intent !== "alternate") return preference;
+  return preference === "queue" ? "next-tool" : "queue";
+}
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
@@ -62,6 +102,7 @@ export function composerSubmissionIntentForKey(input: {
   isDraftThread: boolean;
   isRunning?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
+  startThreadsInBackground?: boolean;
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
@@ -94,7 +135,13 @@ export function composerSubmissionIntentForKey(input: {
     }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
-  if (command === "composer.sendBackground" && input.isDraftThread) return "background";
+  if (command === "composer.sendBackground" && input.isDraftThread) {
+    const isAlternateEnter =
+      event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    return isAlternateEnter && input.startThreadsInBackground !== false
+      ? "foreground"
+      : "background";
+  }
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
   if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";
   // `useChatShortcuts` consumes `thread.steerQueuedMessage` whenever a queued message exists,
@@ -112,9 +159,94 @@ export function composerSubmissionIntentForKey(input: {
     !event.ctrlKey
   )
     return null;
-  return "foreground";
+  return input.isDraftThread && input.startThreadsInBackground !== false
+    ? "background"
+    : "foreground";
 }
 
+/** Resolve hints through the same shortcut rules as the editor, including custom bindings. */
+export function composerSubmissionHints(
+  input: Omit<Parameters<typeof composerSubmissionIntentForKey>[0], "event" | "context"> & {
+    context?: Partial<ShortcutMatchContext>;
+    followUpBehavior: ClientSettings["followUpBehavior"];
+    isEditingQueuedMessage?: boolean;
+    resolve?: MessageResolver;
+  },
+): string {
+  const platform = input.platform ?? navigator.platform;
+  const mac = isMacPlatform(platform);
+  const resolve = input.resolve ?? mSource;
+  const actionFor = (intent: ComposerSubmissionIntent) => {
+    if (input.isEditingQueuedMessage) return resolve(msg("Update queued message"));
+    if (intent === "background" && !input.isDraftThread) {
+      return resolve(msg("Send and start a new thread"));
+    }
+    if (input.isRunning) {
+      const timing = followUpBehaviorForSubmission(input.followUpBehavior, intent);
+      return timing === "queue"
+        ? resolve(msg("Queue after current turn"))
+        : timing === "next-tool"
+          ? resolve(msg("Queue after next tool call"))
+          : resolve(msg("Steer immediately"));
+    }
+    return intent === "background"
+      ? input.isDraftThread
+        ? resolve(msg("Start thread in background"))
+        : resolve(msg("Send and start a new thread"))
+      : resolve(msg("Send message"));
+  };
+  const hints = new Map<string, Set<string>>();
+  const add = (intent: ComposerSubmissionIntent, label: string) => {
+    const action = actionFor(intent);
+    const labels = hints.get(action) ?? new Set<string>();
+    labels.add(label);
+    hints.set(action, labels);
+  };
+  add(
+    input.isDraftThread && input.startThreadsInBackground !== false ? "background" : "foreground",
+    "Click",
+  );
+  if (input.isRunning) add("alternate", mac ? "⌘-click" : "Ctrl-click");
+  if (!input.isSoftwareKeyboardOpen) {
+    const enter = {
+      key: "enter",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      modKey: false,
+    };
+    const shortcuts = [
+      enter,
+      { ...enter, modKey: true },
+      ...input.keybindings
+        .filter((binding) =>
+          [
+            "composer.sendAlternate",
+            "composer.sendBackground",
+            "composer.sendAndNewThread",
+          ].includes(binding.command),
+        )
+        .map((binding) => binding.shortcut),
+    ];
+    for (const shortcut of shortcuts) {
+      const event = {
+        ...shortcut,
+        key: shortcut.key === "enter" ? "Enter" : shortcut.key,
+        metaKey: shortcut.metaKey || (shortcut.modKey && mac),
+        ctrlKey: shortcut.ctrlKey || (shortcut.modKey && !mac),
+      };
+      const intent = composerSubmissionIntentForKey({
+        ...input,
+        context: input.context ?? {},
+        platform,
+        event,
+      });
+      if (intent) add(intent, formatShortcutLabel(shortcut, platform));
+    }
+  }
+  return [...hints].map(([action, labels]) => `${[...labels].join(" or ")}: ${action}`).join("\n");
+}
 function clampCursor(text: string, cursor: number): number {
   if (!Number.isFinite(cursor)) return text.length;
   return Math.max(0, Math.min(text.length, Math.floor(cursor)));
@@ -253,6 +385,18 @@ export function composerStateAtPromptEnd(
     cursor,
     trigger: literalText ? null : detectComposerTrigger(text, text.length),
   };
+}
+
+export function parseStandaloneComposerSlashCommand(
+  text: string,
+): Extract<ComposerSlashCommand, "plan" | "default"> | null {
+  const match = /^\/(plan|default)\s*$/i.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const command = match[1]?.toLowerCase();
+  if (command === "plan") return "plan";
+  return "default";
 }
 
 /**

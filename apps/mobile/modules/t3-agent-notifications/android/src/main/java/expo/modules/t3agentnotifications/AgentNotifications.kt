@@ -139,7 +139,7 @@ object AgentNotifications {
   }
 
   // The relay sends this hash instead of the account id, which FCM would see.
-  private fun userHash(userId: String, deviceId: String): String =
+  fun userHash(userId: String, deviceId: String): String =
     MessageDigest.getInstance("SHA-256").digest("$userId:$deviceId".toByteArray())
       .joinToString("") { "%02x".format(it) }
 
@@ -378,6 +378,8 @@ object AgentNotifications {
     Intent(context, AgentActivityExpiryReceiver::class.java),
     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
   )
+
+  fun stopActivity(context: Context) = cancelActivity(context)
 
   private fun cancelActivity(context: Context) {
     manager(context).cancel(ACTIVITY_TAG, ACTIVITY_ID)

@@ -13,6 +13,7 @@ import {
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { LanguageSettingsSection } from "./SettingsLanguageRouteScreen";
 import { NewThreadSettingsSection, WorkingSectionSettings } from "./ThreadSettingsSections";
@@ -74,6 +75,19 @@ export function SettingsProjectGroupingRouteScreen() {
               }}
             />
           ))}
+        </SettingsSection>
+        <SettingsSection title={gt`Confirmations`}>
+          <SettingsSwitchRow
+            icon="pin"
+            label={gt`Confirm thread unpinning`}
+            subtitle={gt`Ask before unpinning a thread from the pinned section.`}
+            value={
+              !AsyncResult.isSuccess(preferencesResult) ||
+              !preferencesResult.value.skipThreadUnpinConfirmation
+            }
+            disabled={!preferencesReady}
+            onValueChange={(value) => savePreferences({ skipThreadUnpinConfirmation: !value })}
+          />
         </SettingsSection>
         <WorkingSectionSettings />
         <NewThreadSettingsSection />

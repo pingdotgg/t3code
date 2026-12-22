@@ -7,7 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
-import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { PortalContainerContext } from "../ui/portal-container";
 import {
   focusRequestedPermission,
@@ -19,8 +19,9 @@ import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfi
 
 const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
 
-// Mirrors the overflow menu, which holds the Permissions section.
+// Mirrors the overflow menu: mode radio items first, then the Permissions section.
 function OverflowMenu() {
+  const [interaction, setInteraction] = useState("plan");
   const [mode, setMode] = useState<RuntimeMode>("full-access");
   const composerMenuProps = useComposerMenuProps();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -29,6 +30,10 @@ function OverflowMenu() {
       <Menu onOpenChangeComplete={(open) => focusRequestedPermission(open, triggerRef.current)}>
         <MenuTrigger ref={triggerRef}>More</MenuTrigger>
         <MenuPopup {...composerMenuProps}>
+          <MenuRadioGroup value={interaction} onValueChange={setInteraction}>
+            <MenuRadioItem value="default">Chat</MenuRadioItem>
+            <MenuRadioItem value="plan">Plan</MenuRadioItem>
+          </MenuRadioGroup>
           <ComposerPermissionsSection
             runtimeMode={mode}
             runtimeModeOptions={options}
@@ -41,12 +46,15 @@ function OverflowMenu() {
   );
 }
 
-it("reaches Permissions with arrow keys, previews, and picks with Enter", async () => {
+it("reaches Permissions from the mode items with arrow keys, previews, and picks with Enter", async () => {
   await using screen = await render(<OverflowMenu />, { router: false }); // no routes involved
   const trigger = screen.getByRole("button", { name: "More" });
   await userEvent.tab();
   await expect.element(trigger).toHaveFocus();
   await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Chat" })).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}");
   const supervised = page.getByRole("menuitemradio", { name: "Supervised" });
   await expect.element(supervised).toHaveFocus();
   await expect
@@ -60,7 +68,10 @@ it("reaches Permissions with arrow keys, previews, and picks with Enter", async 
   await userEvent.keyboard("{ArrowLeft}{ArrowLeft}");
   await expect.element(page.getByRole("menuitemradio", { name: "Supervised" })).toHaveFocus();
 
-  await userEvent.keyboard("{ArrowDown}{Enter}");
+  await userEvent.keyboard("{ArrowUp}");
+  await expect.element(page.getByRole("menuitemradio", { name: "Plan" })).toHaveFocus();
+
+  await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
   await expect.element(screen.getByRole("status")).toHaveTextContent("auto-accept-edits");
   await expect
     .element(page.getByRole("menuitemradio", { name: "Supervised" }))

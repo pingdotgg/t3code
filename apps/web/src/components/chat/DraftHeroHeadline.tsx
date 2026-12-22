@@ -62,6 +62,7 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { useUiStateStore } from "~/uiStateStore";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -127,7 +128,6 @@ export function DraftHeroHeadline({
             (projectRef) => scopedProjectKey(projectRef) === scopedProjectKey(activeProjectRef),
           ),
         ) ?? null);
-  const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
@@ -166,6 +166,8 @@ export function DraftHeroHeadline({
       return;
     }
     pendingScratchRef.current = null;
+    const projectRef = scopeProjectRef(project.environmentId, project.id);
+    useUiStateStore.getState().setLastNewThreadProjectRef(projectRef);
     if (!moveDraftToProject(draftId, project)) {
       const projectRef = scopeProjectRef(project.environmentId, project.id);
       const group = useComposerDraftStore.getState().getDraftSession(draftId)?.group;
@@ -192,7 +194,7 @@ export function DraftHeroHeadline({
     <DraftHeroProjectPicker
       pickableGroups={pickableGroups}
       activeProjectRef={activeProjectRef}
-      activeProjectKey={activeProjectKey}
+      activeProjectGroup={activeProjectGroup}
       resolvedProjectTitle={resolvedProjectTitle}
       isScratchDraft={isScratchDraft}
       showProjectEnvironments={showProjectEnvironments}
@@ -287,7 +289,7 @@ export function DraftHeroHeadline({
 function DraftHeroProjectPicker({
   pickableGroups,
   activeProjectRef,
-  activeProjectKey,
+  activeProjectGroup,
   resolvedProjectTitle,
   isScratchDraft,
   showProjectEnvironments,
@@ -300,7 +302,7 @@ function DraftHeroProjectPicker({
 }: {
   readonly pickableGroups: readonly SidebarProjectSnapshot[];
   readonly activeProjectRef: ScopedProjectRef | null;
-  readonly activeProjectKey: string;
+  readonly activeProjectGroup: SidebarProjectSnapshot | null;
   readonly resolvedProjectTitle: string | null;
   readonly isScratchDraft: boolean;
   readonly showProjectEnvironments: boolean;
@@ -312,6 +314,7 @@ function DraftHeroProjectPicker({
   readonly onOpenAddProject: () => void;
 }) {
   const gt = useGT();
+  const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const triggerLabel = isScratchDraft
     ? gt`No project`
     : (resolvedProjectTitle ?? gt`Choose a project`);
@@ -434,6 +437,11 @@ function DraftHeroProjectPicker({
             />
           }
         >
+          {activeProjectGroup && !isScratchDraft ? (
+            <span aria-hidden="true" className="inline-flex shrink-0">
+              <ProjectFavicon project={activeProjectGroup} className="size-[0.8em] shrink-0" />
+            </span>
+          ) : null}
           <DraftProjectName value={triggerLabel} singleLine />
         </TooltipTrigger>
         {resolvedProjectTitle && !isScratchDraft ? (

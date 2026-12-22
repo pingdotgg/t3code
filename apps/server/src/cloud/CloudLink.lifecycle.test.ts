@@ -1,8 +1,12 @@
+import * as Duration from "effect/Duration";
+import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -22,6 +26,7 @@ import { writeServiceState } from "../serviceLauncher.ts";
 import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STATE_FILE,
+  SERVICE_RESTART_INTENT_FILE,
   type ServiceUpdateRecord,
 } from "./serviceProtocol.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -135,6 +140,22 @@ describe("releaseManagedTunnelOnShutdown", () => {
         }),
       );
     });
+
+  const writeRestartMarker = Effect.fn("test.writeRestartMarker")(function* (
+    markerFile = DESKTOP_UPDATE_RESTART_MARKER_FILE,
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const config = yield* ServerConfigModule.ServerConfig;
+    const runtimeDir = path.join(config.baseDir, "runtime");
+    const markerPath = path.join(runtimeDir, markerFile);
+    yield* fs.makeDirectory(runtimeDir, { recursive: true });
+    yield* fs.writeFileString(markerPath, "");
+    // Jumping TestClock to the real mtime would run decades of the link's timers.
+    // Node reads numeric file times as seconds.
+    const nowSeconds = (yield* Clock.currentTimeMillis) / 1000;
+    yield* fs.utimes(markerPath, nowSeconds, nowSeconds);
+  });
 
   function makeReleaseHarness(
     secrets: Iterable<readonly [string, string]> = [],
@@ -423,6 +444,31 @@ describe("releaseManagedTunnelOnShutdown", () => {
       expect(applyConfigCalls).toEqual([]);
       expect(requests).toEqual([]);
       expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
+    }).pipe(run);
+  });
+
+  it.effect("keeps the tunnel once across service install or restart", () => {
+    const { values, applyConfigCalls, requests, run } = makeReleaseHarness(managedLinkSecrets);
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE);
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(false);
+      expect(applyConfigCalls).toEqual([]);
+      expect(requests).toEqual([]);
+      expect(values.has(CLOUD_ENDPOINT_RUNTIME_CONFIG)).toBe(true);
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(true);
+      expect(requests).toHaveLength(1);
+    }).pipe(run);
+  });
+
+  it.effect("releases the tunnel when a service restart intent is stale", () => {
+    const { requests, run } = makeReleaseHarness(managedLinkSecrets);
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* writeRestartMarker(SERVICE_RESTART_INTENT_FILE);
+      yield* TestClock.adjust(Duration.minutes(2));
+      expect(yield* link.releaseManagedTunnelOnShutdown()).toBe(true);
+      expect(requests).toHaveLength(1);
     }).pipe(run);
   });
 

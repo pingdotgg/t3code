@@ -108,6 +108,10 @@ describe("composer list indentation", () => {
     },
   );
 
+  it("leaves a top-level item alone so Shift+Tab can still switch Build/Plan", () => {
+    expect(listOutdentForTab("- item", 6, 6)).toBeNull();
+  });
+
   // regression: #54824 Tab over a multi-line selection must indent every selected item
   it("indents every selected bullet line by one level", () => {
     const value = "- test\n- test\n- test\n  - test\n    - test";

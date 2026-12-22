@@ -2,7 +2,8 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -14,7 +15,7 @@ import { HostedEmptyState } from "../components/HostedEmptyState";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
-import { pickHomeProject } from "../homeDraft";
+import { findRememberedHomeProject, pickHomeProject } from "../homeDraft";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import {
@@ -28,7 +29,9 @@ import {
   useEnvironments,
   usePrimaryEnvironment,
 } from "../state/environments";
+import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { expectsPrimaryEnvironment, useEnvironmentShellHasSnapshot } from "../state/shell";
+import { useUiStateStore } from "~/uiStateStore";
 
 const PRIMARY_STARTUP_TIMEOUT_MS = 5_000;
 
@@ -52,6 +55,12 @@ function IndexDraftLanding() {
   const primaryHasSnapshot = useEnvironmentShellHasSnapshot(primary?.environmentId ?? null);
   const connected = useConnectedEnvironmentIds();
   const handleNewThread = useNewThreadHandler();
+  const lastNewThreadProjectRef = useUiStateStore((store) => store.lastNewThreadProjectRef);
+  const fallbackReady = useAtomValue(
+    defaultProjectFallbackReadyAtom(
+      lastNewThreadProjectRef ? scopedProjectKey(lastNewThreadProjectRef) : null,
+    ),
+  );
   const router = useRouter();
   // Read at effect time; this page can stay mounted while the router is already navigating away.
   const isStillOnIndex = useEffectEvent(() => router.state.location.pathname === "/");
@@ -76,7 +85,9 @@ function IndexDraftLanding() {
     connectedEnvironmentIds: connected,
     primary,
   });
-  const mostRecentProject = waitingForPrimary && !timedOut ? null : homeProject;
+  const mostRecentProject =
+    findRememberedHomeProject(projects, lastNewThreadProjectRef) ??
+    (fallbackReady && !(waitingForPrimary && !timedOut) ? homeProject : null);
   const attempt = startState.retryRequest;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts a draft thread in the most recent project and navigates to it while still on the index
@@ -90,7 +101,10 @@ function IndexDraftLanding() {
       return;
     }
     startedAttemptRef.current = attempt;
-    void handleNewThread(readNewThreadProjectRef(projectRef), { replace: true })
+    void handleNewThread(readNewThreadProjectRef(projectRef), {
+      replace: true,
+      rememberProject: false,
+    })
       .then((opened) => {
         if (opened === null) {
           setStartState((state) => ({ ...state, retryRequest: state.retryRequest + 1 }));

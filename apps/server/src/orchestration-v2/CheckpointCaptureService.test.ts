@@ -217,6 +217,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           providerThreadId,
           rootNodeId,
           status: "completed",
+          completionSilent: true,
           completedAt: now,
           delegatedCompletion: { disposition: "open", nextGeneration: 1, delivery: null },
         });
@@ -314,6 +315,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           assert.equal(runUpdated.payload.status, "completed");
           assert.deepEqual(runUpdated.payload.completedAt, now);
           assert.isFalse(events.some((event) => event.type === "node.updated"));
+          assert.isTrue(runUpdated.payload.completionSilent);
           assert.equal(runUpdated.payload.checkpointId, captured.id);
           assert.isUndefined(
             runUpdated.payload.delegatedCompletion,
