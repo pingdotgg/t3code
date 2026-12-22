@@ -96,7 +96,7 @@ export function SnapShotCopyButton({
         render={
           <Button
             ref={ref}
-            aria-label={gt`Copy snapshot`}
+            aria-label={copied ? gt`Copied` : gt`Copy snapshot`}
             disabled={copied}
             onClick={(event) => {
               event.stopPropagation();
@@ -242,7 +242,7 @@ export function SnapShotAttachmentDetails({
             onCopySnapshot={onCopySnapshot}
           />
         </div>
-        <div className="truncate text-3xs leading-3.5 text-white/70">
+        <div dir="auto" className="truncate text-3xs leading-3.5 text-white/70">
           {source.windowTitle || gt`Captured window`}
         </div>
       </div>

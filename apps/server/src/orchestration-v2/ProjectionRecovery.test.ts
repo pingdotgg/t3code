@@ -6,6 +6,7 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
@@ -19,6 +20,14 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import { ServerActivation } from "../serverActivation.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Option from "effect/Option";
+import * as Deferred from "effect/Deferred";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -1303,6 +1312,7 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
         kind: "subagent",
         label: "audit (id agent-thread)",
         id: "resume:codex:agent-thread",
+        runId: settledRun,
       },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),
@@ -1405,4 +1415,232 @@ it.effect("startup ends the provider turn of a native child root it cancels", ()
       "a root startup recovery cancelled left its provider turn running",
     );
   }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
+const adapter = {
+  instanceId: providerInstanceId,
+  driver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("This test never reaches a provider"),
+} as ProviderAdapter.ProviderAdapter["Service"];
+const lastThreadId = ThreadId.make("z-last");
+const makeStartupWakeLayer = (
+  sql: SqlClient.SqlClient,
+  signals: {
+    readonly activated: Deferred.Deferred<void>;
+    readonly woken: Deferred.Deferred<void>;
+  },
+) => {
+  const offered = Deferred.makeUnsafe<void>();
+  let workerListening = false;
+  return ProviderReplayHarness.layerWithRegistry(
+    { name: "restart-stuck-start" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    {
+      runEffectWorker: false,
+      databaseLayer: Layer.succeed(SqlClient.SqlClient, sql),
+      continuationRequests: Layer.effect(
+        ProviderContinuationRequests.ProviderContinuationRequests,
+        Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (live) => ({
+          offer: (request) =>
+            live.offer(request).pipe(Effect.andThen(Deferred.succeed(offered, undefined))),
+          take: Effect.suspend(() => {
+            workerListening = true;
+            return live.take;
+          }),
+        })),
+      ).pipe(Layer.provide(ProviderContinuationRequests.layer)),
+      // The last thread is recovered after the child's result reached the parent. A worker that
+      // already takes requests wakes the parent now, so recovery goes on only once it has.
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getRuntimeRecoveryProjection: (threadId) =>
+          (threadId === lastThreadId
+            ? Deferred.await(offered).pipe(
+                Effect.andThen(
+                  Effect.suspend(() =>
+                    workerListening ? Deferred.await(signals.woken) : Effect.void,
+                  ),
+                ),
+              )
+            : Effect.void
+          ).pipe(Effect.andThen(store.getRuntimeRecoveryProjection(threadId))),
+      }),
+    },
+  ).pipe(Layer.provide(Layer.succeed(ServerActivation, Deferred.await(signals.activated))));
+};
+
+const startThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make(`create:${threadId}`),
+    threadId,
+    projectId: ProjectId.make("project"),
+    title: threadId,
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`send:${threadId}`),
+    threadId,
+    messageId: MessageId.make(`message:${threadId}`),
+    text: "start",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "user",
+    creationSource: "web",
+  });
+});
+
+const delegate = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+  yield* orchestrator.dispatch({
+    type: "delegated_task.request",
+    commandId: CommandId.make("delegate"),
+    parentThreadId,
+    parentRunId: parentRun.id,
+    parentNodeId: parentRun.rootNodeId!,
+    task: "review",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    completionWake: "always",
+    createdBy: "agent",
+    creationSource: "mcp",
+  });
+  return (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.childThreadId!;
+});
+
+// What the lost process leaves: a finished parent, and a finished child whose helper still runs.
+const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  yield* startThread(parentThreadId);
+  const childThreadId = yield* delegate(parentThreadId);
+  yield* startThread(lastThreadId);
+  const finished = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const finish = { status: "completed", startedAt: now, completedAt: now } as const;
+    const common = { threadId, runId: run.id, occurredAt: now };
+    return [
+      {
+        ...common,
+        id: EventId.make(`${threadId}:run`),
+        type: "run.updated",
+        payload: { ...run, ...finish },
+      },
+      {
+        ...common,
+        id: EventId.make(`${threadId}:turn`),
+        type: "provider-turn.updated",
+        payload: {
+          id: ProviderTurnId.make(`${threadId}:turn`),
+          providerThreadId: run.providerThreadId!,
+          nodeId: run.rootNodeId!,
+          runAttemptId: run.activeAttemptId,
+          nativeTurnRef: null,
+          ordinal: 1,
+          ...finish,
+        },
+      },
+    ] satisfies OrchestrationV2DomainEvent[];
+  });
+  const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+  const helper = NodeId.make("native-helper");
+  yield* (yield* EventSink.EventSinkV2).write({
+    events: [
+      ...(yield* finished(parentThreadId)),
+      ...(yield* finished(childThreadId)),
+      // The child owes its result until this helper ends, and recovering the child ends it.
+      {
+        id: EventId.make("helper"),
+        type: "subagent.updated",
+        threadId: childThreadId,
+        runId: child.id,
+        nodeId: helper,
+        occurredAt: now,
+        payload: {
+          id: helper,
+          threadId: childThreadId,
+          runId: child.id,
+          parentNodeId: child.rootNodeId!,
+          origin: "provider_native",
+          createdBy: "agent",
+          driver,
+          providerInstanceId,
+          providerThreadId: null,
+          childThreadId: null,
+          nativeTaskRef: null,
+          prompt: "Look something up",
+          title: null,
+          model: null,
+          status: "running",
+          result: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+        },
+      },
+    ],
+  });
+});
+
+it.effect("a delegated result found during startup recovery leaves the parent a start to run", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const parentThreadId = ThreadId.make("a-parent");
+    yield* seedLostProcess(parentThreadId).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "restart-stuck-start" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { runEffectWorker: false, databaseLayer: Layer.succeed(SqlClient.SqlClient, sql) },
+        ),
+      ),
+    );
+
+    const activated = yield* Deferred.make<void>();
+    const woken = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* orchestrator.streamDomainEventsFrom(0).pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "message.updated" &&
+            event.threadId === parentThreadId &&
+            event.payload.delegatedCompletion !== undefined,
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.andThen(Deferred.succeed(woken, undefined)),
+        Effect.forkScoped,
+      );
+
+      // Startup as the server runs it: recover, settle delegated tasks, then activate.
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* Deferred.succeed(activated, undefined);
+      yield* Deferred.await(woken);
+
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const wake = parent.runs.at(-1)!;
+      assert.strictEqual(wake.status, "starting");
+      const claimed = yield* outbox.claimNext({ workerId: "worker" });
+      assert.deepEqual(
+        Option.getOrUndefined(claimed)?.request,
+        { type: "provider-turn.start", runId: wake.id },
+        "the run says starting, so the effect worker must find its start",
+      );
+    }).pipe(Effect.provide(makeStartupWakeLayer(sql, { activated, woken })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
