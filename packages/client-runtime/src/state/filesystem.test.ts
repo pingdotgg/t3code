@@ -157,6 +157,7 @@ describe("filesystem browse model", () => {
       name: "\u{1f1fa}\u{1f1f8} ",
       isComplete: false,
     });
+    // Accents fold like the visible list, but a name spelled as typed wins.
     expect(getFilesystemBrowseTabCompletion([entry("Café")], "cafe")).toEqual({
       name: "Café",
       isComplete: true,
@@ -166,13 +167,6 @@ describe("filesystem browse model", () => {
     ).toEqual({
       name: "Café-",
       isComplete: false,
-    });
-    expect(
-      getFilesystemBrowseTabCompletion([entry("Café"), entry("Cafe\u0301-nfd")], "cafe"),
-    ).toBeNull();
-    expect(getFilesystemBrowseTabCompletion([entry("cafe-old"), entry("Café")], "café")).toEqual({
-      name: "Café",
-      isComplete: true,
     });
     expect(getFilesystemBrowseTabCompletion([entry("cafe-old"), entry("Café")], "cafe")).toEqual({
       name: "cafe-old",

@@ -166,7 +166,7 @@ export function getFilesystemBrowseTabCompletion(
   const foldedQuery = foldSearchText(filterQuery);
   const startsAsTyped = (entry: FilesystemBrowseEntry) =>
     entry.name.normalize("NFC").toLowerCase().startsWith(lowerNormalizedQuery);
-  // Only fold when no visible entry matches as typed in NFC, so mixed NFC/NFD siblings fold together.
+  // Names spelled as typed win. Compared in NFC, so a decomposed "é" does not count as a typed "e".
   const foldAccents = !visibleEntries.some(startsAsTyped);
   const prefixEntries = visibleEntries.filter(
     (entry) =>
@@ -190,7 +190,7 @@ export function getFilesystemBrowseTabCompletion(
       rawName.toLowerCase().startsWith(lowerQuery) ||
       (lowerNormalizedRawName.length > lowerNormalizedQuery.length &&
         lowerNormalizedRawName.startsWith(lowerNormalizedQuery)) ||
-      (rawName.length > filterQuery.length && extendsFolded(rawName))
+      extendsFolded(rawName)
     )
       return { name: rawName, isComplete: false };
   }
@@ -200,8 +200,7 @@ export function getFilesystemBrowseTabCompletion(
     entryName.normalize("NFC"),
   );
   return composedName !== null &&
-    (composedName.toLowerCase().startsWith(lowerNormalizedQuery) ||
-      (composedName.length > filterQuery.length && extendsFolded(composedName)))
+    (composedName.toLowerCase().startsWith(lowerNormalizedQuery) || extendsFolded(composedName))
     ? { name: composedName, isComplete: false }
     : null;
 }
