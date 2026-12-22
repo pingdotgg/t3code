@@ -23945,7 +23945,7 @@
   "baef6ea15dbe8221": "Impossible d’épingler le fil à cette machine",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": ["Utiliser ", ["environment"], " pour le choix automatique de la machine"],
-  "371d0d8dee69802d": "Les nouveaux fils des projets partagés sont répartis entre les machines selon leur taille, le CPU et la mémoire libres et les fils que chacune exécute déjà, pondéré par la préférence de chaque machine. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
+  "a48f6d959a7db167": "Les nouveaux fils des projets partagés sont répartis entre les machines selon leur taille, le CPU et la mémoire libres et les fils que chacune exécute déjà, pondéré par la préférence de chaque machine. Si une machine reste surchargée, Auto déplace un fil en cours d'exécution qu'il y a placé vers une machine disposant de capacité libre. Désactiver une machine la rend manuelle uniquement et déplace vers une autre machine les fils qu'Auto y a démarrés ; les fils que vous y avez démarrés vous-même restent.",
   "b34bb790e2673ed6": "Profil",
   "9da6536d88c81f79": "Ajouter un profil",
   "f22bb8631f47ffde": "Les environnements sélectionnés ont des profils différents. L’enregistrement les remplace tous par les profils affichés ici.",
