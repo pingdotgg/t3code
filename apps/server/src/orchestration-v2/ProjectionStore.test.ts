@@ -1957,6 +1957,64 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       assert.equal(after[i]!.rows, before[i]!.rows, query);
       assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
     }
+
+    // Older versions also stored delegated results as handoffs. Nothing ever delivers those rows.
+    const transferId = ContextTransferId.make("transfer:compacted:legacy");
+    const putTransfer = (type: "subagent_result" | "provider_handoff") =>
+      store.apply({
+        id: EventId.make(`event:compacted:transfer:${type}`),
+        type: "context-transfer.updated",
+        threadId,
+        occurredAt: created,
+        payload: {
+          id: transferId,
+          type,
+          sourceProviderInstanceId: providerInstanceId,
+          sourceThreadId: threadId,
+          sourcePoint: { threadId, runId: runId(3) },
+          basePoint: null,
+          targetThreadId: threadId,
+          targetProviderInstanceId: providerInstanceId,
+          targetRunId: runId(3),
+          status: "consumed",
+          resolution: null,
+          createdBy: "system",
+          error: null,
+          createdAt: created,
+          updatedAt: created,
+          consumedAt: created,
+        },
+      });
+    yield* store.apply({
+      id: EventId.make("event:compacted:legacy-handoff"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: created,
+      payload: {
+        id: ContextHandoffId.make("handoff:compacted:legacy"),
+        transferId,
+        threadId,
+        targetRunId: runId(3),
+        fromProviderThreadIds: [providerThreadId],
+        toProviderThreadId: providerThreadId,
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "Delegated result",
+        createdByProviderInstanceId: providerInstanceId,
+        createdAt: created,
+        updatedAt: created,
+      },
+    });
+    yield* putTransfer("provider_handoff");
+    assert.isFalse((yield* store.getTurnStartContext(threadId, runId(15))).omittedCompletedRuns);
+    yield* putTransfer("subagent_result");
+    const legacyStart = yield* store.getTurnStartContext(threadId, runId(15));
+    assert.deepEqual(
+      legacyStart.runs.map((run) => run.ordinal),
+      start.runs.map((run) => run.ordinal),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -27,6 +27,7 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
@@ -226,6 +227,20 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
+  // Occurrences follow the page: cells and lines apart, and bare addresses in full.
+  for (const [reply, word, occurrence] of [
+    ["| 1 | 2 | 12 |\n| - | - | - |", "12", 0],
+    ["Log\\\nin with your Login", "Login", 0],
+    ["See https://example.com/docs/setup then run setup", "setup", 1],
+    ["See http://localhost:3773/threads/env/setup then run setup", "setup", 0],
+  ] as const) {
+    const split = readAloudSpeech(reply, true, { appOrigins: ["http://localhost:3773"] });
+    const at = split.text.lastIndexOf(word);
+    expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
+      text: word,
+      occurrence,
+    });
+  }
   const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
   expect(spokenWordAt(ar, ar.indexOf("نعم"))).toEqual({
     start: ar.indexOf("نعم"),
@@ -451,6 +466,20 @@ it("matches the words beside a formula drawn as math", () => {
   expect(word && shown.slice(word.start, word.end)).not.toBe("over");
 });
 
+it("resyncs on the first equal run ahead, however far the shown text has drifted", () => {
+  const filler = (count: number) => Array.from({ length: count }, () => "aside").join(" ");
+  const markdown = "One two three four. Five six seven eight.";
+  const shown = `${filler(300)} One two zero. ${filler(300)} One two three four. ${filler(20)} Five six seven eight. Five six seven eight.`;
+  const speech = readAloudSpeech(markdown, true);
+  const locate = readAloudShownText(markdown, shown);
+  const at = (spoken: string) => {
+    const start = speech.text.indexOf(spoken);
+    return locate(readAloudPosition(speech, start, start + spoken.length)!).word?.start;
+  };
+  expect(at("three")).toBe(shown.indexOf("three"));
+  expect(at("six")).toBe(shown.indexOf("six"));
+});
+
 it("reads from a tapped word, else from the block of the line tapped", () => {
   const markdown = "Einstein wrote $E = mc^2$.\n\nNext paragraph.";
   const shown = "Einstein wrote \uFFFC.\nNext paragraph.";
@@ -617,6 +646,12 @@ it("reads a bare file path in prose as the chip it shows as, cued where the path
 it("reads a path that is a link's label as written, since the label shows as the link", () => {
   expect(readAloudText("[/tmp/a.ts](https://example.com) then /tmp/a.ts", false)).toBe(
     "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[see `/tmp/a.ts`][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
   );
   expect(readAloudText("[see /tmp/a.ts][r] now\n\n[r]: https://example.com", false)).toBe(
     "see /tmp/a.ts now.",
