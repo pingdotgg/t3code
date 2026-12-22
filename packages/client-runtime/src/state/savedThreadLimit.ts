@@ -23,7 +23,7 @@ const lastUses = persistQuery(LastUses);
 
 /**
  * Removes the saved pages of the threads least recently saved or opened, past the newest 200 of
- * an environment. Opening one never removes any, so an environment that is off keeps every page.
+ * an environment. It only removes them while connected, so an environment that is off keeps them.
  */
 export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function* ({
   held,
@@ -118,7 +118,7 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       ),
   );
 
-  /** Call before a page is saved, and when its thread is opened or left. */
+  /** Call when a thread is opened, and when its page is about to be saved or was. */
   return Effect.fnUntraced(function* (
     { environmentId, threadId }: ScopedThreadRef,
     use: "save" | "open",

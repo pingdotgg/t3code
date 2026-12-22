@@ -2024,7 +2024,10 @@ const make = Effect.gen(function* () {
             if (entries === undefined || entries.get(key) !== cache) return;
             entries.delete(key);
             if (entries.size === 0) activeResumes.delete(environmentId);
-          }).pipe(Effect.andThen(useSavedThread(parseThreadKey(key), "open"))),
+          }).pipe(
+            // A reader saves its page as it leaves.
+            Effect.andThen(useSavedThread(parseThreadKey(key), "save")),
+          ),
       ).pipe(Effect.tap(() => useSavedThread(parseThreadKey(key), "open"))),
     idleTimeToLive: THREAD_SNAPSHOT_IDLE_TTL_MS,
   });
