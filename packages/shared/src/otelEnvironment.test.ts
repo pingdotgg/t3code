@@ -300,8 +300,8 @@ describe("resolveTelemetryStatus", () => {
     return [status.effectiveTier, status.lockDetail ?? null] as const;
   };
 
-  it("uses the saved choice, with Minimal as the default", () => {
-    assert.deepStrictEqual(tierOf({}), ["minimal", null]);
+  it("uses the saved choice, with Off as the fork's opt-in default", () => {
+    assert.deepStrictEqual(tierOf({}), ["off", null]);
     assert.deepStrictEqual(tierOf({}, "full"), ["full", null]);
     assert.deepStrictEqual(tierOf({}, "off"), ["off", null]);
   });
