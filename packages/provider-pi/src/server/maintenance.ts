@@ -107,12 +107,12 @@ const resolvePiProviderMaintenance = Effect.fn("resolvePiProviderMaintenance")(f
   // The package-managed resolver may follow a shim, so check the executable it will run.
   const releaseDir = yield* bunBinaryReleaseDir(update.executable);
   if (releaseDir === null) return capabilities;
-  const rebranded = yield* isRebrandedRelease(releaseDir);
-  if (!rebranded && (yield* hasConfiguredSelfUpdateCommand(context))) return capabilities;
+  const packageName = (yield* isRebrandedRelease(releaseDir)) ? null : NPM_PACKAGE_NAME;
+  if (yield* hasConfiguredSelfUpdateCommand(context)) return { ...capabilities, packageName };
   // `pi update --self` always refuses the bun-binary release.
   return makeManualOnlyProviderMaintenanceCapabilities({
     provider: DRIVER_KIND,
-    packageName: rebranded ? null : NPM_PACKAGE_NAME,
+    packageName,
     installPath: context.realCommandPath,
   });
 });

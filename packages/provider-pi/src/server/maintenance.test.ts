@@ -64,8 +64,13 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
           const fork = yield* resolveStandalone({}, { quotedWrapper, brandName: "fork" });
           assert.isNull(fork.packageName);
           assert.isNull(fork.update);
-          assert.isUndefined(fork.lookupLatestVersion);
         }
+        const configured = yield* resolveStandalone(
+          { PI_SELF_UPDATE_COMMAND: "my-updater" },
+          { brandName: "fork" },
+        );
+        assert.isNull(configured.packageName);
+        assert.deepEqual(configured.update?.args, ["update", "--self"]);
       }).pipe(Effect.scoped),
   );
 });
