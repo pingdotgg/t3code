@@ -281,7 +281,7 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   pptxScript?: "superscript" | "subscript" | undefined;
-  pptxSymbol?: boolean;
+  pptxFonts?: { sym?: string; latin?: string };
   docxHidden?: boolean;
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
@@ -1298,6 +1298,7 @@ function xml(
   partial = false,
   odfFormula?: (href: string) => XmlNode | undefined,
   wordComplexScript?: WordComplexScript,
+  pptxStyles?: (sp: XmlNode | undefined) => readonly (XmlNode | undefined)[],
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1708,14 +1709,17 @@ function xml(
     ) {
       scriptRun(node, parent.wordScript);
     }
+    if (
+      extension === ".pptx" &&
+      (node.name === "sym" || node.name === "latin") &&
+      (parent.name === "rPr" || parent.name === "defRPr") &&
+      DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
+      DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "")
+    ) {
+      const face = tag.attributes.typeface?.trim();
+      if (face) (parent.pptxFonts ??= {})[node.name] ??= face;
+    }
     if (extension === ".pptx" && parent.name === "r") {
-      // Symbol-font runs store their glyphs as F000-offset private-use characters.
-      if (node.name === "rPr") {
-        const fonts = children(node);
-        const font =
-          fonts.find(({ name }) => name === "sym") ?? fonts.find(({ name }) => name === "latin");
-        parent.pptxSymbol = font?.attrs.typeface?.trim().toLowerCase() === "symbol";
-      }
       if (node.name === "rPr" && tag.attributes.baseline) {
         const baseline = tag.attributes.baseline.trim();
         // DrawingML stores percentages in thousandths or with an explicit % sign.
@@ -1730,10 +1734,13 @@ function xml(
               : "subscript"
             : undefined;
       }
+      // Symbol-font runs store their glyphs as F000-offset private-use characters.
       if (
-        parent.pptxSymbol &&
         node.name === "t" &&
-        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
+        node.children.some((part) => typeof part === "string" && /[\uf020-\uf0ff]/.test(part)) &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "") &&
+        DRAWINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+        pptxRunIsSymbol(stack, pptxStyles)
       )
         node.children = node.children.map((text) =>
           typeof text === "string" ? symbolText(text) : text,
@@ -2332,6 +2339,73 @@ function scriptRun(run: XmlNode, script: "superscript" | "subscript") {
   const value = run.children.join("");
   const scripted = scriptText(value, script);
   if (scripted !== value) run.children = [scripted];
+}
+
+const PPTX_BODY_PH = /^(?:body|subTitle|obj|tbl|chart|dgm|clipArt|media|pic)$/;
+const pptxPh = (sp: XmlNode | undefined) =>
+  childNamed(childNamed(childNamed(sp, "nvSpPr"), "nvPr"), "ph");
+
+function pptxInheritedStyles(
+  layout: XmlNode | undefined,
+  master: XmlNode | undefined,
+  defaultTextStyle: XmlNode | undefined,
+  notes = false,
+) {
+  const phs = (r: XmlNode | undefined) =>
+    r ? [...all(r, "sp")].flatMap((s) => (pptxPh(s) ? [[s, pptxPh(s)!] as const] : [])) : [];
+  const lPh = phs(layout);
+  const mPh = phs(master);
+  const lst = (s: XmlNode | undefined) => childNamed(childNamed(s, "txBody"), "lstStyle");
+  const tx = childNamed(master, "txStyles");
+  const nStyle = notes ? childNamed(master, "notesStyle") : undefined;
+  return (sp: XmlNode | undefined) => {
+    const ph = pptxPh(sp);
+    if (!ph) return [nStyle ?? childNamed(tx, "otherStyle"), defaultTextStyle];
+    const type = ph.attrs.type?.trim() || undefined;
+    const idx = ph.attrs.idx?.trim() || undefined;
+    const lay =
+      (idx ? lPh.find(([, p]) => p.attrs.idx?.trim() === idx) : undefined) ??
+      (type ? lPh.find(([, p]) => p.attrs.type?.trim() === type) : undefined) ??
+      (!idx && !type
+        ? lPh.find(([, p]) => !p.attrs.idx?.trim() && (p.attrs.type?.trim() || "obj") === "obj")
+        : undefined);
+    const eff = type || lay?.[1].attrs.type?.trim() || "obj";
+    const grp =
+      eff === "title" || eff === "ctrTitle" ? "title" : PPTX_BODY_PH.test(eff) ? "body" : "";
+    const mas =
+      mPh.find(([, p]) => p.attrs.type?.trim() === eff) ??
+      (grp ? mPh.find(([, p]) => p.attrs.type?.trim() === grp) : undefined);
+    const sKey = grp === "title" ? "titleStyle" : grp === "body" ? "bodyStyle" : "otherStyle";
+    return [lst(lay?.[0]), lst(mas?.[0]), nStyle ?? childNamed(tx, sKey), defaultTextStyle];
+  };
+}
+
+function pptxRunIsSymbol(
+  stack: readonly XmlNode[],
+  inherited?: (sp: XmlNode | undefined) => readonly (XmlNode | undefined)[],
+) {
+  const pPr = childNamed(
+    stack.findLast((n) => n.name === "p"),
+    "pPr",
+  );
+  const lvl = pPr?.attrs.lvl?.trim();
+  const lvlTag = `lvl${lvl && /^[0-8]$/.test(lvl) ? Number(lvl) + 1 : 1}pPr`;
+  const txI = stack.findLastIndex((n) => n.name === "txBody");
+  const sp = stack[txI - 1]?.name === "sp" ? stack[txI - 1] : undefined;
+  const lists = [childNamed(stack[txI], "lstStyle"), ...(inherited?.(sp) ?? [])];
+  const def = (n: XmlNode | undefined) => childNamed(n, "defRPr")?.pptxFonts;
+  const layers = [
+    childNamed(stack.at(-1), "rPr")?.pptxFonts,
+    def(pPr),
+    ...lists.flatMap((l) => [def(childNamed(l, lvlTag)), def(childNamed(l, "defPPr"))]),
+  ];
+  let sym: string | undefined;
+  let latin: string | undefined;
+  for (const f of layers) {
+    sym ??= f?.sym;
+    latin ??= f?.latin;
+  }
+  return (sym ?? latin)?.toLowerCase() === "symbol";
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -3733,6 +3807,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
     let wordComplexScript: WordComplexScript | undefined;
+    let pptxStyles: ((sp: XmlNode | undefined) => readonly (XmlNode | undefined)[]) | undefined;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
@@ -3753,6 +3828,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           partial,
           odfFormula,
           wordComplexScript,
+          pptxStyles,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -4091,6 +4167,37 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const presentationDir = NodePath.posix.dirname(presentationPath);
       const rels = relations(partRels(presentationPath));
       const [presentation] = children(read(presentationPath));
+      const defaultTextStyle = childNamed(presentation, "defaultTextStyle");
+      const pptxParts = new Map<string, XmlNode | undefined>();
+      const optPptx = (p: string | undefined) => {
+        if (!p) return;
+        if (!pptxParts.has(p)) {
+          try {
+            const s = files.get(part(p));
+            pptxParts.set(p, s ? children(xml(s, ".pptx"))[0] : undefined);
+          } catch {
+            pptxParts.set(p, undefined);
+          }
+        }
+        return pptxParts.get(p);
+      };
+      const pptxRel = (owner: string, suffix: string) => {
+        const root = optPptx(partRels(owner));
+        const t = root
+          ? [...all(root, "Relationship")].find(
+              (r) => r.attrs.Type?.endsWith(suffix) && r.attrs.TargetMode !== "External",
+            )?.attrs.Target
+          : undefined;
+        return t && NodePath.posix.resolve(`/${NodePath.posix.dirname(owner)}`, t).slice(1);
+      };
+      const readPptx = (p: string, styles: typeof pptxStyles, partial = false) => {
+        pptxStyles = styles;
+        try {
+          return read(p, undefined, undefined, undefined, partial);
+        } finally {
+          pptxStyles = undefined;
+        }
+      };
       const slideList = children(presentation).find((node) => node.name === "sldIdLst");
       const inheritedAttributes = { ...presentation?.attrs, ...slideList?.attrs };
       const slideNumberOffset = pptxFirstSlideNumber(presentation?.attrs.firstSlideNum) - 1;
@@ -4103,7 +4210,16 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           continue;
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
-        const slidePart = readText(name);
+        const lp = pptxRel(name, "/slideLayout");
+        const slidePart = readPptx(
+          name,
+          pptxInheritedStyles(
+            optPptx(lp),
+            optPptx(lp && pptxRel(lp, "/slideMaster")),
+            defaultTextStyle,
+          ),
+          true,
+        );
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
         for (const field of all(slidePart, "fld"))
           if (field.attrs.type === "slidenum")
@@ -4122,8 +4238,17 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
             !target
           )
             continue;
+          const np = NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1);
           const notesPage = withoutNotesPagePlaceholders(
-            read(NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1)),
+            readPptx(
+              np,
+              pptxInheritedStyles(
+                undefined,
+                optPptx(pptxRel(np, "/notesMaster")),
+                defaultTextStyle,
+                true,
+              ),
+            ),
           );
           if (!hasCellText(notesPage)) continue;
           yield "Notes:\n";
