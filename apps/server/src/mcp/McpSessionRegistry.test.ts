@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -178,6 +179,39 @@ it.effect("a backward wall clock step neither extends nor revives credentials", 
     yield* TestClock.setTime(0);
     expect(yield* registry.resolve(revived)).toBeUndefined();
     expect((yield* registry.resolve(active))?.thread.threadId).toBe("thread-active");
+  }),
+);
+
+it.effect("a token refreshed while the wall clock is behind survives the clock catching up", () =>
+  Effect.gen(function* () {
+    let wallMs = 10_000;
+    let monotonicMs = 500;
+    const baseClock = yield* Clock.Clock;
+    const clock = {
+      ...baseClock,
+      currentTimeMillisUnsafe: () => wallMs,
+      currentTimeMillis: Effect.sync(() => wallMs),
+      currentTimeNanosUnsafe: () => BigInt(wallMs) * 1_000_000n,
+      currentTimeNanos: Effect.sync(() => BigInt(wallMs) * 1_000_000n),
+      monotonicTimeNanosUnsafe: () => BigInt(monotonicMs) * 1_000_000n,
+      monotonicTimeNanos: Effect.sync(() => BigInt(monotonicMs) * 1_000_000n),
+    };
+    return yield* Effect.gen(function* () {
+      const registry = yield* makeRegistry(undefined);
+      const threadId = ThreadId.make("thread-clock");
+      const issued = yield* registry.issue({
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        capabilities: new Set(["preview"]),
+      });
+      const token = issued.config.authorizationHeader.replace(/^Bearer\s+/, "");
+      wallMs = 1_010;
+      monotonicMs = 510;
+      yield* registry.touch(threadId);
+      wallMs = 10_020;
+      monotonicMs = 520;
+      expect((yield* registry.resolve(token))?.thread.threadId).toBe(threadId);
+    }).pipe(Effect.provideService(Clock.Clock, clock));
   }),
 );
 
