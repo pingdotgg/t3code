@@ -11763,26 +11763,14 @@
   "9d3da6a922177ab1": [["count", "plural", { "other": ["目前 ", ["current"], " 个副本"] }]],
   "6d32d95107a87539": [["count", "plural", { "other": ["目前 ", ["current"], " 个资源"] }]],
   "711094c6de91dce1": [["count", "plural", { "other": ["目前 ", ["current"], " 个层"] }]],
-  "a16e12edd2962585": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个对象"] }]
-  ],
-  "6f635e9a92f7758c": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个增量"] }]
-  ],
-  "79c87d64d0f78d98": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个文件"] }]
-  ],
+  "a16e12edd2962585": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个对象"] }]],
+  "6f635e9a92f7758c": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个增量"] }]],
+  "79c87d64d0f78d98": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个文件"] }]],
   "8a91019a571d6895": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个包"] }]],
-  "0af28c531af76ff5": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个副本"] }]
-  ],
-  "708ca72ab352c0e2": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个资源"] }]
-  ],
+  "0af28c531af76ff5": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个副本"] }]],
+  "708ca72ab352c0e2": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个资源"] }]],
   "271a4366249d48ff": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个层"] }]],
-  "ebedf2e8c2ca85ca": [
-    ["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]
-  ],
+  "ebedf2e8c2ca85ca": [["count", "plural", { "other": [["current"], " / ", ["total"], " 个测试"] }]],
   "8077d6efcae6cf94": "正在加载 issues",
   "cd87cdd348f8dc82": "无法加载 issues",
   "8d152cc8a5489b5d": "值",

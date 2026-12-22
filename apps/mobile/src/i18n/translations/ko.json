@@ -6854,141 +6854,21 @@
   "eb1790e015a8b351": ["+", ["percent"], "% 곧 초기화됨"],
   "8e371011c030c973": [["duration"], " 후 +", ["percent"], "%"],
   "69b9a667f6add019": [["source"], "의 참조"],
-  "fa0f7f7a1cdcaa28": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 개체"]
-      }
-    ]
-  ],
-  "d4b093192aed3433": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 델타"]
-      }
-    ]
-  ],
-  "35ed3497cb3f3330": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 파일"]
-      }
-    ]
-  ],
-  "3dc58edb8dd4b38a": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 패키지"]
-      }
-    ]
-  ],
-  "9d3da6a922177ab1": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 레플리카"]
-      }
-    ]
-  ],
-  "6d32d95107a87539": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 리소스"]
-      }
-    ]
-  ],
-  "711094c6de91dce1": [
-    [
-      "count",
-      "plural",
-      {
-        "other": ["지금까지 ", ["current"], " 레이어"]
-      }
-    ]
-  ],
-  "a16e12edd2962585": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 개체"]
-      }
-    ]
-  ],
-  "6f635e9a92f7758c": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 델타"]
-      }
-    ]
-  ],
-  "79c87d64d0f78d98": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 파일"]
-      }
-    ]
-  ],
-  "8a91019a571d6895": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 패키지"]
-      }
-    ]
-  ],
-  "0af28c531af76ff5": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 레플리카"]
-      }
-    ]
-  ],
-  "708ca72ab352c0e2": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 리소스"]
-      }
-    ]
-  ],
-  "271a4366249d48ff": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], " 레이어"]
-      }
-    ]
-  ],
-  "ebedf2e8c2ca85ca": [
-    [
-      "count",
-      "plural",
-      {
-        "other": [["current"], " / ", ["total"], "개 테스트"]
-      }
-    ]
-  ],
+  "fa0f7f7a1cdcaa28": [["count", "plural", { "other": ["지금까지 ", ["current"], " 개체"] }]],
+  "d4b093192aed3433": [["count", "plural", { "other": ["지금까지 ", ["current"], " 델타"] }]],
+  "35ed3497cb3f3330": [["count", "plural", { "other": ["지금까지 ", ["current"], " 파일"] }]],
+  "3dc58edb8dd4b38a": [["count", "plural", { "other": ["지금까지 ", ["current"], " 패키지"] }]],
+  "9d3da6a922177ab1": [["count", "plural", { "other": ["지금까지 ", ["current"], " 레플리카"] }]],
+  "6d32d95107a87539": [["count", "plural", { "other": ["지금까지 ", ["current"], " 리소스"] }]],
+  "711094c6de91dce1": [["count", "plural", { "other": ["지금까지 ", ["current"], " 레이어"] }]],
+  "a16e12edd2962585": [["count", "plural", { "other": [["current"], " / ", ["total"], " 개체"] }]],
+  "6f635e9a92f7758c": [["count", "plural", { "other": [["current"], " / ", ["total"], " 델타"] }]],
+  "79c87d64d0f78d98": [["count", "plural", { "other": [["current"], " / ", ["total"], " 파일"] }]],
+  "8a91019a571d6895": [["count", "plural", { "other": [["current"], " / ", ["total"], " 패키지"] }]],
+  "0af28c531af76ff5": [["count", "plural", { "other": [["current"], " / ", ["total"], " 레플리카"] }]],
+  "708ca72ab352c0e2": [["count", "plural", { "other": [["current"], " / ", ["total"], " 리소스"] }]],
+  "271a4366249d48ff": [["count", "plural", { "other": [["current"], " / ", ["total"], " 레이어"] }]],
+  "ebedf2e8c2ca85ca": [["count", "plural", { "other": [["current"], " / ", ["total"], "개 테스트"] }]],
   "e3839d2f63269e20": ["지금까지 ", ["current"], " ", ["noun"]],
   "e6d8af93cfe4233b": ["지금까지 ", ["current"]],
   "b31f9ce2c5879dc0": [["percent"], " · ", ["total"], " 중 ", ["current"]],
