@@ -664,3 +664,29 @@ it("places the plus right after the file count while more diff pages remain", as
   await expect.element(screen.getByText("2+ files", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("0+ / 2+", { exact: true })).toBeVisible();
 });
+
+it.each([
+  { locale: "ru", label: "2+ файла" },
+  { locale: "pl", label: "2+ pliki" },
+])("agrees the paged file count noun with the count in $locale", async ({ locale, label }) => {
+  const { environmentId } = setup({ paged: true });
+  mocks.shortPages = true;
+  mocks.holdNextPage = true;
+  const partialDetail: PullRequestDetailView = { ...detail, changedFiles: 0 };
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(
+    <PullRequestCodeTab
+      scrollerRef={() => {}}
+      environmentId={environmentId}
+      reference={partialDetail}
+      detail={partialDetail}
+      selectedCommitOid={null}
+      onSelectedCommitChange={() => {}}
+      onRefresh={() => {}}
+    />,
+    { container, locale },
+  );
+
+  await expect.element(screen.getByText(/^2\+ (файл|plik)/)).toHaveTextContent(label);
+});
