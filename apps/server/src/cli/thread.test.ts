@@ -490,6 +490,50 @@ it.effect("send --fresh starts a new provider session with the message", () =>
   ),
 );
 
+it.effect("send --fresh leaves a waiting question unanswered and sends nothing", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-fresh-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<unknown> = [];
+    const error = yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "send",
+      threadId,
+      "Start over",
+      "--fresh",
+      "--base-dir",
+      baseDir,
+    ]).pipe(
+      provideToolSession((tool, args) => {
+        calls.push({ tool, args });
+        return Effect.succeed({ structuredContent: { requestIds: ["request-1"] } });
+      }),
+      Effect.flip,
+    );
+    assert.include(String(error), "waiting on a question");
+    assert.deepStrictEqual(calls, [
+      { tool: "t3_pending_request", args: { action: "list", threadId } },
+    ]);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("list resolves external tracked folders without overriding registered projects", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

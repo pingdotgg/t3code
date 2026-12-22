@@ -58,3 +58,5 @@ t3 thread list
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
+- `t3 thread send --fresh` starts a new provider session with that message, as [`/clear`](./composer.md) does in the composer. If the thread is waiting on a question, answer it first.
+- `t3 thread send` does not interpret slash commands. `/clear` goes to the agent as plain text, and T3 Code does not record a new session; use `--fresh` instead.
