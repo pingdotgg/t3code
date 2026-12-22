@@ -15,7 +15,7 @@ import { Platform } from "nitro-ui-core";
 import { loadDeviceId, loadOrCreateDeviceId } from "../../connection/backgroundActivity.ts";
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
-import { onAppStateChange } from "../../platform/deviceSignals.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { loadPreferences, readPreferences } from "../../state/preferences.ts";
@@ -47,6 +47,7 @@ const PUSH_TOKEN_WAIT_MS = 15_000;
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
 const INITIAL_RECONCILE_DELAY_MS = 600;
 const LIVE_ACTIVITY_RETRY_DELAY_MS = 15_000;
+const BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS = 3_000;
 
 const registerDevice = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:push:register-device",
@@ -102,6 +103,11 @@ let liveActivityRetryTimer: ReturnType<typeof setTimeout> | null = null;
 let widgetSnapshotReads = 0;
 let liveActivityTokenListenerInstalled = false;
 const registeredActivityPushTokens = new Map<string, number>();
+const registeredActivityIds = new Set<string>();
+const endedUnregisteredActivityIds = new Set<string>();
+const inFlightActivityRegistrations = new Map<string, Promise<boolean>>();
+const pendingBackgroundCleanupIds = new Set<string>();
+const liveActivityRegistrationWaiters = new Map<string, Set<() => void>>();
 
 function setState(next: PushRegistrationState): void {
   const current = appAtomRegistry.get(pushRegistrationAtom);
@@ -272,12 +278,142 @@ async function registerLiveActivityTokenWithRelay(activityPushToken: string): Pr
   return true;
 }
 
+function notifyActivityRegistered(activityId: string): void {
+  registeredActivityIds.add(activityId);
+  pendingBackgroundCleanupIds.delete(activityId);
+  const waiters = liveActivityRegistrationWaiters.get(activityId);
+  if (!waiters) return;
+  liveActivityRegistrationWaiters.delete(activityId);
+  for (const wake of waiters) wake();
+}
+
+function hasRegisteredActiveLiveActivity(activeIds: ReadonlyArray<string>): boolean {
+  const platform = t3Platform();
+  return activeIds.some((activityId) => {
+    if (registeredActivityIds.has(activityId)) return true;
+    const token = platform.getAgentLiveActivityPushToken(activityId);
+    return token !== undefined && registeredActivityPushTokens.has(token);
+  });
+}
+
+async function endUnregisteredLiveActivitiesInBackground(expected: number): Promise<void> {
+  if (Platform.OS !== "ios" || expected !== generation || currentAppState() !== "background") {
+    return;
+  }
+  const platform = t3Platform();
+  let activeIds: string[] = [];
+  try {
+    activeIds = platform.getActiveAgentLiveActivityIds();
+  } catch {
+    return;
+  }
+  if (activeIds.length === 0 || hasRegisteredActiveLiveActivity(activeIds)) return;
+  const stillInFlight = activeIds.filter((activityId) =>
+    inFlightActivityRegistrations.has(activityId),
+  );
+  if (stillInFlight.length > 0) {
+    // The relay keeps one token per device, so keep the card while its registration is in flight.
+    for (const activityId of stillInFlight) pendingBackgroundCleanupIds.add(activityId);
+    return;
+  }
+  for (const activityId of activeIds) {
+    pendingBackgroundCleanupIds.delete(activityId);
+    endedUnregisteredActivityIds.add(activityId);
+  }
+  await platform.endAllAgentLiveActivities().catch(() => undefined);
+}
+
+function registerLiveActivityForActivity(
+  activityId: string,
+  activityPushToken: string,
+): Promise<boolean> {
+  if (!activityPushToken || endedUnregisteredActivityIds.has(activityId)) {
+    return Promise.resolve(false);
+  }
+  const expected = generation;
+  const previous = inFlightActivityRegistrations.get(activityId);
+  const run = (async (): Promise<boolean> => {
+    if (previous) await previous.catch(() => undefined);
+    if (expected !== generation || endedUnregisteredActivityIds.has(activityId)) return false;
+    const ok = await registerLiveActivityTokenWithRelay(activityPushToken).catch(() => false);
+    if (expected !== generation) return false;
+    if (ok) {
+      notifyActivityRegistered(activityId);
+      return true;
+    }
+    return false;
+  })();
+  inFlightActivityRegistrations.set(activityId, run);
+  return run.finally(() => {
+    if (inFlightActivityRegistrations.get(activityId) === run) {
+      inFlightActivityRegistrations.delete(activityId);
+    }
+    if (pendingBackgroundCleanupIds.delete(activityId) && !registeredActivityIds.has(activityId)) {
+      void endUnregisteredLiveActivitiesInBackground(expected).catch(() => undefined);
+    }
+  });
+}
+
+async function cleanupUnregisteredLiveActivitiesInBackground(): Promise<void> {
+  if (Platform.OS !== "ios" || session === null) return;
+  const expected = generation;
+  const platform = t3Platform();
+  let activeIds: string[] = [];
+  try {
+    activeIds = platform.getActiveAgentLiveActivityIds();
+  } catch {
+    return;
+  }
+  if (activeIds.length === 0 || hasRegisteredActiveLiveActivity(activeIds)) return;
+
+  for (const activityId of activeIds) {
+    if (inFlightActivityRegistrations.has(activityId)) continue;
+    const token = platform.getAgentLiveActivityPushToken(activityId);
+    if (token) {
+      void registerLiveActivityForActivity(activityId, token).catch(() => undefined);
+    }
+  }
+
+  await new Promise<void>((resolve) => {
+    if (expected !== generation || hasRegisteredActiveLiveActivity(activeIds)) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      for (const activityId of activeIds) {
+        const set = liveActivityRegistrationWaiters.get(activityId);
+        set?.delete(finish);
+        if (set?.size === 0) liveActivityRegistrationWaiters.delete(activityId);
+      }
+      resolve();
+    };
+    for (const activityId of activeIds) {
+      let set = liveActivityRegistrationWaiters.get(activityId);
+      if (!set) {
+        set = new Set();
+        liveActivityRegistrationWaiters.set(activityId, set);
+      }
+      set.add(finish);
+    }
+    timer = setTimeout(finish, BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT_MS);
+  });
+
+  await endUnregisteredLiveActivitiesInBackground(expected);
+}
+
 function ensureLiveActivityTokenListener(): void {
   if (liveActivityTokenListenerInstalled || Platform.OS !== "ios") return;
   liveActivityTokenListenerInstalled = true;
   try {
-    t3Platform().setLiveActivityPushTokenListener((_activityId, pushToken) => {
-      if (pushToken) void registerLiveActivityTokenWithRelay(pushToken).catch(() => undefined);
+    t3Platform().setLiveActivityPushTokenListener((activityId, pushToken) => {
+      if (pushToken && !endedUnregisteredActivityIds.has(activityId)) {
+        void registerLiveActivityForActivity(activityId, pushToken).catch(() => undefined);
+      }
     });
   } catch {
     liveActivityTokenListenerInstalled = false;
@@ -382,7 +518,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
       needsRetry = true;
       continue;
     }
-    const ok = await registerLiveActivityTokenWithRelay(token).catch(() => false);
+    const ok = await registerLiveActivityForActivity(activityId, token).catch(() => false);
     if (!ok) needsRetry = true;
   }
   if (needsRetry && isCurrent()) scheduleLiveActivityRetry();
@@ -437,7 +573,7 @@ export function armLiveActivityForLocalWork(input: {
       if (!activityId) return;
       const token = platform.getAgentLiveActivityPushToken(activityId);
       if (token) {
-        await registerLiveActivityTokenWithRelay(token);
+        await registerLiveActivityForActivity(activityId, token);
       } else {
         scheduleLiveActivityRetry();
       }
@@ -511,6 +647,13 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   generation++;
   acceptedSignature = null;
   registeredActivityPushTokens.clear();
+  registeredActivityIds.clear();
+  endedUnregisteredActivityIds.clear();
+  pendingBackgroundCleanupIds.clear();
+  for (const waiters of liveActivityRegistrationWaiters.values()) {
+    for (const wake of waiters) wake();
+  }
+  liveActivityRegistrationWaiters.clear();
   if (initialReconcileTimer !== null) {
     clearTimeout(initialReconcileTimer);
     initialReconcileTimer = null;
@@ -541,6 +684,8 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
     if (state === "active") {
       void refreshPushRegistration();
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
+    } else if (state === "background") {
+      void cleanupUnregisteredLiveActivitiesInBackground().catch(() => undefined);
     }
   });
   void refreshPushRegistration();
