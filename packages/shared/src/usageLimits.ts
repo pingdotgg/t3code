@@ -51,6 +51,13 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+function antigravityModelPool(provider: ServerProvider, model: string) {
+  // A saved default is an alias of the model the instance advertises as its default.
+  const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -117,17 +124,10 @@ export function exhaustedUsageWindow(
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+      const modelPool = antigravityModelPool(provider, model);
       return exhausted.find((window) => {
         const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
+        return pool === undefined || modelPool === undefined || pool === modelPool;
       });
     }
     case "opencode":
@@ -137,6 +137,31 @@ export function exhaustedUsageWindow(
     default:
       return exhausted[0];
   }
+}
+
+/** Match a model cooldown to a usage report when the rejection omitted the window ID. */
+export function modelCooldownWindow(
+  provider: ServerProvider,
+  now: number,
+  model: string,
+  reset: number,
+) {
+  const windows = provider.usageLimits?.windows;
+  if (provider.driver === "antigravity") {
+    // agy gives the third-party reset but doesn't say whether it's the session
+    // or weekly limit. The matching refill can't lift the other window's limit.
+    if (
+      antigravityModelPool(provider, model) !== "3p" ||
+      exhaustedUsageWindow(provider, now, model)
+    )
+      return;
+    return windows?.find(
+      ({ id, resetsAt }) => id.startsWith("3p-") && Date.parse(resetsAt ?? "") === reset,
+    );
+  }
+  return windows?.find(
+    (window) => !windowLimitsModel(window, null) && windowLimitsModel(window, model),
+  );
 }
 
 export function resolveNewThreadModelSelection(input: {

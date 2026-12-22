@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -18,6 +19,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  modelCooldownWindow,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -52,6 +54,32 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("only releases an Antigravity model after the matching third-party window refills", () => {
+  const weekly = {
+    id: "3p-weekly",
+    kind: "weekly",
+    label: "Claude and GPT weekly",
+    usedPercent: 15,
+    resetsAt: window.resetsAt,
+  } as const;
+  const session = { ...window, id: "3p-5h", resetsAt: "2026-09-03T13:00:00.000Z" };
+  const refill = (windows: readonly ServerProviderUsageWindow[], model = "claude-opus-5-5") =>
+    modelCooldownWindow(
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        usageLimits: { checkedAt: "2026-09-03T12:00:00.000Z", windows },
+      }),
+      now,
+      model,
+      Date.parse(weekly.resetsAt),
+    );
+
+  expect(refill([{ ...weekly, id: "gemini-weekly" }, session])).toBeUndefined();
+  expect(refill([weekly, session], "gemini-4-carbon")).toBeUndefined();
+  expect(refill([weekly, { ...session, usedPercent: 100 }])).toBeUndefined();
+  expect(refill([weekly, session])).toEqual(weekly);
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
