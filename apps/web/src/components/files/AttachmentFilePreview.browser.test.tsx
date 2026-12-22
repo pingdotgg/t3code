@@ -601,6 +601,19 @@ describe("large text preview recovery", () => {
       await screen.rerender(preview("legacy-edit", 1));
       await vi.waitFor(() => expect(screen.container.textContent).toContain("changed"));
       expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+
+      // A download that failed with the connection starts again once it is back.
+      const alert = () => screen.container.querySelector('[role="alert"]');
+      state("blob:gone", "three");
+      await screen.rerender(preview("cut", 1));
+      await vi.waitFor(() => expect(alert()).not.toBeNull());
+      assetUrlState.mockReturnValue({ _tag: "Loading" });
+      await screen.rerender(preview("cut", 1));
+      expect(alert()).not.toBeNull();
+      state(`${original}#reconnected`, "three");
+      await screen.rerender(preview("cut", 1));
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
+      expect(alert()).toBeNull();
     } finally {
       URL.revokeObjectURL(original);
       URL.revokeObjectURL(changed);
@@ -1375,6 +1388,14 @@ it("keeps an unchanged workspace HTML page loaded across commands and renews its
   minted("data:text/html,edited", "two", expiresAt + 90 * 60_000);
   await screen.rerender(preview("fourth"));
   expect(shownSrc(screen)).toMatch(/^data:text\/html,edited/);
+
+  // The page stays while disconnected. It may have been cut, so it loads again afterwards.
+  assetUrlState.mockReturnValue({ _tag: "Loading" });
+  await screen.rerender(preview("fourth"));
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,edited/);
+  minted("data:text/html,reconnected", "two", expiresAt + 90 * 60_000);
+  await screen.rerender(preview("fourth"));
+  expect(shownSrc(screen)).toMatch(/^data:text\/html,reconnected/);
 });
 
 function planningPdf(

@@ -208,6 +208,15 @@ export function HtmlRenderWebView(props: {
   );
 }
 
+/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  useNewSession(props.environmentId, props.onSession);
+  return null;
+}
+
 export function ThreadHtmlRender(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -253,11 +262,6 @@ export function ThreadHtmlRender(props: {
     setFailed(false);
     if (uri === null) void refresh().then((next) => next !== null && setUri(next));
   };
-  // Only a page that failed follows the connection: a thread can show many of them.
-  useNewSession(failed ? props.environmentId : null, () => {
-    retried.current = false;
-    handleLoadError();
-  });
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
@@ -299,16 +303,27 @@ export function ThreadHtmlRender(props: {
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={gt`Reload ${{ title }}`}
-            className="flex-1 items-center justify-center"
-            onPress={reload}
-          >
-            <Text className="text-sm text-foreground-muted">
-              <T>Page unavailable</T>
-            </Text>
-          </Pressable>
+          <>
+            {failed ? (
+              <NewSessionListener
+                environmentId={props.environmentId}
+                onSession={() => {
+                  retried.current = false;
+                  handleLoadError();
+                }}
+              />
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Reload ${{ title }}`}
+              className="flex-1 items-center justify-center"
+              onPress={reload}
+            >
+              <Text className="text-sm text-foreground-muted">
+                <T>Page unavailable</T>
+              </Text>
+            </Pressable>
+          </>
         ) : (
           <View className="flex-1 items-center justify-center">
             <AppActivityIndicator />

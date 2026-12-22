@@ -314,7 +314,13 @@ function FileContent(props: {
   }
 
   if (isEpubFile)
-    return <EpubFilePreview uri={props.previewUri} name={basename(props.relativePath)} />;
+    return (
+      <EpubFilePreview
+        key={props.previewUri}
+        uri={props.previewUri}
+        name={basename(props.relativePath)}
+      />
+    );
 
   if (props.activeMode === "preview" && isImageFile) {
     if (isSvgImagePreviewFile(props.relativePath)) {

@@ -19,6 +19,8 @@ export function HtmlRenderDialog(props: {
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
+  /** The page itself has reported in and finished loading, so `src` is not an error or cut page. */
+  readonly onComplete?: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -35,6 +37,15 @@ export function HtmlRenderDialog(props: {
     });
   };
   const [contentHeight, setContentHeight] = useState<number>();
+  const progress = useRef({ src: props.src, hasHeight: false, hasLoaded: false });
+  const report = (step: "hasHeight" | "hasLoaded") => {
+    if (progress.current.src !== props.src) {
+      progress.current = { src: props.src, hasHeight: false, hasLoaded: false };
+    }
+    if (progress.current[step]) return;
+    progress.current[step] = true;
+    if (progress.current.hasHeight && progress.current.hasLoaded) props.onComplete?.();
+  };
   // Zoom divides the page's layout width, so the page reflows to fill the card
   // at every level, and the frame is as tall as the page so only the card scrolls.
   const height = htmlRenderFrameHeight(props.htmlRender, width / zoom, contentHeight);
@@ -64,12 +75,17 @@ export function HtmlRenderDialog(props: {
             <div ref={measureBox}>
               <div style={{ zoom, height }}>
                 <HtmlRenderDocument
+                  key={props.src}
                   frameRef={previewRef}
                   src={props.src}
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
-                  onContentHeight={setContentHeight}
+                  onContentHeight={(height) => {
+                    setContentHeight(height);
+                    report("hasHeight");
+                  }}
+                  onLoad={() => report("hasLoaded")}
                   onUnhandledEscape={props.onClose}
                 />
               </div>

@@ -228,6 +228,7 @@ export function AttachmentFilePreview(props: {
   const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
+  const [reconnects, setReconnects] = useState(0);
   const [renderedPreferred, setRendered] = useState(true);
   const rendered = renderedPreferred && props.sourceOnly !== true;
   const [revision, setRevision] = useState(0);
@@ -359,6 +360,7 @@ export function AttachmentFilePreview(props: {
         openRequest.current = request;
         setError(null);
         setRemoteUrl(next);
+        if (isOpen) setReconnects((value) => value + 1);
       })
       .catch((cause: unknown) => {
         if (!cancelled && !isOpen)
@@ -521,6 +523,7 @@ export function AttachmentFilePreview(props: {
       threadRef={props.threadRef}
       // The page that loads after a reconnect replaces the open one once it is ready.
       documentId={kind === "html" ? props.name : undefined}
+      reconnects={reconnects}
       // Each mount signs or creates a new URL, so the URL cannot identify the file across visits.
       // A draft keeps its Blob key after upload, so finishing the upload does not reload the PDF.
       documentKey={

@@ -156,16 +156,8 @@ function HtmlRenderFrame(props: {
   );
 }
 
-/**
- * A page's URL while it can be shown. A failed load is tried again, also after reconnecting.
- * Full screen, that includes a load that has not finished: Android sets no time limit, so one over
- * a connection that went silent never fails. A thread's pages do not follow the connection for it.
- */
-function useHtmlRenderPage(
-  environmentId: EnvironmentId,
-  resource: AssetResource,
-  fullScreen: boolean,
-) {
+/** A page's URL while it can be shown. A failed load is tried once more by itself. */
+function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
@@ -195,11 +187,6 @@ function useHtmlRenderPage(
       void refreshAssetUrl(environmentId, resource).then((next) => next !== null && setUri(next));
     }
   };
-  useNewSession(failed || fullScreen ? environmentId : null, () => {
-    if (uri === null || (loaded.current && !failed)) return;
-    retried.current = false;
-    handleLoadError();
-  });
   return {
     uri: failed ? null : uri,
     key: `${uri}:${attempt}`,
@@ -208,8 +195,23 @@ function useHtmlRenderPage(
       loaded.current = true;
     },
     handleLoadError,
+    /** Loads a page again that failed or has not finished. */
+    handleNewSession: () => {
+      if (uri === null || (loaded.current && !failed)) return;
+      retried.current = false;
+      handleLoadError();
+    },
     reload,
   };
+}
+
+/** Mounted only for a page that failed: a thread can show many that need not follow the connection. */
+function NewSessionListener(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onSession: () => void;
+}) {
+  useNewSession(props.environmentId, props.onSession);
+  return null;
 }
 
 function PageUnavailable(props: { readonly onReload: () => void }) {
@@ -239,7 +241,7 @@ export function TimelineHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
-  const page = useHtmlRenderPage(props.environmentId, resource, false);
+  const page = useHtmlRenderPage(props.environmentId, resource);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -287,7 +289,13 @@ export function TimelineHtmlRender(props: {
             onLoadError={page.handleLoadError}
           />
         ) : page.failed ? (
-          <PageUnavailable onReload={page.reload} />
+          <>
+            <NewSessionListener
+              environmentId={props.environmentId}
+              onSession={page.handleNewSession}
+            />
+            <PageUnavailable onReload={page.reload} />
+          </>
         ) : (
           <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
             <ActivityIndicator />
@@ -303,7 +311,9 @@ export function HtmlRenderScreen() {
   const theme = useTheme();
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const resource = htmlRenderResource(params.attachmentId, params.title);
-  const page = useHtmlRenderPage(params.environmentId, resource, true);
+  const page = useHtmlRenderPage(params.environmentId, resource);
+  // Android sets no time limit, so a load over a connection that went silent never fails.
+  useNewSession(params.environmentId, page.handleNewSession);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {page.uri !== null ? (

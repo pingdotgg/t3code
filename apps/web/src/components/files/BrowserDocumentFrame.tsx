@@ -92,6 +92,7 @@ function PdfDocument(props: {
   documentKey: string;
   isLocalFile: boolean;
   threadRef: ScopedThreadRef | undefined;
+  reconnects: number;
   actions?: ReactNode;
 }) {
   const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
@@ -105,6 +106,7 @@ function PdfDocument(props: {
       initialView={view}
       onViewChange={setView}
       threadRef={props.threadRef}
+      reconnects={props.reconnects}
       actions={props.actions}
     />
   );
@@ -119,9 +121,13 @@ function PdfDocumentRevision(props: {
   initialView: PdfViewState;
   onViewChange: (view: PdfViewState) => void;
   threadRef: ScopedThreadRef | undefined;
+  reconnects: number;
   actions?: ReactNode;
 }) {
-  const [src] = useState(props.src);
+  const [shown, setShown] = useState({ src: props.src, reconnects: props.reconnects });
+  if (shown.reconnects !== props.reconnects) {
+    setShown({ src: props.src, reconnects: props.reconnects });
+  }
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
@@ -134,7 +140,7 @@ function PdfDocumentRevision(props: {
   return native ? (
     // oxlint-disable-next-line react/iframe-missing-sandbox -- Chromium's PDF plugin requires an unsandboxed frame; src is an exact-file asset grant.
     <iframe
-      src={`${src.split("#", 1)[0]}#navpanes=0&view=FitH`}
+      src={`${shown.src.split("#", 1)[0]}#navpanes=0&view=FitH`}
       title={props.title}
       className="block h-full min-h-0 w-full flex-1 border-0 bg-white"
     />
@@ -145,6 +151,7 @@ function PdfDocumentRevision(props: {
         title={props.title}
         isLocalFile={props.isLocalFile}
         positionKey={props.positionKey}
+        reconnects={props.reconnects}
         initialView={props.initialView}
         onViewChange={props.onViewChange}
         onOpenLink={(url, event) => {
@@ -171,6 +178,8 @@ export function BrowserDocumentFrame(props: {
   readonly documentKey?: string | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
+  /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
+  readonly reconnects?: number;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
 }) {
@@ -183,6 +192,7 @@ export function BrowserDocumentFrame(props: {
       src={props.src}
       title={props.title}
       threadRef={props.threadRef}
+      reconnects={props.reconnects ?? 0}
       actions={props.pdfActions}
     />
   ) : props.htmlRender ? (
@@ -353,6 +363,7 @@ export function HtmlRenderDocument(props: {
   readonly className?: string;
   readonly threadRef?: ScopedThreadRef | undefined;
   readonly onContentHeight?: (height: number) => void;
+  readonly onLoad?: () => void;
   readonly onUnhandledEscape?: () => void;
   /** Keeps the page's scrollIntoView calls from scrolling the host, for frames inline in the chat. */
   readonly containScroll?: boolean | undefined;
@@ -524,6 +535,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          props.onLoad?.();
           const frame = event.currentTarget;
           // A navigation can leave the frame element focused while keys still go to the old document.
           if (
