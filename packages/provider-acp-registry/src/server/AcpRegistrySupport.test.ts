@@ -1398,7 +1398,6 @@ describe("AcpRegistrySupport", () => {
       name: "Codex Darwin",
     } satisfies AcpRegistrySupport.AcpRegistryAgent;
 
-    const lookups: string[] = [];
     return Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
@@ -1409,14 +1408,11 @@ describe("AcpRegistrySupport", () => {
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
       }).pipe(
-        Effect.provideService(SpawnExecutableResolution, async (command) => {
-          lookups.push(command);
-          return "/bin/npm";
-        }),
+        // npm is not on PATH; its agents must still be listed.
+        Effect.provideService(SpawnExecutableResolution, async () => undefined),
       );
       const result = yield* resolver.search({ query: "codex" });
 
-      expect(lookups).toEqual(["npm"]);
       expect(result.agents.map((agent) => agent.id)).toEqual(["codex-acp", "other-agent"]);
       expect(result.agents[0]).toMatchObject({
         authors: ["OpenAI", "Zed Industries"],
@@ -1567,49 +1563,6 @@ describe("AcpRegistrySupport", () => {
             ),
           );
         }),
-      ),
-    );
-  });
-
-  it.effect("filters runner recipes that the environment cannot prepare", () => {
-    const runnerAgent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
-    const binaryAgent = {
-      ...makeAgent({
-        binary: {
-          "linux-x86_64": { archive: archiveUrl, cmd: "example-agent" },
-        },
-      }),
-      id: "binary-agent",
-      name: "Binary Agent",
-    } satisfies AcpRegistrySupport.AcpRegistryAgent;
-    return Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const cacheDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-acp-registry-runner-filter-",
-      });
-      const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
-        cacheDir,
-        toolsDir: `${cacheDir}/tools`,
-        registryUrl,
-      });
-      const result = yield* resolver.search({ query: "" });
-
-      expect(result.agents.map((agent) => agent.id)).toEqual(["binary-agent"]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        layerResolver(
-          (request) =>
-            Effect.succeed(
-              HttpClientResponse.fromWeb(
-                request,
-                new Response(
-                  JSON.stringify({ version: "1.0.0", agents: [runnerAgent, binaryAgent] }),
-                ),
-              ),
-            ),
-          { PATH: "" },
-        ),
       ),
     );
   });
