@@ -156,7 +156,7 @@ const wires = [
   }
 
   h2 { font-size: var(--title); }
-  h2 span { display: block; text-wrap: balance; }
+  h2 span { display: block; }
   h2 span + span { margin-left: 0.7em; }
 
   .lanes {
@@ -201,7 +201,7 @@ const wires = [
   }
 
   li b { font-weight: 600; }
-  li p { color: var(--fg-muted); text-wrap: pretty; }
+  li p { color: var(--fg-muted); text-wrap: balance; }
 
   .tile { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 25%; background: #1d1d1f; }
   .tile img { width: 58%; height: 58%; object-fit: contain; }
@@ -328,7 +328,6 @@ const wires = [
   /* Two lines do not fit on a phone, so the headline wraps where it reads best. */
   @media (max-width: 560px) {
     .relay { --title: 8.6vw; }
-    h2 { text-wrap: balance; }
     h2 span { display: inline; }
     h2 span + span { margin-left: 0; }
   }

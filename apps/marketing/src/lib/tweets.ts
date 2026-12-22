@@ -48,7 +48,7 @@ export const tweets = [
   {
     handle: "MatthewBerman",
     content: "UI/UX rankings:\n\nT3 …………… > Codex > AGY > Claude",
-    excerpt: "UI/UX rankings:\nT3\u00a0…………… >\u00a0Codex >\u00a0AGY >\u00a0Claude",
+    excerpt: "UI/UX rankings:\nT3\u00a0……………\u00a0>\u00a0Codex >\u00a0AGY >\u00a0Claude",
     link: "https://x.com/MatthewBerman/status/2133817355407138832",
   },
   {

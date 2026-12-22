@@ -14,6 +14,8 @@
   font-weight: 600;
   letter-spacing: -0.045em;
   line-height: 1;
+  /* Lines of about the same length, so no headline leaves one word alone on a line. */
+  text-wrap: balance;
 }
 
 /* Break Korean between words and Japanese between phrases, not in the middle of them. */

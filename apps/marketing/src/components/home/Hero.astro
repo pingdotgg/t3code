@@ -27,23 +27,23 @@ const t = messagesFor(locale).home;
     <p data-rise style="--d:90ms">{templateParts(t.heroSub).map((part) => (typeof part === "string" ? part : <strong>{t.heroSubs}</strong>))}</p>
     <div class="actions">
       <div data-rise style="--d:180ms"><DownloadButtons locale={locale} withSource /></div>
-      <a class="award" data-rise style="--d:240ms" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
+      <div class="award" data-rise style="--d:240ms">
         <span class="wreath">
           <Laurel side="left" />
           <span>
             <strong>{t.appOfTheYear}</strong>
-            <span>{MACSTORIES_AWARD.name}</span>
+            <a href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">{MACSTORIES_AWARD.name}</a>
           </span>
           <Laurel side="right" />
         </span>
         <span class="said">
           <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
-          <span class="who">
+          <a class="who" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
             <img src="/pfps/viticci.webp" alt="" width="22" height="22" />
             Federico Viticci, MacStories
-          </span>
+          </a>
         </span>
-      </a>
+      </div>
     </div>
   </div>
   <div class="hero-stage">
@@ -119,7 +119,8 @@ const t = messagesFor(locale).home;
   .wreath > span { display: grid; gap: 6px; text-align: center; }
   .award :global(.laurel) { height: 112px; }
   .award strong { font-size: 38px; letter-spacing: -0.035em; line-height: 1.05; }
-  .wreath > span > span { color: var(--fg-muted); font-size: 17px; }
+  .wreath a { color: var(--fg-muted); font-size: 17px; }
+  .award a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
   .said { display: grid; justify-items: center; gap: 12px; text-align: center; }
   .award q { font-size: 22px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.25; quotes: "“" "”"; white-space: pre-line; text-wrap: balance; }
   .who { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 14px; }
@@ -153,7 +154,7 @@ const t = messagesFor(locale).home;
     .award { gap: 16px; margin-top: 34px; }
     .award :global(.laurel) { height: 78px; }
     .award strong { font-size: 23px; }
-    .wreath > span > span { font-size: 14px; }
+    .wreath a { font-size: 14px; }
     .award q { font-size: 18px; }
   }
 
