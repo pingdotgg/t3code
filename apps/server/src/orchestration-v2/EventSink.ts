@@ -1,7 +1,6 @@
 import {
   CommandId,
   type OrchestrationV2Run,
-  type OrchestrationV2ServerCommand,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
@@ -213,11 +212,6 @@ export interface EventSinkV2Shape {
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
-    readonly ifUnchangedSinceSequence?: number;
-    readonly workspaceMove?: Extract<
-      OrchestrationV2ServerCommand,
-      { type: "thread.workspace.move" }
-    >;
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
@@ -427,39 +421,16 @@ const layerBase: Layer.Layer<
       );
       return Effect.forEach(
         events,
-        (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> => {
-          if (event.type === "turn-item.updated") {
-            return turnItemPositions
-              .normalize(
-                event.payload,
-                event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
-                event.payload.id === moveTurnItemToEnd,
-              )
-              .pipe(Effect.map((payload) => ({ ...event, payload })));
-          }
-          // Avoid repeating a full project path in snapshots for every finished turn.
-          // A guarded start already owns the same destination in expectedCheckout.
-          if (event.type === "run.updated") {
-            const { status, expectedCheckout, resumeCheckout } = event.payload;
-            if (
-              (expectedCheckout || resumeCheckout) &&
-              (status === "completed" || status === "rolled_back")
-            ) {
-              const {
-                expectedCheckout: _expected,
-                resumeCheckout: _resume,
-                guardQueuedStart: _guard,
-                ...payload
-              } = event.payload;
-              return Effect.succeed({ ...event, payload });
-            }
-            if (resumeCheckout && (expectedCheckout || status === "cancelled")) {
-              const { resumeCheckout: _, guardQueuedStart: _guard, ...payload } = event.payload;
-              return Effect.succeed({ ...event, payload });
-            }
-          }
-          return Effect.succeed(event);
-        },
+        (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
+          event.type === "turn-item.updated"
+            ? turnItemPositions
+                .normalize(
+                  event.payload,
+                  event.payload.runId === null ? undefined : runOrdinals.get(event.payload.runId),
+                  event.payload.id === moveTurnItemToEnd,
+                )
+                .pipe(Effect.map((payload) => ({ ...event, payload })))
+            : Effect.succeed(event),
         { concurrency: 1 },
       );
     };
@@ -491,7 +462,7 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
-        yield* Effect.forEach(storedEvents, projectionStore.apply, {
+        yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
         const sequence = storedEvents.at(-1)?.sequence;
@@ -831,24 +802,6 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
-    const rejectReservedCommand = Effect.fnUntraced(function* (
-      input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
-      error: string,
-      resultSequence: number,
-    ) {
-      const receipt: CommandReceiptStore.CommandReceiptV2 = {
-        commandId: input.commandId,
-        threadId: input.threadId,
-        commandType: input.commandType,
-        acceptedAt: input.acceptedAt,
-        resultSequence,
-        status: "rejected",
-        error,
-      };
-      yield* commandReceipts.upsert(receipt);
-      return { receipt, storedEvents: [], committed: false as const, cancelledEffectIds: [] };
-    });
-
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -869,40 +822,6 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          // A shell snapshot covers all threads. Only newer events on this thread invalidate it.
-          // Reserving the receipt first keeps the check and append in one writer transaction.
-          if (input.ifUnchangedSinceSequence !== undefined) {
-            const current = yield* eventStore.latestSequence({ threadId: input.threadId });
-            if (current > input.ifUnchangedSinceSequence) {
-              return yield* rejectReservedCommand(
-                input,
-                "The thread changed before this action was applied.",
-                current,
-              );
-            }
-          }
-
-          // The thread lock does not serialize project folder changes. Check both
-          // roots in the same writer transaction as the move.
-          const move = input.workspaceMove;
-          if (move !== undefined) {
-            const matches = yield* sql`
-              SELECT 1 FROM projection_projects source
-              JOIN projection_projects destination ON destination.project_id = ${move.projectId}
-              WHERE source.project_id = ${move.expectedProjectId}
-                AND source.deleted_at IS NULL AND source.workspace_root = ${move.expectedSourceRoot}
-                AND destination.deleted_at IS NULL AND destination.archived_at IS NULL
-                AND destination.workspace_root = ${move.expectedDestinationRoot}
-            `;
-            if (matches.length === 0) {
-              return yield* rejectReservedCommand(
-                input,
-                "The thread's workspace changed. Choose the destination again.",
-                yield* eventStore.latestSequence({ threadId: input.threadId }),
-              );
-            }
-          }
-
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -915,11 +834,22 @@ const layerBase: Layer.Layer<
                 WHERE thread_id = ${sourceId} AND deleted_at IS NULL
               `;
               if (source.length === 0) {
-                return yield* rejectReservedCommand(
-                  input,
-                  "Cannot fork a missing or deleted thread.",
-                  yield* eventStore.latestSequence({ threadId: input.threadId }),
-                );
+                const receipt: CommandReceiptStore.CommandReceiptV2 = {
+                  commandId: input.commandId,
+                  threadId: input.threadId,
+                  commandType: input.commandType,
+                  acceptedAt: input.acceptedAt,
+                  resultSequence: yield* eventStore.latestSequence({ threadId: input.threadId }),
+                  status: "rejected",
+                  error: "Cannot fork a missing or deleted thread.",
+                };
+                yield* commandReceipts.upsert(receipt);
+                return {
+                  receipt,
+                  storedEvents: [],
+                  committed: false as const,
+                  cancelledEffectIds: [],
+                };
               }
             }
           }

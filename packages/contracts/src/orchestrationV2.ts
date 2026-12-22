@@ -880,8 +880,6 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optional(GitRefName),
-    /** Check this checkout before accepting the launch and releasing the run. */
-    expectedBranch: Schema.optional(GitRefName),
   }),
   Schema.Struct({
     type: Schema.Literal("existing_worktree"),
@@ -915,18 +913,6 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
-export const RunCheckout = Schema.Struct({
-  projectId: ProjectId,
-  directory: TrimmedNonEmptyString,
-  branch: OrchestrationV2AppThread.fields.branch,
-  worktreePath: OrchestrationV2AppThread.fields.worktreePath,
-});
-
-const ThreadModes = Schema.Struct({
-  runtimeMode: RuntimeMode,
-  interactionMode: ProviderInteractionMode,
-});
-
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -943,8 +929,6 @@ export const OrchestrationV2Run = Schema.Struct({
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
-  /** A later edit must not steer a different message on the user's behalf. */
-  steerWhenReadyGuarded: Schema.optional(Schema.Literal(true)),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -966,12 +950,6 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
-  /** The checkout the host must verify before sending this turn to a provider. */
-  expectedCheckout: Schema.optional(RunCheckout),
-  /** A later Resume must not silently adopt a different checkout from the thread. */
-  resumeCheckout: Schema.optional(RunCheckout),
-  /** An explicit queue checkout remains binding even without a known branch or resolved scope. */
-  guardQueuedStart: Schema.optional(Schema.Literal(true)),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */
@@ -1019,7 +997,9 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   /** The thread's modes when this attempt's turn started. A later change reaches only the next turn. */
-  startedModes: Schema.optional(ThreadModes),
+  startedModes: Schema.optional(
+    Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+  ),
 });
 export type OrchestrationV2RunAttempt = typeof OrchestrationV2RunAttempt.Type;
 
@@ -1327,7 +1307,6 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({
       ...PendingBackgroundTaskFields,
       kind: Schema.Literal("subagent"),
-      origin: Schema.optional(OrchestrationV2Subagent.fields.origin),
       /** The owning provider thread's instance, populated in derived pending work. */
       providerInstanceId: Schema.optional(ProviderInstanceId),
       childThreadId: Schema.optional(ThreadId),
@@ -1660,8 +1639,6 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   /** A message that named no model; it runs on the thread's selection at start. */
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
-  /** This correction can only join its original run, including after recovery. */
-  steerOnly: Schema.optionalKey(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
@@ -2655,8 +2632,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
-  /** The turn waiting for input or capture. A queued follow-up can already be latest. */
-  waitingRunId: Schema.optionalKey(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
@@ -2752,7 +2727,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   latestRunStopRequested: OrchestrationV2ThreadShell.fields.latestRunStopRequested,
   latestRunBackgroundWake: OrchestrationV2ThreadShell.fields.latestRunBackgroundWake,
   activeRunId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.activeRunId),
-  waitingRunId: OrchestrationV2ThreadShell.fields.waitingRunId,
   activityRunStartedAt: OrchestrationV2ThreadShell.fields.activityRunStartedAt,
   activityRunStatus: OrchestrationV2ThreadShell.fields.activityRunStatus,
   blockedOnThreadWait: OrchestrationV2ThreadShell.fields.blockedOnThreadWait,
@@ -3680,17 +3654,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
-const QueuedMessageRevision = Schema.Struct({ id: MessageId, updatedAt: IsoDateTime });
-
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
     threadId: ThreadId,
-    /** Reject Stop if the displayed turn changed. Null requires no active turn. */
-    expectedActiveRunId: Schema.optionalKey(Schema.NullOr(RunId)),
-    /** Only stop work belonging to this task in a reused child thread. */
-    expectedDelegatedTaskId: Schema.optionalKey(NodeId),
     reason: Schema.optional(Schema.String),
     /**
      * False when the caller stops the thread's delegated tasks itself, as the server's tree walks
@@ -3780,7 +3748,6 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.settle"),
     commandId: CommandId,
     threadId: ThreadId,
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     expectedLatestRunId: Schema.optional(RunId),
     settledAt: Schema.optional(Schema.DateTimeUtc),
   }),
@@ -3796,7 +3763,6 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.unsettle"),
     commandId: CommandId,
     threadId: ThreadId,
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     reason: Schema.Literal("user"),
     // Undo of a settle restores the Active anchor it cleared instead of moving the thread to the top.
     restoreUnsettledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -3805,14 +3771,12 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.snooze"),
     commandId: CommandId,
     threadId: ThreadId,
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     snoozedUntil: IsoDateTime,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.unsnooze"),
     commandId: CommandId,
     threadId: ThreadId,
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
     reason: Schema.Literal("user"),
   }),
   Schema.Struct({
@@ -3853,8 +3817,6 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     toolOverrides: ThreadToolOverrides,
-    /** The switches behind this edit. An empty object expects no overrides. */
-    expectedToolOverrides: Schema.optionalKey(ThreadToolOverrides),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pin.reorder"),
@@ -3958,8 +3920,6 @@ export const OrchestrationV2Command = Schema.Union([
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
      */
     expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
-    /** Only stop the watch the caller saw, even if another client restarted it. */
-    expectedActiveWatch: Schema.optional(IsoDateTime),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
@@ -4019,27 +3979,6 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
-    /** Compatibility with hosts that released paused messages on a new send. */
-    preserveHeldQueue: Schema.optional(Schema.Literal(true)),
-    /** Bind an online message to this checkout, including direct steering and queued delivery. */
-    queueCheckout: Schema.optional(RunCheckout),
-    /** Explicit Resume can release a held queue. Bind it to the state the user reviewed. */
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
-    manualContinuationModes: Schema.optional(ThreadModes),
-    /** Apply the selected modes with a guarded online send only if the prior modes still match. */
-    dispatchModes: Schema.optional(Schema.Struct({ expected: ThreadModes, selected: ThreadModes })),
-    /** A saved reply can wait through provider output, but must not follow a change of target. */
-    expectedThread: Schema.optional(
-      Schema.Struct({
-        projectId: ProjectId,
-        directory: Schema.optional(TrimmedNonEmptyString),
-        branch: OrchestrationV2AppThread.fields.branch,
-        worktreePath: OrchestrationV2AppThread.fields.worktreePath,
-        runtimeMode: RuntimeMode,
-        interactionMode: ProviderInteractionMode,
-        modelSelection: ModelSelection,
-      }),
-    ),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -4081,12 +4020,7 @@ export const OrchestrationV2Command = Schema.Union([
         type: Schema.Literal("defer_start"),
         workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
       }),
-      Schema.Struct({
-        type: Schema.Literal("steer_active"),
-        targetRunId: RunId,
-        /** Reject a late correction instead of starting or queuing another turn. */
-        onlyIfActive: Schema.optionalKey(Schema.Literal(true)),
-      }),
+      Schema.Struct({ type: Schema.Literal("steer_active"), targetRunId: RunId }),
       Schema.Struct({ type: Schema.Literal("restart_active"), targetRunId: RunId }),
       Schema.Struct({ type: Schema.Literal("queue_after_active") }),
       Schema.Struct({ type: Schema.Literal("start_immediately") }),
@@ -4145,22 +4079,17 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     queuedRunId: RunId,
     targetRunId: RunId,
-    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
-    queueCheckout: Schema.optional(RunCheckout),
     commandId: CommandId,
     threadId: ThreadId,
-    ifUnchangedSinceSequence: Schema.optional(NonNegativeInt),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.start"),
-    queueCheckout: Schema.optional(RunCheckout),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),
@@ -4174,11 +4103,9 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    expectedMessage: Schema.optional(QueuedMessageRevision),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
-    expectedMessage: Schema.optional(QueuedMessageRevision),
     modelSelection: Schema.optional(ModelSelection),
     context: Schema.optional(OrchestrationMessageContext),
     commandId: CommandId,
@@ -4329,12 +4256,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     projectId: ProjectId,
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
-    branch: Schema.NullOr(TrimmedNonEmptyString),
-    projectDirectoryRepaired: Schema.optional(Schema.Boolean),
     expectedProjectId: ProjectId,
     expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
-    expectedSourceRoot: TrimmedNonEmptyString,
-    expectedDestinationRoot: TrimmedNonEmptyString,
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
@@ -5106,9 +5029,6 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
   {
     commandId: CommandId,
     commandType: Schema.String,
-    /** The host recorded a refusal for this command id. Retrying it cannot commit. */
-    rejected: Schema.optionalKey(Schema.Literal(true)),
-    reason: Schema.optionalKey(Schema.Literals(["checkout", "queue_paused"])),
     message: Schema.String,
     detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),

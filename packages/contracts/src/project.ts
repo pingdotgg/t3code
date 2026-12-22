@@ -476,38 +476,14 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
   }
 }
 
-const projectFilePath = {
-  cwd: TrimmedNonEmptyString,
-  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
-};
-
-const FileSha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-const FileCheckout = Schema.Union([
-  Schema.Literal("plain"),
-  Schema.Struct({
-    // Identity of the resolved worktree, including the commit when detached.
-    repository: FileSha256,
-    branch: Schema.NullOr(Schema.NonEmptyString),
-  }),
-]);
-
 export const ProjectReadFileInput = Schema.Struct({
-  // Reads also accept absolute host paths. Writes require workspace-relative paths.
-  ...projectFilePath,
+  cwd: TrimmedNonEmptyString,
+  // Workspace-relative or absolute host path; only workspace-relative paths are writable.
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
-  includeInvalidUtf8: Schema.optional(Schema.Boolean),
-  includeCheckout: Schema.optional(Schema.Boolean),
-  includeWatchVersion: Schema.optional(Schema.Boolean),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
-
-export const ProjectFileWatchInput = Schema.Struct({
-  ...projectFilePath,
-  /** Watch direct children of a folder. Use "." for the workspace root. */
-  directory: Schema.optionalKey(Schema.Boolean),
-});
-export type ProjectFileWatchInput = typeof ProjectFileWatchInput.Type;
 
 export const ProjectReadFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
@@ -516,20 +492,8 @@ export const ProjectReadFileResult = Schema.Struct({
   truncated: Schema.Boolean,
   // Omitted by older servers; false only for an absent optional file.
   exists: Schema.optional(Schema.Boolean),
-  // Links outside the root and invalid UTF-8 cannot be edited as ordinary text.
+  // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
-  // Older hosts may ignore a write digest. This signals support, independent of write permissions.
-  supportsConditionalWrite: Schema.optional(Schema.Boolean),
-  // This file is eligible for a checked exchange. The write rechecks before publishing.
-  supportsFileExchange: Schema.optional(Schema.Boolean),
-  // An atomic exchange alone cannot prevent an edit during an agent turn.
-  supportsGuardedFileExchange: Schema.optional(Schema.Boolean),
-  checkout: Schema.optional(Schema.Union([FileCheckout, Schema.Literal("unavailable")])),
-  supportsCreateOnly: Schema.optional(Schema.Boolean),
-  // Compare with the first subscription value to catch saves between reading and watching.
-  watchVersion: Schema.optional(FileSha256),
-  // Opt-in repair only. These are the complete bytes, including any BOM, and contents is empty.
-  invalidUtf8Base64: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
@@ -538,9 +502,6 @@ export const ProjectFileFailure = Schema.Literals([
   "resolved_path_outside_root",
   "path_not_file",
   "binary_file",
-  "content_changed",
-  "checkout_changed",
-  "checkout_busy",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -551,11 +512,9 @@ export const ProjectFileOperation = Schema.Literals([
   "open",
   "stat",
   "read",
-  "watch",
   "close",
   "make-directory",
   "write-file",
-  "exchange-file",
 ]);
 export type ProjectFileOperation = typeof ProjectFileOperation.Type;
 
@@ -595,102 +554,11 @@ export class ProjectReadFileError extends Schema.TaggedError<ProjectReadFileErro
   }
 }
 
-const FileRepair = Schema.Struct({
+export const ProjectWriteFileInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
-  // Hash the exact bytes from invalidUtf8Base64, including any BOM.
-  expectedBytesSha256: FileSha256,
 });
-
-const FileExchange = Schema.Union([
-  Schema.Struct({
-    contents: Schema.String,
-    expectedContentSha256: FileSha256,
-    repair: Schema.optionalKey(Schema.Never),
-    checkout: Schema.optionalKey(Schema.Never),
-    update: Schema.optionalKey(Schema.Never),
-    whenIdle: Schema.optionalKey(Schema.Never),
-  }),
-  Schema.Struct({
-    repair: FileRepair,
-    contents: Schema.optionalKey(Schema.Never),
-    expectedContentSha256: Schema.optionalKey(Schema.Never),
-    checkout: Schema.optionalKey(Schema.Never),
-    update: Schema.optionalKey(Schema.Never),
-    whenIdle: Schema.optionalKey(Schema.Never),
-  }),
-]);
-
-export const ProjectWriteFileInput = Schema.Union([
-  Schema.Struct({
-    ...projectFilePath,
-    contents: Schema.String,
-    // Hash the decoded text without the file's BOM.
-    expectedContentSha256: Schema.optional(FileSha256),
-    repair: Schema.optionalKey(Schema.Never),
-    create: Schema.optionalKey(Schema.Never),
-    exchange: Schema.optionalKey(Schema.Never),
-  }),
-  Schema.Struct({
-    ...projectFilePath,
-    // Older hosts ignore unknown fields. Omitting contents makes them reject a repair.
-    contents: Schema.optionalKey(Schema.Never),
-    expectedContentSha256: Schema.optionalKey(Schema.Never),
-    create: Schema.optionalKey(Schema.Never),
-    repair: FileRepair,
-    exchange: Schema.optionalKey(Schema.Never),
-  }),
-  Schema.Struct({
-    ...projectFilePath,
-    // Neither older write shape can accept this request if it ignores create.
-    contents: Schema.optionalKey(Schema.Never),
-    expectedContentSha256: Schema.optionalKey(Schema.Never),
-    repair: Schema.optionalKey(Schema.Never),
-    // The caller supplies the entire new file, including any BOM.
-    create: Schema.Union([
-      Schema.Struct({
-        contents: Schema.String,
-        checkout: Schema.optionalKey(Schema.Never),
-        update: Schema.optionalKey(Schema.Never),
-      }),
-      Schema.Struct({
-        // An older host must not discard a checkout check and still publish the copy.
-        checkout: FileCheckout,
-        update: Schema.Struct({ contents: Schema.String }),
-        contents: Schema.optionalKey(Schema.Never),
-      }),
-    ]),
-    exchange: Schema.optionalKey(Schema.Never),
-  }),
-  Schema.Struct({
-    ...projectFilePath,
-    // No older server can mistake this request for an in-place write.
-    contents: Schema.optionalKey(Schema.Never),
-    expectedContentSha256: Schema.optionalKey(Schema.Never),
-    repair: Schema.optionalKey(Schema.Never),
-    create: Schema.optionalKey(Schema.Never),
-    exchange: Schema.Union([
-      FileExchange,
-      Schema.Struct({
-        // Nest the update so an older host cannot ignore the checkout and still write.
-        checkout: FileCheckout,
-        update: FileExchange,
-        whenIdle: Schema.optionalKey(Schema.Never),
-        repair: Schema.optionalKey(Schema.Never),
-        contents: Schema.optionalKey(Schema.Never),
-        expectedContentSha256: Schema.optionalKey(Schema.Never),
-      }),
-      Schema.Struct({
-        // A reconnect can reach an older host after a successful read. It must reject this write.
-        checkout: FileCheckout,
-        whenIdle: FileExchange,
-        update: Schema.optionalKey(Schema.Never),
-        repair: Schema.optionalKey(Schema.Never),
-        contents: Schema.optionalKey(Schema.Never),
-        expectedContentSha256: Schema.optionalKey(Schema.Never),
-      }),
-    ]),
-  }),
-]);
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
@@ -746,13 +614,7 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
       ...props,
       message:
         decodedProjectErrorMessage(props) ??
-        (props.failure === "checkout_busy"
-          ? "Could not confirm that the file is idle. Try again or save a copy."
-          : props.failure === "checkout_changed"
-            ? "The checkout changed or could not be verified. No copy was created."
-            : props.failure === "content_changed"
-              ? `File '${props.relativePath}' changed. Review the current file before saving.`
-              : `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`),
+        `Failed to write workspace file '${props.relativePath}' in '${props.cwd}'.`,
     } as any);
   }
 }

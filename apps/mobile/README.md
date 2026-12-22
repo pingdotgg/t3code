@@ -3,8 +3,6 @@
 > [!NOTE]
 > To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
 
-For the separate Swift and UIKit prototype, see [T3 Code for iOS](../ios).
-
 ## Quickstart
 
 > [!NOTE]

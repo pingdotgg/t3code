@@ -129,97 +129,10 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
-const CommitObjectId = Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/));
-
 export const VcsPullInput = Schema.Struct({
   cwd: NonBlankString,
-  expectedBranch: Schema.optionalKey(GitRefName),
-  expectedUpstream: Schema.optionalKey(GitRefName),
-  expectedHead: Schema.optionalKey(CommitObjectId),
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
-
-const CommitPaths = Schema.Array(GitFilePath).check(Schema.isMinLength(1));
-const GitReviewVersion = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-const GitCommitFile = Schema.Struct({
-  path: GitFilePath,
-  version: GitReviewVersion,
-  /** A checked commit must acknowledge a staged version different from both HEAD and disk. */
-  replacesStaged: Schema.optionalKey(Schema.Boolean),
-});
-export const GitCommitFiles = Schema.Array(GitCommitFile);
-export type GitCommitFiles = typeof GitCommitFiles.Type;
-const ReviewedCommitPaths = [
-  Schema.Struct({ reviewed: GitCommitFiles.check(Schema.isMinLength(1)) }),
-  Schema.Struct({ staged: GitCommitFiles.check(Schema.isMinLength(1)) }),
-] as const;
-
-export const GitPreviewPushInput = Schema.Struct({
-  cwd: NonBlankString,
-  featureBranch: Schema.optional(Schema.Boolean),
-  featureBranchName: Schema.optional(GitRefName),
-  commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
-  includeSubjects: Schema.optionalKey(Schema.Boolean),
-  /** Request a single suggestion for an explicit selection before approving a new branch. */
-  generateFor: Schema.optionalKey(
-    Schema.Struct({
-      expectedBranch: GitRefName,
-      filePaths: Schema.Union(ReviewedCommitPaths),
-      projectId: Schema.optionalKey(ProjectId),
-    }),
-  ),
-});
-export type GitPreviewPushInput = typeof GitPreviewPushInput.Type;
-export const GitPushPreview = Schema.Struct({
-  branch: GitRefName,
-  remoteName: GitRefName,
-  branchName: GitRefName,
-  /** From the push destination's saved remote HEAD, when its fetch and push URLs agree. */
-  isDefaultBranch: Schema.optionalKey(Schema.Boolean),
-  head: Schema.NullOr(CommitObjectId),
-  version: GitReviewVersion,
-  generatedMessage: Schema.optionalKey(
-    TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000)),
-  ),
-  /** The local tracking ref may be absent or describe a different push URL. */
-  outgoingCount: Schema.NullOr(NonNegativeInt),
-  commits: Schema.Array(Schema.Struct({ sha: CommitObjectId, subject: Schema.String })),
-});
-export type GitPushPreview = typeof GitPushPreview.Type;
-
-export const GitGetCommitFilesInput = Schema.Struct({
-  cwd: NonBlankString,
-  filePaths: Schema.Union([CommitPaths, Schema.Struct({ staged: CommitPaths })]),
-  /** True shows the proposed commit. "staged" shows the same paths in the original index. */
-  includePatch: Schema.optionalKey(Schema.Union([Schema.Boolean, Schema.Literal("staged")])),
-  /** Request a larger preview of one file after a truncated response. */
-  expandPatch: Schema.optionalKey(Schema.Literal(true)),
-});
-export type GitGetCommitFilesInput = typeof GitGetCommitFilesInput.Type;
-export const GitGetCommitFilesResult = Schema.Struct({
-  files: Schema.Array(
-    Schema.Struct({
-      ...GitCommitFile.fields,
-      /** Only for a single working patch when the index matches HEAD or the disk copy. */
-      stagingAction: Schema.optionalKey(Schema.Literals(["stage", "unstage"])),
-      insertions: Schema.optionalKey(NonNegativeInt),
-      deletions: Schema.optionalKey(NonNegativeInt),
-    }),
-  ),
-  patch: Schema.optionalKey(Schema.String),
-  truncated: Schema.optionalKey(Schema.Boolean),
-  canExpandPatch: Schema.optionalKey(Schema.Literal(true)),
-});
-export type GitGetCommitFilesResult = typeof GitGetCommitFilesResult.Type;
-
-export const GitSetFileStagedInput = Schema.Struct({
-  cwd: NonBlankString,
-  expectedBranch: GitRefName,
-  path: GitFilePath,
-  version: GitReviewVersion,
-  staged: Schema.Boolean,
-});
-export type GitSetFileStagedInput = typeof GitSetFileStagedInput.Type;
 
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
@@ -227,24 +140,12 @@ export const GitRunStackedActionInput = Schema.Struct({
   action: GitStackedAction,
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
-  featureBranchName: Schema.optional(GitRefName),
-  /** A detached checkout must still be detached at the commit the user confirmed. */
-  expectedBranch: Schema.optional(
-    Schema.Union([GitRefName, Schema.Struct({ detachedAt: CommitObjectId })]),
-  ),
-  /** Binds the approved history, branch and resolved remote before commit and again before push. */
-  expectedPush: Schema.optionalKey(GitReviewVersion),
-  // Older hosts must reject a checked commit instead of ignoring its versions.
-  filePaths: Schema.optional(Schema.Union([CommitPaths, ...ReviewedCommitPaths])),
-  /** Permit finishing a merge, cherry-pick or revert only within the listed files. */
-  allFilesListed: Schema.optionalKey(Schema.Boolean),
+  /** The branch the user confirmed; the action fails if the checkout has moved off it. */
+  expectedBranch: Schema.optional(GitRefName),
+  filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
   threadId: Schema.optional(ThreadId),
   projectId: Schema.optional(ProjectId),
-}).check(
-  Schema.makeFilter((input) =>
-    input.allFilesListed && !input.filePaths ? "List the reviewed files before committing." : true,
-  ),
-);
+});
 export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const VcsListRefsInput = Schema.Struct({
@@ -290,19 +191,9 @@ export const VcsRemoveWorktreeInput = Schema.Struct({
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
-const VcsRefChange = {
+export const VcsCreateRefInput = Schema.Struct({
   cwd: NonBlankString,
   refName: GitRefName,
-  expectedCheckout: Schema.optionalKey(
-    Schema.Struct({
-      refName: Schema.NullOr(GitRefName),
-      head: Schema.NullOr(CommitObjectId),
-    }),
-  ),
-};
-
-export const VcsCreateRefInput = Schema.Struct({
-  ...VcsRefChange,
   switchRef: Schema.optional(Schema.Boolean),
 });
 export type VcsCreateRefInput = typeof VcsCreateRefInput.Type;
@@ -312,7 +203,10 @@ export const VcsCreateRefResult = Schema.Struct({
 });
 export type VcsCreateRefResult = typeof VcsCreateRefResult.Type;
 
-export const VcsSwitchRefInput = Schema.Struct(VcsRefChange);
+export const VcsSwitchRefInput = Schema.Struct({
+  cwd: NonBlankString,
+  refName: GitRefName,
+});
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
 export const VcsInitInput = Schema.Struct({
@@ -343,27 +237,16 @@ const VcsStatusLocalShape = {
     // Absolute worktree root on the environment that every files[].path is
     // relative to. Absent when the server could not resolve it.
     rootPath: Schema.optional(GitFilePath),
-    /** Null on an unborn branch. Hosts that cannot check ref changes omit this field. */
-    head: Schema.optionalKey(Schema.NullOr(CommitObjectId)),
-    detachedAt: Schema.optionalKey(CommitObjectId),
-    /** A reviewed action stopped before pushing this commit on the current checkout. */
-    heldCommit: Schema.optionalKey(CommitObjectId),
     files: Schema.Array(
       Schema.Struct({
         path: GitFilePath,
         insertions: NonNegativeInt,
         deletions: NonNegativeInt,
-        /** There is a staged patch but no net working-tree patch for this path. */
-        indexOnly: Schema.optionalKey(Schema.Boolean),
-        /** Whether this staged path also has unstaged edits on disk. */
-        staging: Schema.optionalKey(Schema.Literals(["staged", "mixed"])),
       }),
     ),
     filesOmitted: Schema.optional(Schema.Boolean),
     fileCount: Schema.optional(NonNegativeInt),
     filesDigest: Schema.optional(TrimmedNonEmptyString),
-    /** Present while the index differs from HEAD, even when working file counts stay the same. */
-    stagedDigest: Schema.optionalKey(TrimmedNonEmptyString),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),
@@ -378,7 +261,6 @@ const VcsStatusLocalShape = {
 
 const VcsStatusRemoteShape = {
   hasUpstream: Schema.Boolean,
-  upstreamRef: Schema.optionalKey(GitRefName),
   aheadCount: NonNegativeInt,
   behindCount: NonNegativeInt,
   aheadOfDefaultCount: Schema.optional(NonNegativeInt),
@@ -512,13 +394,11 @@ export const GitCommandFailureReason = Schema.Literals([
   "host_key_unverified",
   "not_a_repository",
   "path_already_exists",
-  "push_changed",
   "push_rejected_by_remote",
   "push_rejected_non_fast_forward",
   "ref_name_conflict",
   "ref_not_found",
   "remote_unreachable",
-  "selection_changed",
   "tag_would_be_clobbered",
 ]);
 export type GitCommandFailureReason = typeof GitCommandFailureReason.Type;
@@ -638,7 +518,6 @@ const GitActionFailedEvent = Schema.Struct({
   phase: Schema.NullOr(GitActionProgressPhase),
   message: TrimmedNonEmptyStringSchema,
   createdBranch: Schema.optional(GitRefName),
-  createdCommit: Schema.optionalKey(CommitObjectId),
 });
 
 export const GitActionProgressEvent = Schema.Union([

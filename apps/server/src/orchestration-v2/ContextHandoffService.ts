@@ -1,5 +1,4 @@
 import {
-  type NodeId,
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2TurnItem,
@@ -28,7 +27,7 @@ import {
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
-import { isUnsentCheckoutReply, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape, ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
@@ -136,29 +135,6 @@ export function visibleDeltaRunOrdinals(
   return from === Infinity ? { from: 1, to: 1 } : { from, to };
 }
 
-// A restart shares a run with an earlier, delivered prompt. Only the refused
-// attempt's input and attachments must stay out of later provider history.
-export function withoutRefusedCheckoutAttempts<T extends ProviderSwitchHistoryItem>(
-  items: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  const refused = new Set<NodeId>();
-  for (const item of items) {
-    if (
-      !("skipped" in item) &&
-      item.type === "error" &&
-      item.failure.code === "checkout_changed" &&
-      item.nodeId !== null
-    ) {
-      refused.add(item.nodeId);
-    }
-  }
-  return refused.size === 0
-    ? items
-    : items.filter(
-        (item) => "skipped" in item || item.nodeId === null || !refused.has(item.nodeId),
-      );
-}
-
 /** Drops rolled-back runs and cancelled queued messages, which are not part of the conversation. */
 export function visibleConversationItems(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts">,
@@ -169,10 +145,7 @@ export function visibleConversationItems(
     attempts: projection.attempts,
     items,
   });
-  const unsent = new Set(projection.runs.filter(isUnsentCheckoutReply).map((run) => run.id));
-  return withoutRefusedCheckoutAttempts(items).filter(
-    (item) => visible(item) && (item.runId === null || !unsent.has(item.runId)),
-  );
+  return items.filter(visible);
 }
 
 type ForkHistorySource = Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "attempts">;
@@ -573,25 +546,21 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
-      const runs = new Map(input.runs?.map((run) => [run.id, run]));
-      const items = withoutRefusedCheckoutAttempts(input.items);
+      const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
       const coverage = handoffCoverage({
         ...input,
-        items,
         threadId: input.sourceThreadId ?? input.threadId,
       });
       const selected = selectHistory({
-        messages: items.flatMap((item) => {
+        messages: input.items.flatMap((item) => {
           if ("skipped" in item) return [];
-          const run = item.runId === null ? undefined : runs.get(item.runId);
-          if (run && isUnsentCheckoutReply(run)) return [];
           const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []
             : [
                 {
                   ...message,
-                  ...(item.runId === null ? {} : { runStatus: run?.status }),
+                  ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
                 },
               ];
         }),

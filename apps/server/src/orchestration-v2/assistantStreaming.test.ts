@@ -53,37 +53,6 @@ const paragraphCases: ReadonlyArray<{
     ],
   },
   {
-    name: "a paragraph that keeps growing without an idle gap",
-    steps: [
-      { at: 0, text: "The", shows: null },
-      { at: 600, text: "The build", shows: null },
-      { at: 1_200, text: "The build is", shows: null },
-      { at: 1_800, text: "The build is running", shows: null },
-      { idle: 2_000, shows: ["The build is running"] },
-    ],
-  },
-  {
-    name: "a code fence that keeps growing without an idle gap",
-    steps: [
-      { at: 0, text: "A\n\n```ts\nx", shows: "A\n\n" },
-      { at: 640, text: "A\n\n```ts\nx()", shows: null },
-      { at: 1_280, text: "A\n\n```ts\nx()\ny", shows: null },
-      { at: 1_920, text: "A\n\n```ts\nx()\ny()", shows: null },
-      { idle: 1_999, shows: [] },
-      { dueAt: 2_000 },
-      { idle: 2_000, shows: ["A\n\n```ts\nx()\ny()"] },
-      { at: 2_100, text: "A\n\n```ts\nx()\ny()\nz", shows: null },
-      { at: 2_800, text: "A\n\n```ts\nx()\ny()\nz(", shows: null },
-      { at: 3_500, text: "A\n\n```ts\nx()\ny()\nz(1", shows: null },
-      { idle: 4_100, shows: ["A\n\n```ts\nx()\ny()\nz(1"] },
-      {
-        at: 4_600,
-        text: "A\n\n```ts\nx()\ny()\nz(1)\n```\nB",
-        shows: "A\n\n```ts\nx()\ny()\nz(1)\n```\n",
-      },
-    ],
-  },
-  {
     name: "a list's partial last item",
     steps: [
       { at: 0, text: "Steps:\n\n- one\n- tw", shows: "Steps:\n\n- one\n" },

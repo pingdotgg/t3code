@@ -540,20 +540,6 @@ const layerReview = ReviewService.layer.pipe(
   Layer.provideMerge(layerVcsDriverRegistry),
 );
 
-const layerTaskFolders = TaskFolders.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      TaskFolderStore.layer,
-      LayoutCommandApprovals.layer,
-      ManagedPolicy.layer,
-      ProjectStore.layer,
-      ProjectionStoreV2.layer,
-      VcsProcess.layer,
-    ),
-  ),
-  Layer.provide(layerGitWorkflow),
-);
-
 const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(VcsProjectConfig.layer),
   Layer.provideMerge(layerVcsDriverRegistry),
@@ -568,18 +554,11 @@ const layerVcs = Layer.empty.pipe(
   Layer.provideMerge(
     VcsStatusBroadcaster.layer.pipe(
       Layer.provide(layerGitWorkflow),
+      // The orchestration runtime also consumes the broadcaster (run
+      // finalization), so the policy cannot read the store from the runtime's
+      // output.
       Layer.provide(
-        VcsStatusBroadcaster.layerAutoPullPolicy.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              ProjectStore.layer,
-              ProjectionStoreV2.layer,
-              RuntimeLayer.layerProjectService,
-              layerTaskFolders,
-              layerGitWorkflow,
-            ),
-          ),
-        ),
+        VcsStatusBroadcaster.layerAutoPullPolicy.pipe(Layer.provide(ProjectStore.layer)),
       ),
     ),
   ),
@@ -682,6 +661,20 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
       };
     });
   }),
+);
+
+const layerTaskFolders = TaskFolders.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      TaskFolderStore.layer,
+      LayoutCommandApprovals.layer,
+      ManagedPolicy.layer,
+      ProjectStore.layer,
+      ProjectionStoreV2.layer,
+      VcsProcess.layer,
+    ),
+  ),
+  Layer.provide(layerGitWorkflow),
 );
 
 const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(

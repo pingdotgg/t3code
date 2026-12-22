@@ -11,18 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import { ChildProcessSpawner } from "effect/process";
 
 import {
   GitCommandError,
-  type GitCommitFiles,
-  type GitPreviewPushInput,
-  type GitPushPreview,
-  type GitGetCommitFilesResult,
-  type GitGetCommitFilesInput,
-  type GitSetFileStagedInput,
-  type GitRunStackedActionInput,
   VcsCheckpointStorageError,
   VcsProcessExitError,
   VcsRepositoryDetectionError,
@@ -43,7 +35,6 @@ import {
   type VcsInitInput,
   type VcsListRefsInput,
   type VcsListRefsResult,
-  type VcsPullInput,
   type VcsPullResult,
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
@@ -138,41 +129,8 @@ export interface GitRemoteStatusDetails {
 }
 
 export interface GitPreparedCommitContext {
-  readonly files?: GitGetCommitFilesResult["files"];
-  readonly truncated?: boolean;
   stagedSummary: string;
   stagedPatch: string;
-}
-
-export function checkCommitFiles(cwd: string, reviewed: GitCommitFiles, staged: GitCommitFiles) {
-  const expected = new Map(reviewed.map((file) => [file.path, file]));
-  if (
-    expected.size !== reviewed.length ||
-    staged.length !== reviewed.length ||
-    staged.some((file) => file.version !== expected.get(file.path)?.version)
-  ) {
-    return Effect.fail(
-      new GitCommandError({
-        operation: "GitVcsDriver.commit",
-        command: "git commit",
-        cwd,
-        reason: "selection_changed",
-        detail: "The selected files changed. Review Changes before committing again.",
-      }),
-    );
-  }
-  if (staged.some((file) => file.replacesStaged && !expected.get(file.path)?.replacesStaged)) {
-    return Effect.fail(
-      new GitCommandError({
-        operation: "GitVcsDriver.commit",
-        command: "git commit",
-        cwd,
-        detail:
-          "This commit would replace separate staged changes. Review them with an updated client.",
-      }),
-    );
-  }
-  return Effect.void;
 }
 
 export interface ExecuteGitProgress {
@@ -239,13 +197,9 @@ export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
   /** Fails, committing and staging nothing, when the checkout is on another branch. */
-  readonly expectedBranch?: GitRunStackedActionInput["expectedBranch"];
-  readonly expectedHead?: string | null;
+  readonly expectedBranch?: string;
   readonly stage?: {
     readonly filePaths?: readonly string[];
-    readonly allFilesListed?: boolean;
-    readonly reviewed?: GitCommitFiles;
-    readonly stagedOnly?: boolean;
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */
     readonly unverified?: boolean;
   };
@@ -493,17 +447,10 @@ export class GitVcsDriver extends Context.Service<
     } | null>;
     /** Branch-picker digest input, including worktree paths. */
     readonly readRefSnapshot: (cwd: string, refs?: string) => Effect.Effect<string | null>;
-    readonly setFileStaged: (input: GitSetFileStagedInput) => Effect.Effect<void, GitCommandError>;
     readonly prepareCommitContext: (
       cwd: string,
       filePaths?: readonly string[],
-      options?: {
-        readonly includePatch?: GitGetCommitFilesInput["includePatch"];
-        readonly expandPatch?: boolean;
-        readonly includeFileVersions?: boolean;
-        readonly stagedOnly?: boolean;
-        readonly reviewed?: GitCommitFiles;
-      },
+      options?: { readonly includePatch?: boolean },
     ) => Effect.Effect<GitPreparedCommitContext | null, GitCommandError>;
     readonly commit: (
       cwd: string,
@@ -515,21 +462,14 @@ export class GitVcsDriver extends Context.Service<
         commitSha: string;
         /** Git recorded the commit, but the real index still holds the pre-commit selection. */
         indexSyncFailed?: boolean;
-        reviewChanged?: boolean;
       },
       GitCommandError | GitNothingToCommitError
     >;
-    readonly previewPush: (
-      cwd: string,
-      options?: Omit<GitPreviewPushInput, "cwd" | "generateFor">,
-    ) => Effect.Effect<GitPushPreview, GitCommandError>;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
       options?: {
         readonly remoteName?: string | null;
-        readonly expectedCommit?: string | undefined;
-        readonly review?: Pick<GitPushPreview, "head" | "version"> | undefined;
         /** Fails, pushing nothing, when the checkout is on another branch. */
         readonly expectedBranch?: string | undefined;
       },
@@ -573,11 +513,7 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
-    readonly pullCurrentBranch: (
-      cwd: string,
-      review?: Omit<VcsPullInput, "cwd">,
-      beforeCheckout?: (root: string) => Effect.Effect<void, GitCommandError, Scope.Scope>,
-    ) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,

@@ -62,7 +62,6 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { pendingStoppedDelegatedTasks } from "./RestartBackgroundNote.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
-import { QUEUE_PAUSED_REFUSAL } from "./UserFacingErrors.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -154,27 +153,6 @@ const send = (threadId: ThreadId, text: string, type: "start_immediately" | "que
       creationSource: "web",
     });
   });
-
-const offlineReply = (threadId: ThreadId) =>
-  ({
-    type: "message.dispatch",
-    commandId: CommandId.make(`offline:${threadId}`),
-    threadId,
-    messageId: MessageId.make(`offline:${threadId}`),
-    text: "Send when connected",
-    attachments: [],
-    dispatchMode: { type: "queue_after_active" },
-    createdBy: "user",
-    creationSource: "mobile",
-    expectedThread: {
-      projectId: ProjectId.make("project:thread-stop"),
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-    },
-  }) as const;
 
 const delegate = (parentThreadId: ThreadId, task: string) =>
   Effect.gen(function* () {
@@ -608,33 +586,10 @@ it.effect.each(["run.interrupt", "thread.stop"] as const)(
       yield* send(parentThreadId, "second", "start_immediately");
       const secondRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs.at(-1)!;
 
-      if (type === "thread.stop") {
-        // The phone pressed Stop before the other device started the next turn.
-        const delayed = yield* Effect.flip(
-          orchestrator.dispatch({
-            type,
-            commandId: CommandId.make("stop-previous-turn"),
-            threadId: parentThreadId,
-            expectedActiveRunId: firstRun.id,
-          }),
-        );
-        assert.instanceOf(delayed, Orchestrator.OrchestratorDispatchError);
-        assert.deepEqual(yield* threadState(parentThreadId), {
-          runs: ["completed", "starting"],
-          watched: [1],
-        });
-        assert.deepEqual((yield* threadState(childThreadId)).runs, ["starting", "queued"]);
-      }
-
       const stopCommandId = CommandId.make("stop-parent");
       yield* orchestrator.dispatch(
         type === "thread.stop"
-          ? {
-              type,
-              commandId: stopCommandId,
-              threadId: parentThreadId,
-              expectedActiveRunId: secondRun.id,
-            }
+          ? { type, commandId: stopCommandId, threadId: parentThreadId }
           : {
               type,
               commandId: stopCommandId,
@@ -771,21 +726,6 @@ it.effect(
 
       // Start a new follow-up turn directly on the third child after its original task completed.
       yield* send(followupChildId, "follow-up work", "start_immediately");
-      // The inbox has already seen the new run, but the parent panel still shows the original task.
-      const original = parentSubagents.find((task) => task.childThreadId === followupChildId)!;
-      const followup = (yield* orchestrator.getThreadProjection(followupChildId)).runs.at(-1)!;
-      assert.isDefined(followup.delegatedTaskId);
-      const stale = yield* Effect.flip(
-        orchestrator.dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make("stop-previous-task"),
-          threadId: followupChildId,
-          expectedActiveRunId: followup.id,
-          expectedDelegatedTaskId: original.id,
-        }),
-      );
-      assert.instanceOf(stale, Orchestrator.OrchestratorDispatchError);
-      assert.deepEqual((yield* threadState(followupChildId)).runs, ["completed", "starting"]);
 
       yield* threads.stopDelegatedTasks({
         threadId: parentThreadId,
@@ -863,7 +803,7 @@ it.effect.each(["thread.stop", "run.interrupt"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a new message from any client leaves stopped work paused until Resume", () =>
+it.effect("a message the user sends after Stop releases the held queue; an agent's does not", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -937,60 +877,18 @@ it.effect("a new message from any client leaves stopped work paused until Resume
       payload: { ...scheduled, status: "completed", completedAt: now },
     });
 
-    // The last run finished normally, but a reconnect must not release earlier work.
-    const reply = offlineReply(threadId);
-    const refusal = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
-    assert.ok(refusal._tag === "OrchestratorCommandRejectedError");
-    assert.equal(refusal.cause, QUEUE_PAUSED_REFUSAL);
-    const replay = yield* orchestrator.dispatch(reply).pipe(Effect.flip);
-    assert.ok(replay._tag === "OrchestratorCommandPreviouslyRejectedError");
-    assert.equal(replay.detail, QUEUE_PAUSED_REFUSAL);
-    assert.equal((yield* threadState(threadId)).runs[1], "queued:held");
-
-    // A recovered edit sent separately must not run the competing queued version.
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("send-separately"),
-      threadId,
-      messageId: MessageId.make("send-separately"),
-      text: "My saved edit",
-      attachments: [],
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "user",
-      creationSource: "mobile",
-      preserveHeldQueue: true,
-    });
-    const independent = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
-    assert.equal(independent.status, "starting");
-    assert.equal((yield* threadState(threadId)).runs[1], "queued:held");
-    yield* projections.apply({
-      id: EventId.make("event:stop-release:independent-completed"),
-      type: "run.updated",
-      threadId,
-      runId: independent.id,
-      occurredAt: now,
-      payload: { ...independent, status: "completed", completedAt: now },
-    });
-
-    // The next web client has no preserveHeldQueue flag or knowledge of the conflict.
+    // The user is back: the held message follows their run, and a wake that
+    // queues behind it is not held by the old Stop.
     yield* send(threadId, "back", "start_immediately");
     yield* agentSend("task finished");
     assert.deepEqual((yield* threadState(threadId)).runs, [
       "interrupted",
-      "queued:held",
-      "completed",
+      "queued",
       "completed",
       "completed",
       "starting",
-      "queued:held",
+      "queued",
     ]);
-    yield* orchestrator.dispatch({
-      type: "queue.resume",
-      commandId: CommandId.make("resume-paused"),
-      threadId,
-    });
-    assert.deepEqual((yield* threadState(threadId)).runs.slice(-2), ["starting", "queued"]);
-    assert.equal((yield* threadState(threadId)).runs[1], "queued");
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1137,12 +1035,6 @@ it.effect.each([false, true])(
         assert.equal(result?.latestRunStopRequested, stopped);
       }
 
-      if (stopped) {
-        // Stop also protects an idle thread without a held message.
-        const refusal = yield* orchestrator.dispatch(offlineReply(threadId)).pipe(Effect.flip);
-        assert.ok(refusal._tag === "OrchestratorCommandRejectedError");
-        assert.equal(refusal.cause, QUEUE_PAUSED_REFUSAL);
-      }
       yield* send(threadId, "next", "start_immediately");
       assert.isFalse((yield* projections.getThreadShell(threadId))?.latestRunStopRequested);
     }).pipe(Effect.provide(layerTest)),

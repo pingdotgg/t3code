@@ -12,7 +12,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import { Tool, Toolkit } from "effect/ai";
 import {
@@ -117,44 +116,6 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
 
-it.effect("keeps the winning grant and revokes the unused session when two moves link a peer", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const b = yield* serveB(box);
-      const a = yield* makeA(laptop);
-      const link = (access: "full-access" | "approval-required") =>
-        b.auth.issuePairingCredential({ purpose: "peer-link", access }).pipe(
-          Effect.flatMap(({ credential }) =>
-            a.links.link({
-              url: b.url,
-              pairingCode: credential,
-              access,
-              expectedEnvironmentId: box.environmentId,
-              onlyIfUnlinked: true,
-            }),
-          ),
-        );
-      // The other client commits after both sign-ins, just before our write.
-      const refused = yield* link("full-access").pipe(
-        Effect.provideService(Statement.CurrentTransformer, (statement) => {
-          if (!statement.compile()[0].includes("INSERT INTO peer_environment_links")) {
-            return Effect.succeed(statement);
-          }
-          return link("approval-required").pipe(
-            Effect.provideService(Statement.CurrentTransformer, undefined),
-            Effect.orDie,
-            Effect.as(statement),
-          );
-        }),
-        Effect.flip,
-      );
-      expect(refused).toMatchObject({ reason: "pairing_rejected" });
-      expect((yield* probe(a)).modes).toBe("approval-required/default");
-      expect(yield* linkedSessions(b)).toHaveLength(1);
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
-);
-
 it.effect("links with a pairing code, and the peer holds its agents to the limits they carry", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -186,10 +147,9 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       expect((yield* linkedSessions(b)).map((session) => session.client.label)).toEqual([
         "T3 Code · Laptop",
       ]);
-      const listed = yield* a.links.list;
-      expect(listed.map(({ environmentId, status }) => [environmentId, status])).toEqual([
-        [box.environmentId, "reachable"],
-      ]);
+      expect(
+        (yield* a.links.list).map(({ environmentId, status }) => [environmentId, status]),
+      ).toEqual([[box.environmentId, "reachable"]]);
 
       // The caller's limits narrow the link's access; they never widen it.
       expect(
@@ -209,15 +169,8 @@ it.effect("links with a pairing code, and the peer holds its agents to the limit
       const other = yield* serveApart(descriptorOf("environment-other", "Other"));
       const relink = yield* b.auth.issuePairingCredential({ access: "auto", purpose: "peer-link" });
       yield* a.links.link({ url: b.url, pairingCode: relink.credential, access: "auto" });
-      // A stale confirmation cannot remove a new grant, even at the same address and TestClock instant.
-      expect(yield* a.links.unlink(box.environmentId, listed[0]?.grantId)).toEqual({
-        removed: false,
-        endedThere: false,
-      });
-      expect((yield* probe(a)).caller).toBe("T3 Code · Laptop");
-      const [replacement] = yield* a.links.list;
       yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([other.url])}`;
-      expect(yield* a.links.unlink(box.environmentId, replacement?.grantId)).toEqual({
+      expect(yield* a.links.unlink(box.environmentId)).toEqual({
         removed: true,
         endedThere: false,
       });
@@ -713,20 +666,8 @@ it.effect(
         expect(taken.message).toContain("already linked");
         expect(yield* linkedSessions(impostor)).toEqual([]);
         expect(Option.getOrUndefined(yield* a.links.get(box.environmentId))?.urls).toEqual([b.url]);
-        // A stale move confirmation cannot replace a grant or spend its pairing code.
+        // The address the link already has still renews it.
         const renewal = yield* b.auth.issuePairingCredential();
-        const refused = yield* a.links
-          .link({
-            url: b.url,
-            pairingCode: renewal.credential,
-            access: "full-access",
-            expectedEnvironmentId: box.environmentId,
-            onlyIfUnlinked: true,
-          })
-          .pipe(Effect.flip);
-        expect(refused.message).toContain("already linked");
-        expect((yield* probe(a)).modes).toBe("auto/default");
-        // An intentional renewal at the same address still works with that code.
         expect(
           yield* a.links.link({ url: b.url, pairingCode: renewal.credential, access: "auto" }),
         ).toMatchObject({ urls: [b.url] });

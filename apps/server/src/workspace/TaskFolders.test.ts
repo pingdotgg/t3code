@@ -18,11 +18,7 @@ import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 
 import * as ServerConfig from "../config.ts";
-import { layerRealGit } from "../orchestration-v2/ProviderTurnStartService.testkit.ts";
-import * as ProjectService from "../project/ProjectService.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import { layerThreadWorktreeRestore, ThreadWorktreeRestore } from "./restoreMissingWorktree.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import {
@@ -948,62 +944,6 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
   ),
 );
 
-it.live("checks the primary checkout for replies and all task checkouts for scripts", () =>
-  withState((state) =>
-    Effect.gen(function* () {
-      const { fileSystem, path, tmp, run, repository } = yield* fixture;
-      const api = yield* repository("shop/api");
-      const web = yield* repository("shop/web");
-      state.workspaceRoot = path.join(tmp, "shop");
-      const { taskFolder, branch } = yield* create("feature", [{ path: api }, { path: web }]);
-      const { projectPath: directory } = taskFolder;
-      const checkout = taskFolder.repositories[0]!.worktreePath;
-      const thread = { id: threadId, projectId, worktreePath: directory, branch };
-      const restore = yield* ThreadWorktreeRestore;
-      const expected = { projectId, directory, worktreePath: directory, branch };
-      const matches = restore.matchesCheckout(thread, expected);
-      const script = restore.matchesCheckout(thread, expected, "all");
-      assert.isTrue(yield* script);
-      yield* run(taskFolder.repositories[1]!.worktreePath, "switch", "-c", "sibling");
-      assert.isFalse(yield* script);
-      assert.isTrue(yield* matches);
-      yield* run(checkout, "switch", "-c", "other");
-      assert.isFalse(yield* matches);
-      yield* run(checkout, "switch", branch);
-      // A copied .git file still names the right branch, but Git registered the checkout elsewhere.
-      const moved = path.join(tmp, "moved");
-      yield* run(api, "worktree", "move", checkout, moved);
-      yield* fileSystem.copy(moved, checkout);
-      assert.equal(yield* run(checkout, "branch", "--show-current"), branch);
-      assert.isFalse(yield* matches);
-    }).pipe(
-      Effect.provide(
-        layerThreadWorktreeRestore.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              layerRealGit,
-              ServerSettings.layerTest(),
-              Layer.mock(ProjectService.ProjectService)({
-                getById: () =>
-                  Effect.succeedSome({
-                    id: projectId,
-                    workspaceRoot: state.workspaceRoot,
-                    title: "Shop",
-                    defaultModelSelection: null,
-                    scripts: [],
-                    deletedAt: null,
-                    createdAt: "2026-06-21T00:00:00.000Z",
-                    updatedAt: "2026-06-21T00:00:00.000Z",
-                  }),
-              }),
-            ),
-          ),
-        ),
-      ),
-    ),
-  ),
-);
-
 it.live("adds a repository to an existing task folder on the thread's branch", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -1025,26 +965,7 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
       const late = yield* repository("shop/tools/late");
       const taken = yield* repository("shop/taken");
 
-      const addWeb = {
-        threadId,
-        repositoryPath: web,
-        expectedProjectId: projectId,
-        expectedWorktreePath: root,
-        expectedBranch: "feature",
-      };
-      const stale = yield* taskFolders
-        .addRepository({ ...addWeb, expectedWorktreePath: path.join(tmp, "previous-task") })
-        .pipe(Effect.flip);
-      assert.include(stale.detail, "changed");
-      // The wrapper isn't a repository. Git can switch its first worktree without touching the thread.
-      const apiPath = path.join(root, "api");
-      yield* run(apiPath, "switch", "-c", "other");
-      const switched = yield* taskFolders.addRepository(addWeb).pipe(Effect.flip);
-      assert.include(switched.detail, "changed");
-      assert.equal(switched.checkoutBranch, "other");
-      assert.isFalse(yield* fileSystem.exists(path.join(root, "web")));
-      yield* run(apiPath, "switch", "feature");
-      const withWeb = yield* taskFolders.addRepository(addWeb);
+      const withWeb = yield* taskFolders.addRepository({ threadId, repositoryPath: web });
       assert.deepEqual(
         withWeb.repositories.map((entry) => entry.worktreePath),
         [path.join(root, "api"), path.join(root, "web")],

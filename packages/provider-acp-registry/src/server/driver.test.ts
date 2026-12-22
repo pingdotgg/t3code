@@ -531,7 +531,7 @@ describe("acpRegistryEnrichmentCache", () => {
 });
 
 const fakeAgentSource = `
-import { readFileSync, watch } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 createInterface({ input: process.stdin }).on("line", (line) => {
@@ -544,20 +544,6 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     });
   } else if (method === "session/new") {
     const modelIds = JSON.parse(readFileSync(process.argv[2], "utf8"));
-    const advertise = (availableCommands) => send({
-      method: "session/update",
-      params: {
-        sessionId: "probe-session",
-        update: { sessionUpdate: "available_commands_update", availableCommands },
-      },
-    });
-    const signal = process.argv[3];
-    if (signal) {
-      const watcher = watch(signal, { persistent: false }, () => {
-        watcher.close();
-        advertise([{ name: "plan", description: "Create a plan" }]);
-      });
-    }
     send({
       id,
       result: {
@@ -568,7 +554,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         },
       },
     });
-    if (!signal) advertise([]);
+    send({
+      method: "session/update",
+      params: {
+        sessionId: "probe-session",
+        update: { sessionUpdate: "available_commands_update", availableCommands: [] },
+      },
+    });
   } else {
     send({ id, result: {} });
   }
@@ -861,53 +853,6 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         resolve: () => Effect.succeed({ distribution: "npx" as const, spawn }),
       }),
     );
-
-  it.effect("publishes the session's models before its late commands, then keeps both", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "acp-driver-" });
-      const agentPath = path.join(directory, "agent.mjs");
-      const modelsPath = path.join(directory, "models.json");
-      const signal = path.join(directory, "advertise");
-      yield* fileSystem.writeFileString(agentPath, fakeAgentSource);
-      yield* fileSystem.writeFileString(modelsPath, JSON.stringify(["first", "second"]));
-      yield* fileSystem.writeFileString(signal, "");
-      const instance = yield* createRegistryInstance(
-        ProviderInstanceId.make("acpRegistry_commands"),
-        { command: process.execPath, args: [agentPath, modelsPath, signal] },
-        "1.0.0",
-      );
-      const catalog = instance.snapshot.streamChanges.pipe(
-        Stream.filter((snapshot) => snapshot.nativeSessions !== undefined),
-      );
-      const first = yield* catalog.pipe(
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* instance.snapshot.refresh;
-      const early = Option.getOrThrow(yield* Fiber.join(first));
-      expect(early).toMatchObject({
-        status: "ready",
-        auth: { status: "unknown" },
-        models: [{ slug: "first" }, { slug: "second" }],
-        slashCommands: [],
-      });
-
-      // Only release the command once the actual session catalog reached the subscriber.
-      const updated = yield* catalog.pipe(
-        Stream.filter((snapshot) => snapshot.slashCommands.length > 0),
-        Stream.runHead,
-        Effect.forkScoped({ startImmediately: true }),
-      );
-      yield* fileSystem.writeFileString(signal, "ready");
-      expect(Option.getOrThrow(yield* Fiber.join(updated))).toMatchObject({
-        models: [{ slug: "first" }, { slug: "second" }],
-        slashCommands: [{ name: "plan" }],
-      });
-    }),
-  );
-
   const effortLevels = (snapshot: ServerProvider) =>
     snapshot.models
       .map((model) => {

@@ -221,11 +221,7 @@ import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodi
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
-import {
-  CHECKOUT_REFUSAL,
-  QUEUE_PAUSED_REFUSAL,
-  userFacingDispatchErrorMessage,
-} from "./orchestration-v2/UserFacingErrors.ts";
+import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
@@ -247,10 +243,7 @@ import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecr
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
-import {
-  makePrepareTerminalLaunch,
-  makeWriteTerminal,
-} from "./workspace/restoreMissingWorktree.ts";
+import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -277,7 +270,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
-import { makeCheckoutGuard, makeFileWriteGuard } from "./git/sharedCheckoutGuard.ts";
+import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
@@ -1197,13 +1190,6 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
-    case "WorkspaceFileBusyError":
-      return { failure: "checkout_busy", resolvedPath: error.resolvedPath };
-    case "WorkspaceFileChangedError":
-      return {
-        failure: error.checkoutChanged ? "checkout_changed" : "content_changed",
-        resolvedPath: error.resolvedPath,
-      };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -2139,7 +2125,6 @@ export const layerWsRpc = (
       const prepareTerminalLaunch = yield* makePrepareTerminalLaunch(
         threadManagement.getThreadShell,
       );
-      const writeTerminal = yield* makeWriteTerminal(threadManagement.getThreadShell);
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
@@ -2580,9 +2565,6 @@ export const layerWsRpc = (
         };
       });
 
-      const checkCheckout = yield* makeCheckoutGuard(threadManagement.getShellSnapshot);
-      const canReplaceFile = yield* makeFileWriteGuard(threadManagement.getShellSnapshot);
-
       const refreshGitStatus = (cwd: string) =>
         vcsStatusBroadcaster
           .refreshStatus(cwd)
@@ -2740,24 +2722,9 @@ export const layerWsRpc = (
                   Effect.mapError((cause) => {
                     if (cause._tag === "EnvironmentAuthorizationError") return cause;
                     const detail = userFacingDispatchErrorMessage(cause);
-                    const refusal =
-                      cause._tag === "OrchestratorCommandPreviouslyRejectedError"
-                        ? cause.detail
-                        : cause._tag === "OrchestratorCommandRejectedError"
-                          ? cause.cause
-                          : undefined;
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
-                      ...(cause._tag === "OrchestratorCommandPreviouslyRejectedError" ||
-                      cause._tag === "OrchestratorCommandRejectedError"
-                        ? { rejected: true as const }
-                        : {}),
-                      ...(refusal === CHECKOUT_REFUSAL
-                        ? { reason: "checkout" as const }
-                        : refusal === QUEUE_PAUSED_REFUSAL
-                          ? { reason: "queue_paused" as const }
-                          : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
@@ -3623,8 +3590,7 @@ export const layerWsRpc = (
         [WS_METHODS.peerLinksNames]: (_input) =>
           peerLinks.names.pipe(Effect.map((links) => ({ links }))),
         [WS_METHODS.peerLinksLink]: (input) => peerLinks.link(input),
-        [WS_METHODS.peerLinksUnlink]: ({ environmentId, expectedGrantId }) =>
-          peerLinks.unlink(environmentId, expectedGrantId),
+        [WS_METHODS.peerLinksUnlink]: ({ environmentId }) => peerLinks.unlink(environmentId),
         [WS_METHODS.peerLinksSubscribeThread]: (input) => peerThreadRelay.subscribe(input),
         [WS_METHODS.peerLinksThreadHistoryPage]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
@@ -3718,8 +3684,6 @@ export const layerWsRpc = (
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
             patch,
-            expectedProjectSettings,
-            expectedMachineDefaults,
             providerInstanceMutation,
             sparseResult,
             settingsDefaultsDigest,
@@ -3731,17 +3695,8 @@ export const layerWsRpc = (
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(
-                  nextPatch,
-                  expectedMachineDefaults
-                    ? { defaults: expectedMachineDefaults }
-                    : expectedProjectSettings,
-                )
-              : serverSettings.updateProviderInstance(
-                  providerInstanceMutation,
-                  nextPatch,
-                  expectedProjectSettings,
-                );
+              ? serverSettings.updateSettings(nextPatch)
+              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
             const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
@@ -4044,11 +3999,6 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.projectsReadFile]: (input) =>
           workspaceFileSystem.readFile(input).pipe(
-            Effect.map((file) =>
-              file.supportsFileExchange && file.checkout && file.checkout !== "unavailable"
-                ? { ...file, supportsGuardedFileExchange: true }
-                : file,
-            ),
             Effect.mapError(
               (cause) =>
                 new ProjectReadFileError({
@@ -4058,20 +4008,8 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.subscribeProjectFile]: (input) =>
-          workspaceFileSystem.watchFile(input).pipe(
-            Stream.mapError(
-              (cause) =>
-                new ProjectReadFileError({
-                  ...input,
-                  ...projectFileFailureContext(cause),
-                  cause,
-                }),
-            ),
-          ),
         [WS_METHODS.projectsWriteFile]: (input) =>
-          workspaceFileSystem.writeFile(input, canReplaceFile).pipe(
-            Effect.tap(() => vcsStatusBroadcaster.refreshAfterWrite(input.cwd)),
+          workspaceFileSystem.writeFile(input).pipe(
             Effect.mapError(
               (cause) =>
                 new ProjectWriteFileError({
@@ -4111,7 +4049,8 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.workspaceListFolders]: (input) => workspaceFolders.list(input),
         [WS_METHODS.workspaceScanFolders]: (input) => workspaceFolders.scan(input),
-        [WS_METHODS.workspaceTaskFolder]: (input) => taskFolders.inspect(input),
+        [WS_METHODS.workspaceTaskFolder]: (input) =>
+          taskFolders.find(input.worktreePath).pipe(Effect.map((taskFolder) => ({ taskFolder }))),
         [WS_METHODS.workspaceAddTaskFolderRepository]: (input) => taskFolders.addRepository(input),
         [WS_METHODS.workspaceLayoutCommands]: (input) =>
           taskFolders.layoutCommands(input.projectId),
@@ -4219,7 +4158,7 @@ export const layerWsRpc = (
         [WS_METHODS.subscribeWorktreeSetup]: (input) => worktreeSetupTracker.stream(input.threadId),
         [WS_METHODS.worktreeSetupCancel]: (input) =>
           worktreeSetupTracker
-            .cancel(input.threadId, input.expectedAttemptId)
+            .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
         [WS_METHODS.vcsRefreshStatus]: (input) =>
           vcsStatusBroadcaster
@@ -4235,86 +4174,76 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.vcsPull]: (input) =>
-          gitWorkflow
-            .pullCurrentBranch(
-              input,
-              checkCheckout("GitWorkflowService.pullCurrentBranch", input.cwd),
-            )
-            .pipe(
-              Effect.matchCauseEffect({
-                onFailure: (cause) => Effect.failCause(cause),
-                onSuccess: (result) =>
-                  refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
-              }),
-            ),
-        [WS_METHODS.gitPreviewPush]: (input) => gitWorkflow.previewPush(input),
-        [WS_METHODS.gitGetCommitFiles]: (input) => gitWorkflow.getCommitFiles(input),
-        [WS_METHODS.gitSetFileStaged]: (input) =>
-          gitWorkflow
-            .setFileStaged(input)
-            .pipe(
-              Effect.tap(() =>
-                vcsStatusBroadcaster
-                  .refreshLocalStatus(input.cwd)
-                  .pipe(Effect.ignoreCause({ log: true })),
-              ),
-            ),
+          gitWorkflow.pullCurrentBranch(input.cwd).pipe(
+            Effect.matchCauseEffect({
+              onFailure: (cause) => Effect.failCause(cause),
+              onSuccess: (result) =>
+                refreshGitStatus(input.cwd).pipe(Effect.ignore({ log: true }), Effect.as(result)),
+            }),
+          ),
         [WS_METHODS.gitRunStackedAction]: (input) =>
-          Stream.callback<GitActionProgressEvent, GitManagerServiceError>((queue) =>
-            gitWorkflow
-              .runStackedAction(input, {
-                actionId: input.actionId,
-                progressReporter: {
-                  publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
-                },
-                beforeCheckout: checkCheckout("GitWorkflowService.runStackedAction", input.cwd),
-              })
-              .pipe(
-                Effect.matchCauseEffect({
-                  // Earlier steps (branch, commit) may have landed before the failing one.
-                  onFailure: (cause) =>
-                    refreshGitStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
-                  onSuccess: (result) =>
-                    (input.threadId === undefined
-                      ? Effect.void
-                      : linkCreatedPullRequest({
-                          threadId: input.threadId,
-                          cwd: input.cwd,
-                          result,
-                          commandId: serverCommandId("pr-created-link"),
-                        }).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectService.ProjectService, projectService),
-                          Effect.provideService(
-                            RepositoryIdentityResolver.RepositoryIdentityResolver,
-                            repositoryIdentityResolver,
-                          ),
-                        )
-                    ).pipe(
-                      Effect.andThen(
-                        refreshPushedPullRequests(input, result).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-                          Effect.provideService(
-                            PullRequestService.PullRequestService,
-                            pullRequests,
-                          ),
-                        ),
-                      ),
-                      Effect.andThen(refreshGitStatus(input.cwd)),
-                      Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
-                    ),
+          Stream.callback<
+            GitActionProgressEvent,
+            GitManagerServiceError,
+            Effect.Services<ReturnType<typeof assertCheckoutIdle>>
+          >((queue) =>
+            Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+              Effect.flatMap((services) =>
+                gitWorkflow.runStackedAction(input, {
+                  actionId: input.actionId,
+                  progressReporter: {
+                    publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
+                  },
+                  // Checked once the branch name is ready: preparing it can take a while.
+                  beforeCheckout: assertCheckoutIdle(
+                    "GitWorkflowService.runStackedAction",
+                    input.cwd,
+                  ).pipe(Effect.provide(services)),
                 }),
               ),
+              Effect.matchCauseEffect({
+                // Earlier steps (branch, commit) may have landed before the failing one.
+                onFailure: (cause) =>
+                  refreshGitStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
+                onSuccess: (result) =>
+                  (input.threadId === undefined
+                    ? Effect.void
+                    : linkCreatedPullRequest({
+                        threadId: input.threadId,
+                        cwd: input.cwd,
+                        result,
+                        commandId: serverCommandId("pr-created-link"),
+                      }).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(ProjectService.ProjectService, projectService),
+                        Effect.provideService(
+                          RepositoryIdentityResolver.RepositoryIdentityResolver,
+                          repositoryIdentityResolver,
+                        ),
+                      )
+                  ).pipe(
+                    Effect.andThen(
+                      refreshPushedPullRequests(input, result).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                        Effect.provideService(PullRequestService.PullRequestService, pullRequests),
+                      ),
+                    ),
+                    Effect.andThen(refreshGitStatus(input.cwd)),
+                    Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
+                  ),
+              }),
+            ),
           ),
         [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
-          gitWorkflow
-            .preparePullRequestThread(
-              input,
-              checkCheckout("GitWorkflowService.preparePullRequestThread", input.cwd),
-            )
-            .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+          (input.mode === "local"
+            ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
+            Effect.tap(() => refreshGitStatus(input.cwd)),
+          ),
         [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
         [WS_METHODS.vcsCreateWorktree]: (input) =>
           // A project that tracks repositories gets a task folder, as its new worktree threads do.
@@ -4361,19 +4290,22 @@ export const layerWsRpc = (
               ),
             ),
         [WS_METHODS.vcsCreateRef]: (input) =>
-          gitWorkflow
-            .createRef(input, checkCheckout("GitWorkflowService.createRef", input.cwd))
-            .pipe(
-              Effect.tap(() =>
-                input.switchRef
-                  ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
-                  : refreshGitStatus(input.cwd),
-              ),
+          (input.switchRef
+            ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(gitWorkflow.createRef(input)),
+            Effect.tap(() =>
+              input.switchRef
+                ? vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)
+                : refreshGitStatus(input.cwd),
             ),
+          ),
         [WS_METHODS.vcsSwitchRef]: (input) =>
-          gitWorkflow
-            .switchRef(input, checkCheckout("GitWorkflowService.switchRef", input.cwd))
-            .pipe(Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd))),
+          assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd).pipe(
+            Effect.andThen(gitWorkflow.switchRef(input)),
+            Effect.tap(() => vcsStatusBroadcaster.refreshAfterCheckout(input.cwd)),
+          ),
         [WS_METHODS.vcsInit]: (input) =>
           vcsProvisioning.initRepository(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.reviewGetBranchCommits]: (input) => review.getBranchCommits(input),
@@ -4398,7 +4330,7 @@ export const layerWsRpc = (
             ),
           ),
         [WS_METHODS.terminalWrite]: (input, metadata) =>
-          writeTerminal(input, terminalViewerId(metadata)),
+          terminalManager.write(input, terminalViewerId(metadata)),
         [WS_METHODS.terminalResize]: (input, metadata) =>
           terminalManager.resize(input, terminalViewerId(metadata)),
         [WS_METHODS.terminalClear]: (input) => terminalManager.clear(input),

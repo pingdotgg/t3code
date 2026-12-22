@@ -9438,7 +9438,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const frames = [
         usageStreamFrame({
           type: "message_start",
-          message: { id: "msg_native", model: "claude-sonnet-4-6", usage: startUsage },
+          message: { id: "msg_native", usage: startUsage },
         }),
         usageSnapshotFrame("msg_native", "00000000-0000-4000-8000-000000000680", startUsage),
         usageStreamFrame({
@@ -9476,14 +9476,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "completed");
       assert.deepEqual(reportedContextTokens(harness.events), [1_211, 1_230, 1_075, 400]);
-      const reports = harness.events.flatMap((event) =>
-        event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
-          ? [event.providerTurn]
-          : [],
-      );
-      assert.equal(reports[0]?.model, "claude-sonnet-4-6");
       assert.deepEqual(
-        reports.map((turn) => turn.tokenUsage?.autoCompactThreshold),
+        harness.events.flatMap((event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.tokenUsage
+            ? [event.providerTurn.tokenUsage.autoCompactThreshold]
+            : [],
+        ),
         [117_000, 117_000, 117_000, 117_000],
       );
     }).pipe(

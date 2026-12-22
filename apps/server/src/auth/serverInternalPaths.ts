@@ -14,16 +14,11 @@ export const makeIsServerInternalPath = Effect.gen(function* () {
   // Native realpath returns the on-disk letter case.
   const realPath = (value: string) =>
     Effect.promise(() => NodeFSP.realpath(value).catch(() => path.resolve(value)));
-  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (
-    filePath: string,
-    newFileName?: string,
-  ) {
-    const [resolved, stateDir, secretsDir] = yield* Effect.all(
+  return Effect.fn("ServerInternalPaths.isServerInternalPath")(function* (filePath: string) {
+    const [file, stateDir, secretsDir] = yield* Effect.all(
       [realPath(filePath), realPath(config.stateDir), realPath(config.secretsDir)],
       { concurrency: "unbounded" },
     );
-    // Exclusive creation must never follow an existing link at the requested name.
-    const file = newFileName === undefined ? resolved : path.join(resolved, newFileName);
     return (
       isWithinRoot(path, file, secretsDir) ||
       (path.dirname(file) === stateDir && path.basename(file).includes(".sqlite")) ||

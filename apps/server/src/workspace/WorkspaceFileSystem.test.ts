@@ -1,17 +1,14 @@
 // @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodePath from "@effect/platform-node/NodePath";
-import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as Result from "effect/Result";
-import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -20,71 +17,13 @@ import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "./WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import * as Exchange from "./fileExchange.ts";
-import { withTurnStartReservation } from "./workspaceLease.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { vi } from "vite-plus/test";
 
-const nativeExchange =
-  HostProcess.Platform.defaultValue() === "darwin" ||
-  (HostProcess.Platform.defaultValue() === "linux" &&
-    HostProcess.LinuxLibc.defaultValue() === "gnu");
-
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof NodeFSP>();
-  return {
-    ...actual,
-    realpath: vi.fn(actual.realpath),
-    open: vi.fn(actual.open),
-    link: vi.fn(actual.link),
-  };
-});
-
-const interceptFile = Effect.fn("interceptFile")(function* (
-  target: string | readonly string[],
-  options: {
-    maxWriteLength?: number;
-    onEnd?: () => Promise<void>;
-    beforeFirstWrite?: (open: typeof NodeFSP.open) => Promise<void>;
-    afterFirstWrite?: () => Promise<void>;
-  },
-) {
-  const native = yield* Effect.promise(() => vi.importActual<typeof NodeFSP>("node:fs/promises"));
-  const paths = typeof target === "string" ? [target] : target;
-  const open = vi.mocked(NodeFSP.open).mockImplementation(async (path, flags, mode) => {
-    const handle = await native.open(path, flags, mode);
-    if (typeof path === "string" && paths.includes(path)) {
-      if (
-        options.maxWriteLength !== undefined ||
-        options.beforeFirstWrite ||
-        options.afterFirstWrite
-      ) {
-        const write = handle.write.bind(handle);
-        Object.defineProperty(handle, "write", {
-          value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
-            const count = Math.min(length, options.maxWriteLength ?? length);
-            if (position === 0) await options.beforeFirstWrite?.(native.open);
-            const result = await write(buffer, offset, count, position);
-            if (position === 0) await options.afterFirstWrite?.();
-            return result;
-          },
-        });
-      }
-      if (options.onEnd) {
-        const read = handle.read.bind(handle);
-        Object.defineProperty(handle, "read", {
-          value: async (buffer: Uint8Array, offset: number, length: number, position: number) => {
-            const result = await read(buffer, offset, length, position);
-            if (!result.bytesRead) await options.onEnd?.();
-            return result;
-          },
-        });
-      }
-    }
-    return handle;
-  });
-  yield* Effect.addFinalizer(() => Effect.sync(() => open.mockImplementation(native.open)));
+  return { ...actual, realpath: vi.fn(actual.realpath), open: vi.fn(actual.open) };
 });
 
 const whitespaceFilePaths =
@@ -110,14 +49,13 @@ const layerTest = Layer.empty.pipe(
   Layer.provideMerge(layerProject),
   Layer.provideMerge(WorkspaceEntries.layer.pipe(Layer.provide(WorkspacePaths.layer))),
   Layer.provideMerge(WorkspacePaths.layer),
-  Layer.provideMerge(VcsDriverRegistry.layer),
-  Layer.provideMerge(VcsProcess.layer),
+  Layer.provideMerge(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProcess.layer))),
   Layer.provideMerge(
     ServerConfig.ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-workspace-files-test-",
     }),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
 const makeTempDir = Effect.gen(function* () {
@@ -207,40 +145,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
   });
 
   describe("readFile", () => {
-    it.effect("keeps a reader current across replacements before and after the watch starts", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const input = { cwd, relativePath: "source", includeWatchVersion: true };
-        yield* writeTextFile(cwd, "source", "one");
-        const original = yield* files.readFile(input);
-        yield* writeTextFile(cwd, "next", "two");
-        yield* fs.rename(path.join(cwd, "next"), path.join(cwd, "source"));
-
-        const seen: string[] = [];
-        yield* files.watchFile(input).pipe(
-          Stream.take(3),
-          Stream.runForEach((version) =>
-            Effect.gen(function* () {
-              const current = yield* files.readFile(input);
-              expect(version).toBe(current.watchVersion);
-              expect(version).not.toBe(original.watchVersion);
-              seen.push(current.contents);
-              if (seen.length === 1) {
-                yield* writeTextFile(cwd, "next", "new");
-                yield* fs.rename(path.join(cwd, "next"), path.join(cwd, "source"));
-              } else if (seen.length === 2) {
-                yield* writeTextFile(cwd, "source", "edited in place");
-              }
-            }),
-          ),
-        );
-        expect(seen).toEqual(["two", "new", "edited in place"]);
-      }),
-    );
-
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -257,9 +161,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           contents: "export const answer = 42;\n",
           byteLength: 26,
           truncated: false,
-          supportsConditionalWrite: true,
-          supportsFileExchange: nativeExchange,
-          supportsCreateOnly: true,
         });
 
         const bomContents = "\uFEFFexport const answer = 42;\n";
@@ -354,24 +255,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           const error = yield* workspaceFileSystem.readFile(input).pipe(Effect.flip);
           expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
         }
-        const saveError = yield* workspaceFileSystem
-          .writeFile({
-            cwd: config.stateDir,
-            relativePath: "statev2.sqlite",
-            contents: "edited",
-            expectedContentSha256: NodeCrypto.hash("sha256", "example\n"),
-          })
-          .pipe(Effect.flip);
-        expect(saveError).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
-        for (const [cwd, relativePath] of [
-          [config.stateDir, "copy.sqlite"],
-          [config.secretsDir, "copy"],
-        ] as const) {
-          const error = yield* workspaceFileSystem
-            .writeFile({ cwd, relativePath, create: { contents: "draft" } })
-            .pipe(Effect.flip);
-          expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
-        }
         const metadata = yield* workspaceFileSystem.getMetadata({
           paths: [
             path.join(config.secretsDir, "example.bin"),
@@ -464,7 +347,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             contents: "outside\n",
             readOnly: true,
           });
-          expect(result.supportsConditionalWrite).toBeUndefined();
 
           const inside = yield* workspaceFileSystem.readFile({ cwd, relativePath: "inside.md" });
           expect(inside.readOnly).toBeUndefined();
@@ -493,7 +375,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const result = yield* workspaceFileSystem.readFile({ cwd, relativePath: "large.txt" });
 
         expect(result.truncated).toBe(true);
-        expect(result.supportsConditionalWrite).toBeUndefined();
         expect(result.byteLength).toBe(bytes.length);
         expect(result.contents).toBe("a".repeat(limit - 1));
       }),
@@ -526,592 +407,9 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect("contents" in error).toBe(false);
       }),
     );
-
-    it.effect("only offers complete invalid UTF-8 from writable workspace paths", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const unknown = yield* fs.makeTempDirectoryScoped({ prefix: UNKNOWN_WORKSPACE_PREFIX });
-        const invalid = Buffer.from([0xff]);
-        yield* fs.writeFile(`${cwd}/file`, invalid);
-        yield* fs.writeFile(`${unknown}/file`, invalid);
-        yield* fs.makeDirectory(`${cwd}/.git`);
-        yield* fs.writeFile(`${cwd}/.git/config`, invalid);
-        yield* fs.writeFile(`${cwd}/nul`, Buffer.from([0xff, 0]));
-        yield* fs.writeFile(`${cwd}/large`, Buffer.alloc(1024 * 1024 + 1, 0xff));
-        if (symlinksSupported) yield* fs.symlink(`${unknown}/file`, `${cwd}/outside`);
-        for (const relativePath of [
-          `${cwd}/file`,
-          ".git/config",
-          "nul",
-          "large",
-          ...(symlinksSupported ? ["outside"] : []),
-        ]) {
-          const error = yield* files
-            .readFile({ cwd, relativePath, includeInvalidUtf8: true })
-            .pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspaceBinaryFileError");
-        }
-        const unknownError = yield* files
-          .readFile({
-            cwd: unknown,
-            relativePath: "file",
-            includeInvalidUtf8: true,
-          })
-          .pipe(Effect.flip);
-        expect(unknownError._tag).toBe("WorkspaceBinaryFileError");
-      }),
-    );
   });
 
   describe("writeFile", () => {
-    const conditionalSave = {
-      relativePath: "file",
-      contents: "replacement",
-      expectedContentSha256: NodeCrypto.hash("sha256", "original"),
-    };
-    const repairInput = (cwd: string, bytes: Uint8Array, contents = "fixed") => ({
-      cwd,
-      relativePath: "file",
-      repair: { contents, expectedBytesSha256: NodeCrypto.hash("sha256", bytes) },
-    });
-
-    it.effect("publishes a complete copy and keeps a file another writer creates first", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const contents = "\uFEFFdraft π\r\n";
-        const create = { contents };
-        yield* files.writeFile({ cwd, relativePath: "copy", create });
-        expect(Buffer.from(yield* fs.readFile(`${cwd}/copy`))).toEqual(Buffer.from(contents));
-
-        const native = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeFSP>("node:fs/promises"),
-        );
-        vi.mocked(NodeFSP.link).mockImplementationOnce(async (stage, target) => {
-          expect(await native.readFile(stage, "utf8")).toBe(contents);
-          await native.writeFile(target, "other writer", { flag: "wx" });
-          await native.link(stage, target);
-        });
-        const error = yield* files
-          .writeFile({ cwd, relativePath: "race", create })
-          .pipe(Effect.flip);
-        expect(error._tag).toBe("WorkspaceFileChangedError");
-        expect(yield* fs.readFileString(`${cwd}/race`)).toBe("other writer");
-        expect((yield* fs.readDirectory(cwd)).toSorted()).toEqual(["copy", "race"]);
-      }),
-    );
-
-    it.effect("leaves no partial copy when the write fails", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const native = yield* Effect.promise(() =>
-          vi.importActual<typeof NodeFSP>("node:fs/promises"),
-        );
-        const interrupted = new Error("Interrupted write");
-        vi.mocked(NodeFSP.open).mockImplementationOnce(async (...args) => {
-          const handle = await native.open(...args);
-          handle.writeFile = async () => {
-            await handle.write("part");
-            throw interrupted;
-          };
-          return handle;
-        });
-        const error = yield* files
-          .writeFile({ cwd, relativePath: "copy", create: { contents: "partial draft" } })
-          .pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "WorkspaceFileSystemOperationError",
-          cause: interrupted,
-        });
-        expect(yield* fs.readDirectory(cwd)).toEqual([]);
-      }),
-    );
-
-    it.effect(
-      "recovers an interrupted save and requires fresh bytes if repair is interrupted too",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const file = { cwd, relativePath: "file" };
-          yield* writeTextFile(cwd, "file", "\uFEFForiginal");
-          const target = yield* fs.realPath(`${cwd}/file`);
-          yield* fs.link(target, `${cwd}/alias`);
-          const interrupt = interceptFile(target, {
-            maxWriteLength: 4,
-            afterFirstWrite: async () => {
-              throw new Error("Interrupted write");
-            },
-          });
-          const first = yield* Effect.scoped(
-            interrupt.pipe(
-              Effect.andThen(files.writeFile({ cwd, ...conditionalSave, contents: "€" })),
-            ),
-          ).pipe(Effect.flip);
-          expect(first._tag).toBe("WorkspaceFileSystemOperationError");
-          expect((yield* files.readFile(file).pipe(Effect.flip))._tag).toBe(
-            "WorkspaceBinaryFileError",
-          );
-
-          const readDamaged = Effect.gen(function* () {
-            const result = yield* files.readFile({ ...file, includeInvalidUtf8: true });
-            const bytes = Buffer.from(yield* fs.readFile(target));
-            expect(result).toEqual({
-              relativePath: "file",
-              contents: "",
-              byteLength: bytes.length,
-              truncated: false,
-              readOnly: true,
-              supportsConditionalWrite: true,
-              supportsFileExchange: false,
-              supportsCreateOnly: true,
-              invalidUtf8Base64: bytes.toString("base64"),
-            });
-            return bytes;
-          });
-          const original = yield* readDamaged;
-          const ordinary = yield* files
-            .writeFile({
-              ...file,
-              contents: "π",
-              expectedContentSha256: NodeCrypto.hash("sha256", original.subarray(3)),
-            })
-            .pipe(Effect.flip);
-          expect(ordinary._tag).toBe("WorkspaceFileChangedError");
-          const repair = (bytes: Uint8Array) => files.writeFile(repairInput(cwd, bytes, "π"));
-          const second = yield* Effect.scoped(
-            interrupt.pipe(Effect.andThen(repair(original))),
-          ).pipe(Effect.flip);
-          expect(second._tag).toBe("WorkspaceFileSystemOperationError");
-          expect((yield* repair(original).pipe(Effect.flip))._tag).toBe(
-            "WorkspaceFileChangedError",
-          );
-          yield* interceptFile(target, { maxWriteLength: 1 });
-          yield* repair(yield* readDamaged);
-          expect(Buffer.from(yield* fs.readFile(`${cwd}/alias`))).toEqual(Buffer.from("\uFEFFπ"));
-          expect(yield* files.readFile({ ...file, includeInvalidUtf8: true })).toEqual({
-            relativePath: "file",
-            contents: "π",
-            byteLength: 5,
-            truncated: false,
-            supportsConditionalWrite: true,
-            supportsFileExchange: false,
-            supportsCreateOnly: true,
-          });
-        }),
-    );
-
-    it.effect(
-      "refuses repairs of valid, NUL-containing or oversized files even with a matching hash",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          for (const bytes of [
-            Buffer.from("valid"),
-            Buffer.from([0xff, 0]),
-            Buffer.alloc(1024 * 1024 + 1, 0xff),
-          ]) {
-            yield* fs.writeFile(`${cwd}/file`, bytes);
-            const error = yield* files.writeFile(repairInput(cwd, bytes)).pipe(Effect.flip);
-            expect(error._tag).toBe("WorkspaceFileChangedError");
-            expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
-          }
-        }),
-    );
-
-    it.effect.each(["save", "repair"])(
-      "rejects unreadable %s output before writing, counting the retained BOM",
-      (operation) =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const repair = operation === "repair";
-          const bytes = repair
-            ? Buffer.from([0xef, 0xbb, 0xbf, 0xff])
-            : Buffer.from("\uFEFForiginal");
-          yield* fs.writeFile(`${cwd}/file`, bytes);
-          const save = (contents: string) =>
-            files.writeFile(
-              repair ? repairInput(cwd, bytes, contents) : { cwd, ...conditionalSave, contents },
-            );
-          const tooLarge = "π".repeat(512 * 1024 - 1);
-          for (const contents of ["a\0b", "\uD800", tooLarge]) {
-            const error = yield* save(contents).pipe(Effect.flip);
-            expect(error._tag).toBe("WorkspaceFileSystemOperationError");
-            expect(bytes.equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
-          }
-          const fits = tooLarge.slice(1) + "a";
-          yield* save(fits);
-          expect(Buffer.from("\uFEFF" + fits).equals(yield* fs.readFile(`${cwd}/file`))).toBe(true);
-        }),
-    );
-
-    describe.skipIf(!nativeExchange)("checked file exchange", () => {
-      it.effect("keeps a checked edit on the file’s own branch across a same-commit switch", () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const vcs = yield* VcsProcess.VcsProcess;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const relativePath = "nested/file";
-          yield* writeTextFile(cwd, relativePath, "original");
-          const git = (...args: string[]) =>
-            vcs.run({ command: "git", operation: "WorkspaceFileSystem.test.git", cwd, args });
-          yield* git("init", "-b", "outer");
-          yield* git("init", "-b", "work", "nested");
-          yield* git("-C", "nested", "add", "file");
-          yield* git(
-            "-C",
-            "nested",
-            "-c",
-            "user.email=test@example.com",
-            "-c",
-            "user.name=Test",
-            "-c",
-            "commit.gpgSign=false",
-            "commit",
-            "-m",
-            "start",
-          );
-          const { checkout } = yield* files.readFile({ cwd, relativePath, includeCheckout: true });
-          if (!checkout || typeof checkout === "string")
-            throw new Error("Expected the nested checkout");
-          expect(checkout.branch).toBe("work");
-          const { contents, expectedContentSha256 } = conditionalSave;
-          const edit = {
-            cwd,
-            relativePath,
-            exchange: { checkout, whenIdle: { contents, expectedContentSha256 } },
-          };
-          const save = files.writeFile(edit, () => Effect.succeed(true));
-          const copy = files.writeFile({
-            cwd,
-            relativePath: "nested/copy",
-            create: { checkout, update: { contents } },
-          });
-          yield* git("-C", "nested", "switch", "-c", "other");
-          const refused = yield* copy.pipe(Effect.flip);
-          expect(refused).toMatchObject({
-            _tag: "WorkspaceFileChangedError",
-            checkoutChanged: true,
-          });
-          expect(yield* fs.exists(`${cwd}/nested/copy`)).toBe(false);
-          expect(yield* save.pipe(Effect.flip)).toMatchObject({
-            _tag: "WorkspaceFileChangedError",
-            checkoutChanged: true,
-          });
-          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
-          yield* git("-C", "nested", "switch", "work");
-          const starting = yield* withTurnStartReservation(fs, yield* Path.Path, cwd, save).pipe(
-            Effect.flip,
-          );
-          expect(starting._tag).toBe("WorkspaceFileBusyError");
-          const unsupported = yield* files.writeFile(edit).pipe(Effect.flip);
-          expect(unsupported._tag).toBe("WorkspaceFileBusyError");
-          const busy = yield* files.writeFile(edit, () => Effect.succeed(false)).pipe(Effect.flip);
-          expect(busy._tag).toBe("WorkspaceFileBusyError");
-          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe("original");
-          yield* copy;
-          expect(yield* fs.readFileString(`${cwd}/nested/copy`)).toBe(contents);
-          yield* save;
-          expect(yield* fs.readFileString(`${cwd}/${relativePath}`)).toBe(contents);
-        }),
-      );
-
-      it.effect("refuses replacement if the volume rejects the swap", () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "file", "original");
-          const swap = vi
-            .spyOn(Exchange, "exchangeFiles")
-            .mockRejectedValue(new Exchange.FileExchangeUnsupported({ cause: undefined }));
-          yield* Effect.addFinalizer(() => Effect.sync(() => swap.mockRestore()));
-          const { relativePath, ...exchange } = conditionalSave;
-          const input =
-            HostProcess.Platform.defaultValue() === "darwin"
-              ? { cwd, ...conditionalSave }
-              : { cwd, relativePath, exchange };
-          const error = yield* files.writeFile(input).pipe(Effect.flip);
-          expect(error).toMatchObject({
-            _tag: "WorkspaceFileSystemOperationError",
-            operation: "exchange-file",
-          });
-          expect(yield* fs.readFileString(`${cwd}/file`)).toBe("original");
-          expect(yield* fs.readDirectory(cwd)).toEqual(["file"]);
-        }),
-      );
-
-      const race = Effect.fn("race")(function* (editPublished = false) {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "file", "original");
-        const target = yield* fs.realPath(`${cwd}/file`);
-        const exchange = Exchange.exchangeFiles;
-        const swap = vi.spyOn(Exchange, "exchangeFiles").mockImplementationOnce(async (...args) => {
-          await NodeFSP.writeFile(target, "external");
-          await exchange(...args);
-          if (editPublished) await NodeFSP.writeFile(target, "newer");
-        });
-        yield* Effect.addFinalizer(() => Effect.sync(() => swap.mockRestore()));
-        const { relativePath, ...change } = conditionalSave;
-        const error = yield* files
-          .writeFile({ cwd, relativePath, exchange: change })
-          .pipe(Effect.flip);
-        return { fs, cwd, target, error };
-      });
-
-      it.effect("restores an outside edit made after the last version check", () =>
-        Effect.gen(function* () {
-          const { fs, cwd, target, error } = yield* race();
-          expect(error._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fs.readFileString(target)).toBe("external");
-          expect(yield* fs.readDirectory(cwd)).toEqual(["file"]);
-        }),
-      );
-
-      it.effect("keeps both outside edits when the published file also changes", () =>
-        Effect.gen(function* () {
-          const { fs, target, error } = yield* race(true);
-          expect(yield* fs.readFileString(target)).toBe("newer");
-          if (error._tag !== "WorkspaceFileSystemOperationError") throw error;
-          expect(yield* fs.readFileString(error.operationPath)).toBe("external");
-        }),
-      );
-    });
-
-    it.effect("refuses a replacement with identical invalid bytes during a repair", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const target = `${cwd}/file`;
-        const bytes = Buffer.from([0xff]);
-        yield* fs.writeFile(target, bytes);
-        yield* interceptFile(yield* fs.realPath(target), {
-          onEnd: async () => {
-            await NodeFSP.rename(target, `${cwd}/moved`);
-            await NodeFSP.writeFile(target, bytes);
-          },
-        });
-        const error = yield* files.writeFile(repairInput(cwd, bytes)).pipe(Effect.flip);
-        expect(error._tag).toBe("WorkspaceFileChangedError");
-        expect(bytes.equals(yield* fs.readFile(target))).toBe(true);
-        expect(bytes.equals(yield* fs.readFile(`${cwd}/moved`))).toBe(true);
-      }),
-    );
-
-    it.effect.each([
-      { change: "edits", contents: "replacement", outside: "other bytes" },
-      { change: "replaces", contents: "replacement", outside: "replacement" },
-      { change: "extends", contents: "replacement", outside: "replacement!" },
-      { change: "edits the tail of", contents: "new", outside: "new-host" },
-      {
-        change: "edits the unwritten part of",
-        contents: "replacement",
-        outside: "rEWginal",
-        maxWriteLength: 1,
-      },
-    ])(
-      "reports a conflict if another editor $change a hard-linked file during the write",
-      ({ change, contents, outside, maxWriteLength = Buffer.byteLength(contents) }) =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const target = `${cwd}/file`;
-          yield* writeTextFile(cwd, "file", "original");
-          yield* fs.link(target, `${cwd}/alias`);
-          yield* interceptFile(yield* fs.realPath(target), {
-            maxWriteLength,
-            afterFirstWrite: async () => {
-              if (change === "replaces") await NodeFSP.rename(target, `${cwd}/moved`);
-              await NodeFSP.writeFile(target, outside);
-            },
-          });
-          const error = yield* files
-            .writeFile({ cwd, ...conditionalSave, contents })
-            .pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fs.readFileString(target)).toBe(outside);
-        }),
-    );
-
-    it.effect("reports a concurrent edit to the unchanged tail of a hard-linked file", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        yield* writeTextFile(cwd, "file", "original");
-        const target = yield* fs.realPath(`${cwd}/file`);
-        yield* fs.link(target, `${cwd}/alias`);
-        yield* interceptFile(target, {
-          beforeFirstWrite: async (open) => {
-            await using other = await open(target, "r+");
-            await other.write("!", 7);
-          },
-        });
-        const result = yield* files
-          .writeFile({ cwd, ...conditionalSave, contents: "Original" })
-          .pipe(Effect.result);
-        expect(yield* fs.readFileString(target)).toBe("Origina!");
-        expect(Result.isFailure(result) && result.failure._tag).toBe("WorkspaceFileChangedError");
-      }),
-    );
-
-    it.effect.each(["edited", "replaced", "moved"])(
-      "rejects a save if the target is %s while checking its contents",
-      (change) =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          const target = `${cwd}/file`;
-          yield* writeTextFile(cwd, "file", "original");
-          yield* interceptFile(yield* fs.realPath(target), {
-            onEnd: async () => {
-              if (change === "edited") {
-                await NodeFSP.writeFile(target, "external");
-                await NodeFSP.utimes(target, 1, 1);
-              } else {
-                await NodeFSP.rename(target, `${cwd}/moved`);
-                if (change === "replaced") await NodeFSP.writeFile(target, "original");
-              }
-            },
-          });
-          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspaceFileChangedError");
-          if (change === "edited") {
-            expect(yield* fs.readFileString(target)).toBe("external");
-            return;
-          }
-          expect(yield* fs.readFileString(`${cwd}/moved`)).toBe("original");
-          if (change === "moved") expect(yield* fs.exists(target)).toBe(false);
-          else expect(yield* fs.readFileString(target)).toBe("original");
-        }),
-    );
-
-    it.effect.skipIf(!symlinksSupported)(
-      "rejects a symlink redirected while checking its contents",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "first", "original");
-          yield* writeTextFile(cwd, "second", "original");
-          yield* fs.symlink("first", `${cwd}/file`);
-          yield* interceptFile(yield* fs.realPath(`${cwd}/file`), {
-            onEnd: async () => {
-              await NodeFSP.unlink(`${cwd}/file`);
-              await NodeFSP.symlink("second", `${cwd}/file`);
-            },
-          });
-          const error = yield* files.writeFile({ cwd, ...conditionalSave }).pipe(Effect.flip);
-          expect(error._tag).toBe("WorkspaceFileChangedError");
-          expect(yield* fs.readFileString(`${cwd}/first`)).toBe("original");
-          expect(yield* fs.readFileString(`${cwd}/second`)).toBe("original");
-        }),
-    );
-
-    it.effect("refuses a checked exchange of a file with multiple hard links", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const cwd = yield* makeTempDir;
-        const { relativePath, ...exchange } = conditionalSave;
-        yield* writeTextFile(cwd, relativePath, "original");
-        yield* fs.link(`${cwd}/file`, `${cwd}/alias`);
-        const error = yield* files.writeFile({ cwd, relativePath, exchange }).pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "WorkspaceFileSystemOperationError",
-          operation: "exchange-file",
-        });
-        expect(yield* fs.readFileString(`${cwd}/alias`)).toBe("original");
-      }),
-    );
-
-    it.effect("accepts only one competing save through different hard links to the same file", () =>
-      Effect.gen(function* () {
-        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const cwd = yield* makeTempDir;
-        const original = "café\r\noriginal contents";
-        const expectedContentSha256 = NodeCrypto.hash("sha256", original);
-        yield* writeTextFile(cwd, "file", "\uFEFF" + original);
-        yield* fs.link(path.join(cwd, "file"), path.join(cwd, "hardlink"));
-        const alias = symlinksSupported ? "alias" : "hardlink";
-        if (symlinksSupported) yield* fs.symlink("hardlink", path.join(cwd, alias));
-
-        // Readback can detect a conflict after both saves have already written.
-        const root = yield* fs.realPath(cwd);
-        let writes = 0;
-        yield* interceptFile([path.join(root, "file"), path.join(root, "hardlink")], {
-          afterFirstWrite: async () => {
-            writes++;
-          },
-        });
-        const save = (relativePath: string, contents: string) =>
-          files
-            .writeFile({ cwd, relativePath, contents, expectedContentSha256 })
-            .pipe(Effect.result);
-        const saves = yield* Effect.all([save("file", "first"), save(alias, "second")], {
-          concurrency: "unbounded",
-        });
-        expect(saves.filter(Result.isFailure).map((r) => r.failure._tag)).toEqual([
-          "WorkspaceFileChangedError",
-        ]);
-        expect(writes).toBe(1);
-        const winner = Result.isSuccess(saves[0]) ? "first" : "second";
-        for (const name of ["file", "hardlink"]) {
-          expect(Buffer.from(yield* fs.readFile(path.join(cwd, name)))).toEqual(
-            Buffer.from("\uFEFF" + winner),
-          );
-        }
-      }),
-    );
-
-    it.effect(
-      "does not recreate a missing file or replace a file that grew past the read limit",
-      () =>
-        Effect.gen(function* () {
-          const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir;
-          const prefix = "x".repeat(1024 * 1024);
-          yield* writeTextFile(cwd, "large", prefix + "y");
-          for (const [relativePath, original] of [
-            ["missing", ""],
-            ["large", prefix],
-          ] as const) {
-            const error = yield* files
-              .writeFile({
-                cwd,
-                relativePath,
-                contents: "edited",
-                expectedContentSha256: NodeCrypto.hash("sha256", original),
-              })
-              .pipe(Effect.flip);
-            expect(error._tag).toBe("WorkspaceFileChangedError");
-          }
-          expect(yield* fs.exists(path.join(cwd, "missing"))).toBe(false);
-          expect((yield* fs.readFileString(path.join(cwd, "large"))) === prefix + "y").toBe(true);
-        }),
-    );
-
     it.effect("rejects writes outside a known workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -1252,17 +550,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
             WorkspaceFileSystem.WorkspaceFileSystemOperationError,
           );
           expect(danglingError).toMatchObject({ operation: "realpath-target" });
-
-          for (const relativePath of ["linked-file.md", "dangling.md"]) {
-            const error = yield* workspaceFileSystem
-              .writeFile({ cwd, relativePath, create: { contents: "draft" } })
-              .pipe(Effect.flip);
-            expect(error._tag).toBe("WorkspaceFileChangedError");
-          }
-          const outside = yield* workspaceFileSystem
-            .writeFile({ cwd, relativePath: "linked-dir/new.md", create: { contents: "draft" } })
-            .pipe(Effect.flip);
-          expect(outside).toBeInstanceOf(WorkspaceFileSystem.WorkspaceFilePathEscapeError);
 
           expect((yield* fileSystem.readDirectory(outsideDir)).toSorted()).toEqual(["existing.md"]);
           expect(yield* fileSystem.readFileString(path.join(outsideDir, "existing.md"))).toBe(

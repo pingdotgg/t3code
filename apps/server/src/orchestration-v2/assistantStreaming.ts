@@ -174,7 +174,6 @@ function readyBoundary(scan: AssistantTextScan): number {
 // Long enough to ride out normal gaps between chunks; short enough that text written before a
 // long tool call or background wait does not look lost.
 const ASSISTANT_IDLE_FLUSH_MS = 800;
-const MAX_HOLD_MS = 2_000;
 
 type StreamedMessage = {
   readonly id: string;
@@ -187,7 +186,6 @@ interface StreamTrack {
   readonly at: number;
   // Latest snapshot whose text has not all been delivered yet.
   readonly held: ProviderAdapter.ProviderAdapterV2Event | null;
-  readonly heldSince: number;
   readonly dueAt: number;
   readonly scan: AssistantTextScan;
 }
@@ -216,16 +214,17 @@ function withText(
 }
 
 /**
- * Paragraph mode delivers text at Markdown boundaries at most once every 400 ms.
- * Flush the whole snapshot when the stream pauses or when text keeps arriving
- * without a new boundary for two seconds.
+ * Paragraph mode delivers streamed text at Markdown boundaries, at most every 400ms. A snapshot
+ * held back that way is delivered whole once its message has been idle for `idleFlushMs`, so a
+ * provider that pauses mid-turn still shows everything it wrote.
  */
 export function makeAssistantStreamingFilter(
   mode: ResponseStreamingMode,
   idleFlushMs = ASSISTANT_IDLE_FLUSH_MS,
 ) {
   const tracks = new Map<string, StreamTrack>();
-  // Cache the earliest wake in O(1) per event. If a deadline moves later, recompute at the old wake.
+  // Earliest deadline of any held snapshot, or earlier: a newer snapshot only pushes its own
+  // deadline later, so the cache stays O(1) per event and is recomputed when it comes due.
   let nextDueAt: number | null = null;
   const track = (key: string, value: StreamTrack) => {
     tracks.set(key, value);
@@ -255,26 +254,32 @@ export function makeAssistantStreamingFilter(
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
     const delivered = previous?.text ?? "";
-    const throttled = previous !== undefined && now - previous.at < 400;
-    const scan = throttled
-      ? previous.scan
-      : advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
-    const boundary = throttled ? -1 : readyBoundary(scan);
+    const hold = (scan = previous?.scan ?? EMPTY_SCAN) => ({
+      delivered: null,
+      key,
+      track: {
+        text: delivered,
+        at: previous?.at ?? Number.NEGATIVE_INFINITY,
+        held: message.text !== delivered ? event : null,
+        dueAt: now + idleFlushMs,
+        scan,
+      },
+    });
+    if (previous && now - previous.at < 400) return hold();
+    const scan = advanceScan(previous?.scan ?? EMPTY_SCAN, message.text);
+    const boundary = readyBoundary(scan);
     const ready = boundary === -1 ? "" : message.text.slice(0, boundary);
     // An idle delivery may already show more than the next boundary; never shrink it. A
     // provider rewrite or truncation is not a prefix and replaces it.
-    const publish = !extendsPrefix(delivered, ready);
-    const text = publish ? ready : delivered;
-    const heldSince = !publish && previous?.held ? previous.heldSince : now;
+    if (extendsPrefix(delivered, ready)) return hold(scan);
     return {
-      delivered: publish ? withText(event, ready) : null,
+      delivered: withText(event, ready),
       key,
       track: {
-        text,
-        at: publish ? now : (previous?.at ?? Number.NEGATIVE_INFINITY),
-        held: text !== message.text ? event : null,
-        heldSince,
-        dueAt: Math.min(now + idleFlushMs, heldSince + MAX_HOLD_MS),
+        text: ready,
+        at: now,
+        held: ready !== message.text ? event : null,
+        dueAt: now + idleFlushMs,
         scan,
       },
     };
@@ -311,7 +316,6 @@ export function makeAssistantStreamingFilter(
           text: streamedMessage(event)?.text ?? current.text,
           at: now,
           held: null,
-          heldSince: now,
           dueAt: now,
           scan: current.scan,
         });

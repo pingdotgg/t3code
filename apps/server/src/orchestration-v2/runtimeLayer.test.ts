@@ -80,7 +80,6 @@ import * as ModelManifest from "../provider/ModelManifest.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -97,12 +96,11 @@ import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { CHECKOUT_REFUSAL } from "./UserFacingErrors.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -483,7 +481,7 @@ const layerResourceCleanupTest = ResourceCleanupService.layer.pipe(
   ),
 );
 
-const layerProjectCommands = Layer.mergeAll(
+const layerProjectDeletionTest = Layer.mergeAll(
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
   RuntimeLayer.layerEventSink,
@@ -522,9 +520,9 @@ const layerProjectCommands = Layer.mergeAll(
   Layer.provideMerge(layerServerConfig),
   Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
+  Layer.provide(layerGitWorkflowTest),
   Layer.provideMerge(layerPlatformTest),
 );
-const layerProjectDeletionTest = layerProjectCommands.pipe(Layer.provide(layerGitWorkflowTest));
 
 it.layer(layerProjectDeletionTest)("project deletion during thread commands", (it) => {
   it.effect.each(["thread"] as const)(
@@ -1148,7 +1146,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
   );
 });
 
-const layerSharedApplicationDataPlane = Layer.mergeAll(
+const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
   layerProjectionReplayTest,
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
@@ -1187,10 +1185,8 @@ const layerSharedApplicationDataPlane = Layer.mergeAll(
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(layerTestProviderInstanceRegistry),
-);
-const layerSharedApplicationDataPlaneTest = layerSharedApplicationDataPlane.pipe(
   Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerPlatformTest),
 );
@@ -4375,26 +4371,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isTrue((yield* maintenance.rebuild).valid);
       assert.deepEqual(yield* watchOf, recorded);
 
-      const staleStop = yield* orchestrator
-        .dispatch({
-          type: "thread.pull-request.watch",
-          commandId: CommandId.make("pr-watch-stale-stop"),
-          threadId,
-          ...key,
-          watching: false,
-          expectedActiveWatch: "2020-01-01T00:00:00.000Z",
-        })
-        .pipe(Effect.flip);
-      assert.equal(staleStop._tag, "OrchestratorDispatchError");
-      assert.deepEqual(yield* watchOf, recorded);
-
       yield* orchestrator.dispatch({
         type: "thread.pull-request.watch",
         commandId: CommandId.make("pr-watch-stop"),
         threadId,
         ...key,
         watching: false,
-        expectedActiveWatch: started.startedAt,
       });
       const late = yield* orchestrator
         .dispatch({
@@ -7023,7 +7005,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           notification: {
             source: { kind: "system" as const },
             outcome: "updated" as const,
-            summary: "T3 Code restarted and asked the agent to continue",
+            summary: "T3 Code restarted and resumed this turn",
             detail: "Continue where you left off.",
           },
           attachments: [],
@@ -7044,7 +7026,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           continuationItems.flatMap((item) =>
             item.type === "notification" ? [[item.summary, item.detail]] : [],
           ),
-          ["T3 Code restarted and asked the agent to continue", "Continue where you left off."],
+          ["T3 Code restarted and resumed this turn", "Continue where you left off."],
         );
         yield* orchestrator.dispatch({
           ...command,
@@ -10383,11 +10365,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const queuedRun = before.runs.find((run) => run.status === "queued");
       assert.isDefined(queuedRun);
 
-      const original = before.messages.find((message) => message.id === queuedRun.userMessageId)!;
-      const expectedMessage = {
-        id: original.id,
-        updatedAt: DateTime.formatIso(original.updatedAt),
-      };
       const editedSelection = {
         ...modelSelection,
         model: "gpt-5.5",
@@ -10401,26 +10378,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         commandId: CommandId.make("runtime-layer-queued-edit-edit"),
         threadId,
         runId: queuedRun.id,
-        expectedMessage,
         text: "Updated queued text.",
         modelSelection: editedSelection,
       });
 
-      const staleSteer = yield* orchestrator
-        .dispatch({
-          type: "queued-message.promote-to-steer",
-          commandId: CommandId.make("runtime-layer-queued-edit-stale-steer"),
-          threadId,
-          queuedRunId: queuedRun.id,
-          targetRunId: before.runs.find((run) => run.id !== queuedRun.id)!.id,
-          expectedMessage,
-        })
-        .pipe(Effect.flip);
-      assert.equal(staleSteer._tag, "OrchestratorCommandRejectedError");
       const afterEdit = yield* orchestrator.getThreadProjection(threadId);
-      assert.isUndefined(
-        afterEdit.runs.find((run) => run.id === queuedRun.id)?.steerWhenReadyRunId,
-      );
       assert.equal(
         afterEdit.messages.find((message) => message.id === queuedRun.userMessageId)?.text,
         "Updated queued text.",
@@ -10443,9 +10405,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         text: "Updated queued text with an attachment.",
         attachments: [kept, shared, dropped],
       });
-      const shown = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
-        (message) => message.id === queuedRun.userMessageId,
-      )!;
       yield* orchestrator.dispatch({
         type: "queued-run.edit",
         commandId: CommandId.make("runtime-layer-queued-edit-drop-attachments"),
@@ -10454,20 +10413,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         text: "Updated queued text with an attachment.",
         attachments: [kept],
       });
-      // A second client removed files without changing the text while this editor was open.
-      const staleEdit = yield* orchestrator
-        .dispatch({
-          type: "queued-run.edit",
-          commandId: CommandId.make("runtime-layer-queued-edit-stale-files"),
-          threadId,
-          runId: queuedRun.id,
-          expectedMessage: { id: shown.id, updatedAt: DateTime.formatIso(shown.updatedAt) },
-          text: "My edit",
-          attachments: [dropped],
-        })
-        .pipe(Effect.flip);
-      assert.equal(staleEdit._tag, "OrchestratorCommandRejectedError");
-      assert.deepEqual(yield* effectRequests("runtime-layer-queued-edit-stale-files"), []);
       const afterAttachmentEdit = yield* orchestrator.getThreadProjection(threadId);
       assert.deepEqual(
         afterAttachmentEdit.messages
@@ -10831,324 +10776,6 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
     }),
   );
 });
-
-const layerCheckout = layerSharedApplicationDataPlane.pipe(
-  Layer.provide(
-    ServerSettings.layerTest({
-      providerInstances: { [alternateInstanceId]: { driver: "codex", enabled: true } },
-    }),
-  ),
-  Layer.provide(layerNoTaskFolders),
-  Layer.provide(layerPlatformTest),
-  Layer.provideMerge(layerRealGit),
-);
-
-const checkoutFixture = Effect.gen(function* () {
-  const projects = yield* ProjectService.ProjectService;
-  const threads = yield* ThreadManagementService.ThreadManagementService;
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-  const events = yield* EventSink.EventSinkV2;
-  const driver = yield* GitVcsDriver.GitVcsDriver;
-  const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped();
-  const git = (...args: string[]) =>
-    driver.execute({ operation: "test.offlineReply", cwd: directory, args });
-  yield* git("init", "-b", "other");
-  const projectId = ProjectId.make("offline-project");
-  const threadId = ThreadId.make("offline-thread");
-  const target = {
-    projectId,
-    modelSelection,
-    runtimeMode: "full-access",
-    interactionMode: "default",
-    branch: "main",
-    worktreePath: null,
-  } as const;
-  yield* projects.create({
-    commandId: CommandId.make("offline-project"),
-    projectId,
-    title: "Local",
-    workspaceRoot: directory,
-  });
-  yield* threads.dispatch({
-    ...target,
-    type: "thread.create",
-    threadId,
-    commandId: CommandId.make("offline-thread"),
-    title: "Main",
-    createdBy: "user",
-    creationSource: "web",
-  });
-  return { target, directory, git, threads, threadId, events, worker, orchestrator };
-});
-
-it.effect(
-  "an offline reply checks the live Git branch at dispatch and again when the queue starts",
-  () =>
-    Effect.gen(function* () {
-      const { target, directory, git, threads, threadId, events, worker, orchestrator } =
-        yield* checkoutFixture;
-      const send = (id: string, guarded = true, instanceId = modelSelection.instanceId) =>
-        threads.dispatch({
-          type: "message.dispatch",
-          threadId,
-          commandId: CommandId.make(id),
-          messageId: MessageId.make(id),
-          text: id,
-          attachments: [],
-          createdBy: "user",
-          creationSource: "mobile",
-          dispatchMode: { type: "queue_after_active" },
-          modelSelection: { ...modelSelection, instanceId },
-          ...(guarded ? { expectedThread: { ...target, directory } } : {}),
-        });
-      const refusal = yield* send("rejected").pipe(Effect.flip);
-      assert.equal(refusal._tag, "OrchestratorCommandRejectedError");
-      assert.isEmpty((yield* threads.getThreadProjection(threadId)).runs);
-      yield* git("switch", "--orphan", "main");
-      const replay = yield* send("rejected").pipe(Effect.flip);
-      assert.equal(replay._tag, "OrchestratorCommandPreviouslyRejectedError");
-      yield* send("active", false);
-      yield* send("queued");
-      const [active, queued] = (yield* threads.getThreadProjection(threadId)).runs;
-      assert.isDefined(active);
-      assert.isDefined(queued);
-      assert.equal(queued.status, "queued");
-      yield* git("switch", "--orphan", "other");
-      assert.isTrue((yield* send("queued")).replayed);
-      const now = yield* DateTime.now;
-      yield* events.write({
-        events: [
-          {
-            id: EventId.make("active-done"),
-            type: "run.updated",
-            threadId,
-            runId: active.id,
-            occurredAt: now,
-            payload: { ...active, status: "completed", startedAt: now, completedAt: now },
-          },
-        ],
-      });
-      yield* orchestrator.resumeQueuedRuns;
-      yield* worker.drain();
-      const after = yield* threads.getThreadProjection(threadId);
-      assert.equal(after.runs.at(-1)?.status, "failed");
-      assert.isEmpty(after.providerTurns);
-      const error = after.turnItems.find(
-        (item) => item.type === "error" && item.runId === queued.id,
-      );
-      assert.equal(error?.type === "error" && error.failure.code, "checkout_changed");
-      yield* git("switch", "--orphan", "main");
-      yield* send("next", true, alternateInstanceId);
-      const switched = yield* threads.getThreadProjection(threadId);
-      const history = switched.contextHandoffs.at(-1)?.history?.messages;
-      assert.deepEqual(
-        history?.map((message) => message.text),
-        ["active"],
-      );
-      yield* git("switch", "--orphan", "other");
-      yield* worker.drain();
-      const last = (yield* threads.getThreadProjection(threadId)).runs.at(-1);
-      assert.equal(last?.status, "failed");
-      assert.isNull(last?.startedAt);
-    }).pipe(Effect.provide(layerCheckout)),
-);
-
-it.effect("ordinary Send checks the branch at acceptance and before provider delivery", () =>
-  Effect.gen(function* () {
-    const { target, directory, git, threads, threadId, worker } = yield* checkoutFixture;
-    const expected = { runtimeMode: target.runtimeMode, interactionMode: target.interactionMode };
-    const selected = { runtimeMode: "approval-required", interactionMode: "plan" } as const;
-    const send = (id: string) =>
-      threads.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId,
-        messageId: MessageId.make(id),
-        text: id,
-        attachments: [],
-        createdBy: "user",
-        creationSource: "mobile",
-        dispatchMode: { type: "start_immediately" },
-        deliveryIntent: "auto",
-        dispatchModes: { expected, selected },
-        queueCheckout: {
-          projectId: target.projectId,
-          directory,
-          branch: "main",
-          worktreePath: null,
-        },
-      });
-    const refused = yield* send("stale").pipe(Effect.flip);
-    assert.ok(refused._tag === "OrchestratorCommandRejectedError");
-    assert.equal(refused.cause, CHECKOUT_REFUSAL);
-    assert.include((yield* threads.getThreadProjection(threadId)).thread, expected);
-    yield* git("switch", "--orphan", "main");
-    yield* send("accepted");
-    assert.include((yield* threads.getThreadProjection(threadId)).thread, selected);
-    const stale = yield* send("different-client").pipe(Effect.flip);
-    assert.equal(stale._tag, "OrchestratorCommandRejectedError");
-    yield* git("switch", "--orphan", "other");
-    yield* worker.drain();
-    const { runs, turnItems, providerTurns } = yield* threads.getThreadProjection(threadId);
-    assert.deepEqual(
-      runs.map((run) => run.status),
-      ["failed"],
-    );
-    assert.isEmpty(providerTurns);
-    assert.equal(turnItems.find((item) => item.type === "error")?.failure.code, "checkout_changed");
-  }).pipe(Effect.provide(layerCheckout)),
-);
-
-it.effect("Steer now checks the original branch of a message queued on the web", () =>
-  Effect.gen(function* () {
-    const { git, threads, threadId } = yield* checkoutFixture;
-    yield* git("switch", "--orphan", "main");
-    for (const text of ["active", "queued"]) {
-      yield* threads.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(text),
-        threadId,
-        messageId: MessageId.make(text),
-        text,
-        attachments: [],
-        createdBy: "user",
-        creationSource: "web",
-        dispatchMode: { type: "queue_after_active" },
-      });
-    }
-    const { runs, messages } = yield* threads.getThreadProjection(threadId);
-    const queued = runs[1]!;
-    const message = messages.find((m) => m.id === queued.userMessageId)!;
-    yield* git("switch", "--orphan", "other");
-    const refused = yield* threads
-      .dispatch({
-        type: "queued-message.promote-to-steer",
-        commandId: CommandId.make("steer"),
-        threadId,
-        queuedRunId: queued.id,
-        targetRunId: runs[0]!.id,
-        expectedMessage: { id: message.id, updatedAt: DateTime.formatIso(message.updatedAt) },
-      })
-      .pipe(Effect.flip);
-    assert.ok(refused._tag === "OrchestratorCommandRejectedError");
-    assert.equal(refused.cause, CHECKOUT_REFUSAL);
-    assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, runs);
-  }).pipe(Effect.provide(layerCheckout)),
-);
-
-it.effect("a guarded Resume and Send now cannot follow a changed thread to another branch", () =>
-  Effect.gen(function* () {
-    const { target, directory, git, threads, threadId, orchestrator } = yield* checkoutFixture;
-    const checkout = {
-      projectId: target.projectId,
-      branch: target.branch,
-      worktreePath: null,
-      directory,
-    };
-    const message = (id: string) => ({
-      type: "message.dispatch" as const,
-      threadId,
-      commandId: CommandId.make(id),
-      messageId: MessageId.make(id),
-      text: id,
-      attachments: [],
-      createdBy: "user" as const,
-      creationSource: "mobile" as const,
-    });
-    yield* git("switch", "--orphan", "main");
-    yield* threads.dispatch({ ...message("start"), dispatchMode: { type: "defer_start" } });
-    yield* threads.dispatch({
-      ...message("held"),
-      dispatchMode: { type: "queue_after_active" },
-      queueCheckout: checkout,
-    });
-    const { runs, messages } = yield* threads.getThreadProjection(threadId);
-    const source = runs[0]!;
-    const queued = runs[1]!;
-    const selected = messages.find((m) => m.id === queued.userMessageId)!;
-    const steer = {
-      type: "queued-message.promote-to-steer" as const,
-      threadId,
-      commandId: CommandId.make("steer-held"),
-      queuedRunId: queued.id,
-      targetRunId: source.id,
-      expectedMessage: { id: selected.id, updatedAt: DateTime.formatIso(selected.updatedAt) },
-    };
-    yield* git("switch", "--orphan", "other");
-    const moved = yield* threads.dispatch(steer).pipe(Effect.flip);
-    assert.ok(moved._tag === "OrchestratorCommandRejectedError");
-    assert.equal(moved.cause, CHECKOUT_REFUSAL);
-    yield* git("switch", "--orphan", "main");
-    const replayed = yield* threads.dispatch(steer).pipe(Effect.flip);
-    assert.equal(replayed._tag, "OrchestratorCommandPreviouslyRejectedError");
-    assert.isUndefined((yield* threads.getThreadProjection(threadId)).runs[1]?.steerWhenReadyRunId);
-    yield* threads.dispatch({
-      type: "run.interrupt",
-      commandId: CommandId.make("stop"),
-      threadId,
-      runId: source.id,
-      holdQueue: true,
-    });
-    yield* git("switch", "--orphan", "other");
-    const before = (yield* orchestrator.getShellSnapshot()).snapshotSequence;
-    const stale = yield* threads
-      .dispatch({
-        type: "queue.resume",
-        threadId,
-        commandId: CommandId.make("resume-queue"),
-        queueCheckout: checkout,
-        ifUnchangedSinceSequence: before,
-      })
-      .pipe(Effect.flip);
-    assert.equal(stale._tag, "OrchestratorCommandRejectedError");
-
-    // A second client also updates the thread, so the next request agrees with live Git.
-    yield* threads.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("move"),
-      threadId,
-      branch: "other",
-    });
-    const start = yield* threads
-      .dispatch({
-        type: "queued-run.start",
-        threadId,
-        commandId: CommandId.make("start-held"),
-        runId: queued.id,
-        expectedMessage: { id: selected.id, updatedAt: DateTime.formatIso(selected.updatedAt) },
-        queueCheckout: { ...checkout, branch: "other" },
-      })
-      .pipe(Effect.flip);
-    assert.ok(start._tag === "OrchestratorCommandRejectedError");
-    assert.equal(start.cause, CHECKOUT_REFUSAL);
-    assert.isTrue((yield* threads.getThreadProjection(threadId)).runs[1]?.queueHeld);
-    // Even with no held work left, Resume still belongs to the interrupted checkout.
-    const { sequence } = yield* threads.dispatch({
-      type: "queued-run.cancel",
-      threadId,
-      commandId: CommandId.make("cancel-held"),
-      runId: queued.id,
-    });
-    const resume = yield* threads
-      .dispatch({
-        ...message("resume"),
-        dispatchMode: { type: "start_immediately" },
-        manualContinuationOfRunId: source.id,
-        ifUnchangedSinceSequence: sequence,
-        expectedThread: { ...target, directory, branch: "other" },
-      })
-      .pipe(Effect.flip);
-    assert.ok(resume._tag === "OrchestratorCommandRejectedError");
-    assert.equal(resume.cause, CHECKOUT_REFUSAL);
-    const after = yield* threads.getThreadProjection(threadId);
-    assert.deepEqual(
-      after.runs.map((run) => run.status),
-      ["interrupted", "cancelled"],
-    );
-    assert.isEmpty(after.providerTurns);
-  }).pipe(Effect.provide(layerCheckout)),
-);
 
 it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (it) => {
   it.effect("interrupts a pending provider start without launching provider work", () =>
@@ -11703,9 +11330,7 @@ const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
     }),
   ),
   Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(layerProjectCommands),
-  Layer.provide(layerNoTaskFolders),
-  Layer.provideMerge(layerRealGit),
+  Layer.provideMerge(layerProjectDeletionTest),
 );
 
 it.layer(layerScratchPromotionTest)("turning a No project thread into a project", (it) => {
@@ -11801,11 +11426,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const tasks = yield* ScheduledTaskService.ScheduledTaskService;
       const fileSystem = yield* FileSystem.FileSystem;
       const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
-      yield* (yield* GitVcsDriver.GitVcsDriver).execute({
-        operation: "test.moveWorkspace",
-        cwd: destination,
-        args: ["init", "-b", "trail-maps"],
-      });
       const newProjectId = ProjectId.make("move-thread-destination");
       yield* projects.create({
         commandId: CommandId.make("move-thread-project"),
@@ -11830,40 +11450,18 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         createdBy: "user",
         creationSource: "web",
       });
-      const target = {
-        type: "project",
-        projectId: newProjectId,
-        expectedWorkspaceRoot: destination,
-      } as const;
-      const expectedSource = {
-        projectId: SCRATCH_PROJECT_ID,
-        workspaceRoot: SCRATCH_ROOT,
-        worktreePath: folder,
-      };
-      const stale = yield* workspace
-        .moveWorkspace({
-          threadId,
-          target: { ...target, expectedWorkspaceRoot: folder },
-          expectedSource,
-        })
-        .pipe(Effect.flip);
-      assert.match(stale.message, /destination folder changed/);
-      const moved = yield* workspace.moveWorkspace({ threadId, target, expectedSource });
+      const target = { type: "project", projectId: newProjectId } as const;
+      const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
       assert.equal(shell?.projectId, newProjectId);
       assert.isNull(shell?.worktreePath);
-      assert.equal(shell?.branch, "trail-maps");
-      const outdated = yield* workspace
-        .moveWorkspace({ threadId, target, expectedSource })
-        .pipe(Effect.flip);
-      assert.match(outdated.message, /workspace changed/);
       const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
       assert.equal(saved?.threadId, threadId);
       assert.equal(saved?.projectId, newProjectId);
 
-      yield* (yield* ThreadManagementService.ThreadManagementService).dispatch({
+      yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("move-thread-send"),
         threadId,
@@ -11873,16 +11471,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         modelSelection,
         dispatchMode: { type: "start_immediately" },
         createdBy: "user",
-        creationSource: "mobile",
-        expectedThread: {
-          projectId: newProjectId,
-          branch: "trail-maps",
-          worktreePath: null,
-          directory: destination,
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-        },
+        creationSource: "web",
       });
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
@@ -11904,13 +11493,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repair-replacement-",
       });
-      if (status === "interrupted") {
-        yield* (yield* GitVcsDriver.GitVcsDriver).execute({
-          operation: "test.repairWorkspace",
-          cwd: replacement,
-          args: ["init", "-b", "recovered"],
-        });
-      }
       const prefix = `repair-${status}`;
       const projectId = ProjectId.make(`${prefix}-project`);
       yield* projects.create({
@@ -11932,7 +11514,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
-            branch: "previous",
+            branch: null,
             worktreePath: null,
           })
           .pipe(Effect.as(ThreadId.make(`${prefix}-${suffix}`)));
@@ -12067,9 +11649,6 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         cwd: replacement,
       });
       assert.equal((yield* root).workspaceRoot, replacement);
-      for (const id of [failed, idle]) {
-        assert.equal((yield* shellOf(id))?.branch, status === "interrupted" ? "recovered" : null);
-      }
       assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
@@ -12733,40 +12312,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           createdBy: "user" as const,
           creationSource: "web" as const,
         });
-        const options = {
-          expectedThread: {
-            projectId,
-            branch: null,
-            worktreePath: null,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-          },
-          manualContinuationModes: { runtimeMode: "approval-required", interactionMode: "plan" },
-          ifUnchangedSinceSequence: (yield* orchestrator.getShellSnapshot()).snapshotSequence,
-        } as const;
-        if (reason === "interrupted") {
-          yield* orchestrator
-            .dispatch({
-              ...resume("stale"),
-              ...options,
-              ifUnchangedSinceSequence: 0,
-            })
-            .pipe(Effect.flip);
-          const unchanged = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(unchanged.thread.runtimeMode, "full-access");
-          assert.equal(unchanged.thread.interactionMode, "default");
-          assert.isTrue(unchanged.runs[1]?.queueHeld);
-        }
-        yield* orchestrator.dispatch({
-          ...resume("first"),
-          ...(reason === "interrupted" ? options : {}),
-        });
+        yield* orchestrator.dispatch(resume("first"));
         const after = yield* orchestrator.getThreadProjection(threadId);
-        if (reason === "interrupted") {
-          assert.equal(after.thread.runtimeMode, "approval-required");
-          assert.equal(after.thread.interactionMode, "plan");
-        }
         assert.lengthOf(after.runs, 3);
         assert.equal(after.runs[1]?.status, "queued");
         assert.equal(after.runs[2]?.status, "starting");

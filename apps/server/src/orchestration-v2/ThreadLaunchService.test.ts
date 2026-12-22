@@ -1083,10 +1083,10 @@ function scratchHarness({ scratch = true }: { readonly scratch?: boolean } = {})
 const worktreeStrategy = { type: "worktree", baseRef: "main", startFromOrigin: true } as const;
 
 /** Settles once preparation releases the run, or fails it. */
-const preparationSettled = (threadId: ThreadId, afterSequence = 0) =>
+const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagement.ThreadManagementService;
-    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+    yield* threads.streamStoredEventsFrom({ threadId }).pipe(
       Stream.filter(
         (stored) =>
           stored.event.type === "run.updated" &&
@@ -1199,68 +1199,6 @@ it.effect("records the checkout's branch on a root launch that names none", () =
     const threads = yield* ThreadManagement.ThreadManagementService;
     const { thread } = yield* threads.getThreadProjection(launched.threadId);
     assert.equal(thread.branch, "fix/checkout-total");
-  }).pipe(Effect.provide(harness.layer));
-});
-
-it.effect("a queued root launch checks the checkout before accepting and starting work", () => {
-  let branch = "other";
-  const harness = makeHarness({
-    git: { currentBranch: () => Effect.succeed(branch) },
-    dispatch: (command, dispatch) =>
-      dispatch(command).pipe(
-        Effect.tap(() =>
-          Effect.sync(() => {
-            if (command.type === "thread.create") branch = "other";
-          }),
-        ),
-      ),
-  });
-  return Effect.gen(function* () {
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const input = launchInput({
-      command: "command:launch:guarded-root",
-      thread: "thread:launch:guarded-root",
-      message: "Update the checkout",
-      workspace: { type: "root", branch: "main", expectedBranch: "main" },
-    });
-    const refused = yield* launches.launch(input).pipe(Effect.flip);
-    assert.equal(refused._tag, "ThreadLaunchError");
-    assert.isNull(yield* threads.getThreadShell(input.threadId));
-
-    branch = "main";
-    const accepted = yield* launches.launch(input);
-    const projection = yield* preparationSettled(accepted.threadId);
-    assert.equal(projection.runs[0]?.status, "failed");
-    assert.include(
-      projection.turnItems.find((item) => item.type === "error")?.failure.message ?? "",
-      "checkout changed",
-    );
-    assert.isTrue((yield* launches.launch(input)).resumed);
-    const followUp = yield* threads.sendToThread({
-      projectId,
-      commandId: CommandId.make("command:launch:guarded-root:follow-up"),
-      threadId: accepted.threadId,
-      messageId: MessageId.make("message:launch:guarded-root:follow-up"),
-      text: "Run the tests",
-      attachments: [],
-      mode: "queue",
-      createdBy: "user",
-      creationSource: "mobile",
-    });
-    assert.equal(followUp.delivery, "queued");
-    assert.isTrue((yield* threads.getThreadProjection(accepted.threadId)).runs.at(-1)?.queueHeld);
-
-    branch = "main";
-    const sequence = yield* threads.getThreadEventSequence(accepted.threadId);
-    yield* launches.retryPreparation({
-      commandId: CommandId.make("command:launch:guarded-root:retry"),
-      threadId: accepted.threadId,
-      runId: projection.runs[0]!.id,
-    });
-    const retry = yield* preparationSettled(accepted.threadId, sequence);
-    assert.equal(retry.runs[0]?.status, "starting");
-    assert.isFalse(retry.runs.at(-1)?.queueHeld);
   }).pipe(Effect.provide(harness.layer));
 });
 

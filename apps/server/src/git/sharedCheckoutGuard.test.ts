@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { type OrchestrationV2PendingBackgroundTask, ProjectId, ThreadId } from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,14 +10,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProjectService from "../project/ProjectService.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
-import { makeCheckoutGuard, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
-
-const assertCheckoutIdle = (operation: string, cwd: string) =>
-  Effect.gen(function* () {
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const check = yield* makeCheckoutGuard(threads.getShellSnapshot);
-    return yield* check(operation, cwd);
-  });
+import { assertCheckoutIdle, busyThreadsInCheckout } from "./sharedCheckoutGuard.ts";
 
 const projectId = ProjectId.make("project-a");
 const otherProjectId = ProjectId.make("project-b");
@@ -34,12 +27,9 @@ const thread = (
     readonly worktreePath?: string | null;
     readonly activityRunStatus?: "preparing" | "starting" | "running" | "waiting" | null;
     readonly archived?: boolean;
-    readonly pendingBackgroundTasks?: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   } = {},
 ) => ({
-  status: "completed" as const,
   archived: overrides.archived ?? false,
-  pendingBackgroundTasks: overrides.pendingBackgroundTasks ?? [],
   id: ThreadId.make(title),
   title,
   projectId: overrides.projectId ?? projectId,
@@ -162,30 +152,6 @@ describe("assertCheckoutIdle", () => {
               ),
       }),
     );
-
-  it.effect("holds the checkout for work that outlives a turn but not a passive watch", () =>
-    Effect.gen(function* () {
-      const finished = (title: string, task: OrchestrationV2PendingBackgroundTask) =>
-        thread(title, { activityRunStatus: null, pendingBackgroundTasks: [task] });
-      const watch = finished("Checks", { taskId: "watch", kind: "monitor" });
-      const child = {
-        taskId: "agent",
-        kind: "subagent",
-        childThreadId: ThreadId.make("child"),
-      } as const;
-      const check = (threads: ReadonlyArray<ReturnType<typeof thread>>) =>
-        assertCheckoutIdle("test", "/repo").pipe(
-          Effect.provide(guardLayer({ repositoryRoot: "/repo", threads })),
-        );
-      const error = yield* check([
-        watch,
-        finished("Build", { taskId: "build", kind: "command" }),
-        finished("Edit", { ...child, origin: "provider_native" }),
-      ]).pipe(Effect.flip);
-      expect(error.detail).toContain("'Build' and 'Edit' are still working");
-      yield* check([watch, finished("Other worktree", { ...child, origin: "app_owned" })]);
-    }),
-  );
 
   it.effect("refuses a switch from a subdirectory of a busy checkout", () =>
     Effect.gen(function* () {

@@ -22,7 +22,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -770,114 +769,6 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([
-  { finished: "message", tied: false, reopened: false },
-  { finished: "timeline item", tied: false, reopened: false },
-  { finished: "message", tied: true, reopened: false },
-  { finished: "timeline item", tied: true, reopened: false },
-  { finished: "timeline item", tied: true, reopened: true },
-] as const)(
-  "recovers an interrupted reply with a finished $finished (tied $tied, reopened $reopened)",
-  ({ finished, tied, reopened }) =>
-    Effect.gen(function* () {
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
-      const threadId = yield* createThread("interrupted-reply");
-      const runId = yield* createRun(threadId, "running");
-      const messageId = MessageId.make("message:reply");
-      const itemId = TurnItemId.make("item:reply");
-      const startedAt = yield* DateTime.now;
-      const finishedAt = tied ? startedAt : DateTime.add(startedAt, { milliseconds: 1 });
-      const partial = "First check passed.\n\n";
-      const text = partial + "Final check failed.";
-      const itemFinished = finished === "timeline item";
-      const itemTime = itemFinished ? finishedAt : startedAt;
-      const messageTime = itemFinished ? startedAt : finishedAt;
-      const itemEvent = {
-        id: EventId.make("event:item"),
-        type: "turn-item.updated",
-        threadId,
-        runId,
-        occurredAt: itemTime,
-        payload: {
-          id: itemId,
-          type: "assistant_message",
-          threadId,
-          runId,
-          nodeId: null,
-          providerThreadId: null,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 1,
-          status: itemFinished ? "completed" : "running",
-          title: null,
-          startedAt,
-          completedAt: itemFinished ? finishedAt : null,
-          updatedAt: itemTime,
-          messageId,
-          text: itemFinished ? text : partial,
-          streaming: !itemFinished,
-        },
-      } as const;
-      const messageEvent = {
-        id: EventId.make("event:message"),
-        type: "message.updated",
-        threadId,
-        runId,
-        occurredAt: messageTime,
-        payload: {
-          id: messageId,
-          threadId,
-          runId,
-          nodeId: null,
-          role: "assistant",
-          text: itemFinished ? partial : text,
-          attachments: [],
-          streaming: itemFinished,
-          createdAt: startedAt,
-          updatedAt: messageTime,
-          createdBy: "agent",
-          creationSource: "provider",
-        },
-      } as const;
-
-      const sink = yield* EventSink.EventSinkV2;
-      const store = yield* EventStore.EventStoreV2;
-      yield* sink.write({
-        events: [
-          ...(itemFinished && !reopened ? [messageEvent, itemEvent] : [itemEvent, messageEvent]),
-          // Opening the thread can move its last event past both reply writes.
-          {
-            id: EventId.make("event:visit"),
-            type: "thread.visit-recorded",
-            threadId,
-            occurredAt: finishedAt,
-            payload: { lastVisitedAt: finishedAt },
-          },
-        ],
-      });
-      const afterSequence = yield* store.latestSequence({ threadId });
-      yield* recovery.reconcile("startup");
-      const after = yield* projections.getThreadProjection(threadId);
-      assert.include(after.messages[0], { text: reopened ? partial : text, streaming: false });
-      const item = after.turnItems.find((entry) => entry.id === itemId);
-      assert.include(item, {
-        text,
-        status: itemFinished ? "completed" : "cancelled",
-        streaming: false,
-      });
-      const stored = yield* store.read({ threadId, afterSequence }).pipe(Stream.runCollect);
-      assert.isFalse(
-        stored.some(({ event }) =>
-          itemFinished
-            ? event.type === "turn-item.updated" && event.payload.id === itemId
-            : event.type === "message.updated",
-        ),
-      );
-    }).pipe(Effect.provide(layerRecoveryTest)),
-);
-
 it.effect("bounds streaming recovery reads by candidate runs and preserves message ordering", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -971,14 +862,6 @@ it.effect("bounds streaming recovery reads by candidate runs and preserves messa
       );
       assert.isTrue(
         plan.some((row) => row.detail.includes("messages_run_idx")),
-        JSON.stringify(plan),
-      );
-      assert.isTrue(
-        plan.some(
-          (row) =>
-            row.detail.includes("turn_items_message_ordinal_idx") &&
-            (row.detail.match(/=\s*\?/g)?.length ?? 0) >= 2,
-        ),
         JSON.stringify(plan),
       );
       assert.isFalse(

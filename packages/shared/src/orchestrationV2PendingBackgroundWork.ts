@@ -235,9 +235,6 @@ function pendingTaskFromTurnItem(
       return {
         ...named,
         kind: "subagent",
-        ...(item.origin === "app_owned" || item.origin === "provider_native"
-          ? { origin: item.origin }
-          : {}),
         ...(item.owningProviderInstanceId === undefined
           ? {}
           : { providerInstanceId: item.owningProviderInstanceId }),

@@ -3,7 +3,7 @@ import {
   type OrchestrationV2ThreadShell,
   ProjectId,
   type ThreadId,
-  type ThreadWorkspaceMoveInput,
+  type ThreadWorkspaceDestination,
 } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -17,10 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as GitWorkflow from "../git/GitWorkflowService.ts";
-import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import {
-  OrchestratorCommandPreviouslyRejectedError,
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
 } from "../orchestration-v2/Orchestrator.ts";
@@ -46,25 +43,23 @@ export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceErro
 // wrapped lower-level failures are not.
 const isProjectInvalid = Schema.is(ProjectService.ProjectInvalidError);
 const isDispatchError = Schema.is(OrchestratorDispatchError);
-const isRejected = Schema.is(OrchestratorCommandPreviouslyRejectedError);
-const workspaceChanged = "The thread's workspace changed. Choose the destination again.";
-const workspaceFailure = (fallback: string) => (cause: unknown) => {
-  let reason = fallback;
-  if (isProjectInvalid(cause)) reason = cause.detail;
-  else if (isDispatchError(cause) && typeof cause.cause === "string") {
-    reason = userFacingDispatchErrorMessage(cause.cause) ?? fallback;
-  } else if (isRejected(cause) && cause.commandType === "thread.workspace.move") {
-    reason = workspaceChanged;
-  }
-  return new ThreadWorkspaceError({ reason, cause });
-};
+const workspaceFailure = (fallback: string) => (cause: unknown) =>
+  new ThreadWorkspaceError({
+    reason: isProjectInvalid(cause)
+      ? cause.detail
+      : isDispatchError(cause) && typeof cause.cause === "string"
+        ? (userFacingDispatchErrorMessage(cause.cause) ?? fallback)
+        : fallback,
+    cause,
+  });
 
 export class ThreadWorkspaceService extends Context.Service<
   ThreadWorkspaceService,
   {
-    readonly moveWorkspace: (
-      input: ThreadWorkspaceMoveInput,
-    ) => Effect.Effect<
+    readonly moveWorkspace: (input: {
+      readonly threadId: ThreadId;
+      readonly target: ThreadWorkspaceDestination;
+    }) => Effect.Effect<
       { readonly projectId: ProjectId; readonly cwd: string },
       ThreadWorkspaceError
     >;
@@ -81,8 +76,6 @@ export class ThreadWorkspaceService extends Context.Service<
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
-  const git = yield* GitWorkflow.GitWorkflowService;
-  const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
@@ -196,26 +189,12 @@ const make = Effect.gen(function* () {
   const moveWorkspace: ThreadWorkspaceService["Service"]["moveWorkspace"] = Effect.fn(
     "ThreadWorkspaceService.moveWorkspace",
   )(
-    function* ({ threadId, target, expectedSource }) {
+    function* ({ threadId, target }) {
       const thread = yield* threads
         .getThreadShell(threadId)
         .pipe(Effect.mapError(fail("Could not read the thread.")));
       if (thread === null || thread.deletedAt !== null || thread.archivedAt !== null) {
         return yield* new ThreadWorkspaceError({ reason: "Thread is unavailable." });
-      }
-      const source = Option.getOrUndefined(
-        yield* projects
-          .getById(thread.projectId)
-          .pipe(Effect.mapError(fail("Could not read the thread's project."))),
-      );
-      if (
-        source === undefined ||
-        (expectedSource !== undefined &&
-          (thread.projectId !== expectedSource.projectId ||
-            thread.worktreePath !== expectedSource.worktreePath ||
-            source.workspaceRoot !== expectedSource.workspaceRoot))
-      ) {
-        return yield* new ThreadWorkspaceError({ reason: workspaceChanged });
       }
       if (
         thread.lineage.relationshipToParent === "subagent" ||
@@ -251,26 +230,14 @@ const make = Effect.gen(function* () {
           : target.type === "project"
             ? target.projectId
             : thread.projectId;
-      const project =
-        projectId === thread.projectId
-          ? source
-          : Option.getOrUndefined(
-              yield* projects
-                .getById(projectId)
-                .pipe(Effect.mapError(fail("Could not read the project."))),
-            );
+      const project = Option.getOrUndefined(
+        yield* projects
+          .getById(projectId)
+          .pipe(Effect.mapError(fail("Could not read the project."))),
+      );
       if (project === undefined || project.archivedAt != null) {
         return yield* new ThreadWorkspaceError({
           reason: "The destination project is unavailable.",
-        });
-      }
-      if (
-        target.type === "project" &&
-        target.expectedWorkspaceRoot !== undefined &&
-        target.expectedWorkspaceRoot !== project.workspaceRoot
-      ) {
-        return yield* new ThreadWorkspaceError({
-          reason: "The destination folder changed. Choose the destination again.",
         });
       }
       const isScratch = yield* managedFolders.isScratchProject(projectId);
@@ -325,36 +292,16 @@ const make = Effect.gen(function* () {
             });
           }
         }
-        const branch = yield* git
-          .currentBranch(directoryTarget.path)
-          .pipe(Effect.mapError(fail("Could not read the destination branch.")));
-        // ProjectService checks the missing root under its project lock. Keep the
-        // approving thread in that project until the folder change commits.
-        const repaired = yield* threadCommands.withLock(
-          threadId,
-          Effect.gen(function* () {
-            const current = yield* threads
-              .getThreadShell(threadId)
-              .pipe(Effect.mapError(fail("Could not read the thread.")));
-            if (
-              current?.projectId !== projectId ||
-              current.worktreePath !== null ||
-              current.archivedAt !== null ||
-              current.deletedAt !== null
-            ) {
-              return yield* new ThreadWorkspaceError({ reason: workspaceChanged });
-            }
-            return yield* projects
-              .update({
-                commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
-                projectId,
-                workspaceRoot: directoryTarget.path,
-                expectedMissingWorkspaceRoot: project.workspaceRoot,
-              })
-              .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
-          }),
-        );
+        const repaired = yield* projects
+          .update({
+            commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
+            projectId,
+            workspaceRoot: directoryTarget.path,
+            expectedMissingWorkspaceRoot: project.workspaceRoot,
+          })
+          .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
         for (const candidate of rooted) {
+          if (candidate.archivedAt !== null) continue;
           yield* threads
             .dispatch({
               type: "thread.workspace.move",
@@ -362,12 +309,8 @@ const make = Effect.gen(function* () {
               threadId: candidate.id,
               projectId,
               worktreePath: null,
-              branch,
-              projectDirectoryRepaired: true,
               expectedProjectId: projectId,
               expectedWorktreePath: null,
-              expectedSourceRoot: repaired.workspaceRoot,
-              expectedDestinationRoot: repaired.workspaceRoot,
             })
             .pipe(
               Effect.catch((cause) =>
@@ -419,10 +362,6 @@ const make = Effect.gen(function* () {
             Effect.mapError(fail("Could not create a No project folder.")),
           );
       });
-      const cwd = worktreePath ?? project.workspaceRoot;
-      const branch = yield* git
-        .currentBranch(cwd)
-        .pipe(Effect.mapError(fail("Could not read the destination branch.")));
       const commandId = CommandId.make(`thread-workspace-move:${yield* randomId}`);
       yield* Effect.uninterruptible(
         Effect.gen(function* () {
@@ -433,11 +372,8 @@ const make = Effect.gen(function* () {
               threadId,
               projectId,
               worktreePath,
-              branch,
               expectedProjectId: thread.projectId,
               expectedWorktreePath: thread.worktreePath,
-              expectedSourceRoot: source.workspaceRoot,
-              expectedDestinationRoot: project.workspaceRoot,
             })
             .pipe(Effect.mapError(workspaceFailure("Could not change the thread's workspace.")));
           yield* scheduledTasks
@@ -451,7 +387,7 @@ const make = Effect.gen(function* () {
             );
         }),
       );
-      return { projectId, cwd };
+      return { projectId, cwd: worktreePath ?? project.workspaceRoot };
     },
     (effect, input) => moves.withLock(input.threadId, effect),
   );
@@ -459,6 +395,4 @@ const make = Effect.gen(function* () {
   return ThreadWorkspaceService.of({ promote, moveWorkspace });
 });
 
-export const layer = Layer.effect(ThreadWorkspaceService, make).pipe(
-  Layer.provide(ThreadCommandExecutor.layer),
-);
+export const layer = Layer.effect(ThreadWorkspaceService, make);

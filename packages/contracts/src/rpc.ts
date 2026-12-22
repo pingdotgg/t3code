@@ -183,11 +183,6 @@ import {
   VcsPullResult,
   VcsRemoveWorktreeInput,
   GitResolvePullRequestResult,
-  GitPreviewPushInput,
-  GitPushPreview,
-  GitGetCommitFilesInput,
-  GitGetCommitFilesResult,
-  GitSetFileStagedInput,
   GitRunStackedActionInput,
   VcsStatusInput,
   VcsBranchStatus,
@@ -332,7 +327,6 @@ import {
   ProjectListIgnoredFilesInput,
   ProjectListIgnoredFilesResult,
   ProjectReadFileError,
-  ProjectFileWatchInput,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectSearchContentsError,
@@ -453,7 +447,6 @@ import {
   ServerSettingsError,
   ServerSettingsUpdateResult,
   ClientServerSettingsPatch,
-  ExpectedProjectSettings,
   ListTextGeneratorModelsInput,
   ListTextGeneratorModelsResult,
   TextGeneratorError,
@@ -527,7 +520,6 @@ export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
-  subscribeProjectFile: "subscribeProjectFile",
   projectsSearchContents: "projects.searchContents",
   projectsSearchEntries: "projects.searchEntries",
   projectsWriteFile: "projects.writeFile",
@@ -592,9 +584,6 @@ export const WS_METHODS = {
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
 
-  gitPreviewPush: "git.previewPush",
-  gitGetCommitFiles: "git.getCommitFiles",
-  gitSetFileStaged: "git.setFileStaged",
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
   gitPreparePullRequestThread: "git.preparePullRequestThread",
@@ -1171,21 +1160,12 @@ const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ClientServerSettingsPatch,
-    expectedProjectSettings: Schema.optionalKey(ExpectedProjectSettings),
-    expectedMachineDefaults: Schema.optionalKey(ExpectedProjectSettings.fields.inherited),
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
     /** Opt-in: encode the reply as default-stripped sparse settings when `settingsDefaultsDigest` matches. */
     sparseResult: Schema.optionalKey(Schema.Boolean),
     /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
     settingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
-  }).check(
-    Schema.makeFilter((input) =>
-      input.expectedMachineDefaults &&
-      (input.expectedProjectSettings || input.providerInstanceMutation)
-        ? "Update machine defaults separately from a project or provider."
-        : true,
-    ),
-  ),
+  }),
   success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
@@ -1813,13 +1793,6 @@ const WsProjectsReadFileRpc = Rpc.make(WS_METHODS.projectsReadFile, {
   error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
 });
 
-const WsSubscribeProjectFileRpc = Rpc.make(WS_METHODS.subscribeProjectFile, {
-  payload: ProjectFileWatchInput,
-  success: Schema.NullOr(Schema.NonEmptyString),
-  error: Schema.Union([ProjectReadFileError, EnvironmentAuthorizationError]),
-  stream: true,
-});
-
 const WsProjectsWriteFileRpc = Rpc.make(WS_METHODS.projectsWriteFile, {
   payload: ProjectWriteFileInput,
   success: ProjectWriteFileResult,
@@ -1851,32 +1824,18 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
 });
 
 export const ThreadWorkspaceDestination = Schema.Union([
-  Schema.Struct({
-    type: Schema.Literal("project"),
-    projectId: ProjectId,
-    expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
-  }),
+  Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
   Schema.Struct({ type: Schema.Literal("scratch") }),
   Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
   Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
 ]);
 export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
 
-export const ThreadWorkspaceMoveInput = Schema.Struct({
-  threadId: ThreadId,
-  target: ThreadWorkspaceDestination,
-  expectedSource: Schema.optional(
-    Schema.Struct({
-      projectId: ProjectId,
-      workspaceRoot: TrimmedNonEmptyString,
-      worktreePath: Schema.NullOr(TrimmedNonEmptyString),
-    }),
-  ),
-});
-export type ThreadWorkspaceMoveInput = typeof ThreadWorkspaceMoveInput.Type;
-
 const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
-  payload: ThreadWorkspaceMoveInput,
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    target: ThreadWorkspaceDestination,
+  }),
   success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
@@ -2096,24 +2055,6 @@ const WsWorktreeSetupCancelRpc = Rpc.make(WS_METHODS.worktreeSetupCancel, {
   payload: WorktreeSetupCancelInput,
   success: WorktreeSetupCancelResult,
   error: EnvironmentAuthorizationError,
-});
-
-const WsGitPreviewPushRpc = Rpc.make(WS_METHODS.gitPreviewPush, {
-  payload: GitPreviewPushInput,
-  success: GitPushPreview,
-  error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
-});
-
-const WsGitGetCommitFilesRpc = Rpc.make(WS_METHODS.gitGetCommitFiles, {
-  payload: GitGetCommitFilesInput,
-  success: GitGetCommitFilesResult,
-  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
-});
-
-const WsGitSetFileStagedRpc = Rpc.make(WS_METHODS.gitSetFileStaged, {
-  payload: GitSetFileStagedInput,
-  success: Schema.Void,
-  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
 });
 
 const WsGitRunStackedActionRpc = Rpc.make(WS_METHODS.gitRunStackedAction, {
@@ -2917,7 +2858,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsListEntriesRpc,
   WsProjectsListIgnoredFilesRpc,
   WsProjectsReadFileRpc,
-  WsSubscribeProjectFileRpc,
   WsProjectsSearchContentsRpc,
   WsProjectsSearchEntriesRpc,
   WsProjectsEnsureScratchRpc,
@@ -2960,9 +2900,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorktreeSetupCancelRpc,
   WsVcsPullRpc,
   WsVcsRefreshStatusRpc,
-  WsGitPreviewPushRpc,
-  WsGitGetCommitFilesRpc,
-  WsGitSetFileStagedRpc,
   WsGitRunStackedActionRpc,
   WsGitResolvePullRequestRpc,
   WsGitPreparePullRequestThreadRpc,

@@ -29,8 +29,6 @@ export type PeerLinkStatus = typeof PeerLinkStatus.Type;
 export const PeerLinkSummary = Schema.Struct({
   ...PeerLink.fields,
   status: PeerLinkStatus,
-  /** Identifies this grant across renames and renewals. Older hosts cannot check it on unlink. */
-  grantId: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkSummary = typeof PeerLinkSummary.Type;
 
@@ -59,16 +57,10 @@ export const PeerLinkCreateInput = Schema.Struct({
   expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
   /** What the user calls that environment, to name it when it cannot be reached. */
   expectedLabel: Schema.optionalKey(TrimmedNonEmptyString),
-  /** A new link only. Never replace another client's grant, even if it arrived during pairing. */
-  onlyIfUnlinked: Schema.optionalKey(Schema.Boolean),
 });
 export type PeerLinkCreateInput = typeof PeerLinkCreateInput.Type;
 
-export const PeerLinkRemoveInput = Schema.Struct({
-  environmentId: EnvironmentId,
-  /** If this grant was replaced, leave its replacement intact and return removed: false. */
-  expectedGrantId: Schema.optionalKey(TrimmedNonEmptyString),
-});
+export const PeerLinkRemoveInput = Schema.Struct({ environmentId: EnvironmentId });
 export type PeerLinkRemoveInput = typeof PeerLinkRemoveInput.Type;
 
 export const PeerLinkRemoveResult = Schema.Struct({

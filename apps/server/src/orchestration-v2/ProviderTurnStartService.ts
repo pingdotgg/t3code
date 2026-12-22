@@ -54,18 +54,12 @@ import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
 } from "../workspace/restoreMissingWorktree.ts";
-import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
-import * as TaskFolders from "../workspace/TaskFolders.ts";
+import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
-import { CHECKOUT_REFUSAL } from "./UserFacingErrors.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
-import {
-  contextBoundaryOrdinal,
-  isScheduledFreshRun,
-  isUnsentCheckoutReply,
-} from "./contextBoundary.ts";
+import { contextBoundaryOrdinal, isScheduledFreshRun } from "./contextBoundary.ts";
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
@@ -434,7 +428,6 @@ export const layer: Layer.Layer<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
-    const taskFolders = yield* TaskFolders.TaskFolders;
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -859,50 +852,6 @@ export const layer: Layer.Layer<
           cause: `Run ${runId} is missing its execution projection state.`,
         });
       }
-      const manualResume =
-        run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
-        : undefined;
-      const unsentResumeMessage =
-        resumeSource !== undefined
-          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
-          : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
-      // An undelivered prompt can span several interrupted Resume attempts. Its
-      // original checkout takes precedence over a later thread snapshot.
-      const checkout =
-        resumeSource?.expectedCheckout ??
-        (run.expectedCheckout && resumeSource?.resumeCheckout) ??
-        run.expectedCheckout;
-      const refuseCheckout = Effect.gen(function* () {
-        yield* settleRunBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: "checkout-changed",
-          status: "failed",
-          now: yield* DateTime.now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item: {
-            type: "error",
-            title: "Reply did not start",
-            failure: makeProviderFailure({
-              class: "validation_error",
-              message: checkout?.branch
-                ? `The host could not confirm branch “${checkout.branch}” in the original folder. Check the folder and branch, then send this reply again.`
-                : CHECKOUT_REFUSAL,
-              code: "checkout_changed",
-              retryable: false,
-            }),
-          },
-        });
-      });
-      if (checkout && !(yield* worktreeRestore.matchesCheckout(projection.thread, checkout))) {
-        return yield* refuseCheckout;
-      }
       if (
         carriedSideChatHandoffs.length > 0 &&
         run.freshContext === true &&
@@ -928,6 +877,16 @@ export const layer: Layer.Layer<
         });
         if (!retired.committed) return;
       }
+      const manualResume =
+        run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
+      const resumeSource = manualResume
+        ? unsentManualContinuationSource(run, projection)
+        : undefined;
+      const unsentResumeMessage =
+        resumeSource !== undefined
+          ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
+          : undefined;
+      const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1085,9 +1044,7 @@ export const layer: Layer.Layer<
           return;
         }
       }
-      const recreateResult = yield* Effect.result(
-        checkout ? Effect.undefined : restoreMissingWorktree(projection.thread),
-      );
+      const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1204,8 +1161,6 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
-      if (checkout && resolvedRuntimePolicy.cwd !== checkout.directory)
-        return yield* refuseCheckout;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1673,7 +1628,6 @@ export const layer: Layer.Layer<
         const missedRuns = projection.runs.filter(
           (source) =>
             source.ordinal < run.ordinal &&
-            !isUnsentCheckoutReply(source) &&
             source.providerThreadId === providerThread.id &&
             (source.status === "failed" ||
               source.status === "interrupted" ||
@@ -1712,9 +1666,9 @@ export const layer: Layer.Layer<
           const missedHistory =
             missedRunIds.size === 0
               ? []
-              : ContextHandoffService.withoutRefusedCheckoutAttempts(
-                  yield* projectionStore.getTurnStartHistory(input.threadId, [...missedRunIds]),
-                ).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
+              : (yield* projectionStore.getTurnStartHistory(input.threadId, [
+                  ...missedRunIds,
+                ])).filter((item) => item.runId !== null && missedRunIds.has(item.runId));
           const missedItems = missedHistory.filter(
             (item) => !coveredItemIds.has(item.id) && historicalMessage(item) !== null,
           );
@@ -2655,10 +2609,6 @@ export const layer: Layer.Layer<
           }
         }
       }
-      // Opening the provider session can take seconds. A shell can switch branches meanwhile.
-      if (checkout && !(yield* worktreeRestore.matchesCheckout(projection.thread, checkout))) {
-        return yield* refuseCheckout;
-      }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -3039,23 +2989,11 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          // An agent can use a tracked sibling as soon as its session opens.
-          // Task folders can also link back to files in a plain project.
-          const roots = new Set<string>();
-          if (thread.worktreePath !== null) {
-            const task = yield* taskFolders.find(thread.worktreePath);
-            roots.add(task?.root ?? thread.worktreePath);
-            if (task && !task.projectIsWorktree) roots.add(task.projectRoot);
-          } else {
-            const project = yield* projects.getById(thread.projectId, { includeDeleted: true });
-            if (Option.isSome(project)) {
-              const { workspaceRoot, trackedFolders = [] } = project.value;
-              roots.add(workspaceRoot);
-              for (const folder of trackedFolders) {
-                if (!isWithinRoot(path, folder.path, workspaceRoot)) roots.add(folder.path);
-              }
-            }
-          }
+          const cwd =
+            thread.worktreePath ??
+            (yield* projects
+              .getById(thread.projectId, { includeDeleted: true })
+              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off changes what a start reads, so it starts once more.
           const startSettled = start(input, captureStartingRun).pipe(
             Effect.filterOrElse(
@@ -3064,14 +3002,16 @@ export const layer: Layer.Layer<
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );
-          let reserved =
-            thread.worktreePath === null
-              ? startSettled
-              : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled);
-          for (const root of roots) {
-            reserved = withTurnStartReservation(fileSystem, path, path.resolve(root), reserved);
-          }
-          const providerTurn = yield* reserved;
+          const providerTurn = yield* cwd === undefined
+            ? startSettled
+            : withTurnStartReservation(
+                fileSystem,
+                path,
+                path.resolve(cwd),
+                thread.worktreePath === null
+                  ? startSettled
+                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+              );
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {

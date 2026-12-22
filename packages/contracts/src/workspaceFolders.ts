@@ -87,19 +87,12 @@ export type TaskFolder = typeof TaskFolder.Type;
 export const WorkspaceTaskFolderInput = Schema.Struct({
   /** A thread's `worktreePath`, or any path inside its task folder. */
   worktreePath: TrimmedNonEmptyString,
-  /** Only actions that need the current branch require a Git lookup. */
-  includeCheckoutBranch: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceTaskFolderInput = typeof WorkspaceTaskFolderInput.Type;
 
 export const WorkspaceTaskFolderResult = Schema.Struct({
   /** Null for a thread whose worktree is a single checkout. */
   taskFolder: Schema.NullOr(TaskFolder),
-  /** The registered primary checkout's branch, or null if it could not be verified. */
-  checkoutBranch: Schema.optionalKey(Schema.NullOr(NonBlankString)),
-  supportsGuardedAdd: Schema.optionalKey(Schema.Boolean),
-  /** Checks the picked branch against both the thread and its Git checkout. */
-  supportsBranchGuardedAdd: Schema.optionalKey(Schema.Boolean),
 });
 export type WorkspaceTaskFolderResult = typeof WorkspaceTaskFolderResult.Type;
 
@@ -107,10 +100,6 @@ export const WorkspaceAddTaskFolderRepositoryInput = Schema.Struct({
   threadId: ThreadId,
   /** One of the project's tracked Git folders. */
   repositoryPath: NonBlankString,
-  /** A picker can stay open while another client moves the thread. */
-  expectedProjectId: Schema.optionalKey(ProjectId),
-  expectedWorktreePath: Schema.optionalKey(TrimmedNonEmptyString),
-  expectedBranch: Schema.optionalKey(NonBlankString),
 });
 export type WorkspaceAddTaskFolderRepositoryInput =
   typeof WorkspaceAddTaskFolderRepositoryInput.Type;
@@ -153,8 +142,6 @@ export type WorkspaceApproveLayoutCommandsInput = typeof WorkspaceApproveLayoutC
 export class TaskFolderError extends Schema.TaggedError<TaskFolderError>()("TaskFolderError", {
   operation: Schema.Literals(["plan", "create", "add-repository", "remove", "read", "approve"]),
   detail: Schema.String,
-  /** Only for a refused checkout guard. Null when Git could not verify a branch. */
-  checkoutBranch: Schema.optionalKey(Schema.NullOr(NonBlankString)),
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {

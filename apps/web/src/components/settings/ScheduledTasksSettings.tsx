@@ -1183,7 +1183,6 @@ function WebhookEndpointField({
   }
   const { address: url, copyable, note } = webhookAddress(endpoint, httpBaseUrl, messages);
   const rotateUrl = async () => {
-    if (endpoint.revision === undefined) return;
     const confirmed =
       (await requestConfirmDialog(
         `${gt`Rotate this webhook URL?`}\n${gt`The current URL stops working.`}`,
@@ -1193,10 +1192,7 @@ function WebhookEndpointField({
       )) ?? window.confirm(gt`Rotate this webhook URL? The current URL stops working.`);
     if (!confirmed) return;
     setRotating(true);
-    const result = await rotate({
-      environmentId,
-      input: { id: task.id, expectedRevision: endpoint.revision },
-    });
+    const result = await rotate({ environmentId, input: { id: task.id } });
     setRotating(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       toastManager.add(
@@ -1231,7 +1227,7 @@ function WebhookEndpointField({
           size="sm"
           variant="outline"
           type="button"
-          disabled={rotating || !canRotate || endpoint.revision === undefined}
+          disabled={rotating || !canRotate}
           onClick={() => void rotateUrl()}
         >
           <T context="verb, replace the webhook URL">Rotate</T>

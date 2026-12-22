@@ -1,7 +1,5 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest of the ref snapshot already in memory.
 import * as NodeCrypto from "node:crypto";
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Use native directory watches with a shared file descriptor limit.
-import * as NodeFS from "node:fs";
 
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -15,15 +13,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
-import * as Queue from "effect/Queue";
-import * as RcMap from "effect/RcMap";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 import type {
-  GitCommandError,
   GitManagerServiceError,
   VcsStatusInput,
   VcsBranchStatus,
@@ -36,16 +31,12 @@ import type {
 } from "@t3tools/contracts";
 import { DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL } from "@t3tools/contracts";
 import { mergeGitStatusParts } from "@t3tools/shared/git";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { isNetworkPath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { makeCheckoutGuard } from "../git/sharedCheckoutGuard.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -54,9 +45,6 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const VCS_STATUS_CACHE_CAPACITY = 256;
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
-const WORKTREE_WATCHES_PER_CHECKOUT = 64;
-const MAX_WORKTREE_WATCHES = 256;
-const MAX_WORKTREE_ENTRIES_TO_SCAN = 2048;
 // A held index.lock fails the read, and its removal moves no HEAD to trigger another.
 const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
   Schedule.modifyDelay(({ duration }) =>
@@ -243,9 +231,8 @@ interface ActiveRemotePoller {
 
 export class VcsAutoPullPolicy extends Context.Reference<{
   readonly isEnabled: (cwd: string) => Effect.Effect<boolean, never>;
-  readonly checkIdle: (cwd: string) => Effect.Effect<void, GitCommandError>;
 }>("t3/vcs/VcsAutoPullPolicy", {
-  defaultValue: () => ({ isEnabled: () => Effect.succeed(false), checkIdle: () => Effect.void }),
+  defaultValue: () => ({ isEnabled: () => Effect.succeed(false) }),
 }) {}
 
 export const layerAutoPullPolicy = Layer.effect(
@@ -253,12 +240,7 @@ export const layerAutoPullPolicy = Layer.effect(
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const threads = yield* ProjectionStore.ProjectionStoreV2;
-    const check = yield* makeCheckoutGuard(threads.getShellSnapshot);
     return {
-      checkIdle: Effect.fn("VcsAutoPullPolicy.checkIdle")((cwd: string) =>
-        check("VcsAutoPullPolicy.pull", cwd),
-      ),
       isEnabled: Effect.fn("VcsAutoPullPolicy.isEnabled")(
         function* (cwd: string) {
           const project = yield* projects.findActiveByWorkspaceRoot(cwd);
@@ -305,7 +287,6 @@ export class VcsStatusBroadcaster extends Context.Service<
     readonly refreshLocalStatus: (
       cwd: string,
     ) => Effect.Effect<VcsStatusLocalResult, GitManagerServiceError>;
-    readonly refreshAfterWrite: (cwd: string) => Effect.Effect<void>;
     /**
      * For a checkout someone is waiting on. Returns once the new branch is published, so the
      * caller's reply does not outrun it, and finishes the slower remote read in the background.
@@ -332,17 +313,7 @@ function workingTreeFilesDigest(
   files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
 ): string {
   return NodeCrypto.createHash("sha256")
-    .update(
-      JSON.stringify(
-        files.map((file) => [
-          file.path,
-          file.insertions,
-          file.deletions,
-          file.indexOnly,
-          file.staging,
-        ]),
-      ),
-    )
+    .update(JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])))
     .digest("hex")
     .slice(0, 32);
 }
@@ -419,8 +390,7 @@ export const make = Effect.gen(function* () {
   const broadcasterScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
   );
-  type Tree = VcsStatusLocalResult["workingTree"];
-  const detailedSubscribers = new Map<string, Queue.Queue<Tree>>();
+  const detailedSubscribers = new Map<string, number>();
   const branches = new Map<
     string,
     {
@@ -575,8 +545,6 @@ export const make = Effect.gen(function* () {
           retainCachedStatus(cache, cwd, { local: nextLocal, remote }),
         ] as const;
       });
-      const updates = detailedSubscribers.get(cwd);
-      if (updates) Queue.offerUnsafe(updates, local.workingTree);
       yield* publishBranch(cwd, local, observation);
       if (options?.publish && remoteCleared) {
         yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
@@ -735,9 +703,6 @@ export const make = Effect.gen(function* () {
       if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
         const value = {
           ...latest.remote.value,
-          ...(divergence.details.upstreamRef
-            ? { upstreamRef: divergence.details.upstreamRef }
-            : {}),
           aheadCount: divergence.aheadCount,
           behindCount: divergence.behindCount,
         };
@@ -792,13 +757,7 @@ export const make = Effect.gen(function* () {
         : {
             ...remote,
             ...(refreshed?.refName === branch
-              ? {
-                  ...(refreshed.details.upstreamRef
-                    ? { upstreamRef: refreshed.details.upstreamRef }
-                    : {}),
-                  aheadCount: refreshed.aheadCount,
-                  behindCount: refreshed.behindCount,
-                }
+              ? { aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
               : {}),
             ...(refsRevision === undefined ? {} : { refsRevision }),
           };
@@ -847,21 +806,13 @@ export const make = Effect.gen(function* () {
       if (
         !local.isRepo ||
         !local.isDefaultRef ||
-        local.refName === null ||
         local.hasWorkingTreeChanges ||
         local.refName !== remoteRead?.branch
       )
         return null;
 
       pullAttempted = true;
-      yield* workflow.pullCurrentBranch(
-        {
-          cwd,
-          expectedBranch: local.refName,
-          ...(remote.upstreamRef === undefined ? {} : { expectedUpstream: remote.upstreamRef }),
-        },
-        autoPullPolicy.checkIdle(cwd),
-      );
+      yield* workflow.pullCurrentBranch(cwd);
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
@@ -984,20 +935,6 @@ export const make = Effect.gen(function* () {
       refs === null ? null : yield* workflow.readRefSnapshot(cwd, refs),
     );
   }, Effect.scoped);
-
-  const refreshAfterWrite = Effect.fn("VcsStatusBroadcaster.refreshAfterWrite")(function* (
-    rawCwd: string,
-  ) {
-    if (detailedSubscribers.size === 0) return;
-    const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
-    // The first subscriber reads a fresh status. A save never needs to fetch remote refs.
-    if (detailedSubscribers.has(cwd)) {
-      yield* refreshLocalStatusCore(cwd).pipe(
-        Effect.ignoreCause({ log: true }),
-        Effect.forkIn(broadcasterScope),
-      );
-    }
-  });
 
   const refreshAfterCheckout: VcsStatusBroadcaster["Service"]["refreshAfterCheckout"] = Effect.fn(
     "VcsStatusBroadcaster.refreshAfterCheckout",
@@ -1543,180 +1480,23 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // macOS and Windows watch the tree with one native handle. Elsewhere Node's
-  // recursive mode walks the checkout and opens a watch in every folder.
-  const host = yield* HostProcess.Platform;
-  const recursive = host === "darwin" || host === "win32";
-  const worktreeFolders = (cwd: string, tree: Tree) => {
-    const root = tree.rootPath ?? (tree.stagedDigest ? cwd : undefined);
-    if (!root || !path.isAbsolute(root) || root === path.dirname(root) || isNetworkPath(root))
-      return [];
-    if (recursive) return [root];
-
-    const folders = new Set([root]);
-    const add = (folder: string) => {
-      const relative = path.relative(root, folder);
-      if (
-        !path.isAbsolute(relative) &&
-        !relative.split(path.sep).some((part) => part === ".." || part === ".git")
-      ) {
-        folders.add(folder);
-      }
-    };
-    add(cwd);
-    // Spend the limited watches on staged copies first. Keep one extra
-    // directory as the signal to enable foreground refreshes.
-    for (const staged of [true, false]) {
-      for (const file of tree.files) {
-        if (Boolean(file.staging || file.indexOnly) !== staged) continue;
-        add(path.dirname(path.join(root, file.path)));
-        if (folders.size > WORKTREE_WATCHES_PER_CHECKOUT) return [...folders];
-      }
-    }
-    return [...folders];
-  };
-
-  let worktreeWatches = 0;
-  const watchWorktree = (cwd: string, folders: readonly string[], rescan: () => void) =>
-    Stream.callback<void>(
-      (events) =>
-        Effect.gen(function* () {
-          const fallback = yield* Deferred.make<void>();
-          const useRefresh = () => Deferred.doneUnsafe(fallback, Exit.void);
-          if (folders.length > WORKTREE_WATCHES_PER_CHECKOUT) useRefresh();
-          const targets = new Set(folders.slice(0, WORKTREE_WATCHES_PER_CHECKOUT));
-          let scanned = 0;
-          // Watch each parent before discovering its children. A new directory
-          // can be empty and therefore absent from the next Git status.
-          for (const folder of targets) {
-            yield* Effect.gen(function* () {
-              if ((yield* fs.realPath(folder)) !== folder) {
-                useRefresh();
-                return;
-              }
-              yield* Effect.acquireRelease(
-                Effect.try({
-                  try: () => {
-                    if (worktreeWatches >= MAX_WORKTREE_WATCHES) {
-                      useRefresh();
-                      return;
-                    }
-                    const watcher = NodeFS.watch(folder, { recursive }, (kind, entry) => {
-                      // Git's own lock and cache files must never trigger a status loop.
-                      if (entry?.split(path.sep).includes(".git")) return;
-                      if (!recursive && kind === "rename" && !Deferred.isDoneUnsafe(fallback)) {
-                        rescan();
-                        useRefresh();
-                      }
-                      Queue.offerUnsafe(events, undefined);
-                    });
-                    worktreeWatches++;
-                    watcher.on("error", () => {
-                      useRefresh();
-                      watcher.close();
-                    });
-                    return watcher;
-                  },
-                  catch: () => "WatchUnavailable" as const,
-                }),
-                (watcher) =>
-                  Effect.sync(() => {
-                    if (watcher) {
-                      watcher.close();
-                      worktreeWatches--;
-                    }
-                  }),
-              );
-              if (recursive || Deferred.isDoneUnsafe(fallback)) return;
-              yield* Effect.tryPromise({
-                try: async (signal) => {
-                  const children: string[] = [];
-                  for await (const child of await NodeFS.promises.opendir(folder)) {
-                    if (signal.aborted || ++scanned > MAX_WORKTREE_ENTRIES_TO_SCAN)
-                      return useRefresh();
-                    if (child.name === ".git" || !child.isDirectory()) continue;
-                    const target = path.join(folder, child.name);
-                    if (targets.has(target)) continue;
-                    if (targets.size + children.length >= WORKTREE_WATCHES_PER_CHECKOUT)
-                      return useRefresh();
-                    children.push(target);
-                  }
-                  for (const child of children) targets.add(child);
-                },
-                catch: () => "WatchUnavailable" as const,
-              });
-            }).pipe(Effect.catch(() => Effect.sync(useRefresh)));
-          }
-          // A file could have changed between the status read and opening the watches.
-          Queue.offerUnsafe(events, undefined);
-          // Reconcile paths outside the available watches only while Changes is active.
-          yield* Deferred.await(fallback);
-          return yield* Effect.forever(
-            Effect.gen(function* () {
-              yield* Effect.sleep("15 seconds");
-              if (yield* backgroundPolicy.shouldRunScopeWork({ type: "vcs-status", cwd })) {
-                Queue.offerUnsafe(events, undefined);
-              }
-            }),
-          );
-        }),
-      { bufferSize: 1, strategy: "sliding" },
-    );
-
-  const detailedStatus = yield* RcMap.make({
-    lookup: Effect.fnUntraced(function* (cwd: string) {
-      const updates = yield* Queue.sliding<Tree>(1);
-      yield* Effect.acquireRelease(
-        Effect.sync(() => detailedSubscribers.set(cwd, updates)),
-        () =>
-          Effect.sync(() => detailedSubscribers.delete(cwd)).pipe(
-            Effect.andThen(trimCachedStatuses),
-          ),
-      );
-      let unchanged = 0;
-      let generation = 0;
-      yield* Stream.fromQueue(updates).pipe(
-        Stream.map((tree) => ({ folders: worktreeFolders(cwd, tree), generation })),
-        Stream.changesWith(
-          (a, b) =>
-            a.generation === b.generation &&
-            a.folders.length === b.folders.length &&
-            a.folders.every((folder, i) => folder === b.folders[i]),
-        ),
-        Stream.switchMap(({ folders }) =>
-          folders.length
-            ? watchWorktree(cwd, folders, () => {
-                generation++;
-              })
-            : Stream.empty,
-        ),
-        // A build may never leave a quiet interval. Coalesce its writes and keep only
-        // the most recent request if Git is slower than the writer.
-        Stream.groupedWithin(1024, "120 millis"),
-        Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        Stream.throttle({ cost: () => 1, units: 1, duration: "600 millis" }),
-        Stream.runForEach(
-          Effect.fnUntraced(function* () {
-            const before = (yield* Ref.get(cacheRef)).get(cwd)?.local;
-            yield* refreshLocalStatusCore(cwd).pipe(Effect.ignore({ log: true }));
-            const after = (yield* Ref.get(cacheRef)).get(cwd)?.local;
-            // Ignored build output can keep the watch busy indefinitely. Keep the last
-            // event buffered during the cooldown, including a real edit at the end.
-            unchanged = before && before.fingerprint === after?.fingerprint ? unchanged + 1 : 0;
-            if (unchanged >= 3) yield* Effect.sleep("2 seconds");
-          }),
-        ),
-        Effect.forkScoped,
-      );
-      return yield* Ref.make(true);
-    }),
-  });
-
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
-        const firstSubscriber = yield* Ref.getAndSet(yield* RcMap.get(detailedStatus, cwd), false);
+        const firstSubscriber = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const previous = detailedSubscribers.get(cwd) ?? 0;
+            detailedSubscribers.set(cwd, previous + 1);
+            return previous === 0;
+          }),
+          () =>
+            Effect.sync(() => {
+              const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
+              if (remaining === 0) detailedSubscribers.delete(cwd);
+              else detailedSubscribers.set(cwd, remaining);
+            }).pipe(Effect.andThen(trimCachedStatuses)),
+        );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);
         const subscription = yield* PubSub.subscribe(changesPubSub);
         // Watch before reading so a checkout in between still publishes.
@@ -1837,7 +1617,6 @@ export const make = Effect.gen(function* () {
     ),
     getStatus,
     refreshLocalStatus,
-    refreshAfterWrite,
     refreshAfterCheckout,
     refreshStatus: shareQueuedRefreshStatus,
     refreshPullRequestStatus,

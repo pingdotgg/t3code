@@ -59,12 +59,6 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
-const mapProjectionReadError = (threadId: ThreadId) =>
-  Effect.mapError(
-    (cause: ProjectionStore.ProjectionStoreV2Error) =>
-      new ProviderRuntimeRecoveryError({ operation: "read-projections", threadId, cause }),
-  );
-
 const MAX_RESENDS = 3;
 
 export interface ProviderRuntimeRecoverySummary {
@@ -103,41 +97,6 @@ function nonterminalRuns(projection: ProjectionStore.ProjectionRuntimeRecoverySt
       run.status === "running" ||
       run.status === "waiting"
     );
-  });
-}
-
-// A provider can finish either record first or reopen it with a shorter reply.
-function replyExtension(
-  item: Extract<
-    OrchestrationV2ThreadProjection["turnItems"][number],
-    { type: "assistant_message" }
-  >,
-  message: OrchestrationV2ThreadProjection["messages"][number],
-) {
-  if (message.role !== "assistant" || message.runId !== item.runId || message.text === item.text)
-    return;
-  const order = DateTime.Order(message.updatedAt, item.updatedAt);
-  if (
-    item.streaming &&
-    (order > 0 || (order === 0 && !message.streaming)) &&
-    message.text.startsWith(item.text)
-  )
-    return { source: "message", tied: order === 0 } as const;
-  if (
-    message.streaming &&
-    (order < 0 || (order === 0 && item.status === "completed" && !item.streaming)) &&
-    item.text.startsWith(message.text)
-  )
-    return { source: "item", tied: order === 0 } as const;
-  return;
-}
-
-function hasTiedReply(projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
-  const messages = new Map(projection.messages?.map((message) => [message.id, message]));
-  return projection.turnItems?.some((item) => {
-    if (item.type !== "assistant_message") return false;
-    const message = messages.get(item.messageId);
-    return message && replyExtension(item, message)?.tied;
   });
 }
 
@@ -273,7 +232,16 @@ export const make = Effect.gen(function* () {
               unaccepted.has(runId) ? [attemptId] : [],
             ),
           })
-          .pipe(mapProjectionReadError(projection.thread.id))).providerTurns,
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          )).providerTurns,
       );
       return {
         ...projection,
@@ -358,8 +326,7 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const interruption = trigger === "startup" ? "restarted" : "shut down";
-      const detail = `Cancelled because the server ${interruption} before the provider work completed.`;
+      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -448,7 +415,16 @@ export const make = Effect.gen(function* () {
                   projection.thread.id,
                   pendingRuns.map((run) => run.userMessageId),
                 )
-                .pipe(mapProjectionReadError(projection.thread.id))).values(),
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderRuntimeRecoveryError({
+                        operation: "read-projections",
+                        threadId: projection.thread.id,
+                        cause,
+                      }),
+                  ),
+                )).values(),
             ];
       const bufferedMessageIds = new Set(
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
@@ -487,7 +463,14 @@ export const make = Effect.gen(function* () {
         if (
           restartContinuationBlocked(projection, run, now, false) ||
           (yield* restartStopRequested(projections.getThreadRecords, projection.thread, run).pipe(
-            mapProjectionReadError(projection.thread.id),
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
           ))
         )
           continue;
@@ -568,7 +551,16 @@ export const make = Effect.gen(function* () {
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: retryableRuns.map((run) => run.id),
               })
-              .pipe(mapProjectionReadError(projection.thread.id))).turnItems;
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({
+                      operation: "read-projections",
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                ),
+              )).turnItems;
       for (const item of retryableItems) {
         if (item.type !== "user_message" || !retryableMessageIds.has(item.messageId)) continue;
         events.push({
@@ -642,7 +634,16 @@ export const make = Effect.gen(function* () {
                 turnItemTypes: ["user_message"],
                 turnItemRunIds: unsentResumeRunIds,
               })
-              .pipe(mapProjectionReadError(projection.thread.id))).turnItems;
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderRuntimeRecoveryError({
+                      operation: "read-projections",
+                      threadId: projection.thread.id,
+                      cause,
+                    }),
+                ),
+              )).turnItems;
       const unsentResumePromptIds = new Set(unsentResumePrompts.map((item) => item.id));
       for (const item of unsentResumePrompts) {
         if (item.type !== "user_message") continue;
@@ -755,7 +756,21 @@ export const make = Effect.gen(function* () {
             payload: { ...providerTurn, status: "cancelled", completedAt: now },
           });
         }
-        const runItems = projection.turnItems.filter(
+        for (const message of projection.messages.filter(
+          (candidate) => candidate.runId === run.id && candidate.streaming,
+        )) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "message.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...message, streaming: false, updatedAt: now },
+          });
+        }
+        for (const item of projection.turnItems.filter(
           (candidate) =>
             candidate.runId === run.id &&
             !unsentResumePromptIds.has(candidate.id) &&
@@ -773,45 +788,10 @@ export const make = Effect.gen(function* () {
               (candidate.inputIntent === "steer" ||
                 candidate.inputIntent === "promoted_queued_to_steer")
             ) &&
-            (isNonterminalTurnItemStatus(candidate.status) ||
-              (candidate.type === "assistant_message" && candidate.status === "completed")),
-        );
-        const messages = new Map(
-          projection.messages
-            .filter((message) => message.runId === run.id)
-            .map((message) => [message.id, message]),
-        );
-        for (const [index, item] of runItems.entries()) {
-          if (item.type !== "assistant_message" || (!item.streaming && item.status !== "completed"))
-            continue;
-          const message = messages.get(item.messageId);
-          if (!message) continue;
-          const extension = replyExtension(item, message);
-          if (!extension) continue;
-          if (extension.tied) {
-            const later = yield* projections
-              .getLaterReplyWrite(projection.thread.id, message.id, item.id)
-              .pipe(mapProjectionReadError(projection.thread.id));
-            if (later !== extension.source) continue;
-          }
-          if (extension.source === "message") runItems[index] = { ...item, text: message.text };
-          else messages.set(message.id, { ...message, text: item.text });
-        }
-        for (const message of messages.values()) {
-          if (!message.streaming) continue;
-          events.push({
-            id: yield* allocateEventId(),
-            type: "message.updated",
-            threadId: projection.thread.id,
-            runId: run.id,
-            ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...message, streaming: false, updatedAt: now },
-          });
-        }
-        for (const item of runItems) {
-          if (item.status === "completed") continue;
+            (candidate.status === "pending" ||
+              candidate.status === "running" ||
+              candidate.status === "waiting"),
+        )) {
           // Cut native subagents do not resume; record them for the continuation to restart.
           if (run.status === "waiting") recordCancelledBackgroundItem(item);
           else if (item.type === "subagent" && item.origin === "provider_native")
@@ -849,12 +829,12 @@ export const make = Effect.gen(function* () {
             // EventSink allocates the real position, after the run's existing items.
             ordinal: 0,
             status: "completed",
-            title: `Server ${interruption}`,
+            title: trigger === "startup" ? "Server restarted" : "Server shut down",
             startedAt: now,
             completedAt: now,
             updatedAt: now,
             type: "system_notice",
-            message: `The server ${interruption} before this run finished.`,
+            message: detail,
           },
         });
       }
@@ -1153,23 +1133,21 @@ export const make = Effect.gen(function* () {
       // Read and decide on the writer so shared sessions see earlier updates in this group.
       const reconcileGroup = Effect.gen(function* () {
         for (const threadId of threadIds.slice(offset, offset + groupSize)) {
-          const read = projections
-            .getRuntimeRecoveryProjection(threadId)
-            .pipe(mapProjectionReadError(threadId));
-          const apply = (projection: ProjectionStore.ProjectionRuntimeRecoveryState) => {
-            const enabled =
-              continueAfterRestart !== null &&
-              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-                .continueThreadsAfterServerUpdate;
-            return reconcileProjection(projection, trigger, enabled, stoppedThisPass).pipe(
-              Effect.map((result) => ({ projection, result })),
-            );
-          };
-          const initial = yield* read;
-          // Resolve ties and close both records in the same transaction.
-          const { projection, result } = yield* !grouped && hasTiedReply(initial)
-            ? eventSink.withProviderBatch(read.pipe(Effect.flatMap(apply)))
-            : apply(initial);
+          const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId,
+                  cause,
+                }),
+            ),
+          );
+          const enabled =
+            continueAfterRestart !== null &&
+            resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+              .continueThreadsAfterServerUpdate;
+          const result = yield* reconcileProjection(projection, trigger, enabled, stoppedThisPass);
           for (const session of projection.providerSessions) {
             if (session.status !== "stopped" && session.status !== "error") {
               stoppedThisPass.set(session.id, session);

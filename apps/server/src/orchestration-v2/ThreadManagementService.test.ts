@@ -239,7 +239,6 @@ it.effect.each([
   const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
-        matchesCheckout: () => Effect.succeed(false),
         markSetupPending: () => Effect.void,
         pendingSetup: () => Effect.undefined,
         setupDone: () => Effect.void,

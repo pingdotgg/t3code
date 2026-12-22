@@ -284,12 +284,8 @@ it.effect("rotating the token retires the old URL and saving keeps it", () =>
       const saved = yield* service.upsert(yield* webhookTaskInput({ title: "Renamed" }));
       assert.equal(saved.task.webhook?.path, task.webhook?.path);
 
-      const confirmation = { id: task.id, expectedRevision: task.webhook?.revision };
-      const rotated = yield* service.rotateWebhookToken(confirmation);
+      const rotated = yield* service.rotateWebhookToken({ id: task.id });
       assert.notEqual(rotated.task.webhook?.path, task.webhook?.path);
-      // A second client still has the original confirmation open.
-      const stale = yield* service.rotateWebhookToken(confirmation).pipe(Effect.result);
-      assert.equal(stale._tag, "Failure");
       assert.equal((yield* service.triggerWebhook(requestFor(task)))._tag, "not_found");
       assert.equal((yield* service.triggerWebhook(requestFor(rotated.task)))._tag, "accepted");
     }),

@@ -1529,7 +1529,7 @@ function WebhookScheduleDetails({
           <Button
             label={rotating ? gt`Rotating…` : gt`Rotate URL`}
             tone="danger"
-            disabled={disabled || rotating || webhook?.revision === undefined}
+            disabled={disabled || rotating}
             onPress={() =>
               Dialog.alert(gt`Rotate URL?`, gt`The current URL stops working immediately.`, [
                 { text: gt`Cancel`, style: "cancel" },
@@ -1537,12 +1537,8 @@ function WebhookScheduleDetails({
                   text: gt({ context: "verb, replace the webhook URL" })`Rotate`,
                   style: "destructive",
                   onPress: () => {
-                    if (webhook?.revision === undefined) return;
                     setRotating(true);
-                    void rotate({
-                      environmentId,
-                      input: { id: task.id, expectedRevision: webhook.revision },
-                    }).then((result) => {
+                    void rotate({ environmentId, input: { id: task.id } }).then((result) => {
                       setRotating(false);
                       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
                         Dialog.alert(

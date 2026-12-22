@@ -25,8 +25,6 @@ export const ReviewDiffPreviewInput = Schema.Struct({
   commitSha: Schema.optional(TrimmedNonEmptyString),
   ignoreWhitespace: Schema.optionalKey(Schema.Boolean),
   sourceKind: Schema.optionalKey(Schema.Literals(["working-tree", "branch-range"])),
-  /** Compare HEAD with the Git index. Requires the working-tree source. */
-  stagedOnly: Schema.optionalKey(Schema.Boolean),
   trackedOnly: Schema.optionalKey(Schema.Boolean),
   /** From a trackedOnly result, so the complete read adds only the untracked files. */
   completionToken: Schema.optionalKey(Schema.String),
@@ -40,8 +38,6 @@ export const ReviewDiffPreviewInput = Schema.Struct({
       path: Schema.NonEmptyString,
       previousPath: Schema.NullOr(Schema.NonEmptyString),
       sourceKind: Schema.Literals(["working-tree", "branch-range", "commit"]),
-      /** Request the larger, still bounded patch for this file only. */
-      expandPatch: Schema.optionalKey(Schema.Literal(true)),
       // The preview's change type; the server still confirms a tracked path before relying on it.
       changeType: Schema.optionalKey(ReviewDiffChangeType),
     }),
@@ -52,14 +48,10 @@ export type ReviewDiffPreviewInput = typeof ReviewDiffPreviewInput.Type;
 export const ReviewBranchCommitsInput = Schema.Struct({
   cwd: NonBlankString,
   baseRef: Schema.optional(GitRefName),
-  /** Include ancestors of the comparison base. An explicit baseRef still limits the range. */
-  includeBaseHistory: Schema.optionalKey(Schema.Boolean),
 });
 export type ReviewBranchCommitsInput = typeof ReviewBranchCommitsInput.Type;
 
 export const ReviewBranchCommitsResult = Schema.Struct({
-  // Older hosts silently ignore includeBaseHistory.
-  includesBaseHistory: Schema.optionalKey(Schema.Boolean),
   commits: Schema.Array(
     Schema.Struct({
       sha: Schema.String,
@@ -102,7 +94,6 @@ export const ReviewDiffPreviewSource = Schema.Struct({
   diff: Schema.String,
   diffHash: TrimmedNonEmptyString,
   truncated: Schema.Boolean,
-  canExpandPatch: Schema.optionalKey(Schema.Literal(true)),
   patchesDeferred: Schema.optionalKey(Schema.Boolean),
   files: Schema.optionalKey(Schema.Array(ReviewDiffFileStat)),
 });

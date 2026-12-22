@@ -1,13 +1,9 @@
 import {
-  TerminalCheckoutChangedError,
   ThreadId,
   type OrchestrationV2LinkOrigin,
-  type OrchestrationV2Run,
-  type OrchestrationV2ThreadShell,
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
-  type TerminalWriteInput,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -26,11 +22,11 @@ import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import { isFilesystemRoot, makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
+import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
-import { TerminalCwdRecovery, TerminalManager } from "../terminal/Manager.ts";
+import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
@@ -392,12 +388,6 @@ type RestoreError =
 export class ThreadWorktreeRestore extends Context.Service<
   ThreadWorktreeRestore,
   {
-    /** A guarded action must not recreate or switch a checkout to make it match. */
-    readonly matchesCheckout: (
-      thread: WorktreeThread,
-      expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
-      scope?: "primary" | "all",
-    ) => Effect.Effect<boolean>;
     readonly restore: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
     /** `restore` for a caller already holding the worktree's workspace lease. */
     readonly restoreLeased: (thread: WorktreeThread) => Effect.Effect<void, RestoreError>;
@@ -427,8 +417,6 @@ export const layerThreadWorktreeRestore = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const projects = yield* ProjectService.ProjectService;
-    const git = yield* GitWorkflowService.GitWorkflowService;
-    const taskFolders = yield* TaskFolders.TaskFolders;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     const restore = yield* makeRestoreMissingWorktree;
     // Sends and terminals restore before dispatch, so turn start finds the checkout present and
@@ -470,49 +458,6 @@ export const layerThreadWorktreeRestore = Layer.effect(
       Effect.uninterruptible,
     );
     return {
-      matchesCheckout: Effect.fn("ThreadWorktreeRestore.matchesCheckout")(
-        function* (
-          thread: WorktreeThread,
-          expected: NonNullable<OrchestrationV2Run["expectedCheckout"]>,
-          scope: "primary" | "all" = "primary",
-        ) {
-          if (
-            thread.projectId !== expected.projectId ||
-            thread.worktreePath !== expected.worktreePath ||
-            thread.branch !== expected.branch
-          )
-            return false;
-          const project = yield* projects.getById(thread.projectId);
-          if (Option.isNone(project)) return false;
-          const directory = thread.worktreePath ?? project.value.workspaceRoot;
-          if (
-            directory !== expected.directory ||
-            (yield* fileSystem.stat(directory)).type !== "Directory"
-          ) {
-            return false;
-          }
-          if (thread.worktreePath !== null) {
-            if (
-              path.resolve(directory) !== directory ||
-              isFilesystemRoot(yield* fileSystem.realPath(directory), path)
-            ) {
-              return false;
-            }
-            const folder = yield* taskFolders.find(directory);
-            if (folder !== null) {
-              return (
-                folder.projectId === thread.projectId &&
-                folder.projectRoot === path.resolve(project.value.workspaceRoot) &&
-                folder.projectPath === directory &&
-                expected.branch !== null &&
-                (yield* taskFolders.checkoutBranch(folder, scope)) === expected.branch
-              );
-            }
-          }
-          return (yield* git.currentBranch(directory)) === expected.branch;
-        },
-        Effect.orElseSucceed(() => false),
-      ),
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
           ? restoreLeased(thread)
@@ -600,38 +545,4 @@ export const makePrepareTerminalLaunch = Effect.fn(
     // The lease must cover the worktree root, even when the terminal opens in a subdirectory.
     return { input: { ...input, worktreePath }, recover };
   });
-});
-
-// Keep the lookup inside writeAuthorized so it also runs after a paste or shell startup wait.
-export const makeWriteTerminal = Effect.fn("restoreMissingWorktree.makeWriteTerminal")(function* <
-  LookupError,
->(
-  getThreadShell: (
-    threadId: ThreadId,
-  ) => Effect.Effect<
-    (WorktreeThread & Pick<OrchestrationV2ThreadShell, "archivedAt" | "deletedAt">) | null,
-    LookupError
-  >,
-) {
-  const manager = yield* TerminalManager;
-  const restore = yield* ThreadWorktreeRestore;
-  return (input: TerminalWriteInput, viewerId: string) => {
-    const checkout = input.expectedCheckout;
-    if (!checkout) return manager.write(input, viewerId);
-    const canWrite = Effect.suspend(() => getThreadShell(ThreadId.make(input.threadId))).pipe(
-      Effect.flatMap((thread) =>
-        thread && thread.archivedAt === null && thread.deletedAt === null
-          ? restore.matchesCheckout(thread, checkout, "all")
-          : Effect.succeed(false),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-    return manager
-      .writeAuthorized(input, canWrite)
-      .pipe(
-        Effect.flatMap((written) =>
-          written ? Effect.void : Effect.fail(new TerminalCheckoutChangedError()),
-        ),
-      );
-  };
 });

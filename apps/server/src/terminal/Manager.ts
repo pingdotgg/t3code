@@ -13,7 +13,6 @@ import {
   TERMINAL_BRACKETED_PASTE_START,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-  TerminalCheckoutChangedError,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -251,10 +250,7 @@ export class TerminalManager extends Context.Service<
 
     /** Checks permission after any wait. Returns true only when input reaches the PTY. */
     readonly writeAuthorized: (
-      input: Pick<
-        TerminalWriteInput,
-        "threadId" | "terminalId" | "data" | "expectedPid" | "expectedCheckout"
-      >,
+      input: Pick<TerminalWriteInput, "threadId" | "terminalId" | "data" | "expectedPid">,
       canWrite: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean, TerminalError>;
 
@@ -360,8 +356,6 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: string;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
-  /** Unanswered queries from a fresh shell, or null once a saved script is unsafe. */
-  startupQueries: string[] | null;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -485,7 +479,6 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
-    supportsCheckoutWrites: true,
     ...snapshotHistory(session, supportsSnapshotSequenceState),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -577,7 +570,6 @@ function snapshotForAttach(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
-    supportsCheckoutWrites: true,
     history: delta,
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -664,96 +656,11 @@ function advanceEventSequence(session: TerminalSessionState): {
   return { updatedAt, sequence: session.eventSequence };
 }
 
-// Ghostty can answer a single palette or termcap query with several reports. Keep one
-// key per requested value, independent of how the renderer groups them into writes.
-function startupQueryKeys(raw: string): string[] {
-  const query = stripStringTerminator(raw);
-  if (query.startsWith("\x1bP+q")) {
-    return query
-      .slice(4)
-      .toUpperCase()
-      .split(";")
-      .map((name) => "\x1bP+q" + name);
-  }
-  if (query.startsWith("\x1b]4;")) {
-    return Array.from(query.matchAll(/;(\d{1,3});\?/g), (match) => "\x1b]4;" + match[1] + ";?");
-  }
-  if (query === "\x1bZ") return ["\x1b[c"];
-  return [query.replace(/^\x1b\[([=>]?)0([cq])$/, "\x1b[$1$2")];
-}
-
-function recordOmittedQueries(
-  session: TerminalSessionState,
-  sequence: number,
-  omitted: readonly string[],
-) {
-  const data = omitted.join("");
-  if (session.startupQueries !== null) {
-    if (data.length > MAX_OMITTED_QUERIES_LENGTH) session.startupQueries = null;
-    else {
-      session.startupQueries.push(...omitted.flatMap(startupQueryKeys));
-      if (session.startupQueries.join("").length > MAX_OMITTED_QUERIES_LENGTH) {
-        session.startupQueries = null;
-      }
-    }
-  }
+function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
   const queries = [...session.omittedQueries, { sequence, data }];
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
-}
-
-const STARTUP_REPLIES = new Map([
-  ["\x1b[5n", /^\x1b\[0n$/],
-  ["\x1b[6n", /^\x1b\[\d{1,5};\d{1,5}R$/],
-  ["\x1b[?6n", /^\x1b\[\?\d{1,5};\d{1,5};\d{1,5}R$/],
-  ["\x1b[c", /^\x1b\[\?\d{1,5}(?:;\d{1,5}){0,64}c$/],
-  ["\x1b[>c", /^\x1b\[>\d{1,5};\d{1,5};\d{1,5}c$/],
-  ["\x1b[=c", /^\x1bP!\|[\da-fA-F]{8}\x1b\\$/],
-  ["\x1b[>q", /^\x1bP>\|libghostty\x1b\\$/],
-  ["\x1b[?u", /^\x1b\[\?\d{1,5}u$/],
-  ["\x1bP$qm", /^\x1bP1\$r\d[\d;:]*m\x1b\\$/],
-  ["\x1bP$q q", /^\x1bP1\$r[0-6] q\x1b\\$/],
-  ["\x1bP$qr", /^\x1bP1\$r\d{1,5};\d{1,5}r\x1b\\$/],
-]);
-
-function queryForStartupReply(data: string): string | undefined {
-  for (const [query, reply] of STARTUP_REPLIES) {
-    if (reply.test(data)) return query;
-  }
-  if (/^\x1b\[\??\d{1,5};[0-4]\$y$/.test(data)) return data.slice(0, -4) + "$p";
-  if (/^\x1b\[[4689];\d{1,5};\d{1,5}t$/.test(data)) return "\x1b[1" + data[2] + "t";
-  const termcap = /^\x1bP1\+r((?:[\da-fA-F]{2})+)=(?:[\da-fA-F]{2})+\x1b\\$/.exec(data);
-  if (termcap) return "\x1bP+q" + termcap[1]!.toUpperCase();
-  const color =
-    /^(\x1b\](?:4;\d{1,3}|1[012]);)rgb:(?:[\da-f]{4}\/){2}[\da-f]{4}(?:\x07|\x1b\\)$/i.exec(data);
-  return color ? color[1] + "?" : undefined;
-}
-
-// Some clients send unmarked replies. Trust only complete answers to outstanding queries,
-// regardless of the reply flag. A single unrelated byte disqualifies the whole write.
-function consumeStartupReplies(queries: string[], data: string): boolean {
-  if (!queries.length || !data.startsWith("\x1b")) return false;
-  for (const report of data.split(/(?=\x1b(?!\\))/)) {
-    const query = queryForStartupReply(report);
-    const index = query === undefined ? -1 : queries.indexOf(query);
-    if (index < 0) return false;
-    queries.splice(index, 1);
-  }
-  return true;
-}
-
-// A shell can read raw while waiting for a report. Size and termcap queries are optional:
-// web can omit the size, and Ghostty silently skips unsupported capabilities.
-function waitingForStartupReply(session: TerminalSessionState): boolean {
-  return (
-    session.startupQueries?.some(
-      (query) =>
-        STARTUP_REPLIES.has(query) ||
-        /^\x1b\[\??\d{1,5}\$p$/.test(query) ||
-        /^\x1b\](?:4;\d{1,3}|1[012]);\?$/.test(query),
-    ) ?? false
-  );
 }
 
 /**
@@ -1562,7 +1469,7 @@ function isControlSequenceCancel(codePoint: number): boolean {
 }
 
 function shouldStripCsiSequence(body: string, finalByte: string): boolean {
-  if (finalByte === "n" || (finalByte === "t" && /^1[4689]$/.test(body))) {
+  if (finalByte === "n") {
     return true;
   }
   if (finalByte === "R" && /^[0-9;?]*$/.test(body)) {
@@ -2361,9 +2268,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             .run({
               command: "stty",
               args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
-              // On macOS a new session leader can claim a fresh PTY before the shell
-              // and hang it up when stty exits.
-              detached: false,
               timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
               timeoutBehavior: "timedOutResult",
             })
@@ -2548,8 +2452,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
-  // Allow for a startup banner and a throttled prompt probe, even when the editor draws nothing.
-  const shortScriptWait = "1500 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
   const rawInputWait = "60 seconds";
 
@@ -2571,24 +2473,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       wake();
     });
     yield* Effect.gen(function* () {
-      let firstWake = true;
-      while (session.process === process && session.status === "running") {
-        if (exited) return;
+      while (!exited && session.process === process && session.status === "running") {
         const next = Deferred.makeUnsafe<void>();
         changed = next;
-        const inputCount = session.inputCount;
-        if (
-          !waitingForStartupReply(session) &&
-          (yield* canonicalInput(process)) !== true &&
-          (session.startupQueries === null || inputCount === session.inputCount) &&
-          !waitingForStartupReply(session)
-        ) {
-          return;
-        }
+        if ((yield* canonicalInput(process)) !== true) return;
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
-        // Check the first prompt immediately. Throttle subsequent output from startup scripts.
-        if (!exited && !firstWake) yield* Effect.sleep(rawInputProbeSpacing);
-        firstWake = false;
+        if (!exited) yield* Effect.sleep(rawInputProbeSpacing);
       }
     }).pipe(
       Effect.timeoutOption(rawInputWait),
@@ -3313,7 +3203,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
-            recordOmittedQueries(session, eventStamp.sequence, omitted);
+            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
           }
           recordOutputDelta(
             session,
@@ -3646,7 +3536,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             };
             yield* modifyManagerState((state) => {
               session.process = ptyProcess;
-              session.startupQueries = [];
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
@@ -4055,7 +3944,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
         omittedQueries: [],
-        startupQueries: null,
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -4666,15 +4554,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const session = found.value;
     const process = session.process;
     if (
-      input.expectedCheckout !== undefined &&
-      (canWrite === undefined ||
-        input.expectedPid === undefined ||
-        session.cwd !== input.expectedCheckout.directory ||
-        session.worktreePath !== input.expectedCheckout.worktreePath)
-    ) {
-      return yield* new TerminalCheckoutChangedError();
-    }
-    if (
       input.expectedPid !== undefined &&
       (process?.pid !== input.expectedPid || session.status !== "running")
     ) {
@@ -4750,18 +4629,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return releasePaste(process);
     }
 
-    // Ordinary keystrokes must still reach a startup prompt while a script waits for the shell.
-    const script = input.expectedCheckout !== undefined;
-    if (script && session.startupQueries === null) return yield* new TerminalProcessChangedError();
-    if (
-      !script &&
-      session.startupQueries !== null &&
-      (phase || input.binary || !consumeStartupReplies(session.startupQueries, input.data))
-    ) {
-      session.startupQueries = null;
-    }
-    const reply = input.reply || (!script && session.startupQueries !== null);
-    if (!reply && canonicalLineBytes !== undefined) {
+    // A command can reach a new shell before its line editor reads raw. Only a line the kernel
+    // would cut waits for that, so a startup prompt can still be answered.
+    if (!input.reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
@@ -4781,21 +4651,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const raw =
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
-      if (script && !overlong && raw !== true) {
-        // Otherwise the kernel can echo the script before the shell echoes it again.
-        // A shell without a line editor can still accept a short command.
-        const inputCount = session.inputCount;
-        const ready = yield* Deferred.await(raw).pipe(Effect.timeoutOption(shortScriptWait));
-        // A late report can arrive just before the fallback. Give the shell time to leave
-        // its startup read and draw the prompt, then refuse if it still needs the report.
-        if (
-          Option.isNone(ready) &&
-          session.startupQueries !== null &&
-          (inputCount !== session.inputCount || waitingForStartupReply(session))
-        ) {
-          yield* Deferred.await(raw).pipe(Effect.timeoutOption("3 seconds"));
-        }
-      }
       if (overlong && raw !== true) {
         // A split write's first chunk stays cancellable even when it happens to end a line.
         const line =
@@ -4842,17 +4697,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
       if (canWrite === undefined) break;
       if (!(yield* canWrite)) return false;
-      if (
-        session.process !== process ||
-        session.status !== "running" ||
-        (script && (session.startupQueries === null || waitingForStartupReply(session)))
-      ) {
+      if (session.process !== process || session.status !== "running") {
         return yield* new TerminalProcessChangedError();
       }
       if (!activePastes.has(process)) break;
     }
     if (phase !== "start" || viewerId === undefined) {
-      if (script) session.startupQueries = null;
       yield* writeData(input.data, input.binary);
       return true;
     }
@@ -4991,7 +4841,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           threadId: input.threadId,
           terminalId,
           sequence: eventStamp.sequence,
-          sessionGeneration: session.sessionGeneration,
           ...(pendingControlSequence === "" ? {} : { pendingControlSequence }),
         });
       }),

@@ -1249,7 +1249,6 @@ function WebhookScheduleDetails(props: {
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
   const rotate = async (id: ScheduledTask["id"]) => {
-    if (webhook?.revision === undefined) return;
     const choice = await showAlert(
       m(msg("Rotate URL?")),
       m(msg("The current URL stops working immediately.")),
@@ -1266,7 +1265,7 @@ function WebhookScheduleDetails(props: {
     const result = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.rotateScheduledTaskWebhookToken,
-      { environmentId, input: { id, expectedRevision: webhook.revision } },
+      { environmentId, input: { id } },
       { reportFailure: false },
     );
     setRotating(false);
@@ -1307,7 +1306,7 @@ function WebhookScheduleDetails(props: {
             label={rotating ? m(msg("Rotating…")) : m(msg("Rotate URL"))}
             tone="danger"
             compact
-            disabled={props.disabled || rotating || webhook?.revision === undefined}
+            disabled={props.disabled || rotating}
             onPress={() => void rotate(task.id)}
           />
         </>

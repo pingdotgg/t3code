@@ -21,7 +21,6 @@ export interface ProcessRunInput {
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string | undefined;
   readonly spawnCwd?: string | undefined;
-  readonly detached?: boolean | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly stdin?: string | undefined;
@@ -304,7 +303,6 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
             }
           : {}),
         shell: spawnCommand.shell,
-        detached: input.detached,
         forceKillAfter: FORCE_KILL_AFTER,
       }),
     )

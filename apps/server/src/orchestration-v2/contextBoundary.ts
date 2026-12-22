@@ -6,11 +6,6 @@ import type {
 
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
 
-// Do not send a refused reply or its attachments as history on a later turn.
-export function isUnsentCheckoutReply(run: OrchestrationV2Run): boolean {
-  return run.expectedCheckout !== undefined && run.startedAt === null;
-}
-
 /** A fresh-session schedule run starts a side conversation; the thread's own one continues past it. */
 export function isScheduledFreshRun(
   run: Pick<OrchestrationV2Run, "id" | "freshContext" | "userMessageId">,
@@ -47,7 +42,6 @@ export function contextBoundaryOrdinal(
     if (
       run.freshContext === true &&
       run.status !== "queued" &&
-      !(run.status === "failed" && isUnsentCheckoutReply(run)) &&
       !cancelledBeforeStart(run) &&
       run.ordinal > boundary &&
       !isScheduledFreshRun(run, projection.turnItems)

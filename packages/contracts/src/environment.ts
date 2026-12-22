@@ -125,39 +125,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   projectWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
   settledWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
-  worktreeSetupCancelPrecondition: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
-  /** Checks expectedProjectSettings under the settings write lock before replacing a project entry. */
-  projectSettingsPrecondition: Schema.optionalKey(Schema.Boolean),
-  machineDefaultsPrecondition: Schema.optionalKey(Schema.Boolean),
-  projectSettingsPreconditionKeys: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Hide the switch when absent; older servers silently drop per-project provider patches. */
   projectProviderInstanceOverrides: Schema.optionalKey(Schema.Boolean),
   threadSnooze: Schema.optionalKey(Schema.Boolean),
-  /** Honors ifUnchangedSinceSequence when applying settle, unsettle, snooze and wake. */
-  threadTriagePrecondition: Schema.optionalKey(Schema.Boolean),
-  /** Checks the saved destination and modes under the thread lock on message.dispatch. */
-  messageDispatchPrecondition: Schema.optionalKey(Schema.Boolean),
-  /** Checks expectedThread.directory and the live Git branch at dispatch and turn start. */
-  messageCheckoutPrecondition: Schema.optionalKey(Schema.Boolean),
-  /** Checks a selected root checkout's expectedBranch before a launch. */
-  rootBranchPrecondition: Schema.optionalKey(Schema.Boolean),
-  /** Guards queued message actions and offline sends. Resume checks the queue and applies modes atomically. */
-  queuePreconditions: Schema.optionalKey(Schema.Boolean),
-  /** Starting a message with expectedMessage leaves the other held messages paused. */
-  singleQueuedStart: Schema.optionalKey(Schema.Boolean),
-  /** Guards queued starts and Resume against checkout changes. Older hosts need preserveHeldQueue. */
-  queueCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
-  /** Checks direct sends and steering against the live checkout and applies dispatchModes atomically. */
-  directCheckoutPreconditions: Schema.optionalKey(Schema.Boolean),
-  /** Checks the queued message's original checkout before it can join a running turn. */
-  queuedSteerCheckout: Schema.optionalKey(Schema.Boolean),
-  /** Rejects a steer with onlyIfActive when its target turn has already ended. */
-  targetedSteer: Schema.optionalKey(Schema.Boolean),
   /** Serves `orchestration.forceStopThread`; hide Force stop where it is absent. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
   /** Sends `hostPressureUpdated` to config subscribers that ask for it. */
@@ -175,30 +150,18 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPinReorder: Schema.optionalKey(Schema.Boolean),
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
-  /** Checks expectedToolOverrides before replacing a thread's tool settings. */
-  threadToolOverridePreconditions: Schema.optionalKey(Schema.Boolean),
-  commitFileVersions: Schema.optionalKey(Schema.Boolean),
-  branchGuardedPull: Schema.optionalKey(Schema.Boolean),
-  checkedPush: Schema.optionalKey(Schema.Boolean),
-  checkedStaging: Schema.optionalKey(Schema.Boolean),
-  directoryWatch: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),
   threadTitleRegeneration: Schema.optionalKey(Schema.Boolean),
   threadVisitedTracking: Schema.optionalKey(Schema.Boolean),
   threadPullRequestLinking: Schema.optionalKey(Schema.Boolean),
   serverResolvedCommandContext: Schema.optionalKey(Schema.Boolean),
   threadStop: Schema.optionalKey(Schema.Boolean),
-  /** Checks expectedActiveRunId before stopping a thread or its delegated work. */
-  threadStopPrecondition: Schema.optionalKey(Schema.Boolean),
-  /** A child Stop checks which delegated task owns its run. */
-  delegatedStopPrecondition: Schema.optionalKey(Schema.Boolean),
   /** Absent on older servers and on Windows hosts, which cannot stop a discovered server. */
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Honors `enablePreviewTunnel`; hide the switch where absent, since the tunnel stays on there. */
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
-  threadPullRequestWatchPreconditions: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
   serverSelfUpdate: Schema.optionalKey(ServerSelfUpdateCapability),
   /** Server answers server.getNpmRelease using its configured npm registry. */
@@ -214,8 +177,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Server keeps `pinned` and `archived` from project.update. Older servers drop them. */
   projectOrganization: Schema.optionalKey(Schema.Boolean),
   threadWorkspaceMoves: Schema.optionalKey(Schema.Boolean),
-  /** Checks the confirmed folders and records the destination checkout on a move. */
-  threadWorkspaceMovePreconditions: Schema.optionalKey(Schema.Boolean),
   /** Server answers projects.listIgnoredFiles. */
   ignoredFileListing: Schema.optionalKey(Schema.Boolean),
   /** projects.listIgnoredFiles honors `query`. Older servers ignore it. */
@@ -234,8 +195,6 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
-  /** Honors onlyIfUnlinked on peerLinks.link, including concurrent grants. */
-  peerLinkCreatePrecondition: Schema.optionalKey(Schema.Boolean),
   /** Server has the Thread groups beta and its `threadGroupsEnabled` setting. */
   threadGroups: Schema.optionalKey(Schema.Boolean),
   /** Server's `/mcp` narrows an OAuth client's modes from `T3-Mode-Limit`, so

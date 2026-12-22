@@ -22,8 +22,6 @@ final class VTTerminalViewport: UIView {
   private var mouseEncoder: GhosttyMouseEncoder?
   private var mouseEvent: GhosttyMouseEvent?
   private var syncTimeout: DispatchWorkItem?
-  private var marker: GhosttyTrackedGridRef?
-  var onMarkerChange: ((CGFloat?) -> Void)?
   private var grid = CGSize.zero
   private var gridScale: CGFloat = 0
   private var cellSize = CGSize(width: 1, height: 1)
@@ -42,15 +40,6 @@ final class VTTerminalViewport: UIView {
   var onReply: ((String) -> Void)?
 
   var hasTerminal: Bool { terminal != nil }
-
-  var reportedDirectory: String? {
-    var value = GhosttyString()
-    guard let terminal, ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_PWD, &value) == GHOSTTY_SUCCESS,
-      value.len > 0, let bytes = value.ptr
-    else { return nil }
-    // Ghostty owns these bytes until the next terminal update.
-    return String(decoding: UnsafeBufferPointer(start: bytes, count: value.len), as: UTF8.self)
-  }
 
   deinit {
     reset()
@@ -106,8 +95,6 @@ final class VTTerminalViewport: UIView {
   }
 
   func reset() {
-    if marker != nil { onMarkerChange?(nil) }
-    clearMarker()
     syncTimeout?.cancel()
     syncTimeout = nil
     if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
@@ -137,7 +124,7 @@ final class VTTerminalViewport: UIView {
       guard syncTimeout == nil else { return }
       let timeout = DispatchWorkItem { [weak self] in
         self?.syncTimeout = nil
-        self?.redraw()
+        self?.setNeedsDisplay()
       }
       syncTimeout = timeout
       DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: timeout)
@@ -145,7 +132,7 @@ final class VTTerminalViewport: UIView {
     }
     syncTimeout?.cancel()
     syncTimeout = nil
-    redraw()
+    setNeedsDisplay()
   }
 
   func scroll(rows: Int) {
@@ -154,7 +141,7 @@ final class VTTerminalViewport: UIView {
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA
     scroll.value.delta = rows
     ghostty_terminal_scroll_viewport(terminal, scroll)
-    redraw()
+    setNeedsDisplay()
   }
 
   /// Routes a swipe like a wheel: wheel reports when the app tracks the mouse, cursor keys on
@@ -178,60 +165,6 @@ final class VTTerminalViewport: UIView {
     var screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY
     return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen) == GHOSTTY_SUCCESS
       && screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
-  }
-
-  // Keep a display-only divider above the whole wrapped line through scrollback and reflow.
-  // Adding a line to the byte stream would change the cursor and terminal replies.
-  func markCursorRow() -> Bool {
-    clearMarker()
-    defer { onMarkerChange?(markerY) }
-    var row: UInt16 = 0
-    guard let terminal, !isAlternateScreen,
-      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS
-    else { return false }
-    var point = GhosttyPoint()
-    point.tag = GHOSTTY_POINT_TAG_ACTIVE
-    point.value.coordinate.y = UInt32(row)
-    while point.value.coordinate.y > 0 {
-      var ref = GhosttyGridRef()
-      var raw = GhosttyRow()
-      var continuation = false
-      guard ghostty_terminal_grid_ref(terminal, point, &ref) == GHOSTTY_SUCCESS,
-        ghostty_grid_ref_row(&ref, &raw) == GHOSTTY_SUCCESS,
-        ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &continuation) == GHOSTTY_SUCCESS
-      else { return false }
-      if !continuation {
-        return ghostty_terminal_grid_ref_track(terminal, point, &marker) == GHOSTTY_SUCCESS
-      }
-      point.value.coordinate.y -= 1
-    }
-    return false
-  }
-
-  private func clearMarker() {
-    if let marker { ghostty_tracked_grid_ref_free(marker) }
-    marker = nil
-  }
-
-  private func redraw() {
-    if marker != nil, syncTimeout == nil { onMarkerChange?(markerY) }
-    setNeedsDisplay()
-  }
-
-  private var markerY: CGFloat? {
-    guard let terminal, let marker, !isAlternateScreen else { return nil }
-    var point = GhosttyPointCoordinate()
-    var row: UInt16 = 0
-    if ghostty_tracked_grid_ref_point(marker, GHOSTTY_POINT_TAG_ACTIVE, &point) == GHOSTTY_SUCCESS,
-      ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_CURSOR_Y, &row) == GHOSTTY_SUCCESS,
-      point.y > UInt32(row) {
-      // A clear or a cursor jump can overwrite rows ahead of the prompt.
-      clearMarker()
-      return nil
-    }
-    guard ghostty_tracked_grid_ref_point(marker, GHOSTTY_POINT_TAG_VIEWPORT, &point) == GHOSTTY_SUCCESS,
-      point.y > 0 else { return nil }
-    return CGFloat(point.y) * cellSize.height
   }
 
   private func terminalFlag(_ data: GhosttyTerminalData) -> Bool {
@@ -277,7 +210,7 @@ final class VTTerminalViewport: UIView {
     var scroll = GhosttyTerminalScrollViewport()
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
     ghostty_terminal_scroll_viewport(terminal, scroll)
-    redraw()
+    setNeedsDisplay()
   }
 
   func resize(font: UIFont, scale: CGFloat, sharedGrid: [Int]) -> (cols: Int, rows: Int) {
@@ -312,7 +245,7 @@ final class VTTerminalViewport: UIView {
         terminal, UInt16(grid.width), UInt16(grid.height),
         UInt32((cellSize.width * scale).rounded()), UInt32((cellSize.height * scale).rounded()))
     }
-    redraw()
+    setNeedsDisplay()
     return (cols, rows)
   }
 
@@ -348,28 +281,10 @@ final class VTTerminalViewport: UIView {
     setNeedsDisplay()
   }
 
-  func viewportText(joinWrappedLines: Bool = false) -> String? {
+  func viewportText() -> String? {
     var rows: [String] = []
-    var text = ""
-    var clipped = false
-    var failed = false
-    guard visitRows({ row, cells, iterator in
-      var wrapped = false
-      if joinWrappedLines {
-        var raw = GhosttyRow()
-        guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_RAW, &raw) == GHOSTTY_SUCCESS,
-          ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP, &wrapped) == GHOSTTY_SUCCESS,
-          row > 0 || ghostty_row_get(raw, GHOSTTY_ROW_DATA_WRAP_CONTINUATION, &clipped) == GHOSTTY_SUCCESS
-        else {
-          failed = true
-          return
-        }
-        // A path that starts above the viewport can look like a different, relative path.
-        if clipped {
-          clipped = wrapped
-          return
-        }
-      }
+    guard visitRows({ _, cells in
+      var text = ""
       while ghostty_render_state_row_cells_next(cells) {
         let grapheme = self.readGrapheme(cells)
         if grapheme.isEmpty {
@@ -378,11 +293,9 @@ final class VTTerminalViewport: UIView {
           text += grapheme
         }
       }
-      if wrapped { return }
       while text.last == " " { text.removeLast() }
       rows.append(text)
-      text = ""
-    }), !failed else { return nil }
+    }) else { return nil }
     return rows.joined(separator: "\n")
   }
 
@@ -400,7 +313,7 @@ final class VTTerminalViewport: UIView {
     cursor.size = MemoryLayout<GhosttyRenderStateCursor>.size
     // During a synchronized-output hold, any redraw (a keystroke's scroll to bottom, a queued
     // display) repaints the last complete frame instead of the half-written live screen.
-    _ = visitRows(refresh: syncTimeout == nil, { row, cells, _ in
+    _ = visitRows(refresh: syncTimeout == nil, { row, cells in
       self.drawRow(row, cells: cells, colors: colors, cursor: cursor, in: context)
     }, prepare: {
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
@@ -646,8 +559,7 @@ final class VTTerminalViewport: UIView {
   }
 
   private func visitRows(
-    refresh: Bool = true, _ visit: (Int, GhosttyRenderStateRowCells, GhosttyRenderStateRowIterator) -> Void,
-    prepare: () -> Void = {}
+    refresh: Bool = true, _ visit: (Int, GhosttyRenderStateRowCells) -> Void, prepare: () -> Void = {}
   ) -> Bool {
     guard let terminal, let state, var iterator, var cells,
       !refresh || ghostty_render_state_update(state, terminal) == GHOSTTY_SUCCESS,
@@ -658,7 +570,7 @@ final class VTTerminalViewport: UIView {
     while ghostty_render_state_row_iterator_next(iterator) {
       guard ghostty_render_state_row_get(iterator, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells) == GHOSTTY_SUCCESS
       else { return false }
-      visit(row, cells, iterator)
+      visit(row, cells)
       row += 1
     }
     return true

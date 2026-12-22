@@ -25,8 +25,6 @@ import {
   GitActionProgressPhase,
   GitCommandError,
   GitPreparePullRequestThreadInput,
-  type GitPushPreview,
-  type GitPreviewPushInput,
   GitPreparePullRequestThreadResult,
   GitPullRequestRefInput,
   GitResolvePullRequestResult,
@@ -113,7 +111,7 @@ export interface GitRunStackedActionOptions {
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
   /** Runs right before a feature branch is checked out, after its name is prepared. */
-  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError, Scope.Scope>;
+  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError>;
 }
 
 export interface GitLocalStatusOptions {
@@ -264,11 +262,7 @@ export class GitManager extends Context.Service<
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
     readonly preparePullRequestThread: (
       input: GitPreparePullRequestThreadInput,
-      beforeCheckout?: Effect.Effect<void, GitCommandError, Scope.Scope>,
     ) => Effect.Effect<GitPreparePullRequestThreadResult, GitManagerServiceError>;
-    readonly previewPush: (
-      input: GitPreviewPushInput,
-    ) => Effect.Effect<GitPushPreview, GitManagerServiceError>;
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitRunStackedActionOptions,
@@ -345,20 +339,6 @@ function prLookupFailureTtl(consecutiveFailures: number): Duration.Duration {
 type StripProgressContext<T> = T extends any ? Omit<T, "actionId" | "cwd" | "action"> : never;
 type GitActionProgressPayload = StripProgressContext<GitActionProgressEvent>;
 type GitActionProgressEmitter = (event: GitActionProgressPayload) => Effect.Effect<void, never>;
-
-type CommitSelection = NonNullable<GitVcsDriver.GitCommitOptions["stage"]>;
-
-function commitSelection(
-  input: Pick<GitRunStackedActionInput, "filePaths" | "allFilesListed">,
-): CommitSelection {
-  const paths = input.filePaths;
-  if (!paths) return {};
-  const allFilesListed = input.allFilesListed === true;
-  if (!("staged" in paths) && !("reviewed" in paths)) return { filePaths: paths, allFilesListed };
-  const stagedOnly = "staged" in paths;
-  const reviewed = stagedOnly ? paths.staged : paths.reviewed;
-  return { filePaths: reviewed.map((file) => file.path), reviewed, stagedOnly, allFilesListed };
-}
 
 function isNotGitRepositoryError(error: GitCommandError): boolean {
   return isNonRepositoryGitStderr(error.message);
@@ -1065,14 +1045,8 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     expectedBranch?: string,
-    expectedCommit?: string,
-    review?: GitPushPreview,
   ) {
-    const result = yield* gitCore.pushCurrentBranch(cwd, branch, {
-      expectedBranch,
-      expectedCommit,
-      review,
-    });
+    const result = yield* gitCore.pushCurrentBranch(cwd, branch, { expectedBranch });
     if (result.status === "pushed" && result.branch) {
       yield* shareBranchBase(cwd, result.branch);
     }
@@ -2006,7 +1980,6 @@ export const make = Effect.gen(function* () {
 
     return {
       hasUpstream: details.hasUpstream,
-      ...(details.upstreamRef ? { upstreamRef: details.upstreamRef } : {}),
       // A real upstream delta stays; only the no-upstream fallback counts against the base.
       aheadCount: shippedByMergedPr && !details.hasUpstream ? 0 : details.aheadCount,
       behindCount: details.behindCount,
@@ -2845,13 +2818,11 @@ export const make = Effect.gen(function* () {
       branch: string | null;
       commitMessage?: string;
       includeBranch?: boolean;
-      selection: CommitSelection;
+      filePaths?: readonly string[];
       settings: SourceControlTextGenerationSettings;
     }) {
       const customCommit = parseCustomCommitMessage(input.commitMessage ?? "");
-      const context = yield* gitCore.prepareCommitContext(input.cwd, input.selection.filePaths, {
-        stagedOnly: input.selection.stagedOnly === true,
-        ...(input.selection.reviewed ? { reviewed: input.selection.reviewed } : {}),
+      const context = yield* gitCore.prepareCommitContext(input.cwd, input.filePaths, {
         includePatch: customCommit === null,
       });
       if (!context) {
@@ -2902,13 +2873,12 @@ export const make = Effect.gen(function* () {
     cwd: string,
     action: "commit" | "commit_push" | "commit_push_pr",
     branch: string | null,
-    selection: CommitSelection,
     commitMessage?: string,
     preResolvedSuggestion?: CommitAndBranchSuggestion,
+    filePaths?: readonly string[],
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
-    expectedBranch?: GitRunStackedActionInput["expectedBranch"],
-    expectedHead?: string | null,
+    expectedBranch?: string,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -2940,18 +2910,11 @@ export const make = Effect.gen(function* () {
         cwd,
         branch,
         ...(commitMessage ? { commitMessage } : {}),
-        selection,
+        ...(filePaths ? { filePaths } : {}),
         settings,
       });
     }
     if (!suggestion) {
-      if (selection.reviewed) {
-        return yield* new GitManagerError({
-          operation: "runCommitStep",
-          cwd,
-          detail: "The selected changes are gone. Review Changes before trying again.",
-        });
-      }
       return { status: "skipped_no_changes" as const };
     }
 
@@ -3008,10 +2971,9 @@ export const make = Effect.gen(function* () {
     const committed = yield* gitCore
       .commit(cwd, suggestion.subject, suggestion.body, {
         timeoutMs: COMMIT_TIMEOUT_MS,
-        ...(expectedHead !== undefined ? { expectedHead } : {}),
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         stage: {
-          ...selection,
+          ...(filePaths ? { filePaths } : {}),
           ...(!preResolvedSuggestion && customCommit ? { unverified: true } : {}),
         },
         ...(commitProgress ? { progress: commitProgress } : {}),
@@ -3020,7 +2982,7 @@ export const make = Effect.gen(function* () {
     if (!committed) {
       return { status: "skipped_no_changes" as const };
     }
-    const { commitSha, indexSyncFailed = false, reviewChanged = false } = committed;
+    const { commitSha, indexSyncFailed = false } = committed;
     if (currentHookName !== null) {
       yield* emit({
         kind: "hook_finished",
@@ -3035,7 +2997,6 @@ export const make = Effect.gen(function* () {
       commitSha,
       subject: suggestion.subject,
       indexSyncFailed,
-      reviewChanged,
     };
   });
 
@@ -4192,7 +4153,7 @@ export const make = Effect.gen(function* () {
 
   const preparePullRequestThread: GitManager["Service"]["preparePullRequestThread"] = Effect.fn(
     "preparePullRequestThread",
-  )(function* (input, beforeCheckout) {
+  )(function* (input) {
     const maybeRunSetupScript = (worktreePath: string) => {
       if (!input.threadId) {
         return Effect.void;
@@ -4223,7 +4184,6 @@ export const make = Effect.gen(function* () {
       const pullRequest = toResolvedPullRequest(pullRequestSummary);
 
       if (input.mode === "local") {
-        if (beforeCheckout) yield* beforeCheckout;
         yield* ensureNoTrackedChanges(input.cwd, pullRequest.number);
         yield* provider.checkoutChangeRequest({
           cwd: input.cwd,
@@ -4633,7 +4593,6 @@ export const make = Effect.gen(function* () {
           )),
       };
     }).pipe(
-      Effect.scoped,
       Effect.tap((result) =>
         gitCore
           .writeConfigValue({
@@ -4659,11 +4618,9 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
-    beforeCheckout: Effect.Effect<void, GitManagerServiceError, Scope.Scope>,
-    selection: CommitSelection,
+    beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
-    expectedBranch?: GitRunStackedActionInput["expectedBranch"],
-    approvedBranch?: string,
+    filePaths?: readonly string[],
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
     const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
@@ -4676,18 +4633,11 @@ export const make = Effect.gen(function* () {
       );
     });
     const startPoint = yield* readStartPoint(branch);
-    if (typeof expectedBranch === "object" && startPoint !== expectedBranch.detachedAt) {
-      return yield* new GitManagerError({
-        operation: "runFeatureBranchStep",
-        cwd,
-        detail: "Detached HEAD moved. Review Changes before creating a branch.",
-      });
-    }
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
       branch,
       ...(commitMessage ? { commitMessage } : {}),
-      selection,
+      ...(filePaths ? { filePaths } : {}),
       includeBranch: true,
       settings,
     });
@@ -4700,18 +4650,9 @@ export const make = Effect.gen(function* () {
     }
 
     const preferredBranch = suggestion.branch ?? sanitizeFeatureBranchName(suggestion.subject);
-    const resolvedBranch =
-      approvedBranch ??
-      resolveAutoFeatureBranchName(yield* gitCore.listLocalBranchNames(cwd), preferredBranch);
+    const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
+    const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
-    if (selection.reviewed) {
-      const current = yield* gitCore.prepareCommitContext(cwd, selection.filePaths, {
-        stagedOnly: selection.stagedOnly === true,
-        includeFileVersions: true,
-        includePatch: false,
-      });
-      yield* GitVcsDriver.checkCommitFiles(cwd, selection.reviewed, current?.files ?? []);
-    }
     yield* beforeCheckout;
     // Another checkout can switch HEAD while the branch name is generated.
     const checkedOutBranch = yield* gitCore.readCurrentBranch(cwd);
@@ -4745,92 +4686,19 @@ export const make = Effect.gen(function* () {
       resolvedCommitMessage: suggestion.commitMessage,
       resolvedCommitSuggestion: suggestion,
     };
-  }, Effect.scoped);
-
-  const writerSettings = Effect.fn("GitManager.writerSettings")(function* (input: {
-    cwd: string;
-    threadId?: ThreadId | undefined;
-    projectId?: ProjectId | undefined;
-  }) {
-    return yield* projectSettingsFor(input).pipe(
-      Effect.flatMap(({ settings, projectId }) =>
-        settings.sourceControlWriterModelSelection === null
-          ? Effect.succeed({
-              modelSelection: settings.textGenerationModelSelection,
-              projectId,
-              style: settings.sourceControlWritingStyle,
-            })
-          : providerRegistry.getProviders.pipe(
-              Effect.map((providers) => ({
-                modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-                  settings,
-                  providers,
-                  projectId,
-                ),
-                projectId,
-                style: settings.sourceControlWritingStyle,
-              })),
-            ),
-      ),
-      Effect.mapError(
-        (cause) =>
-          new GitManagerError({
-            operation: "runStackedAction",
-            cwd: input.cwd,
-            detail: "Failed to get server settings.",
-            cause,
-          }),
-      ),
-    );
   });
-
-  const previewPush: GitManager["Service"]["previewPush"] = Effect.fn("GitManager.previewPush")(
-    function* (input) {
-      const { cwd, generateFor, ...options } = input;
-      if (!generateFor) return yield* gitCore.previewPush(cwd, options);
-      const branch = yield* gitCore.readCurrentBranch(cwd);
-      if (!input.featureBranch || input.commitMessage || branch !== generateFor.expectedBranch) {
-        return yield* new GitManagerError({
-          operation: "previewPush",
-          cwd,
-          detail: "Check the starting branch and selected files before generating a message.",
-        });
-      }
-      const suggestion = yield* resolveCommitAndBranchSuggestion({
-        cwd,
-        branch,
-        includeBranch: true,
-        selection: commitSelection(generateFor),
-        settings: yield* writerSettings({ cwd, projectId: generateFor.projectId }),
-      });
-      if (!suggestion) {
-        return yield* new GitManagerError({
-          operation: "previewPush",
-          cwd,
-          detail: "There are no selected changes to describe.",
-        });
-      }
-      const preview = yield* gitCore.previewPush(cwd, {
-        ...options,
-        featureBranchName: suggestion.branch || suggestion.subject,
-      });
-      return { ...preview, generatedMessage: suggestion.commitMessage };
-    },
-  );
 
   const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn("runStackedAction")(
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
       const currentPhase = yield* Ref.make<Option.Option<GitActionProgressPhase>>(Option.none());
       const createdBranch = yield* Ref.make<string | undefined>(undefined);
-      let createdCommit: string | undefined;
 
       const runAction = Effect.fn("runStackedAction.runAction")(function* (): Effect.fn.Return<
         GitRunStackedActionResult,
         GitManagerServiceError
       > {
         const initialStatus = yield* gitCore.statusDetails(input.cwd);
-        const selection = commitSelection(input);
         const wantsCommit = isCommitAction(input.action);
         const wantsPush =
           input.action === "push" ||
@@ -4873,46 +4741,50 @@ export const make = Effect.gen(function* () {
             detail: "Cannot create a pull request from detached HEAD.",
           });
         }
-        const expected = input.expectedBranch;
-        if (
-          typeof expected === "object"
-            ? initialStatus.branch !== null ||
-              initialStatus.workingTree.detachedAt !== expected.detachedAt
-            : expected !== undefined && initialStatus.branch !== expected
-        ) {
+        if (input.expectedBranch !== undefined && initialStatus.branch !== input.expectedBranch) {
           return yield* new GitManagerError({
             operation: "runStackedAction",
             cwd: input.cwd,
-            detail: `${typeof expected === "string" ? expected : "Detached HEAD"} is no longer checked out at ${input.cwd}. Nothing was changed.`,
+            detail: `${input.expectedBranch} is no longer checked out at ${input.cwd}. Nothing was changed.`,
           });
         }
-        const review =
-          input.expectedPush && wantsPush
-            ? yield* gitCore.previewPush(input.cwd, {
-                featureBranch: input.featureBranch,
-                featureBranchName: input.featureBranchName,
-                commitMessage: input.commitMessage,
-              })
-            : undefined;
-        if (
-          review &&
-          (review.version !== input.expectedPush ||
-            (wantsCommit ? !selection.reviewed : !review.head))
-        ) {
-          return yield* new GitCommandError({
-            operation: "runStackedAction",
-            command: "git push",
-            cwd: input.cwd,
-            reason: "push_changed",
-            detail:
-              "The branch history or push destination changed. Nothing was committed or pushed. Review the destination again.",
-          });
-        }
+        // A feature branch moves the checkout on purpose; otherwise later steps keep the same branch.
+        const stepBranch = input.featureBranch ? undefined : input.expectedBranch;
+
         let branchStep: { status: "created" | "skipped_not_requested"; name?: string };
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
-        const textGenerationSettings = yield* writerSettings(input);
+        const textGenerationSettings = yield* projectSettingsFor(input).pipe(
+          Effect.flatMap(({ settings, projectId }) =>
+            settings.sourceControlWriterModelSelection === null
+              ? Effect.succeed({
+                  modelSelection: settings.textGenerationModelSelection,
+                  projectId,
+                  style: settings.sourceControlWritingStyle,
+                })
+              : providerRegistry.getProviders.pipe(
+                  Effect.map((providers) => ({
+                    modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
+                      settings,
+                      providers,
+                      projectId,
+                    ),
+                    projectId,
+                    style: settings.sourceControlWritingStyle,
+                  })),
+                ),
+          ),
+          Effect.mapError(
+            (cause) =>
+              new GitManagerError({
+                operation: "runStackedAction",
+                cwd: input.cwd,
+                detail: "Failed to get server settings.",
+                cause,
+              }),
+          ),
+        );
 
         if (input.featureBranch) {
           yield* Ref.set(currentPhase, Option.some("branch"));
@@ -4927,10 +4799,8 @@ export const make = Effect.gen(function* () {
             initialStatus.branch,
             (branch) => Ref.set(createdBranch, branch),
             options?.beforeCheckout ?? Effect.void,
-            selection,
             input.commitMessage,
-            expected,
-            review?.branch,
+            input.filePaths,
           );
           branchStep = result.branchStep;
           commitMessageForStep = result.resolvedCommitMessage;
@@ -4940,7 +4810,6 @@ export const make = Effect.gen(function* () {
         }
 
         const currentBranch = branchStep.name ?? initialStatus.branch;
-        const stepBranch = branchStep.name ?? input.expectedBranch;
         const commitAction = isCommitAction(input.action) ? input.action : null;
         const changeRequestTerms = wantsPr ? yield* changeRequestTermsFor(input.cwd) : null;
         // A stale or missing origin/HEAD hides the default branch from status, so check here
@@ -4961,38 +4830,17 @@ export const make = Effect.gen(function* () {
                   input.cwd,
                   commitAction,
                   currentBranch,
-                  selection,
                   commitMessageForStep,
                   preResolvedCommitSuggestion,
+                  input.filePaths,
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
-                  review?.head,
                 ),
               ),
             )
           : { status: "skipped_not_requested" as const };
-        const { indexSyncFailed, reviewChanged, ...commit } = {
-          indexSyncFailed: false,
-          reviewChanged: false,
-          ...commitStep,
-        };
-        if (commit.status === "created") createdCommit = commit.commitSha;
-        if (
-          wantsPush &&
-          selection.reviewed &&
-          (reviewChanged || indexSyncFailed || !createdCommit)
-        ) {
-          return yield* new GitManagerError({
-            operation: "runStackedAction",
-            cwd: input.cwd,
-            detail: !createdCommit
-              ? "The selected changes were not committed. Nothing was pushed."
-              : reviewChanged
-                ? "The commit differs from the review. A Git hook may have changed it. Nothing was pushed. Review the local commit and staging before pushing."
-                : "Git could not verify the index after committing. Nothing was pushed. Check staging before pushing.",
-          });
-        }
+        const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
 
         const push = wantsPush
           ? yield* progress
@@ -5008,15 +4856,7 @@ export const make = Effect.gen(function* () {
                     input.cwd,
                     currentBranch,
                     // The request is opened for the pushed branch, so push it by name.
-                    typeof stepBranch === "string"
-                      ? stepBranch
-                      : wantsPr || review || selection.reviewed
-                        ? (currentBranch ?? undefined)
-                        : undefined,
-                    selection.reviewed && createdCommit
-                      ? createdCommit
-                      : (review?.head ?? undefined),
-                    review,
+                    stepBranch ?? (wantsPr ? (currentBranch ?? undefined) : undefined),
                   ),
                 ),
               )
@@ -5055,20 +4895,9 @@ export const make = Effect.gen(function* () {
           push,
           pr,
         });
-        const toast = reviewChanged
-          ? {
-              ...completionToast,
-              description:
-                "The local commit differs from the review. A Git hook may have changed it. Check the commit and staging before pushing.",
-            }
-          : indexSyncFailed
-            ? {
-                ...completionToast,
-                description: selection.stagedOnly
-                  ? "Check the staged changes before committing again. A hook or another Git command may have changed the selected files."
-                  : COMMIT_INDEX_SYNC_FAILED_DESCRIPTION,
-              }
-            : completionToast;
+        const toast = indexSyncFailed
+          ? { ...completionToast, description: COMMIT_INDEX_SYNC_FAILED_DESCRIPTION }
+          : completionToast;
 
         const result = {
           action: input.action,
@@ -5091,20 +4920,11 @@ export const make = Effect.gen(function* () {
           Effect.gen(function* () {
             const phase = yield* Ref.get(currentPhase);
             const branch = yield* Ref.get(createdBranch);
-            const stillCheckedOut =
-              branch !== undefined &&
-              (yield* gitCore
-                .readCurrentBranch(input.cwd)
-                .pipe(Effect.orElseSucceed(() => null))) === branch;
             yield* progress.emit({
               kind: "action_failed",
               phase: Option.getOrNull(phase),
-              message:
-                createdCommit && "detail" in error && typeof error.detail === "string"
-                  ? error.detail
-                  : error.message,
-              ...(createdCommit ? { createdCommit } : {}),
-              ...(stillCheckedOut ? { createdBranch: branch } : {}),
+              message: error.message,
+              ...(branch !== undefined ? { createdBranch: branch } : {}),
             });
           }),
         ),
@@ -5128,7 +4948,6 @@ export const make = Effect.gen(function* () {
     invalidateStatus,
     resolvePullRequest,
     preparePullRequestThread,
-    previewPush,
     runStackedAction,
     createPullRequest,
     subscribePullRequestStateChanges: PubSub.subscribe(pullRequestStateChanges).pipe(

@@ -150,85 +150,61 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  // Never derive a public revision from a credential. Invalidate it under the lock before
-  // the first write, even if a later step fails or the client did not supply a revision.
-  let revision: string | undefined;
-  const checkRevision = (tracker: IssueTrackerKind, expected: string | undefined) =>
-    expected === undefined || expected === revision
-      ? Effect.void
-      : Effect.fail(
-          new IssueTrackerConnectionError({
-            tracker,
-            reason: "failed",
-            detail: "Issue tracker settings changed. Reload them and try again.",
-          }),
-        );
-
-  // Read one snapshot under the lock. Probing the remote trackers must not block writes.
-  const snapshot = Effect.gen(function* () {
-    const trackers = yield* registry.standalone;
-    const accounts = yield* bindings.listAccounts.pipe(
-      Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
-    );
-    const entries = [
-      ...trackers.map((api) => ({ api, accountId: null })),
-      ...accounts.flatMap(({ tracker, accountId }) => {
-        const api = trackers.find((candidate) => candidate.kind === tracker);
-        return api === undefined ? [] : [{ api, accountId }];
-      }),
-    ];
-    const credentials = yield* Effect.forEach(
-      entries,
-      ({ api, accountId }) =>
-        secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
-          Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-          Effect.map((stored) => ({ api, accountId, stored })),
-        ),
-      { concurrency: 4 },
-    );
-    const bound = yield* bindings
-      .list()
-      .pipe(Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")));
-    revision ??= yield* random
-      .uuidV4()
-      .pipe(
-        Effect.mapError(
-          secretFailure(anyTracker, "The tracker settings revision could not be created."),
-        ),
-      );
-    return { revision, credentials, bound: [...bound], firstAccounts: trackers.length };
-  }).pipe(accountLock.withPermits(1));
-
-  const list: IssueTrackerConnections["Service"]["list"] = Effect.gen(function* () {
-    const saved = yield* snapshot;
-    const connections = yield* Effect.forEach(
-      saved.credentials,
-      ({ api, accountId, stored }) =>
+  const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
+    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+      Effect.flatMap((stored) =>
         Option.isNone(stored)
           ? Effect.succeed(disconnected(api, accountId))
           : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
-      { concurrency: 4 },
+      ),
     );
-    return {
-      revision: saved.revision,
-      trackers: connections.slice(0, saved.firstAccounts),
-      accounts: connections.slice(saved.firstAccounts),
-      bindings: Object.fromEntries(
-        saved.bound.filter(([, binding]) => binding.accountId === undefined),
+
+  const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
+    trackers: registry.standalone.pipe(
+      Effect.flatMap((trackers) =>
+        Effect.forEach(trackers, (api) => current(api, null), { concurrency: 4 }),
       ),
-      accountBindings: Object.fromEntries(
-        saved.bound.filter(([, binding]) => binding.accountId !== undefined),
+    ),
+    accounts: bindings.listAccounts.pipe(
+      Effect.mapError(secretFailure(anyTracker, "The saved accounts could not be read.")),
+      Effect.flatMap((accounts) =>
+        registry.standalone.pipe(
+          Effect.flatMap((standalone) =>
+            Effect.forEach(
+              accounts.flatMap((account) => {
+                const api = standalone.find((tracker) => tracker.kind === account.tracker);
+                return api === undefined ? [] : [{ api, accountId: account.accountId }];
+              }),
+              ({ api, accountId }) => current(api, accountId),
+              { concurrency: 4 },
+            ),
+          ),
+        ),
       ),
-    };
-  });
+    ),
+    bindings: bindings.list().pipe(
+      // No single tracker is at fault; the first registered one carries the report.
+      Effect.mapError(secretFailure(anyTracker, "The project bindings could not be read.")),
+    ),
+  }).pipe(
+    Effect.map(({ trackers, accounts, bindings: bound }) => {
+      const all = [...bound];
+      return {
+        trackers,
+        accounts,
+        bindings: Object.fromEntries(all.filter(([, binding]) => binding.accountId === undefined)),
+        accountBindings: Object.fromEntries(
+          all.filter(([, binding]) => binding.accountId !== undefined),
+        ),
+      };
+    }),
+  );
 
   const disconnect = Effect.fn("IssueTrackerConnections.disconnect")(function* (
     api: StandaloneIssueTrackerApi,
     accountId: IssueTrackerAccountId | null,
-    expectedRevision: string | undefined,
   ) {
-    yield* checkRevision(api.kind, expectedRevision);
-    revision = undefined;
     yield* secrets
       .remove(issueTrackerSecretName(api.kind, accountId))
       .pipe(Effect.mapError(secretFailure(api.kind, "The credential could not be removed.")));
@@ -280,7 +256,7 @@ const make = Effect.gen(function* () {
       }
       return yield* accountLock.withPermits(1)(
         Effect.flatMap(requireAccount(api.kind, input.accountId), (existing) =>
-          disconnect(api, existing, input.expectedRevision),
+          disconnect(api, existing),
         ),
       );
     }
@@ -298,7 +274,6 @@ const make = Effect.gen(function* () {
       fields: Object.fromEntries(wanted.map((field) => [field.key, input.fields![field.key]!])),
     };
     // The tracker is asked before the lock, so a slow probe never holds up other settings.
-    yield* checkRevision(api.kind, input.expectedRevision);
     const probed = yield* api.probeCredential(credential).pipe(
       Effect.mapError(
         (error) =>
@@ -312,7 +287,6 @@ const make = Effect.gen(function* () {
     );
     const accountId = yield* accountLock.withPermits(1)(
       Effect.gen(function* () {
-        yield* checkRevision(api.kind, input.expectedRevision);
         const accountId = addAccount
           ? IssueTrackerAccountId.make(
               yield* random
@@ -329,7 +303,6 @@ const make = Effect.gen(function* () {
             detail: "This credential is already connected as another account.",
           });
         }
-        revision = undefined;
         yield* secrets
           .set(
             issueTrackerSecretName(api.kind, accountId),
@@ -363,9 +336,6 @@ const make = Effect.gen(function* () {
   const bindProject: IssueTrackerConnections["Service"]["bindProject"] = Effect.fn(
     "IssueTrackerConnections.bindProject",
   )(function* (input) {
-    // Unbinding names no tracker; the first registered one carries any report.
-    const tracker = input.binding?.tracker ?? anyTracker;
-    yield* checkRevision(tracker, input.expectedRevision);
     if (input.binding === null) {
       // Older clients cannot see a project bound with an added account and offer it as unbound;
       // an unbind that does not name the binding's account leaves it alone.
@@ -381,8 +351,9 @@ const make = Effect.gen(function* () {
         input.binding.accountId,
       );
     }
+    // Unbinding names no tracker; the first registered one carries any report.
+    const tracker = input.binding?.tracker ?? anyTracker;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    revision = undefined;
     yield* bindings
       .set({ projectId: input.projectId, binding: input.binding, updatedAt })
       .pipe(Effect.mapError(secretFailure(tracker, "The project binding could not be saved.")));

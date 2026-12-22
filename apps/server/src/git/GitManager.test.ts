@@ -3,9 +3,7 @@ import {
   type PullRequestDetail,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 // @effect-diagnostics nodeBuiltinImport:off
-import * as NodeOS from "node:os";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
@@ -21,7 +19,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
@@ -76,7 +73,6 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { withTurnStartReservation } from "../workspace/workspaceLease.ts";
 import * as GitManager from "./GitManager.ts";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
@@ -162,18 +158,9 @@ const created = (calls: ReadonlyArray<FakeProviderCall>) =>
 
 type FakeGitTextGeneration = TextGeneration.TextGeneration["Service"];
 
-// A global pushInsteadOf rule can override a fixture's local insteadOf URL.
-const fixtureEnv = {
-  ...HostProcess.Environment.defaultValue(),
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_CONFIG_GLOBAL: NodeOS.devNull,
-  GIT_ALLOW_PROTOCOL: "file",
-};
-
 function runGitSyncForFakeCheckout(cwd: string, args: readonly string[]): void {
   const result = NodeChildProcess.spawnSync("git", args, {
     cwd,
-    env: fixtureEnv,
     encoding: "utf8",
   });
   if (result.status === 0) {
@@ -446,7 +433,7 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
     const existingBranch = NodeChildProcess.spawnSync(
       "git",
       ["show-ref", "--verify", "--quiet", `refs/heads/${headBranch}`],
-      { cwd, env: fixtureEnv },
+      { cwd },
     );
     if (scenario.syncCheckoutWithPullHead) {
       runGitSyncForFakeCheckout(cwd, [
@@ -813,7 +800,6 @@ const layerGitManagerTest = layerGitFixtureTemplates.pipe(
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-manager-test-" })),
   Layer.provideMerge(VcsProcess.layer),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  Layer.provideMerge(Layer.succeed(HostProcess.Environment, fixtureEnv)),
 );
 
 it.layer(layerGitManagerTest)("GitManager", (it) => {
@@ -2657,258 +2643,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect(
-    "refuses a changed selection and commits the reviewed index without rereading the file",
-    () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(cwd);
-        const path = NodePath.join(cwd, "notes.txt");
-        NodeFS.writeFileSync(path, "one\n");
-        const git = yield* GitVcsDriver.GitVcsDriver;
-        const preview = yield* git.prepareCommitContext(cwd, ["notes.txt"], {
-          includeFileVersions: true,
-          includePatch: true,
-        });
-        expect(preview?.stagedPatch).toContain("+one\n");
-        const reviewed = preview?.files ?? [];
-        expect(reviewed.map((file) => file.path)).toEqual(["notes.txt"]);
-        const input = {
-          cwd,
-          action: "commit" as const,
-          actionId: "commit-notes",
-          commitMessage: "Add notes",
-          filePaths: { reviewed },
-          allFilesListed: true,
-        };
-
-        NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "staged\n");
-        yield* runGit(cwd, ["add", "other.txt"]);
-        NodeFS.writeFileSync(path, "two\n");
-        const { manager } = yield* makeManager();
-        const error = yield* manager.runStackedAction(input).pipe(Effect.flip);
-        expect(error.message).toContain("selected files changed");
-        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
-          "other.txt",
-        );
-
-        // The working copy can match the review again after another client staged different text.
-        yield* runGit(cwd, ["add", "notes.txt"]);
-        NodeFS.writeFileSync(path, "one\n");
-        const staleIndex = yield* manager.runStackedAction(input).pipe(Effect.flip);
-        expect(staleIndex.message).toContain("selected files changed");
-        const staged = yield* git.prepareCommitContext(cwd, ["notes.txt"], {
-          includeFileVersions: true,
-          includePatch: "staged",
-        });
-        expect(staged?.stagedPatch).toContain("+two\n");
-        expect(staged?.stagedPatch).not.toContain("other.txt");
-        expect(staged?.files?.[0]?.replacesStaged).toBe(true);
-        // A client that only understands path and version cannot approve replacing staged work.
-        const unconfirmed = yield* manager
-          .runStackedAction({
-            ...input,
-            filePaths: {
-              reviewed: (staged?.files ?? []).map(({ path, version }) => ({ path, version })),
-            },
-          })
-          .pipe(Effect.flip);
-        expect(unconfirmed.message).toContain("staged changes");
-        expect((yield* runGit(cwd, ["show", ":notes.txt"])).stdout).toBe("two\n");
-        yield* runGit(cwd, ["reset", "--quiet", "HEAD", "--", "notes.txt"]);
-        const gate = {
-          matches: (args: readonly string[]) => args.includes("--raw") && args.includes("--cached"),
-          reached: yield* Deferred.make<void>(),
-          release: yield* Deferred.make<void>(),
-        };
-        const retry = yield* makeManager({ gitSpawnGate: gate });
-        const committing = yield* Effect.forkChild(retry.manager.runStackedAction(input));
-        yield* Deferred.await(gate.reached);
-        NodeFS.writeFileSync(path, "new\n");
-        yield* runGit(cwd, ["add", "notes.txt"]);
-        NodeFS.writeFileSync(path, "last\n");
-        yield* Deferred.succeed(gate.release, undefined);
-        yield* Fiber.join(committing);
-        expect((yield* runGit(cwd, ["show", "HEAD:notes.txt"])).stdout).toBe("one\n");
-        expect(NodeFS.readFileSync(path, "utf8")).toBe("last\n");
-        expect((yield* runGit(cwd, ["show", ":notes.txt"])).stdout).toBe("new\n");
-        expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
-          "notes.txt\nother.txt",
-        );
-      }),
-  );
-
-  it.effect("commits only the selected staged version and leaves later working edits alone", () =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(cwd);
-      const file = NodePath.join(cwd, "README.md");
-      NodeFS.writeFileSync(file, "first\n");
-      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "separate\n");
-      yield* runGit(cwd, ["add", "README.md", "other.txt"]);
-      NodeFS.writeFileSync(file, "hello\n");
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const preview = git.prepareCommitContext(cwd, ["README.md"], {
-        stagedOnly: true,
-        includeFileVersions: true,
-        includePatch: true,
-      });
-      const first = yield* preview;
-      expect(first?.stagedPatch).toContain("+first\n");
-      expect(first?.files?.map((file) => file.path)).toEqual(["README.md"]);
-      const { manager } = yield* makeManager();
-      const action = {
-        cwd,
-        action: "commit" as const,
-        actionId: "staged-readme",
-        commitMessage: "Update README",
-        filePaths: { staged: first?.files ?? [] },
-      };
-      NodeFS.writeFileSync(file, "second\n");
-      yield* runGit(cwd, ["add", "README.md"]);
-      NodeFS.writeFileSync(file, "working\n");
-      const stale = yield* manager.runStackedAction(action).pipe(Effect.flip);
-      expect(stale.message).toContain("selected files changed");
-      const next = yield* preview;
-      yield* manager.runStackedAction({ ...action, filePaths: { staged: next?.files ?? [] } });
-      expect((yield* runGit(cwd, ["show", "HEAD:README.md"])).stdout).toBe("second\n");
-      expect(NodeFS.readFileSync(file, "utf8")).toBe("working\n");
-      expect((yield* runGit(cwd, ["diff", "--cached", "--name-only"])).stdout).toBe("other.txt\n");
-    }),
-  );
-
-  it.effect("keeps a commit local when a hook adds an excluded file before push", () =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
-      const remote = yield* makeTempDir("t3code-target-");
-      yield* initRepo(cwd);
-      yield* runGit(remote, ["init", "--bare"]);
-      yield* runGit(cwd, ["remote", "add", "origin", remote]);
-      yield* runGit(cwd, ["push", "-u", "origin", "main"]);
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const target = yield* git.previewPush(cwd);
-      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "reviewed\n");
-      NodeFS.writeFileSync(NodePath.join(cwd, "other.txt"), "excluded\n");
-      yield* runGit(cwd, ["add", "README.md"]);
-      const preview = yield* git.prepareCommitContext(cwd, ["README.md"], {
-        stagedOnly: true,
-        includeFileVersions: true,
-      });
-      yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-      NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(cwd, ".git/hooks/pre-commit"),
-        "#!/bin/sh\nset -e\ngit add other.txt\n" +
-          "oid=$(echo formatted | git hash-object -w --stdin)\n" +
-          "git update-index --cacheinfo 100644,$oid,README.md\n",
-        { mode: 0o755 },
-      );
-      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "later edit\n");
-      const { manager } = yield* makeManager();
-      const error = yield* manager
-        .runStackedAction({
-          cwd,
-          actionId: "publish-readme",
-          action: "commit_push",
-          expectedBranch: "main",
-          expectedPush: target.version,
-          commitMessage: "Update README",
-          filePaths: { staged: preview?.files ?? [] },
-        })
-        .pipe(Effect.flip);
-      expect(error.message).toContain("differs from the review");
-      expect((yield* runGit(cwd, ["show", "HEAD:other.txt"])).stdout).toBe("excluded\n");
-      expect((yield* runGit(cwd, ["show", ":README.md"])).stdout).toBe("formatted\n");
-      expect((yield* runGit(cwd, ["show", "refs/worktree/t3code/reviewed:README.md"])).stdout).toBe(
-        "reviewed\n",
-      );
-      expect(NodeFS.readFileSync(NodePath.join(cwd, "README.md"), "utf8")).toBe("later edit\n");
-      expect((yield* runGit(remote, ["--git-dir=.", "rev-parse", "main"])).stdout.trim()).toBe(
-        target.head,
-      );
-      const retry = yield* git.previewPush(cwd);
-      expect((yield* git.statusDetailsLocal(cwd)).workingTree.heldCommit).toBe(retry.head);
-      yield* manager.runStackedAction({
-        cwd,
-        actionId: "push-reviewed",
-        action: "push",
-        expectedBranch: "main",
-        expectedPush: retry.version,
-      });
-      expect((yield* git.statusDetailsLocal(cwd)).workingTree.heldCommit).toBeUndefined();
-    }),
-  );
-
-  it.effect("keeps a reviewed commit on its branch while Git runs hooks", () =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(cwd);
-      yield* runGit(cwd, ["branch", "other"]);
-      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "reviewed\n");
-      const git = yield* GitVcsDriver.GitVcsDriver;
-      const preview = yield* git.prepareCommitContext(cwd, ["README.md"], {
-        includeFileVersions: true,
-        includePatch: false,
-      });
-      yield* runGit(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-      NodeFS.mkdirSync(NodePath.join(cwd, ".git/hooks"), { recursive: true });
-      NodeFS.writeFileSync(
-        NodePath.join(cwd, ".git/hooks/pre-commit"),
-        "#!/bin/sh\nunset GIT_INDEX_FILE\ngit switch other || exit 0\n",
-        { mode: 0o755 },
-      );
-      const { manager } = yield* makeManager();
-      yield* manager.runStackedAction({
-        cwd,
-        actionId: "update-readme",
-        action: "commit",
-        expectedBranch: "main",
-        commitMessage: "Update README",
-        filePaths: { reviewed: preview?.files ?? [] },
-      });
-      expect((yield* runGit(cwd, ["show", "main:README.md"])).stdout).toBe("reviewed\n");
-      expect((yield* runGit(cwd, ["rev-parse", "main^"])).stdout).toBe(
-        (yield* runGit(cwd, ["rev-parse", "other"])).stdout,
-      );
-      yield* runGit(cwd, ["switch", "other"]);
-    }),
-  );
-
-  it.effect("does not commit to another checkout after creating a feature branch", () =>
-    Effect.gen(function* () {
-      const cwd = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(cwd);
-      const before = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout;
-      NodeFS.writeFileSync(NodePath.join(cwd, "notes.txt"), "pending\n");
-      const { manager } = yield* makeManager();
-      const error = yield* runStackedAction(
-        manager,
-        {
-          cwd,
-          action: "commit",
-          expectedBranch: "main",
-          featureBranch: true,
-          commitMessage: "Add notes",
-          filePaths: ["notes.txt"],
-        },
-        {
-          progressReporter: {
-            publish: (event) =>
-              Effect.sync(() => {
-                if (event.kind === "phase_started" && event.phase === "commit") {
-                  NodeChildProcess.execFileSync("git", ["switch", "--quiet", "main"], { cwd });
-                }
-              }),
-          },
-        },
-      ).pipe(Effect.flip);
-
-      expect(error.message).toContain("is no longer checked out");
-      expect((yield* runGit(cwd, ["rev-parse", "main"])).stdout).toBe(before);
-      expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout.trim()).toBe("?? notes.txt");
-    }),
-  );
-
   it.effect("commits nothing when the checkout moves while the message is generated", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2935,16 +2669,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }).pipe(Effect.flip);
 
       expect(error.message).toContain(`main is no longer checked out at ${repoDir}.`);
-      yield* runGit(repoDir, ["switch", "--detach", tip]);
-      const detached = yield* manager
-        .runStackedAction({
-          actionId: "detached",
-          cwd: repoDir,
-          action: "commit",
-          expectedBranch: { detachedAt: tip },
-        })
-        .pipe(Effect.flip);
-      expect(detached.message).toContain("Detached HEAD is no longer checked out");
       for (const branch of ["main", "feature/moved"]) {
         expect((yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim()).toBe(tip);
       }
@@ -4929,28 +4653,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ),
         );
         const preparing = yield* Effect.forkChild(
-          workflows[0]!.preparePullRequestThread(
-            { cwd: repoDir, reference: "91", mode: "local" },
-            Effect.void,
-          ),
+          workflows[0]!.preparePullRequestThread({ cwd: repoDir, reference: "91", mode: "local" }),
         );
         yield* Deferred.await(gate.reached);
-        const checkIdle = Effect.sync(() => {
-          events.push("check-idle");
-        });
         const switching = yield* Effect.forkChild(
           operation === "switch"
-            ? workflows[1]!.switchRef({ cwd: nestedCwd, refName: "main" }, checkIdle)
+            ? workflows[1]!.switchRef({ cwd: nestedCwd, refName: "main" })
             : operation === "create-and-switch"
-              ? workflows[1]!.createRef(
-                  {
-                    cwd: nestedCwd,
-                    refName: "second-client",
-                    switchRef: true,
-                    expectedCheckout: { refName: "main", head: mainCommit },
-                  },
-                  checkIdle,
-                )
+              ? workflows[1]!.createRef({
+                  cwd: nestedCwd,
+                  refName: "second-client",
+                  switchRef: true,
+                })
               : workflows[1]!.runStackedAction({
                   cwd: nestedCwd,
                   actionId: `second-client-${operation}`,
@@ -4964,19 +4678,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(events).toEqual([]);
         yield* Deferred.succeed(gate.release, undefined);
         const prepared = yield* Fiber.join(preparing);
-        if (operation === "create-and-switch") {
-          // The PR checkout replaced the start point while this request waited for the lease.
-          const error = yield* Effect.flip(Fiber.join(switching));
-          expect(error).toMatchObject({ detail: expect.stringContaining("checkout changed") });
-          expect(events).toEqual(["check-idle", operation]);
-          expect(
-            (yield* runGit(repoDir, ["branch", "--list", "second-client"])).stdout.trim(),
-          ).toBe("");
-          expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(pullHead);
-          return;
-        }
         const switched = yield* Fiber.join(switching);
-        expect(events).toEqual(operation === "switch" ? ["check-idle", operation] : [operation]);
+        expect(events).toEqual([operation]);
         expect(prepared).toMatchObject({ branch: "feature/pr-safe", isOnPullRequestHead: true });
         expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(mainCommit);
         const pullBranch = operation === "commit" ? "feature/pr-safe^" : "feature/pr-safe";
@@ -4993,17 +4696,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         if ("commit" in switched) {
           expect(switched.commit.status).toBe("created");
           expect((yield* runGit(repoDir, ["rev-parse", "HEAD^"])).stdout.trim()).toBe(pullHead);
-        }
-        if (operation === "switch") {
-          // A provider can own the nested folder before its running state reaches the shell.
-          const refused = yield* withTurnStartReservation(
-            fileSystem,
-            yield* Path.Path,
-            nestedCwd,
-            workflows[0]!.switchRef({ cwd: repoDir, refName: "feature/pr-safe" }, Effect.void),
-          ).pipe(Effect.flip);
-          expect(refused.detail).toContain("agent");
-          expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("main");
         }
       }),
   );

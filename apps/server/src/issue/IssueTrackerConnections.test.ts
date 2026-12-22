@@ -139,27 +139,6 @@ describe("IssueTrackerConnections", () => {
         ),
       ).toMatchObject({ detail: "This account is not saved on the server." });
 
-      // The first account keeps its identity when another client replaces its key.
-      yield* connections.connect({
-        tracker: LINEAR,
-        token: "replacement",
-        expectedRevision: after.revision,
-      });
-      yield* Effect.flip(
-        connections.connect({ tracker: LINEAR, token: null, expectedRevision: after.revision }),
-      );
-      yield* Effect.flip(
-        connections.bindProject({
-          projectId: "work" as ProjectId,
-          binding: null,
-          expectedRevision: after.revision,
-        }),
-      );
-      expect(yield* connections.list).toMatchObject({
-        trackers: [{ account: "user-replacement" }],
-        bindings: { work: { scope: "ENG" } },
-      });
-
       // An account that cannot be saved takes its new key with it.
       yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
