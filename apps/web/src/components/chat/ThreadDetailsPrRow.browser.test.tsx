@@ -134,6 +134,12 @@ import { act, render as renderUi } from "../../../test/render";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { removeThreadDetailsExpanded } from "~/threadDetailsExpandedStore";
 import { useUiStateStore } from "~/uiStateStore";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { PopoverCreateHandle } from "../ui/popover";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { ChatCanvasContext } from "./ChatCanvasContext";
+import { resolveChatCanvasLayout } from "./chatCanvasLayout";
+import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 
@@ -345,4 +351,58 @@ it("lays a right-to-left title out right to left in the row's card, so a long on
   const box = element.getBoundingClientRect();
   expect(word.left).toBeGreaterThanOrEqual(box.left - 0.5);
   expect(word.right).toBeLessThanOrEqual(box.right + 0.5);
+});
+
+it("keeps the row above reachable while a pull request's hover card is open", async () => {
+  await page.viewport(1200, 800);
+  await using screen = await setup();
+  const container = { width: 1200, height: 800 };
+  const placement = { x: 908, y: 0, right: 12, width: 280, height: 700 } as const;
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true));
+  await screen.rerender(
+    <SharedTooltipProvider>
+      <ChatCanvasContext
+        value={{
+          container,
+          lane: { padding: 48, minChatWidth: 640 },
+          layout: resolveChatCanvasLayout({ container, preview: null }),
+          previewKey: null,
+          measureDetailsCard: () => {},
+          detailsCardTopInset: 0,
+          preferredDetailsCard: placement,
+          detailsCardPlacement: placement,
+        }}
+      >
+        <ThreadDetailsCard
+          threadRef={threadRef}
+          anchor={{ current: null }}
+          handle={PopoverCreateHandle()}
+          contentKey="rows"
+        >
+          {() =>
+            [1, 2, 3, 4, 5].map((number) => (
+              <ThreadDetailsPrRow
+                key={number}
+                environmentId={threadRef.environmentId}
+                pr={null}
+                number={number}
+                status={null}
+                project={repositoryProject}
+                label={`#${number}`}
+                onOpen={vi.fn()}
+              />
+            ))
+          }
+        </ThreadDetailsCard>
+      </ChatCanvasContext>
+    </SharedTooltipProvider>,
+  );
+  const titles = screen.getByText("Test PR", { exact: true });
+  const above = titles.nth(3).element();
+  await userEvent.hover(titles.nth(4));
+  await expect.element(page.getByText("main ← feature")).toBeVisible();
+
+  const box = above.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  expect(above.contains(hit), `the pointer would land on "${hit?.textContent}"`).toBe(true);
 });
