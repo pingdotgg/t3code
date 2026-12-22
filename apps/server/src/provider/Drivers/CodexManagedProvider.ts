@@ -23,7 +23,11 @@ import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneratio
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { chatGptModels } from "../CodexChatGptModels.ts";
 import { makeCodexManagedRuntime } from "../CodexManagedRuntime.ts";
-import { CodexInstallationError, type CodexExecutable } from "../CodexInstallation.ts";
+import {
+  CodexInstallation,
+  CodexInstallationError,
+  type CodexExecutable,
+} from "../CodexInstallation.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -66,6 +70,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const path = yield* Path.Path;
   const host = yield* ProviderHost.ProviderHost;
   const providerScope = yield* Scope.Scope;
+  const installation = yield* CodexInstallation;
+  // Before the runtime: its sign-in state loads in the background, and waiting here would miss it.
+  if (enabled) yield* installation.prepare;
   const runtime = yield* makeCodexManagedRuntime({
     instanceId,
     enabled,
@@ -80,8 +87,6 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     accentColor,
     continuationGroupKey: continuationIdentity.continuationKey,
   });
-  const installation = runtime.installation;
-  if (enabled) yield* installation.prepare;
   const updateChecksEnabled = host.settings.get.pipe(
     Effect.map((current) => current.enableProviderUpdateChecks),
     Effect.orElseSucceed(() => true),
