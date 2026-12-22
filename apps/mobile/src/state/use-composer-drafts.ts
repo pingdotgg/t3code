@@ -35,7 +35,11 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { readSavedDrafts, UnreadableSavedDraft } from "@t3tools/client-runtime/state/saved-drafts";
+import {
+  mergeSavedDraftAttachments,
+  readSavedDrafts,
+  UnreadableSavedDraft,
+} from "@t3tools/client-runtime/state/saved-drafts";
 import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
@@ -596,6 +600,13 @@ const ComposerDraftSchema = Schema.Struct({
 });
 
 const decodeComposerDraft = Schema.decodeUnknownOption(ComposerDraftSchema);
+const decodeModelSelection = Schema.decodeUnknownOption(ModelSelectionSchema);
+const decodeModelOptionMemory = Schema.decodeUnknownOption(
+  Schema.Record(
+    Schema.String,
+    Schema.Record(Schema.String, Schema.Array(ProviderOptionSelectionSchema)),
+  ),
+);
 
 const PersistedDraftsSchema = Schema.Struct({
   drafts: Schema.Record(Schema.String, Schema.Unknown),
@@ -605,13 +616,8 @@ const PersistedDraftsSchema = Schema.Struct({
 const PersistedComposerDraftsSchema = Schema.Struct({
   ...PersistedDraftsSchema.fields,
   schemaVersion: Schema.Literal(COMPOSER_DRAFTS_SCHEMA_VERSION),
-  stickyModelSelection: ForwardCompatibleOptional(ModelSelectionSchema),
-  modelOptionMemory: ForwardCompatibleOptional(
-    Schema.Record(
-      Schema.String,
-      Schema.Record(Schema.String, Schema.Array(ProviderOptionSelectionSchema)),
-    ),
-  ),
+  stickyModelSelection: Schema.optional(Schema.Unknown),
+  modelOptionMemory: Schema.optional(Schema.Unknown),
   cloudAccountId: Schema.optional(Schema.String),
   signedOutDrafts: Schema.optional(
     Schema.Record(
@@ -870,7 +876,6 @@ export function migrateLegacyNewTaskDraft(
 }
 
 function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft): ComposerDraft {
-  const attachmentIds = new Set(existing.attachments.map((attachment) => attachment.id));
   const text = mergeComposerDraftText(existing.text, saved.text);
   return {
     ...saved,
@@ -878,10 +883,7 @@ function mergeSavedComposerDraft(existing: ComposerDraft, saved: ComposerDraft):
     text,
     context: mergeReferencedComposerContext(text, saved.context, existing.context),
     // A concurrent import must not lose files, even above the send limit.
-    attachments: [
-      ...existing.attachments,
-      ...saved.attachments.filter((attachment) => !attachmentIds.has(attachment.id)),
-    ],
+    attachments: mergeSavedDraftAttachments(existing.attachments, saved.attachments),
     importedShareIds: [
       ...new Set([...(existing.importedShareIds ?? []), ...(saved.importedShareIds ?? [])]),
     ],
@@ -955,8 +957,11 @@ export function decodePersistedComposerState(value: unknown): {
         .filter(([key]) => !isQueuedEditDraftKey(key)),
     ),
     unreadableDrafts: live.unreadableDrafts.filter(({ key }) => !isQueuedEditDraftKey(key)),
-    stickyModelSelection: parsed.stickyModelSelection ?? null,
-    modelOptionMemory: parsed.modelOptionMemory ?? {},
+    stickyModelSelection: Option.getOrNull(decodeModelSelection(parsed.stickyModelSelection)),
+    modelOptionMemory: Option.getOrElse(
+      decodeModelOptionMemory(parsed.modelOptionMemory),
+      (): ModelOptionMemoryState => ({}),
+    ),
     cloudDrafts: {
       accountId: parsed.cloudAccountId ?? null,
       signedOut: Object.fromEntries(

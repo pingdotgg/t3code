@@ -11,7 +11,11 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
-import { readSavedDrafts, UnreadableSavedDraft } from "@t3tools/client-runtime/state/saved-drafts";
+import {
+  mergeSavedDraftAttachments,
+  readSavedDrafts,
+  UnreadableSavedDraft,
+} from "@t3tools/client-runtime/state/saved-drafts";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -124,14 +128,10 @@ function mergeNewChatPicks(
   recovered: ComposerDraft["newChatPicks"],
 ): ComposerDraft["newChatPicks"] {
   if (!existing || !recovered) return existing ?? recovered;
-  const ids = new Set(existing.attachments.map((attachment) => attachment.id));
   return {
     ...recovered,
     ...existing,
-    attachments: [
-      ...existing.attachments,
-      ...recovered.attachments.filter((attachment) => !ids.has(attachment.id)),
-    ],
+    attachments: mergeSavedDraftAttachments(existing.attachments, recovered.attachments),
   };
 }
 
