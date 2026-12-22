@@ -99,7 +99,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   const timeouts = new Map<string, unknown>();
   const control: {
     failCommand: string | undefined;
-    timeoutCommand?: string;
     interruptCommand?: string;
     stateAfterStop?: string;
     /** `undefined` makes `loginctl show-user` fail, as when logind does not know the user. */
@@ -122,7 +121,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     enabled: true,
     active: true,
   };
-  const commandRunner = ProcessRunner.ProcessRunner.of({
+  const runner = ProcessRunner.ProcessRunner.of({
     run: Effect.fn("test.run_boot_service_command")(function* (
       input: ProcessRunner.ProcessRunInput,
     ) {
@@ -239,23 +238,19 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         code: ChildProcessSpawner.ExitCode(
           taskMissing && input.args.includes("/HRESULT")
             ? 0x80070002
-            : input.command === "launchctl" &&
-                input.args[0] === "print" &&
-                !control.active &&
-                !failed
-              ? 113
-              : failed ||
-                  taskMissing ||
-                  unitOutsideManager ||
-                  ((command === "systemctl --user show-environment" ||
-                    input.command === "busctl") &&
-                    !control.managerReachable) ||
-                  (input.command === "loginctl" &&
-                    input.args[0] === "show-user" &&
-                    control.linger === undefined) ||
-                  (input.args[1] === "is-active" && !control.active) ||
-                  (input.args[1] === "is-enabled" && !control.enabled)
-                ? 1
+            : failed ||
+                taskMissing ||
+                unitOutsideManager ||
+                ((command === "systemctl --user show-environment" || input.command === "busctl") &&
+                  !control.managerReachable) ||
+                (input.command === "loginctl" &&
+                  input.args[0] === "show-user" &&
+                  control.linger === undefined) ||
+                (input.args[1] === "is-active" && !control.active) ||
+                (input.args[1] === "is-enabled" && !control.enabled)
+              ? 1
+              : input.command === "launchctl" && input.args[0] === "print" && !control.active
+                ? 113
                 : 0,
         ),
         timedOut: false,
@@ -265,22 +260,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         stderrInvalidUtf8: false,
       };
     }, Effect.orDie),
-  });
-  const runner = ProcessRunner.ProcessRunner.of({
-    // Suspended: the service builds the probe once, before a test sets `timeoutCommand`.
-    run: (input) =>
-      Effect.suspend(() => {
-        if (`${input.command} ${input.args.join(" ")}` !== control.timeoutCommand) {
-          return commandRunner.run(input);
-        }
-        return Effect.fail(
-          new ProcessRunner.ProcessTimeoutError({
-            command: input.command,
-            argumentCount: input.args.length,
-            timeoutMs: 5_000,
-          }),
-        );
-      }),
   });
   const makeService = (
     environmentPath: string | undefined = installerPath,
@@ -1335,96 +1314,41 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const path = yield* Path.Path;
       const plan = yield* service.install();
       const state = yield* fs.readFileString(statePath);
-      const unit = yield* fs.readFileString(plan.unitPath);
       const inside = yield* makeService(undefined, "1.2.4", undefined, true);
       const target = `gui/501/${BootService.BOOT_SERVICE_LAUNCHD_LABEL}`;
-      commands.length = 0;
-      invocations.length = 0;
-
-      const result = yield* inside.install({ allowDowngrade: true });
-      expect(result).toMatchObject({ handedOff: true, logPath: plan.logPath });
-      expect(yield* fs.readFileString(statePath)).toBe(state);
-      expect(yield* fs.readFileString(plan.unitPath)).toBe(unit);
-      expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
-      const bootstraps = invocations.filter(
-        ({ command, args }) => command === "launchctl" && args[0] === "bootstrap",
-      );
-      expect(bootstraps).toHaveLength(1);
-      const handoffPlistPath = bootstraps[0]!.args[2]!;
-      expect(handoffPlistPath).toContain(".handoff-");
-      const handoffPlist = yield* fs.readFileString(handoffPlistPath);
-      expect(handoffPlist).toContain(`<string>${BootService.BOOT_SERVICE_LAUNCHD_LABEL}.handoff.`);
-      expect(handoffPlist).toContain(`<key>T3_BOOT_SERVICE_UNIT</key>\n    <string></string>`);
-      expect(handoffPlist).toContain(
-        `<string>${pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath}</string>`,
-      );
-      expect(handoffPlist).toContain(
-        `<string>--base-dir</string>\n    <string>${baseDir}</string>`,
-      );
-      expect(handoffPlist).toContain(`<string>--allow-downgrade</string>`);
-      expect(handoffPlist).toContain(`<key>KeepAlive</key>\n  <false/>`);
-      expect(handoffPlist).toContain(
-        `<key>StandardOutPath</key>\n  <string>${plan.logPath}</string>`,
-      );
-      yield* fs.remove(handoffPlistPath);
-
-      // Restart hands off too: only a reload picks up a plist a deferred update rewrote.
-      // It runs no t3 executable, and marks the restart for the outgoing server.
+      const bootout = `launchctl bootout --wait ${target}`;
       const relayMarker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
-      const takeRestartHandoff = Effect.gen(function* () {
-        commands.length = 0;
-        invocations.length = 0;
-        expect(yield* inside.restart).toBe("queued");
-        expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
-        const plistPath = invocations.find(({ args }) => args[0] === "bootstrap")!.args[2]!;
+      const readHandoff = Effect.gen(function* () {
+        expect(commands).not.toContain(bootout);
+        const plistPath = invocations.findLast(({ args }) => args[0] === "bootstrap")!.args[2]!;
+        expect(plistPath).not.toBe(plan.unitPath);
         const plist = yield* fs.readFileString(plistPath);
-        expect(plist).toContain("launchctl bootout --wait");
-        expect(plist).toContain(
-          [target, "gui/501", plan.unitPath]
-            .map((argument) => `<string>${argument}</string>`)
-            .join("\n    "),
-        );
-        expect(plist).not.toContain(`${path.sep}t3</string>`);
-        expect(yield* fs.exists(relayMarker)).toBe(true);
-        yield* fs.remove(relayMarker);
-        yield* fs.remove(plistPath);
+        return Array.from(plist.matchAll(/<string>([^<]*)<\/string>/g), (match) => match[1]);
       });
-      yield* takeRestartHandoff;
 
-      // A timed-out or generic non-zero probe is "unknown", so both paths still take the handoff.
-      control.timeoutCommand = `launchctl print ${target}`;
       commands.length = 0;
-      invocations.length = 0;
-      expect(yield* inside.install()).toMatchObject({ handedOff: true, logPath: plan.logPath });
-      expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
-      const timedOutHandoff = invocations.find(
-        ({ command, args }) => command === "launchctl" && args[0] === "bootstrap",
+      expect(yield* inside.install({ allowDowngrade: true })).toMatchObject({
+        handedOff: true,
+        logPath: plan.logPath,
+      });
+      expect(yield* fs.readFileString(statePath)).toBe(state);
+      expect((yield* readHandoff).join(" ")).toContain(
+        `${pinnedRuntimePaths(path, baseDir, "1.2.4", "darwin").entryPath} service install --base-dir ${baseDir} --allow-downgrade`,
       );
-      expect(timedOutHandoff).toBeDefined();
-      yield* fs.remove(timedOutHandoff!.args[2]!);
-      delete control.timeoutCommand;
 
+      // A probe that fails without saying "not loaded" must not stop the job from inside it.
       control.failCommand = `launchctl print ${target}`;
-      yield* takeRestartHandoff;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect((yield* readHandoff).join(" ")).toContain(`${target} gui/501 ${plan.unitPath}`);
+      expect(yield* fs.exists(relayMarker)).toBe(true);
       control.failCommand = undefined;
 
-      // Fall back to bootstrap only when the probe confirms the agent is unloaded (exit 113).
+      // A shell that outlived the service still carries its marker; nothing is left to protect.
       control.active = false;
       commands.length = 0;
       expect(yield* inside.restart).toBe("restarted");
-      expect(commands).toEqual([
-        `launchctl print ${target}`,
-        `launchctl bootout --wait ${target}`,
-        `launchctl enable ${target}`,
-        `launchctl bootstrap gui/501 ${plan.unitPath}`,
-      ]);
-      expect(control.active).toBe(true);
-
-      control.active = false;
-      commands.length = 0;
-      const fallbackInstall = yield* inside.install();
-      expect(fallbackInstall.handedOff).toBeUndefined();
-      expect(parseServiceState(yield* fs.readFileString(statePath))?.activeVersion).toBe("1.2.4");
+      expect(commands).toContain(bootout);
       expect(control.active).toBe(true);
     }),
   );

@@ -158,59 +158,79 @@ function escapeXmlText(value: string): string {
 }
 
 /** Launch agents cannot rely on the user's shell or PATH. */
-export function renderBootServicePlist(
-  plan: BootServicePlan,
-  options: { readonly homeDir: string; readonly environmentPath: string },
-): string {
-  // Allow 90s stops for update handoffs.
-  // Interactive avoids background throttling.
-  // AbandonProcessGroup=false reaps agents only on launcher exit, preserving them across child updates.
+function renderLaunchAgentPlist(agent: {
+  readonly label: string;
+  readonly program: ReadonlyArray<string>;
+  readonly environment: Readonly<Record<string, string | undefined>>;
+  readonly homeDir: string;
+  readonly logPath: string;
+  readonly keepAlive: boolean;
+  readonly extraKeys?: ReadonlyArray<string>;
+}): string {
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
     `<plist version="1.0">`,
     `<dict>`,
     `  <key>Label</key>`,
-    `  <string>${BOOT_SERVICE_LAUNCHD_LABEL}</string>`,
+    `  <string>${agent.label}</string>`,
     `  <key>ProgramArguments</key>`,
     `  <array>`,
-    ...plan.program.map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
+    ...agent.program.map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
     `  </array>`,
     `  <key>EnvironmentVariables</key>`,
     `  <dict>`,
-    `    <key>PATH</key>`,
-    `    <string>${escapeXmlText(options.environmentPath)}</string>`,
-    `    <key>T3CODE_HOME</key>`,
-    `    <string>${escapeXmlText(plan.baseDir)}</string>`,
-    ...(plan.installBinDir === undefined
-      ? []
-      : [
-          `    <key>T3CODE_INSTALL_BIN_DIR</key>`,
-          `    <string>${escapeXmlText(plan.installBinDir)}</string>`,
-        ]),
-    `    <key>${SERVICE_UNIT_ENV}</key>`,
-    `    <string>${BOOT_SERVICE_PLIST_FILE}</string>`,
+    ...Object.entries(agent.environment).flatMap(([name, value]) =>
+      value === undefined
+        ? []
+        : [`    <key>${name}</key>`, `    <string>${escapeXmlText(value)}</string>`],
+    ),
     `  </dict>`,
     `  <key>WorkingDirectory</key>`,
-    `  <string>${escapeXmlText(options.homeDir)}</string>`,
+    `  <string>${escapeXmlText(agent.homeDir)}</string>`,
     `  <key>RunAtLoad</key>`,
     `  <true/>`,
     `  <key>KeepAlive</key>`,
-    `  <true/>`,
-    `  <key>ThrottleInterval</key>`,
-    `  <integer>5</integer>`,
-    `  <key>ExitTimeOut</key>`,
-    `  <integer>90</integer>`,
-    `  <key>ProcessType</key>`,
-    `  <string>Interactive</string>`,
+    `  <${agent.keepAlive}/>`,
+    ...(agent.extraKeys ?? []),
     `  <key>StandardOutPath</key>`,
-    `  <string>${escapeXmlText(plan.logPath)}</string>`,
+    `  <string>${escapeXmlText(agent.logPath)}</string>`,
     `  <key>StandardErrorPath</key>`,
-    `  <string>${escapeXmlText(plan.logPath)}</string>`,
+    `  <string>${escapeXmlText(agent.logPath)}</string>`,
     `</dict>`,
     `</plist>`,
     ``,
   ].join("\n");
+}
+
+export function renderBootServicePlist(
+  plan: BootServicePlan,
+  options: { readonly homeDir: string; readonly environmentPath: string },
+): string {
+  return renderLaunchAgentPlist({
+    label: BOOT_SERVICE_LAUNCHD_LABEL,
+    program: plan.program,
+    environment: {
+      PATH: options.environmentPath,
+      T3CODE_HOME: plan.baseDir,
+      T3CODE_INSTALL_BIN_DIR: plan.installBinDir,
+      [SERVICE_UNIT_ENV]: BOOT_SERVICE_PLIST_FILE,
+    },
+    homeDir: options.homeDir,
+    logPath: plan.logPath,
+    keepAlive: true,
+    // Allow 90s stops for update handoffs.
+    // Interactive avoids background throttling.
+    // AbandonProcessGroup=false reaps agents only on launcher exit, preserving them across child updates.
+    extraKeys: [
+      `  <key>ThrottleInterval</key>`,
+      `  <integer>5</integer>`,
+      `  <key>ExitTimeOut</key>`,
+      `  <integer>90</integer>`,
+      `  <key>ProcessType</key>`,
+      `  <string>Interactive</string>`,
+    ],
+  });
 }
 
 const LAUNCHD_HANDOFF_SCRIPT =
@@ -219,66 +239,6 @@ const LAUNCHD_HANDOFF_SCRIPT =
 // Shell, not `t3 service restart`: the unit's launcher copy lacks the modules a CLI command loads.
 const LAUNCHD_RELOAD_SCRIPT =
   'launchctl bootout --wait "$1"; launchctl enable "$1"; launchctl bootstrap "$2" "$3" || launchctl bootstrap "$2" "$3"';
-
-function renderLaunchdHandoffPlist(input: {
-  readonly label: string;
-  readonly target: string;
-  readonly plistPath: string;
-  readonly program: ReadonlyArray<string>;
-  readonly homeDir: string;
-  readonly environmentPath: string;
-  readonly logPath: string;
-  readonly installBinDir?: string | undefined;
-}): string {
-  return [
-    `<?xml version="1.0" encoding="UTF-8"?>`,
-    `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
-    `<plist version="1.0">`,
-    `<dict>`,
-    `  <key>Label</key>`,
-    `  <string>${escapeXmlText(input.label)}</string>`,
-    `  <key>ProgramArguments</key>`,
-    `  <array>`,
-    ...[
-      "/bin/sh",
-      "-c",
-      LAUNCHD_HANDOFF_SCRIPT,
-      "_",
-      input.plistPath,
-      input.target,
-      ...input.program,
-    ].map((argument) => `    <string>${escapeXmlText(argument)}</string>`),
-    `  </array>`,
-    `  <key>EnvironmentVariables</key>`,
-    `  <dict>`,
-    `    <key>HOME</key>`,
-    `    <string>${escapeXmlText(input.homeDir)}</string>`,
-    `    <key>PATH</key>`,
-    `    <string>${escapeXmlText(input.environmentPath)}</string>`,
-    ...(input.installBinDir === undefined
-      ? []
-      : [
-          `    <key>T3CODE_INSTALL_BIN_DIR</key>`,
-          `    <string>${escapeXmlText(input.installBinDir)}</string>`,
-        ]),
-    `    <key>${SERVICE_UNIT_ENV}</key>`,
-    `    <string></string>`,
-    `  </dict>`,
-    `  <key>WorkingDirectory</key>`,
-    `  <string>${escapeXmlText(input.homeDir)}</string>`,
-    `  <key>RunAtLoad</key>`,
-    `  <true/>`,
-    `  <key>KeepAlive</key>`,
-    `  <false/>`,
-    `  <key>StandardOutPath</key>`,
-    `  <string>${escapeXmlText(input.logPath)}</string>`,
-    `  <key>StandardErrorPath</key>`,
-    `  <string>${escapeXmlText(input.logPath)}</string>`,
-    `</dict>`,
-    `</plist>`,
-    ``,
-  ].join("\n");
-}
 
 /**
  * Task Scheduler can neither set variables nor redirect output, so the launcher takes them as
@@ -1349,12 +1309,10 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     "print",
     `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
   ]).pipe(
-    Effect.map((result): "loaded" | "unloaded" | "unknown" => {
-      if (Option.isNone(result)) return "unknown";
-      if (result.value.code === 0) return "loaded";
-      // launchctl exits 113 (ENOTFOUND) when the service is absent from the gui domain.
-      if (result.value.code === 113) return "unloaded";
-      return "unknown";
+    Effect.map((result) => {
+      if (succeeded(result)) return "loaded";
+      // launchctl exits 113 when the service is absent from the gui domain.
+      return Option.isSome(result) && result.value.code === 113 ? "unloaded" : "unknown";
     }),
   );
   const launchdJobLoaded = Effect.map(launchdJobState, (state) => state === "loaded");
@@ -1513,15 +1471,26 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     const id = (yield* Random.nextIntBetween(0, 0xffffffff)).toString(16).padStart(8, "0");
     const label = `${BOOT_SERVICE_LAUNCHD_LABEL}.handoff.${id}`;
     const plistPath = path.join(runtimeDir, `.handoff-${id}.plist`);
-    const plist = renderLaunchdHandoffPlist({
+    const plist = renderLaunchAgentPlist({
       label,
-      target: `${domainTarget}/${label}`,
-      plistPath,
-      program,
+      program: [
+        "/bin/sh",
+        "-c",
+        LAUNCHD_HANDOFF_SCRIPT,
+        "_",
+        plistPath,
+        `${domainTarget}/${label}`,
+        ...program,
+      ],
+      environment: {
+        HOME: homeDir,
+        PATH: environmentPath,
+        T3CODE_INSTALL_BIN_DIR: installBinDir,
+        [SERVICE_UNIT_ENV]: "",
+      },
       homeDir,
-      environmentPath,
       logPath,
-      installBinDir,
+      keepAlive: false,
     });
     yield* fs.makeDirectory(runtimeDir, { recursive: true }).pipe(
       Effect.andThen(fs.writeFileString(plistPath, plist, { mode: 0o600 })),
