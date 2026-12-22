@@ -207,7 +207,7 @@ describe("announcing resolved thread requests", () => {
     announce([{ id: first, status: "cancelled" }, pending(second)]);
     announce([
       { id: first, status: "cancelled" },
-      { id: second, status: "resolved" },
+      { id: second, status: "resolved", answers: { color: "Red" } },
     ]);
 
     expect(recorder.events).toEqual([
