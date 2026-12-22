@@ -5,7 +5,6 @@ import { threadPanelsContext, watchShortcutContext } from "./threadShortcutConte
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
-  AuthOrchestrationOperateScope,
   DEFAULT_CLIENT_SETTINGS,
   type ClientSettings,
   type ScopedProjectRef,
@@ -349,32 +348,11 @@ const environmentConnections = Stream.unwrap(
  * The connected environments whose session was answered without the operate scope, as apps/web's
  * menus read `orchestration:operate`; the host stays the authority on every action.
  */
-const readOnlyEnvironments = Stream.unwrap(
-  Effect.map(Environments.Environments, (environments) =>
-    environments.entries.pipe(
-      Stream.map((entries) =>
-        entries.flatMap((entry) => (entry.phase === "connected" ? [entry.environmentId] : [])),
-      ),
-      Stream.changesWith((a, b) => a.length === b.length && a.every((id, i) => id === b[i])),
-      Stream.switchMap((ids) =>
-        Stream.fromEffect(
-          Effect.forEach(ids, (id) =>
-            environments.sessionGrants(id).pipe(
-              Effect.map((grants) =>
-                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope)
-                  ? []
-                  : [id],
-              ),
-              // An unanswered session leaves the actions to the host, which refuses them itself.
-              Effect.orElseSucceed(() => []),
-            ),
-          ),
-        ),
-      ),
-      Stream.map((denied) =>
-        SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: denied.flat() }),
-      ),
-    ),
+const readOnlyEnvironments = Environments.operateGrants.pipe(
+  Stream.map((granted) =>
+    SidebarMessage.ChangedReadOnlyEnvironments({
+      environmentIds: [...granted].flatMap(([id, operate]) => (operate ? [] : [id])),
+    }),
   ),
 );
 

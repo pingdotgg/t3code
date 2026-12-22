@@ -76,6 +76,7 @@ import {
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { draftComposerKey } from "./newThread/draftSession.ts";
 import { scopedNewThreadProject } from "./sidebar/appsWebSidebar.ts";
+import { newThreadRoute } from "./app/newThreadProject.ts";
 import { readUiState } from "../lib/appsWebUiState.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { CloseAppModal } from "./app/appModalReturn.ts";
@@ -320,7 +321,7 @@ const leaveThreadRoute = (state: AppState) => {
     AppRoute,
     landing === null
       ? AppRoute.Home()
-      : AppRoute.NewThread({ search: { env: landing.environmentId, project: landing.id } }),
+      : newThreadRoute(state, { environmentId: landing.environmentId, projectId: landing.id }),
   ).pipe(Command.asNoop);
 };
 
@@ -368,7 +369,7 @@ const scopedNewThreadRoute = (model: AppState) => {
   });
   return project === null
     ? null
-    : AppRoute.NewThread({ search: { env: project.environmentId, project: project.projectId } });
+    : newThreadRoute(model, { environmentId: project.environmentId, projectId: project.projectId });
 };
 
 class MoveWorkspaceFocus extends Command.Service<MoveWorkspaceFocus>()("t3/MoveWorkspaceFocus", {
@@ -610,9 +611,9 @@ const nextThreadRoute = (
 ): AppRoute => {
   if (next !== null) return threadRoute(next);
   const project = threadContextOf(state, from).project;
-  return AppRoute.NewThread({
-    search: project === null ? {} : { env: project.environmentId, project: project.id },
-  });
+  return project === null
+    ? AppRoute.NewThread({ search: {} })
+    : newThreadRoute(state, { environmentId: project.environmentId, projectId: project.id });
 };
 
 /** The app without its domain services, for whole-app tests that provide fakes. */
@@ -674,6 +675,7 @@ export const AppNoDeps = Html.component({
         authReason: "",
         pairingError: null,
         environments: [],
+        operableEnvironmentIds: [],
         environmentsReady: false,
         useInAnotherApp: null,
         promptLinkOpener: storedPromptLinkOpener.readOr(null),
@@ -847,16 +849,17 @@ export const AppNoDeps = Html.component({
         });
         // apps/web's index starts a draft whenever it is reached, not only on load, so closing
         // settings with no history (or any navigation home) lands on a new draft.
-        const landing =
-          route._tag === "Home" ? mostRecentProject(stateOf($.model, $.queries)) : null;
+        const landingState = stateOf($.model, $.queries);
+        const landing = route._tag === "Home" ? mostRecentProject(landingState) : null;
         const stepped = sidebar === null ? step : step.run(SidebarOpenPreference.set(sidebar.open));
         return landing === null
           ? stepped
           : stepped.run(
               Router.replace(
                 AppRoute,
-                AppRoute.NewThread({
-                  search: { env: landing.environmentId, project: landing.id },
+                newThreadRoute(landingState, {
+                  environmentId: landing.environmentId,
+                  projectId: landing.id,
                 }),
               ).pipe(Command.asNoop),
             );
@@ -903,6 +906,8 @@ export const AppNoDeps = Html.component({
         $.evolve({ authState: "authenticated", authReason: "" }).run(
           Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
         ),
+      ChangedOperableEnvironments: ($, { environmentIds }) =>
+        $.evolve({ operableEnvironmentIds: environmentIds }),
       ChangedEnvironments: ($, { environments }) => {
         // A remembered "Continue here" goes on once a computer is connected.
         const ready = { ...$.model, environments, environmentsReady: true };
@@ -961,8 +966,9 @@ export const AppNoDeps = Html.component({
           : step.run(
               Router.replace(
                 AppRoute,
-                AppRoute.NewThread({
-                  search: { env: landing.environmentId, project: landing.id },
+                newThreadRoute(state, {
+                  environmentId: landing.environmentId,
+                  projectId: landing.id,
                 }),
               ).pipe(Command.asNoop),
             );
@@ -1058,15 +1064,13 @@ export const AppNoDeps = Html.component({
         return $.evolve({ error: null, commandPaletteOpen: false }).run(
           Router.push(
             AppRoute,
-            AppRoute.NewThread({
-              search: {
-                env: project.environmentId,
-                project: project.projectId,
-                ...(threadGroup === undefined
-                  ? {}
-                  : { group: threadGroup.id, groupName: threadGroup.name }),
-              },
-            }),
+            newThreadRoute(
+              state,
+              project,
+              threadGroup === undefined
+                ? {}
+                : { group: threadGroup.id, groupName: threadGroup.name },
+            ),
           ).pipe(Command.asNoop),
         );
       },
@@ -1145,14 +1149,16 @@ export const AppNoDeps = Html.component({
       RequestedArchiveThread: ($, { thread }) => {
         const step = $.run(RunThreadAction.make({ thread, action: "archive" }));
         if (!isActive($.model, thread)) return step;
-        const project = threadContextOf(stateOf($.model, $.queries), thread).project;
+        const state = stateOf($.model, $.queries);
+        const project = threadContextOf(state, thread).project;
         return step.run(
           Router.push(
             AppRoute,
             project === null
               ? AppRoute.Home()
-              : AppRoute.NewThread({
-                  search: { env: project.environmentId, project: project.id },
+              : newThreadRoute(state, {
+                  environmentId: project.environmentId,
+                  projectId: project.id,
                 }),
           ).pipe(Command.asNoop),
         );
@@ -1304,16 +1310,16 @@ export const AppNoDeps = Html.component({
       ElapsedPrimaryStartupWait: ($) => {
         const step = $.evolve({ primaryWaitElapsed: true });
         const route = step.model.route;
-        const landing = landsOnDraft(route)
-          ? mostRecentProject(stateOf(step.model, $.queries))
-          : null;
+        const landingState = stateOf(step.model, $.queries);
+        const landing = landsOnDraft(route) ? mostRecentProject(landingState) : null;
         return landing === null
           ? step
           : step.run(
               Router.replace(
                 AppRoute,
-                AppRoute.NewThread({
-                  search: { env: landing.environmentId, project: landing.id },
+                newThreadRoute(landingState, {
+                  environmentId: landing.environmentId,
+                  projectId: landing.id,
                 }),
               ).pipe(Command.asNoop),
             );
@@ -1381,22 +1387,21 @@ export const AppNoDeps = Html.component({
             }),
           ).pipe(Command.asNoop),
         ),
-      RequestedNewThreadInProject: ($, { project, group }) =>
-        $.evolve({ error: null, commandPaletteOpen: false }).run(
+      RequestedNewThreadInProject: ($, { project, group, anyMachine }) => {
+        const extra = group === undefined ? {} : { group: group.id, groupName: group.name };
+        return $.evolve({ error: null, commandPaletteOpen: false }).run(
           Router.push(
             AppRoute,
-            AppRoute.NewThread({
-              search:
-                project === null
-                  ? {}
-                  : {
-                      env: project.environmentId,
-                      project: project.projectId,
-                      ...(group === undefined ? {} : { group: group.id, groupName: group.name }),
-                    },
-            }),
+            project === null
+              ? AppRoute.NewThread({ search: {} })
+              : anyMachine === true
+                ? newThreadRoute(stateOf($.model, $.queries), project, extra)
+                : AppRoute.NewThread({
+                    search: { env: project.environmentId, project: project.projectId, ...extra },
+                  }),
           ).pipe(Command.asNoop),
-        ),
+        );
+      },
       RequestedAddProject: ($, { group }) =>
         $.evolve({
           commandPaletteOpen: true,
@@ -2159,6 +2164,17 @@ export const AppNoDeps = Html.component({
             ),
           ),
         ),
+        appSignedIn(model.authState) &&
+          Subscription.make(
+            "operable-environments",
+            Environments.operateGrants.pipe(
+              Stream.map((granted) =>
+                AppMessage.ChangedOperableEnvironments({
+                  environmentIds: [...granted].flatMap(([id, operate]) => (operate ? [id] : [])),
+                }),
+              ),
+            ),
+          ),
         // apps/web's readRoutePanelsOpen: the shown thread's preview, which its right panel publishes.
         (() => {
           const thread = activeThreadOf(model);

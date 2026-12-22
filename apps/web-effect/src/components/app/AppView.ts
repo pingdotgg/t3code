@@ -47,6 +47,7 @@ import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { ThreadHandoffDialog } from "../thread/ThreadHandoff.ts";
 import { AppMessage } from "./appSchema.ts";
+import { newThreadFallbacks } from "./newThreadProject.ts";
 import { type AppState, groupedShells, shellArgs, sidebarShells } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { GitHubStarPrompt } from "./GitHubStarPrompt.ts";
@@ -690,6 +691,7 @@ export function AppView(
             refProject === null
               ? null
               : { environmentId: refProject.environmentId, projectId: refProject.id },
+          anyMachine: true,
         });
       case "RequestedNewThreadOnBranch":
         return AppMessage.RequestedNewThreadOnBranch({
@@ -1437,6 +1439,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         modelOptions: model.modelOptions,
         primaryEnvironmentId: primary,
         noPrimary: primaryId === null,
+        providerFallbacks: newThreadFallbacks(model),
         environments: page.draftEnvironments,
         draftRouting: true,
         theme: model.theme,
@@ -1470,6 +1473,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             return AppMessage.RequestedNewThreadInProject({
               project: event.project,
               ...(event.group === undefined ? {} : { group: event.group }),
+              anyMachine: true,
             });
           case "ChangedThread":
             return route._tag === "Draft"

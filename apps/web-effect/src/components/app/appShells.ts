@@ -133,6 +133,8 @@ export interface ServerConfigs {
   readonly scratchRoots: ReadonlyMap<EnvironmentId, string>;
   /** The loaded environments with a folder new projects (and clones) go in. */
   readonly newProjectEnvironments: ReadonlySet<EnvironmentId>;
+  /** Each loaded environment's config, for whether its providers can start a thread. */
+  readonly serverConfigs: ReadonlyMap<EnvironmentId, ServerConfig>;
 }
 
 const projected = new WeakMap<
@@ -199,6 +201,14 @@ export function serverConfigsOf(
         AsyncResult.isSuccess(result) && result.value.newProjectsRoot != null
           ? [result.value.environment.environmentId]
           : [],
+      ),
+    ),
+    serverConfigs: new Map(
+      [primary, ...others.map((entry) => entry.result)].flatMap(
+        (result): ReadonlyArray<readonly [EnvironmentId, ServerConfig]> =>
+          AsyncResult.isSuccess(result)
+            ? [[result.value.environment.environmentId, result.value]]
+            : [],
       ),
     ),
     modelOptions: own?.models ?? NO_MODELS,

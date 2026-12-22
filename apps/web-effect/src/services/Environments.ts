@@ -62,6 +62,7 @@ import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   sessionGrantsScope,
   sessionHasLegacyPermissions,
@@ -378,6 +379,34 @@ export const sessionGrantsScopeOnceConnected = (
     }),
     Effect.map((grants) => grants.authenticated && grants.scopes.includes(scope)),
   );
+
+/**
+ * Whether each connected environment's session grants `orchestration:operate`, read again when
+ * the connected set changes. An environment whose session could not be read is left out.
+ */
+export const operateGrants = Stream.unwrap(
+  Effect.map(Environments, (environments) =>
+    environments.entries.pipe(
+      Stream.map((entries) =>
+        entries.flatMap((entry) => (entry.phase === "connected" ? [entry.environmentId] : [])),
+      ),
+      Stream.changesWith((a, b) => a.length === b.length && a.every((id, i) => id === b[i])),
+      Stream.switchMap((ids) =>
+        Stream.fromEffect(
+          Effect.forEach(ids, (id) =>
+            environments.sessionGrants(id).pipe(
+              Effect.map((grants): ReadonlyArray<readonly [EnvironmentId, boolean]> => [
+                [id, grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope)],
+              ]),
+              Effect.orElseSucceed(() => []),
+            ),
+          ),
+        ),
+      ),
+      Stream.map((granted): ReadonlyMap<EnvironmentId, boolean> => new Map(granted.flat())),
+    ),
+  ),
+);
 
 /**
  * The scopes the host grants this session, read as apps/web's loadEnvironmentSessionState reads

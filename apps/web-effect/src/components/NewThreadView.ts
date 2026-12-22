@@ -264,6 +264,13 @@ export const NewThreadProps = Schema.Struct({
   environments: Schema.optional(Schema.Array(NewThreadEnvironment)),
   /** The project picked in the palette's "New thread in..." page; absent opens the first. */
   initialProject: Schema.optional(ScopedProjectRef),
+  /**
+   * Projects whose machine has no provider that can start a thread, with the checkout on another
+   * machine a draft opens on instead when the user picks the project but not its machine.
+   */
+  providerFallbacks: Schema.optional(
+    Schema.Array(Schema.Struct({ from: ScopedProjectRef, to: ScopedProjectRef })),
+  ),
   /** The draft session this view edits (`/draft/:draftId`); its pickers persist under the id. */
   draftId: Schema.optional(DraftId),
   /**
@@ -1073,6 +1080,13 @@ const environmentFactsOf = (queries: EnvironmentResults): EnvironmentFacts => {
     multipleModelsSupported: catalog?.multipleModelsSupported ?? false,
   };
 };
+
+/** Where a draft opens for `project` when the user did not pick its machine. */
+const withUsableProvider = (props: NewThreadProps, project: ScopedProjectRef) =>
+  props.providerFallbacks?.find(
+    ({ from }) =>
+      from.environmentId === project.environmentId && from.projectId === project.projectId,
+  )?.to ?? project;
 
 /**
  * The draft's project. A draft opened without one starts in the first project, as apps/web's
@@ -2294,7 +2308,10 @@ export const NewThreadViewNoDeps = Html.component({
       $.props.initialProject ??
       (lastUsed === undefined
         ? undefined
-        : { environmentId: lastUsed.environmentId, projectId: lastUsed.id });
+        : withUsableProvider($.props, {
+            environmentId: lastUsed.environmentId,
+            projectId: lastUsed.id,
+          }));
     const environmentId = initial?.environmentId ?? $.props.primaryEnvironmentId;
     const scratch = $.props.startWithoutProject === true;
     const project =
@@ -2410,12 +2427,18 @@ export const NewThreadViewNoDeps = Html.component({
             ...manual,
           });
     },
-    // Saved keys' files are on this machine: the draft moves only to its other projects.
-    SelectedProject: ($, { project }) =>
-      $.model.composerHasSavedKeys === true &&
-      project.environmentId !== $.model.selectedEnvironmentId
-        ? $.evolve({ picker: "none" })
-        : $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null }),
+    // A row names a project, not a machine, so it opens where a provider can start the thread.
+    // Saved keys' files are on this machine: the draft then moves only to its other projects.
+    SelectedProject: ($, { project: row }) => {
+      const staysHere = (ref: ScopedProjectRef) =>
+        $.model.composerHasSavedKeys !== true ||
+        ref.environmentId === $.model.selectedEnvironmentId;
+      const usable = withUsableProvider($.props, row);
+      const project = staysHere(usable) ? usable : row;
+      return staysHere(project)
+        ? $.evolve({ ...retarget($.model, project), loadBalancedEnvironmentId: null })
+        : $.evolve({ picker: "none" });
+    },
     // apps/web's onAutoEnvironment, once the draft's attachments are read.
     PickedAutoEnvironment: ($) => {
       const facts = environmentFactsOf($.queries);

@@ -82,6 +82,8 @@ export const AppModel = Schema.Struct({
   pairingError: Schema.NullOr(Schema.String),
   /** Every registered environment and its connection, primary first. */
   environments: Schema.Array(EnvironmentEntry),
+  /** The connected environments whose session grants `orchestration:operate`. */
+  operableEnvironmentIds: Schema.Array(EnvironmentId),
   /** apps/web's UseInAnotherAppDialogHost: the dialog is open, for this machine (`null`: primary). */
   useInAnotherApp: Schema.NullOr(Schema.Struct({ environmentId: Schema.NullOr(EnvironmentId) })),
   /** Whether the saved environments have loaded, so an empty list means none are saved. */
@@ -207,6 +209,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The `shells` query has a new result for an environment. */
   ReceivedShells: {},
   ChangedEnvironments: { environments: Schema.Array(EnvironmentEntry) },
+  ChangedOperableEnvironments: { environmentIds: Schema.Array(EnvironmentId) },
   RequestedUseInAnotherApp: { environmentId: Schema.NullOr(EnvironmentId) },
   ClosedUseInAnotherApp: {},
   ChosePromptLinkOpener: {
@@ -343,6 +346,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     project: Schema.NullOr(ScopedProjectRef),
     /** A group draft's group, which the fresh draft keeps. */
     group: Schema.optional(ThreadGroup),
+    /**
+     * The user named the project but not its machine, so the draft may open on another checkout
+     * whose machine has a provider that can start it.
+     */
+    anyMachine: Schema.optional(Schema.Boolean),
   },
   /** F6 (forward) or Shift+F6: apps/web's workspace focus cycle. */
   PressedWorkspaceFocusKey: { backward: Schema.Boolean },

@@ -12,8 +12,17 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
-import { project, PULL_REQUESTS, pullRequest, thread } from "../testkit/FakeServer.ts";
-import { makePlayApp } from "../testkit/PlayApp.ts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import {
+  codex,
+  CODEX_ENCODED,
+  project,
+  provider,
+  PULL_REQUESTS,
+  pullRequest,
+  thread,
+} from "../testkit/FakeServer.ts";
+import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const buildBox = EnvironmentId.make("build-box");
@@ -223,4 +232,98 @@ it.effect("a thread row names its subfolder project, not its repository group", 
       ),
     ),
   ),
+);
+
+/** The repository on both machines, where this one's only provider is signed out. */
+const signedOutHereApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/threads/local-thread",
+    primary: {
+      serverConfig: {
+        providers: [
+          provider({
+            ...CODEX_ENCODED,
+            status: "error",
+            auth: { status: "unauthenticated" },
+          }),
+        ],
+      },
+      shell: {
+        projects: [
+          project({
+            id: "proj-local",
+            title: "T3",
+            hasCustomTitle: true,
+            workspaceRoot: "/workspace/t3code",
+            repositoryIdentity: t3code,
+          }),
+        ],
+        threads: [thread({ id: "local-thread", projectId: "proj-local", title: "Local thread" })],
+      },
+    },
+    saved: [
+      {
+        environmentId: buildBox,
+        label: "Build box",
+        serverConfig: { providers: [codex] },
+        shell: {
+          projects: [
+            project({
+              id: "proj-box",
+              title: "t3code-box",
+              workspaceRoot: "/srv/t3code",
+              repositoryIdentity: t3code,
+            }),
+          ],
+        },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+it.effect("a new thread opens on the machine with a usable provider when this one has none", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* settings.updateClientSettings({ boringSidebarEnabled: true });
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const onBuildBox = Locator.inside(
+      HtmlLocator.role("button", { name: "Run on" }),
+      Locator.text("Build box"),
+    );
+    const backToThread = router.push(
+      threadRoute({
+        environmentId: PRIMARY_ENVIRONMENT_ID,
+        threadId: ThreadId.make("local-thread"),
+      }),
+    );
+
+    yield* play.expect(row("Local thread")).toExist();
+    yield* play.click(
+      Locator.inside(
+        HtmlLocator.role("complementary", { name: "Sidebar" }),
+        HtmlLocator.role("button", { name: "New thread in T3" }),
+      ),
+    );
+    yield* play.expect(onBuildBox).toExist();
+
+    // The thread header's project button.
+    yield* backToThread;
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-chat-header", "true"),
+        HtmlLocator.role("button", { name: "New thread in T3" }),
+      ),
+    );
+    yield* play.expect(onBuildBox).toExist();
+
+    // Mod+Shift+O starts in the last used project, which is this machine's.
+    yield* backToThread;
+    yield* play.press("o", {
+      ...(isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true }),
+      shift: true,
+    });
+    yield* play.expect(onBuildBox).toExist();
+  }).pipe(Effect.provide(signedOutHereApp)),
 );
