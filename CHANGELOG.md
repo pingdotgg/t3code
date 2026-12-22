@@ -2,6 +2,13 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.83] - 2026-12-22
+
+- **Restarts no longer overload the computer:** after a restart, at most 12 resumed threads work at once. The rest wait for one to finish or to need your answer, and at most four start together. A new message still starts right away, and subagents never wait for a place.
+- **Switching a waiting thread to another worktree cancels its automatic resume.** Send a message to continue there. While a resumed turn is starting, the switch is refused until you stop the turn.
+- **Models:** Claude Opus 5.6 and Sonnet 5.6 are available, and usage totals price the Claude 5 models without a live rate table.
+- Merged T3 Code upstream through `029e485b9a`.
+
 ## [0.1.17-pr.16076.82] - 2026-12-22
 
 - **Control Plane:** pending decisions come first in a simpler page split into Inbox, Audit log, Usage, Agents and Memory. Each tab loads its data when you first open it.
