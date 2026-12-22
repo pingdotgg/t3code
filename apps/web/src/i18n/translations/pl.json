@@ -7393,6 +7393,8 @@
   "b10f802fa3f8a882": "Spróbuj odpowiedzieć po rozwiązaniu problemu z połączeniem lub oczekującymi danymi.",
   "837993cecee361ca": "Rozmowa",
   "8199deb7ae65312b": "Wątek nadrzędny",
+  "da7eaac788ee189c": ["Sforkowane z: ", ["title"]],
+  "9387a8ef7971f6fa": ["Uruchomione przez: ", ["title"]],
   "0e6e50ef4a7327bf": "Krok uruchomienia przepływu pracy",
   "dbd3febb5f3e109a": "Otwórz uruchomienie",
   "687716a9a272fdbc": ["Nie udało się pobrać ", ["name"]],
@@ -7402,6 +7404,8 @@
   "730483f0d07d3c11": "Kompozytor jest zajęty; spróbuj ponownie, gdy będzie gotowy.",
   "271a3606de81e9f3": "Wiadomości z aplikacji wymagają uruchomionego wątku.",
   "94dd8557c6472b2a": "Nie udało się wysłać wiadomości aplikacji.",
+  "b0cfab8608b4fb40": ["Otwórz uruchomienie przepływu pracy: ", ["title"]],
+  "06833c1a3d034eac": "Wątek źródłowy",
   "a3bf0c85c10be78d": "Czaty boczne nie mogą uruchamiać czatów bocznych.",
   "809d0e3585ae77f9": "Wątki subagentów nie mogą uruchamiać czatów bocznych.",
   "2bf8fbd744403f7e": "Czaty boczne nie są jeszcze gotowe. Spróbuj ponownie za chwilę.",
@@ -11446,7 +11450,6 @@
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
   "49414ffb9aed57ab": "Usuń z kolejki",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
-  "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "6f0e108a57a89d78": "Pull requesty niedostępne",
   "41a63028636d3638": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać pull requesty.",
@@ -11876,6 +11879,7 @@
   "70821a606b7a7b4f": "Zatrzymaj cały przepływ pracy",
   "14172f88d51d8511": "Niepowodzenie",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
+  "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
   "46a1f59b084a6fbe": "Rozpoczynanie",
   "9d5919ee08628e3e": "W toku",
   "e5a415ec6e6134ad": "W kolejce",
@@ -11900,13 +11904,8 @@
   "a0670e2dc3d3c7af": ["Otwórz na ", ["label"]],
   "658f0fb266dfb29d": "Nie udało się otworzyć wątku nadrzędnego",
   "7e2cba596d81ca14": "Wątek nadrzędny został usunięty",
-  "d31763024acacb68": [
-    "Oddelegowano z ",
-    ["label"],
-    ". Połącz się z nim, aby otworzyć wątek nadrzędny."
-  ],
-  "31c8f30f37ec949b": "Oddelegowano z powiązanego środowiska. Połącz się z nim, aby otworzyć wątek nadrzędny.",
   "a11ac76703e592b9": ["Otwórz agenta nadrzędnego na ", ["label"]],
+  "d888e308d64709c6": "Otwórz agenta nadrzędnego w powiązanym środowisku",
   "2f1833ad03b2c8e2": "Poprzedni agenci",
   "a5e8accd9ab1ecdd": "Nie udało się scalić z powrotem",
   "23d9cb78e50a71b5": "Nie udało się rozłączyć sesji agenta",
@@ -12022,6 +12021,7 @@
   "ff8499f923b0d7d6": "Wątek przeniesiony z",
   "f58539dda26ef3a3": "Wątek przeniesiony",
   "bec2ae5558e973aa": "z innego komputera",
+  "dd551f89d570c20b": "Otwórz pierwotny wątek",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Migawka jest za duża, aby ją skopiować.",
   "dfcaa7a8efd41b6e": "Ty",
@@ -12147,6 +12147,7 @@
     }
   ],
   "91aadfc843c600de": "Zweryfikuj konto Google",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "odpowiedź z:" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Otwórz czat",
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
@@ -20461,6 +20462,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Zaplanowane przez:", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Dostawy",
   "fdf273ca647a967f": "Usuń",
   "bb8f728be563f991": [
