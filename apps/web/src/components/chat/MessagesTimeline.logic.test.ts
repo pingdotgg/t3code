@@ -361,6 +361,53 @@ describe("deriveMessagesTimelineRows", () => {
     });
   });
 
+  it("collapses adjacent non-failed compaction rows in the same active run", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const last = fixture.visibleTurnItems.at(-1)!;
+    const lastItem = last.item;
+    if (lastItem.type !== "assistant_message") throw new Error("Expected assistant fixture");
+    const item = <T extends Record<string, unknown>>(id: string, ordinal: number, fields: T) => ({
+      ...last,
+      sourceItemId: `${last.sourceItemId}:${id}` as typeof last.sourceItemId,
+      item: { ...lastItem, id: `${lastItem.id}:${id}` as typeof lastItem.id, ordinal, ...fields },
+    });
+    const compact = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+      item(id, ordinal, { type: "compaction" as const, status, driver: null });
+    const cmd = item("cmd", 11, {
+      type: "command_execution" as const,
+      status: "completed" as const,
+      input: "ls",
+      output: "ok",
+      exitCode: 0,
+    });
+    const rows = (extra: ReadonlyArray<typeof cmd | ReturnType<typeof compact>>, zen = false) =>
+      deriveMessagesTimelineRows({
+        isWorking: true,
+        runningRunId: fixture.runId,
+        activeTurnStartedAt: fixture.time(5),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...(zen ? { toolCallVisibility: "zen" as const } : {}),
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [...fixture.visibleTurnItems.slice(0, -1), ...extra],
+          optimisticMessages: [],
+        }),
+      })
+        .filter((row) => row.kind === "context-compaction")
+        .map((row) => ({ active: row.active, failed: row.failed ?? false, label: row.label }));
+
+    expect(rows([compact("c1", 10, "completed"), compact("c2", 11, "running")])).toEqual([
+      { active: true, failed: false, label: "Compacting context" },
+    ]);
+    expect(rows([compact("c1", 10, "completed"), cmd, compact("c2", 12, "running")], true)).toEqual(
+      [{ active: true, failed: false, label: "Compacting context" }],
+    );
+    expect(rows([compact("c1", 10, "failed"), compact("c2", 11, "running")])).toEqual([
+      { active: false, failed: true, label: "Context compaction failed" },
+      { active: true, failed: false, label: "Compacting context" },
+    ]);
+  });
+
   it("rewinds the first visible run to thread start after a rewind", () => {
     const checkpoint = {
       runId: "turn-1" as never,
@@ -3101,6 +3148,84 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps a long answer visible when a delegated task wakes the thread after it", () => {
+  const time = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  const work = (id: string, run: string, second: number, wake = false): TimelineEntry => ({
+    kind: "work",
+    id,
+    createdAt: time(second),
+    entry: {
+      id,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      label: id,
+      tone: "info",
+      ...(wake
+        ? {
+            itemType: "notification" as const,
+            projectedItem: {
+              item: {
+                type: "notification",
+                source: { kind: "delegated_task", taskIds: ["review"] },
+                outcome: "completed",
+              },
+            } as never,
+          }
+        : {}),
+    },
+  });
+  const answer = (id: string, run: string, second: number, text: string): TimelineEntry => ({
+    kind: "message",
+    id,
+    createdAt: time(second),
+    message: {
+      id: MessageId.make(id),
+      role: "assistant",
+      text,
+      runId: RunId.make(run),
+      createdAt: time(second),
+      updatedAt: time(second),
+      streaming: false,
+    },
+  });
+  const ids = deriveMessagesTimelineRows({
+    timelineEntries: [
+      work("delegate", "initial", 1),
+      {
+        kind: "event",
+        id: "child-review",
+        createdAt: time(2),
+        projectedItem: {
+          item: { type: "subagent", runId: "initial", subagentId: "review", status: "completed" },
+        } as never,
+      },
+      answer(
+        "summary",
+        "initial",
+        5,
+        "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+      ),
+      work("review", "wake", 20, true),
+      work("check-size", "wake", 21),
+      work("read-logs", "wake", 22),
+      answer("status", "wake", 25, "The review approved the PR. Checking the test logs now."),
+    ],
+    latestRun: {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: time(20),
+      completedAt: time(25),
+    },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+  }).map((row) => row.id);
+  expect(ids).toContain("summary");
+  expect(ids).toContain("status");
+  expect(ids).not.toContain("read-logs");
+});
 
 it("leaves the idle gap before a delegated task wakes the thread out of the worked time", () => {
   const at = (hour: number, second: number) =>

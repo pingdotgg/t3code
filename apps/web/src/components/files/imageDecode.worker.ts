@@ -2,6 +2,17 @@ import { loadHeicDecoder } from "../../lib/heicDecoder";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const MAX_PIXELS = 32_000_000;
+const GRAY8_LUT = (() => {
+  const lut = new Uint32Array(256);
+  const bytes = new Uint8Array(lut.buffer);
+  for (let i = 0; i < 256; i++) {
+    bytes[i * 4] = i;
+    bytes[i * 4 + 1] = i;
+    bytes[i * 4 + 2] = i;
+    bytes[i * 4 + 3] = 255;
+  }
+  return lut;
+})();
 
 function validateTiffMetadata(bytes: ArrayBuffer) {
   const view = new DataView(bytes);
@@ -195,20 +206,59 @@ async function decode(bytes: ArrayBuffer, heif: boolean) {
   const rgba = new Uint8ClampedArray(pixels * 4);
   const scale = image.bitsPerSample === 16 ? 257 : 1;
   const palette = image.palette;
+  // Match libtiff: keep 0-255 color maps unscaled and shift 16-bit maps right by 8.
+  const paletteShift = palette?.every((color) => color.every((value) => value < 256)) ? 0 : 8;
   const alpha = image.alpha;
   const rgb = image.type === 2;
   // The tiff decoder inverts every WhiteIsZero sample, alpha included.
   const invertAlpha = alpha && image.type === 0;
-  // 8-bit RGBA is already in canvas order.
+  // 8-bit RGBA is already in canvas order; specialize the other common 8-bit non-alpha layouts.
   if (!palette && rgb && alpha && scale === 1 && components === 4 && data.length === rgba.length)
     rgba.set(data);
-  else
+  else if (
+    !palette &&
+    rgb &&
+    !alpha &&
+    scale === 1 &&
+    components === 3 &&
+    data.length >= pixels * 3
+  ) {
+    for (let src = 0, dst = 0, end = pixels * 4; dst < end; src += 3, dst += 4) {
+      rgba[dst] = data[src]!;
+      rgba[dst + 1] = data[src + 1]!;
+      rgba[dst + 2] = data[src + 2]!;
+      rgba[dst + 3] = 255;
+    }
+  } else if (
+    !palette &&
+    !rgb &&
+    !alpha &&
+    scale === 1 &&
+    components === 1 &&
+    data.length >= pixels
+  ) {
+    const out32 = new Uint32Array(rgba.buffer);
+    for (let pixel = 0; pixel < pixels; pixel++) out32[pixel] = GRAY8_LUT[data[pixel]!]!;
+  } else if (palette && !alpha && scale === 1 && components === 1 && data.length >= pixels) {
+    const lut = new Uint32Array(palette.length);
+    const lutBytes = new Uint8ClampedArray(lut.buffer);
+    for (let i = 0; i < palette.length; i++) {
+      const color = palette[i]!;
+      lutBytes[i * 4] = color[0]! >> paletteShift;
+      lutBytes[i * 4 + 1] = color[1]! >> paletteShift;
+      lutBytes[i * 4 + 2] = color[2]! >> paletteShift;
+      lutBytes[i * 4 + 3] = 255;
+    }
+    const fallback = GRAY8_LUT[0]!;
+    const out32 = new Uint32Array(rgba.buffer);
+    for (let pixel = 0; pixel < pixels; pixel++) out32[pixel] = lut[data[pixel]!] ?? fallback;
+  } else
     for (let pixel = 0; pixel < pixels; pixel++) {
       const index = pixel * components;
       if (palette) {
         const color = palette[data[index]!] ?? [0, 0, 0];
         for (let channel = 0; channel < 3; channel++)
-          rgba[pixel * 4 + channel] = color[channel]! / 257;
+          rgba[pixel * 4 + channel] = color[channel]! >> paletteShift;
       } else if (rgb) {
         for (let channel = 0; channel < 3; channel++)
           rgba[pixel * 4 + channel] = data[index + channel]! / scale;
