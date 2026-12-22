@@ -304,8 +304,25 @@ async function startTrackedAgentLiveActivity(
   const expected = generation;
   const start = platform
     .startAgentLiveActivity(propsJson, staleDateMs)
-    .then((activityId) => {
-      if (activityId && expected === generation && !registeredActivityIds.has(activityId)) {
+    .then(async (activityId) => {
+      if (!activityId) return activityId;
+      if (expected !== generation || !isLiveActivitiesEnabled()) {
+        endedUnregisteredActivityIds.add(activityId);
+        let canEndAll = session === null;
+        if (!canEndAll) {
+          try {
+            const activeIds = platform.getActiveAgentLiveActivityIds();
+            canEndAll = activeIds.length === 1 && activeIds[0] === activityId;
+          } catch {
+            canEndAll = false;
+          }
+        }
+        if (canEndAll) {
+          await platform.endAllAgentLiveActivities().catch(() => undefined);
+        }
+        return undefined;
+      }
+      if (!registeredActivityIds.has(activityId)) {
         unregisteredStartedActivityIds.add(activityId);
         if (currentAppState() === "background") {
           void cleanupUnregisteredLiveActivitiesInBackground().catch(() => undefined);
