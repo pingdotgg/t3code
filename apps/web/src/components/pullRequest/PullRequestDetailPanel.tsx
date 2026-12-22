@@ -172,7 +172,6 @@ import {
   type PullRequestChatSubject,
   type PullRequestFinding,
   shouldLoadPullRequestActivity,
-  shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
 import {
@@ -848,36 +847,34 @@ export function PullRequestDetailPanel({
   const shownHeadSha = seenHead.sha ?? detail?.headSha;
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
-  const [activityRevision, setActivityRevision] = useState<{
+  const [shownRevision, setShownRevision] = useState<{
     readonly key: string;
     readonly updatedAt: string;
   } | null>(null);
-  const [activityRevalidations, setActivityRevalidations] = useState(0);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
     loadActivity &&
     coreUpdatedAt !== null &&
-    (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
+    (shownRevision?.key !== tabScopeKey || shownRevision.updatedAt !== coreUpdatedAt)
   ) {
-    const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
-    if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
-      setActivityRevision(next);
-    } else if (!activityQuery.isPending) {
-      // Interrupting a mutation's activity refresh can leave SWR displaying stale data.
-      setActivityRevision(next);
-      setActivityRevalidations((count) => count + 1);
-      setRefreshToken((token) => token + 1);
-    }
+    setShownRevision({ key: tabScopeKey, updatedAt: coreUpdatedAt });
+    if (shownRevision?.key === tabScopeKey) setRefreshToken((token) => token + 1);
   }
-  const revalidateActivity = useEffectEvent(() => {
-    if (loadActivity) activityQuery.refresh();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
+  const observeShownRevision = useEffectEvent((updatedAt: string) =>
+    pullRequestEnvironment.observeRevision(
+      appAtomRegistry,
+      { environmentId, input: reference },
+      updatedAt,
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a list row or summary can show a newer revision before the detail query answers
   useEffect(() => {
-    if (activityRevalidations > 0) revalidateActivity();
-  }, [activityRevalidations]);
+    if (shownRevision?.key === tabScopeKey) observeShownRevision(shownRevision.updatedAt);
+  }, [shownRevision, tabScopeKey]);
   useLiveRefresh(
     () => {
+      // Returning to a stale detail already reads it again; a second read would cancel that one.
+      if (detailQuery.isPending) return false;
       detailQuery.refresh();
     },
     { key: `pull-request:${environmentId}:${pullRequestKey}` },

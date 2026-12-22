@@ -4,6 +4,7 @@ import {
   ProjectId,
   PullRequestOperationError,
   type PullRequestRef,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -1345,6 +1346,102 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
       );
     });
+  });
+
+  it.effect("[#62978] re-reads comments once when a closed pull request returns changed", () => {
+    const revision = (updatedAt: string, commentCount: number) => ({
+      detail: makeDetail({ number: 7, updatedAt }),
+      commentCount,
+    });
+    const page = [
+      { kind: "detail", as: "detail", input: ROUTING_REF },
+      { kind: "activity", as: "activity", input: ROUTING_REF },
+    ] as const;
+    // A hover loads the new detail while the page is closed.
+    const hover = [
+      PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "hover", input: ROUTING_REF }], {
+        load: "none",
+      }),
+      PullRequests.refreshAtom("hover", { execute: true }),
+      PullRequests.unmount(["hover"]),
+    ];
+    return Story.make({ name: "pr-closed-comments", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({
+        refreshStream: "silent",
+        ...revision("2026-12-01T00:00:00Z", 0),
+        gate: "activity",
+        holdsDetail: true,
+      }),
+      PullRequests.openClient(),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "none" }),
+      PullRequests.awaitAtom("detail", "settled"),
+      PullRequests.awaitHostGate(ORIGIN_HOST, "activity"),
+      // The comments answer only after the page closed.
+      PullRequests.unmount(["detail", "activity"]),
+      PullRequests.releaseHostGate(ORIGIN_HOST, "activity"),
+      Story.settle(8),
+
+      PullRequests.configureHost(ORIGIN_HOST, {
+        ...revision("2026-12-01T01:00:00Z", 1),
+        gate: null,
+      }),
+      ...hover,
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "getResultSuspend" }),
+      PullRequests.expectAtom("activity", { commentCount: 1 }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+
+      // A failed read keeps the old comments, and the next visit tries again.
+      PullRequests.configureHost(ORIGIN_HOST, {
+        ...revision("2026-12-01T02:00:00Z", 2),
+        failActivity: RUN_ACTION_LOST,
+      }),
+      PullRequests.refreshAtom("detail", { execute: true }),
+      PullRequests.awaitAtom("activity", "settled"),
+      PullRequests.expectAtom("activity", { _tag: "Failure" }, { raw: true }),
+      PullRequests.expectAtom("activity", { commentCount: 1 }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
+      PullRequests.unmount(["detail", "activity"]),
+      PullRequests.configureHost(ORIGIN_HOST, { failActivity: null }),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "none" }),
+      PullRequests.awaitAtom("activity", (value) => value !== null),
+      Story.settle(8),
+      PullRequests.expectAtom("activity", { _tag: "Success", waiting: false }, { raw: true }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 4 }),
+    );
+  });
+
+  it.effect("[#62978] re-reads old comments on return only where no revision dates them", () => {
+    const page = (number: number) =>
+      [
+        { kind: "detail", as: `detail${number}`, input: { ...ROUTING_REF, number } },
+        { kind: "activity", as: `activity${number}`, input: { ...ROUTING_REF, number } },
+      ] as const;
+    const visit = (number: number) => [
+      PullRequests.mount(ORIGIN_HOST, page(number)),
+      Story.settle(8),
+      PullRequests.unmount([`detail${number}`, `activity${number}`]),
+    ];
+    const provider = (kind: string) =>
+      PullRequests.configureHost(ORIGIN_HOST, {
+        patchDetail: { provider: SourceControlProviderKind.make(kind) },
+      });
+    return Story.make({ name: "pr-undated-comments", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({ refreshStream: "silent", detail: makeDetail({ number: 1 }) }),
+      PullRequests.openClient(),
+      ...visit(7),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+      provider("azure-devops"),
+      ...visit(8),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+
+      PullRequests.advanceWallClock(90_000),
+      ...visit(8),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
+      provider("github"),
+      ...visit(7),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
+    );
   });
 
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {

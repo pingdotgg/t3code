@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -596,10 +597,10 @@ function runInEnvironment<A, E, R>(
 }
 
 /**
- * `Atom.makeRefreshOnSignal` subscribes to the signal, so a query that outlives its view on an
- * idle TTL still re-runs on every change. Reading the signal as a dependency instead lets the
- * registry re-run a mounted query right away and only mark an idle one stale, which then
- * refreshes on its next read.
+ * `Atom.makeRefreshOnSignal` subscribes to the signal and the query. A subscription counts as a
+ * reader, so a query that outlives its view on an idle TTL still re-runs on every change, poll and
+ * reconnect. Reading both as dependencies instead lets the registry re-run a mounted query right
+ * away and only mark an idle one stale, which then refreshes on its next read.
  */
 const refreshOnSignalWhileRead =
   <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean) =>
@@ -612,40 +613,64 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
-        const cacheAtom = self.initialValueTarget ?? self;
-        const wasLive = get.registry.getNodes().has(cacheAtom);
-        get.subscribe(self, (value) => get.setSelf(value));
+        const cache = get.registry.getNodes().get(self.initialValueTarget ?? self);
         const changed =
-          wasLive &&
+          cache !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) get.refresh(self);
-        return get.once(self);
+        // Checks the held value: reading a stale `self` runs it, and the refresh would run it again.
+        if (changed && !Option.exists(cache.valueOption(), isFinal)) get.refresh(self);
+        return get(self);
       },
       { initialValueTarget: self },
     );
   };
 
-const refreshEveryUntilFinal =
-  <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
-  <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
-    Atom.transform(
-      self,
-      (get) => {
-        const value = get(self);
-        if (!isFinal(value)) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
-          get.addFinalizer(() => clearTimeout(handle));
-        }
-        return value;
-      },
-      { initialValueTarget: self },
-    );
+/** How long a request may stay unanswered before a poll sends it again. */
+const UNANSWERED_POLL_MS = 60_000;
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+/**
+ * Runs a query again `intervalMs` after each answer, until `isFinal` holds. The timer belongs to
+ * the cached answer, so one that lands after its last reader left expires too. An answer that
+ * nobody reads only turns stale, and the next read runs the query.
+ */
+const refreshEveryUntilFinal = (
+  get: Atom.AtomContext,
+  intervalMs: number,
+  isFinal: () => boolean,
+) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  get.addFinalizer(() => {
+    disposed = true;
+    clearTimeout(timer);
+  });
+  const schedule = (delayMs: number) =>
+    Effect.sync(() => {
+      clearTimeout(timer);
+      // An interrupted run settles after its atom was disposed.
+      if (disposed) return;
+      // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
+      timer = setTimeout(() => {
+        if (!isFinal()) get.refreshSelf();
+      }, delayMs);
+    });
+  // An answer slower than the interval must not be interrupted by its own poll.
+  return <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    schedule(Math.max(intervalMs, UNANSWERED_POLL_MS)).pipe(
+      Effect.andThen(run),
+      Effect.ensuring(schedule(intervalMs)),
+    );
+};
+
+const isStale = (
+  result: AsyncResult.AsyncResult<unknown, unknown>,
+  staleTimeMs: number,
+  retryFailure: boolean,
+) => {
   if (result.waiting) return false;
+  if (retryFailure && result._tag === "Failure") return true;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
   if (success?._tag !== "Success") return result._tag === "Failure";
@@ -657,9 +682,10 @@ const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs:
  * Stale-while-revalidate on every mount. `Atom.swr` checks only when its node builds, which an idle
  * TTL skips on a remount; this layer has no TTL (a transform drops it) while `self` keeps the cache.
  * It reads `self` as a dependency, not a subscription, so `self` goes idle with its last reader.
+ * `retryFailure` also refetches after a failed refresh whose previous answer is still fresh.
  */
 export const revalidateOnMount =
-  (staleTimeMs: number) =>
+  (staleTime: number | ((registry: AtomRegistry.AtomRegistry) => number), retryFailure = false) =>
   <A, E>(
     self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
@@ -667,7 +693,13 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (Option.isNone(get.self()) && isStale(current, staleTimeMs)) {
+        const stale = (result: AsyncResult.AsyncResult<A, E>) =>
+          isStale(
+            result,
+            typeof staleTime === "number" ? staleTime : staleTime(get.registry),
+            retryFailure,
+          );
+        if (Option.isNone(get.self()) && stale(current)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -675,7 +707,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isStale(get.once(self), staleTimeMs)) get.refresh(self);
+            if (active && stale(get.once(self))) get.refresh(self);
           }, 0);
         }
         return current;
@@ -811,6 +843,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = queryConnectionAtoms(runtime);
+  const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
+    options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -906,12 +940,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           }
         };
         const onAnswer = options.onAnswer;
+        const polled =
+          options.refreshIntervalMs === undefined
+            ? identity
+            : refreshEveryUntilFinal(get, options.refreshIntervalMs, () =>
+                Option.exists(get.self<AsyncResult.AsyncResult<A, unknown>>(), isFinal),
+              );
         const answer = () =>
           onAnswer === undefined
-            ? execute().pipe(Effect.map(share))
+            ? execute().pipe(Effect.map(share), polled)
             : execute().pipe(
                 Effect.map(share),
                 Effect.tap((value) => onAnswer(target, value, get.registry)),
+                polled,
               );
         if (!options.persistence) return answer();
         const persistence = options.persistence;
@@ -953,19 +994,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     const cache = cacheFamily(key);
     let entry = entriesByCache.get(cache);
     if (entry === undefined) {
-      const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
-        options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
-      // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
-      // polling and drop their subscription to `cache` immediately while `cache` stays warm.
-      const intervalQuery =
-        options.refreshIntervalMs === undefined
-          ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+      // The trigger wrapper stays outside the cache TTL so an unmounted query drops the signal
+      // immediately while `cache` stays warm.
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
-          ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          ? cache
+          : cache.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }

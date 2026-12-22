@@ -323,6 +323,7 @@ const defaultHostConfig = (traceLabel: string) => {
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
+    failActivity: null as PullRequestOperationError | null,
     failMutation: null as PullRequestOperationError | null,
     failRunActionOnExpectedAccountId: null as {
       readonly expectedAccountId: string;
@@ -330,8 +331,11 @@ const defaultHostConfig = (traceLabel: string) => {
     } | null,
     runActionReply: "null" as "null" | "summary-reply" | "update-state-and-push-refresh",
     actionReply: ACTION_REPLY,
-    gate: null as "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
+    gate: null as "activity" | "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
     gateDetailOnRead: null as number | null,
+    /** Answers a lenient detail read with the previous answer, as the server does. */
+    holdsDetail: false,
+    commentCount: 0,
     hold: null as "detail" | "summary" | "stack" | "checksAfterFirst" | null,
     incrementObservedAtOnRead: false,
     listEmptyForMerged: false,
@@ -365,6 +369,7 @@ const makeGates = () => ({
   secondOriginProbe: makeGate(),
   invalidation: makeGate(),
   detail: makeGate(),
+  activity: makeGate(),
   mutation: makeGate(),
   stackRead: makeGate(),
 });
@@ -399,6 +404,7 @@ const makeHostSim = (environmentId: EnvironmentId, traceLabel: string) =>
       refreshStream: undefined as RpcStreamRecorder<PullRequestRefreshSignalType> | undefined,
       linkedThreadStream: undefined as RpcStreamRecorder<number> | undefined,
       refreshSubOffset: 0,
+      heldDetail: undefined as PullRequestDetail | undefined,
       readLog: [] as Array<string>,
       counts: makeHostCounts(),
       reportedStates: yield* Queue.unbounded<unknown>(),
@@ -433,6 +439,7 @@ interface MountedAtomEntry {
   readonly atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
   readonly awaitResult: (suspendOnWaiting?: boolean) => Effect.Effect<void, ClientStoryStepError>;
   readonly answeredAtom?: Atom.Atom<boolean>;
+  readonly unmount?: () => void;
 }
 
 const makeMountedEntry = <A, E>(
@@ -604,7 +611,7 @@ const applyHostOptions = (sim: HostSim, patch: HostSimOptions) => {
 const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) => {
   const cfg = sim.config;
   const isSymmetric = () => cfg.role === "symmetric";
-  const waitGate = (name: "probe" | "mutation") =>
+  const waitGate = (name: "probe" | "mutation" | "activity") =>
     Effect.gen(function* () {
       yield* Deferred.succeed(sim.gates[name].started, undefined);
       yield* Deferred.await(sim.gates[name].release);
@@ -695,6 +702,7 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       const payload = (request.payload ?? {}) as {
         readonly number?: number;
         readonly repository?: string;
+        readonly allowStale?: boolean;
       };
       recordRead("detail", "detail");
       if (cfg.crossRepo !== null && payload.repository === cfg.crossRepo.repository) {
@@ -732,7 +740,9 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
         }).pipe(Effect.ensuring(Deferred.succeed(gate.settled, undefined)));
         return;
       }
-      replyOk(socket, request.id, enc.detail(snapshot));
+      const held = cfg.holdsDetail && payload.allowStale !== false ? sim.heldDetail : undefined;
+      sim.heldDetail = snapshot;
+      replyOk(socket, request.id, enc.detail(held ?? snapshot));
     });
   });
 
@@ -774,17 +784,23 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     sim.counts.listStats += 1;
     return enc.listStats({ stats: [] });
   });
-  onSync(WS_METHODS.pullRequestsActivity, () => {
-    sim.counts.activity += 1;
-    return enc.activity({
-      comments: [],
-      commentCount: 0,
-      commentsTruncated: false,
-      reviewThreads: [],
-      commits: [],
-      reactions: [],
-    });
-  });
+  host.setRpcHandler(WS_METHODS.pullRequestsActivity, ({ socket, request }) =>
+    Effect.gen(function* () {
+      sim.counts.activity += 1;
+      const { commentCount } = cfg;
+      if (cfg.gate === "activity") yield* waitGate("activity");
+      if (cfg.failActivity !== null) return failPr(socket, request.id, cfg.failActivity);
+      const activity = enc.activity({
+        comments: [],
+        commentCount,
+        commentsTruncated: false,
+        reviewThreads: [],
+        commits: [],
+        reactions: [],
+      });
+      replyOk(socket, request.id, activity);
+    }),
+  );
   onSync(WS_METHODS.pullRequestsLabelCandidates, () => enc.labelCandidates(cfg.labelCandidates));
   onSync(WS_METHODS.pullRequestsReportState, (payload) => {
     Queue.offerUnsafe(sim.reportedStates, payload);
@@ -1108,6 +1124,12 @@ const expectMapCounts = <K extends string | number>(
   for (const [k, n] of Object.entries(expected)) expect(actual.get(parseKey(k)) ?? 0).toBe(n);
 };
 
+const advanceDateNow = (ms: number) => {
+  // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
+  const now = Date.now() + ms;
+  return vi.spyOn(Date, "now").mockReturnValue(now);
+};
+
 export const PullRequests = {
   ORIGIN_HOST,
   LOCAL_HOST,
@@ -1295,11 +1317,9 @@ export const PullRequests = {
           const session = requireClient(state, options.client);
           for (const spec of specs) {
             const entry = mountSpecEntry(session, hostRef.environmentId, spec);
-            session.mounted.set(spec.as, entry);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(session.registry.mount(entry.atom)),
-            );
+            const unmount = session.registry.mount(entry.atom);
+            session.mounted.set(spec.as, { ...entry, unmount });
+            yield* Scope.addFinalizer(session.scope, Effect.sync(unmount));
             if (spec.kind === "retainedList" || loadMode === "none") continue;
             if (loadMode === "execute") {
               yield* Effect.promise(() => executeAtomQuery(session.registry, entry.atom));
@@ -1309,6 +1329,14 @@ export const PullRequests = {
           }
         }),
     );
+  },
+
+  unmount(names: ReadonlyArray<string>, options?: { readonly client?: string }): StoryStep {
+    return doStep(`unmount ${names.join(", ")}`, (state) => {
+      const session = requireClient(state, options?.client);
+      for (const name of names) requireMounted(session, name).unmount?.();
+      return flushRegistry(session.registry);
+    });
   },
 
   refreshAtom(
@@ -1439,7 +1467,7 @@ export const PullRequests = {
     );
   },
 
-  releaseHostGate(hostRef: HostRef, gate: "probe" | "detail" | "mutation"): StoryStep {
+  releaseHostGate(hostRef: HostRef, gate: "probe" | "detail" | "mutation" | "activity"): StoryStep {
     return doStep(`release gate '${gate}' on ${hostRef.environmentId}`, (state) =>
       Effect.gen(function* () {
         const g = requireHostSim(state, hostRef).gates[gate];
@@ -1528,6 +1556,15 @@ export const PullRequests = {
   advanceFakeTimers(ms: number): StoryStep {
     return doStep(`advance fake timers by ${ms}ms`, () =>
       Effect.sync(() => void vi.advanceTimersByTime(ms)).pipe(Effect.andThen(Effect.yieldNow)),
+    );
+  },
+
+  advanceWallClock(ms: number): StoryStep {
+    return doStep(`advance the wall clock by ${ms}ms`, () =>
+      Effect.acquireRelease(
+        Effect.sync(() => advanceDateNow(ms)),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      ).pipe(Effect.asVoid),
     );
   },
 
