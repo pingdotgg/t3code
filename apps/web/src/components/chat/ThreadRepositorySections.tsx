@@ -92,8 +92,7 @@ const RepositorySection = memo(function RepositorySection(props: {
     }),
   );
   const summary = repositorySectionSummary(status.data);
-  const expandable = props.showActions || props.removable;
-  const expanded = props.expanded && expandable;
+  const expanded = props.expanded;
   const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   const bodyId = `thread-repository-${props.sectionKey}`;
   const gt = useGT();
@@ -110,18 +109,11 @@ const RepositorySection = memo(function RepositorySection(props: {
         size="sm"
         variant="ghost"
         part="row"
-        {...(expandable
-          ? {
-              "aria-expanded": expanded,
-              "aria-controls": expanded ? bodyId : undefined,
-              onClick: () => props.onToggle(props.sectionKey),
-            }
-          : { render: <div /> })}
+        aria-expanded={expanded}
+        aria-controls={expanded ? bodyId : undefined}
+        onClick={() => props.onToggle(props.sectionKey)}
       >
-        <Chevron
-          className={cn(THREAD_DETAILS_PANEL_CHEVRON_CLASS, !expandable && "invisible")}
-          aria-hidden
-        />
+        <Chevron className={THREAD_DETAILS_PANEL_CHEVRON_CLASS} aria-hidden />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
           <span dir={textDirection(props.name)} className="min-w-0 max-w-2/3 truncate">
             {props.name}
