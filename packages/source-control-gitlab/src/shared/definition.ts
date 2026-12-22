@@ -124,6 +124,7 @@ export const definition = defineSourceControl({
             baseUrl: `https://${host}`,
           }
         : null,
+  issuesAtRemotePort: true,
   repositoryKeyFromRemote,
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {

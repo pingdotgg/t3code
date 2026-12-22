@@ -42,6 +42,31 @@ describe("resolveIssueLinkTarget", () => {
     expect(target?.ref).toMatchObject({ tracker: "github", host: "github.com", ...expected });
   });
 
+  it("reads a self-managed GitLab link only through a project on the port it names", () => {
+    const onPort = (port: number) =>
+      ({
+        id: ProjectId.make(`on-${port}`),
+        environmentId: EnvironmentId.make("env"),
+        repositoryIdentity: {
+          canonicalKey: "gitlab.example.com/group/project",
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: `http://gitlab.example.com:${port}/group/project.git`,
+          },
+          provider: SourceControlProviderKind.make("gitlab"),
+          displayName: "group/project",
+        },
+      }) as never;
+    const resolve = (port: number) =>
+      resolveIssueLinkTarget({
+        url: `http://gitlab.example.com:${port}/group/project/-/issues/1`,
+        projects: [onPort(8080), onPort(9090)],
+      });
+    expect(resolve(9090)?.ref).toMatchObject({ projectId: "on-9090", host: "gitlab.example.com" });
+    expect(resolve(7070)).toBeNull();
+  });
+
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {
     const trackers = {
       trackers: [

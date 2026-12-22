@@ -103,8 +103,27 @@ export type IssueScopeIdentity = RepositorySelectorIdentity &
 /** A git-host tracker a project's issues are read from and filed in. */
 export interface IssueBinding {
   readonly tracker: SourceControlProviderKind;
+  /** Names the tracker in references and saved links. */
   readonly host: string;
+  /** What the tracker's calls are sent to: `host`, with its port where `issuesAtRemotePort`. */
+  readonly address: string;
   readonly scope: string;
+}
+
+/**
+ * Whether an issue link on `host` can be read through the binding. `authority` is the link's
+ * `host:port`: a link and a binding that name different ports are on different servers.
+ */
+export function isIssueLinkOnBinding(
+  binding: Pick<IssueBinding, "host" | "address">,
+  host: string,
+  authority: string | null,
+): boolean {
+  if (binding.host === authority) return true;
+  return (
+    binding.host === host &&
+    (binding.address === host || authority === host || binding.address === authority)
+  );
 }
 
 /** A git remote's host, as `recognizeRemote` reads it. */
@@ -427,6 +446,8 @@ export interface SourceControlDefinition {
    * keeps work items per project. Null when the repository cannot be placed.
    */
   readonly issueScope?: (identity: IssueScopeIdentity) => string | null;
+  /** True when the host's issue tools must be given the port the project's HTTP remote names. */
+  readonly issuesAtRemotePort?: boolean;
   /**
    * The key of a remote's lower case `host/path`, `.git` suffix kept, for a host that spells it
    * apart from `normalizeGitRemoteUrl`: over SSH and the web, or with `.git` as part of the name.
@@ -886,7 +907,6 @@ export function makeSourceControlDefinitionRegistry(
     const scope = issueScope(identity);
     if (scope === null) return [];
     const host = changeRequestHost(identity, tracker);
-    const primary = { tracker, host, scope };
     const origin = identity.origin;
     // The origin keeps no provider or web URL, so it is read only on the primary's server. Keys
     // drop schemes and ports, so an HTTP origin must match the primary's remote, its web address
@@ -895,6 +915,11 @@ export function makeSourceControlDefinitionRegistry(
     const primaryUrl =
       (identity.locator?.remoteUrl === undefined ? null : httpUrl(identity.locator.remoteUrl)) ??
       (identity.webUrl === undefined ? null : httpUrl(identity.webUrl));
+    const address =
+      byKind.get(tracker)?.issuesAtRemotePort && primaryUrl?.hostname === host
+        ? primaryUrl.host
+        : host;
+    const primary = { tracker, host, address, scope };
     if (
       origin === undefined ||
       projectChangeRequestHost(origin, undefined) !==
@@ -909,7 +934,7 @@ export function makeSourceControlDefinitionRegistry(
       displayName: origin.displayName ?? origin.canonicalKey.split("/").slice(1).join("/"),
     });
     if (originScope === null || originScope.toLowerCase() === scope.toLowerCase()) return [primary];
-    return [primary, { tracker, host, scope: originScope }];
+    return [primary, { ...primary, scope: originScope }];
   };
   return {
     definitions,

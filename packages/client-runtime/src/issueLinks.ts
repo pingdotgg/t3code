@@ -10,6 +10,7 @@ import {
   LINEAR_KIND,
   parseLinearIssueUrl,
 } from "@t3tools/issue-tracker-linear/shared/issueUrl";
+import { isIssueLinkOnBinding } from "@t3tools/source-control-core/shared/definition";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
@@ -53,8 +54,7 @@ function parseIssueLink(
   const hostname = new URL(url).hostname.toLowerCase();
   for (const project of projects) {
     const bindings = projectIssueBindings(project);
-    if (!bindings.some((binding) => binding.host === hostname || binding.host === authority))
-      continue;
+    if (!bindings.some((binding) => isIssueLinkOnBinding(binding, hostname, authority))) continue;
     const known = sourceControlClients.parseIssueUrl(url, project.repositoryIdentity?.provider);
     if (known !== null) return known;
   }
@@ -167,11 +167,11 @@ export function resolveIssueLinkTarget<Project extends LinkProject>(input: {
       .filter(
         (binding) =>
           binding.tracker === definition.kind &&
-          (binding.host === link.host || binding.host === authority),
+          isIssueLinkOnBinding(binding, link.host, authority),
       )
       .map((binding) => ({ project, binding })),
   );
-  const onAuthority = onHost.filter((candidate) => candidate.binding.host === authority);
+  const onAuthority = onHost.filter((candidate) => candidate.binding.address === authority);
   const bound = onAuthority.length > 0 ? onAuthority : onHost;
   const preferFirst = (candidates: typeof bound) =>
     candidates.find((candidate) => candidate.project.id === input.preferredProjectId) ??
