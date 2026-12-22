@@ -338,6 +338,10 @@ export const secretSettingDraft = (
     ? { sourceId: saved.provider, text: saved.reference }
     : { sourceId: null, text: "" };
 
+/** Nothing was typed, so a stored value stays. Only spaces count as nothing. */
+export const isBlankSecretDraft = (draft: SecretSettingDraft): boolean =>
+  draft.sourceId === null && draft.text.trim() === "";
+
 /** What the draft saves, or undefined when its text is not the picked source's syntax. */
 export function secretSettingDraftValue(
   draft: SecretSettingDraft,

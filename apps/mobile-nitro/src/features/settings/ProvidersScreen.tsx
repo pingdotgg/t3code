@@ -4,6 +4,7 @@ import {
   CLAUDE_DRIVER,
   deriveProviderInstanceRows,
   describeProviderInstance,
+  selectedProjectIds,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -43,7 +44,6 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import {
-  settingsConfigPendingAtom,
   type SettingsTarget,
   useSettingsEnvironmentMenu,
   useSettingsScopeFilter,
@@ -52,9 +52,12 @@ import {
 export function ProvidersScreen() {
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
-  const configPending = useAtomValue(settingsConfigPendingAtom);
-  const project = projectGroups.find((group) => group.key === selectedProjectKey);
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
+  const scopes = selectedTargets.flatMap((target) => {
+    const projectIds = selectedProjectIds(projectGroups, selectedProjectKey, target.environmentId);
+    return projectIds?.length === 0 ? [] : [{ target, projectIds }];
+  });
   return (
     <>
       <NavigationBar
@@ -63,20 +66,20 @@ export function ProvidersScreen() {
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
       <SettingsPage lazy>
-        {selectedTargets.length === 0 ? (
+        {scopes.length === 0 ? (
           <Note>
-            {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+            {scopeConfigPending
+              ? m(msg("Loading…"))
+              : selectedProjectKey !== null
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Select a connected environment."))}
           </Note>
         ) : null}
-        {selectedTargets.map((target) => (
+        {scopes.map(({ target, projectIds }) => (
           <EnvironmentProviders
             key={target.environmentId}
             target={target}
-            projectId={
-              project?.members.find(
-                (member) => member.project.environmentId === target.environmentId,
-              )?.project.id ?? null
-            }
+            projectIds={projectIds}
           />
         ))}
       </SettingsPage>
@@ -84,17 +87,11 @@ export function ProvidersScreen() {
   );
 }
 
-export function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
-  );
-}
-
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
-  readonly projectId: ProjectId | null;
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
 }) {
-  const { target, projectId } = props;
+  const { target, projectIds } = props;
   const { environmentId, serverConfig } = target;
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
@@ -102,7 +99,9 @@ function EnvironmentProviders(props: {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
   const canAddClaude =
-    canManage && isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
+    canManage &&
+    projectIds === null &&
+    isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
     <GroupedSection
       title={target.label}
@@ -115,8 +114,8 @@ function EnvironmentProviders(props: {
           })}
     >
       {rows.map((row) => {
-        const { enablement, instance, name, provider, summary } = describeProviderInstance(
-          { config: serverConfig, providers, row, projectId },
+        const { enablementNote, instance, name, provider, summary } = describeProviderInstance(
+          { config: serverConfig, providers, row, projectIds },
           m,
         );
         return (
@@ -126,12 +125,7 @@ function EnvironmentProviders(props: {
             iconUrl={provider?.iconUrl}
             accentColor={normalizeProviderAccentColor(instance.accentColor)}
             name={name}
-            status={[
-              summary.headline,
-              enablement.override === undefined ? null : m(msg("Overridden for this project")),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            status={[summary.headline, enablementNote].filter(Boolean).join(" · ")}
             onPress={() =>
               navigation.push("Provider", { environmentId, instanceId: row.instanceId })
             }

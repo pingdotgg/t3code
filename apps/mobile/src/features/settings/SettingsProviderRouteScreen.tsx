@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
+  canManageProviderAccount,
   classifyProviderEnvironmentAccess,
   describeProviderInstance,
   isProviderSwitchFixed,
@@ -9,6 +10,7 @@ import {
   providerInstanceRemovalPrompt,
   readCodexSetupMode,
   resolveRemoteOperateAccess,
+  selectedProjectIds,
   withCodexSetupMode,
   withProviderAccentColor,
   withProviderDisplayName,
@@ -16,12 +18,7 @@ import {
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  ProjectIconColor,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ProjectIconColor, type ProviderInstanceId } from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -35,7 +32,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironments } from "../../state/environments";
-import { environmentSession, useEnvironmentScope } from "../../state/session";
+import { environmentSession } from "../../state/session";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -48,7 +45,7 @@ import {
 } from "./ProviderFields";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
-import { canManageProvider, ProviderAccount } from "./SettingsProviderAccountsRouteScreen";
+import { ProviderAccount } from "./SettingsProviderAccountsRouteScreen";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
 const HEX_COLOR = /^#[\da-f]{6}$/i;
@@ -157,14 +154,13 @@ function ProviderDetail(props: {
   const navigation = useNavigation();
   const { projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
-  const projectIds = (project?.members ?? [])
-    .filter((member) => member.project.environmentId === environment.environmentId)
-    .map((member) => member.project.id);
-  const { row, providers, pending, save, remove, setProjectEnabled } = useProviderInstanceEditor(
-    environment,
-    instanceId,
-    projectIds,
+  const projectIds = selectedProjectIds(
+    projectGroups,
+    selectedProjectKey,
+    environment.environmentId,
   );
+  const { row, providers, pending, save, remove, canSetProjectEnabled, setProjectEnabled } =
+    useProviderInstanceEditor(environment, instanceId, projectIds);
   if (!row) {
     return (
       <ProviderPage title={gt`Provider`}>
@@ -175,11 +171,13 @@ function ProviderDetail(props: {
     );
   }
   const description = describeProviderInstance(
-    { config: environment.serverConfig, providers, row, projectId: projectIds[0] ?? null },
+    { config: environment.serverConfig, providers, row, projectIds },
     m,
   );
   const { instance, name, provider } = description;
-  const disabled = readOnly || pending;
+  const { projectScoped, projectDenial } = description.enablement;
+  // Everything but the switch belongs to the environment, so a selected project locks it.
+  const disabled = readOnly || pending || projectScoped;
   const fields = { environment, description, disabled, onSave: save };
   const managedCodex = row.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
 
@@ -219,18 +217,25 @@ function ProviderDetail(props: {
           detail={description.versionLabel ?? undefined}
         />
         <EnabledRows
-          environmentId={environment.environmentId}
           description={description}
           projectLabel={project?.label}
-          disabled={disabled}
+          disabled={
+            pending ||
+            (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly)
+          }
           onChange={(enabled) =>
-            description.enablement.projectScoped
+            projectScoped
               ? setProjectEnabled(enabled)
               : void save(withProviderEnabled(instance, enabled))
           }
           onReset={() => setProjectEnabled(undefined)}
         />
       </SettingsSection>
+      {projectScoped ? (
+        <Text className="px-2 text-sm text-foreground-muted">
+          {gt`The settings below apply to the whole environment. Select All projects to change them.`}
+        </Text>
+      ) : null}
       <SettingsSection title={gt`Appearance`}>
         <ProviderValueRow
           environment={environment}
@@ -247,7 +252,7 @@ function ProviderDetail(props: {
           onChange={(color) => save(withProviderAccentColor(instance, color))}
         />
       </SettingsSection>
-      {!readOnly && provider && canManageProvider(provider) ? (
+      {!readOnly && provider && canManageProviderAccount(provider) ? (
         <SettingsSection title={gt`Account`}>
           <ProviderAccount environment={environment} provider={provider} divider={false} />
         </SettingsSection>
@@ -300,7 +305,6 @@ function ProviderDetail(props: {
 }
 
 function EnabledRows(props: {
-  readonly environmentId: EnvironmentId;
   readonly description: ProviderInstanceDescription;
   readonly projectLabel: string | undefined;
   readonly disabled: boolean;
@@ -308,11 +312,9 @@ function EnabledRows(props: {
   readonly onReset: () => void;
 }) {
   const gt = useGT();
-  const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const { enablement, enableDenial, row } = props.description;
-  const { enabled, override, projectScoped } = enablement;
+  const { enablement, enablementNote, enableDenial, row } = props.description;
+  const { enabled, mixed, overridden, projectScoped } = enablement;
   const denied = !enabled && enableDenial !== undefined;
-  const scopeDisabled = projectScoped && !canWriteSettings;
   return (
     <>
       <SettingsSwitchRow
@@ -320,17 +322,17 @@ function EnabledRows(props: {
         subtitle={
           denied
             ? enableDenial
-            : override !== undefined
-              ? gt`Overridden for this project`
+            : enablementNote !== undefined
+              ? enablementNote
               : projectScoped && props.projectLabel !== undefined
                 ? gt`Changes apply only to ${{ project: props.projectLabel }}.`
                 : undefined
         }
-        value={enabled}
-        disabled={props.disabled || scopeDisabled || denied || isProviderSwitchFixed(row.driver)}
+        value={mixed ? null : enabled}
+        disabled={props.disabled || denied || isProviderSwitchFixed(row.driver)}
         onValueChange={props.onChange}
       />
-      {override !== undefined ? (
+      {overridden ? (
         <ListActionRow
           icon="arrow.uturn.backward"
           label={gt`Reset to the device setting`}
@@ -339,7 +341,7 @@ function EnabledRows(props: {
               ? gt({ context: "setting state" })`On`
               : gt({ context: "setting state" })`Off`
           }
-          disabled={props.disabled || scopeDisabled}
+          disabled={props.disabled}
           onPress={props.onReset}
         />
       ) : null}

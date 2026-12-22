@@ -63,20 +63,26 @@ describe("editProviderEnvironmentVariable", () => {
   const stored = { name: "FAKE_API_KEY", value: "", sensitive: true, valueRedacted: true };
   const plain = { name: "BASE_URL", value: "https://example.com", sensitive: false };
   const environment = [stored, plain];
+  const reserved = {
+    fieldNames: new Set(["KIRO_API_KEY"]),
+    managedNames: new Set(["HTTPS_PROXY"]),
+  };
 
   it("keeps a stored secret untouched until its value is replaced", () => {
     const edit = { name: "RENAMED", sensitive: false };
-    expect(editProviderEnvironmentVariable(environment, stored, { ...edit, value: null })).toEqual({
+    expect(
+      editProviderEnvironmentVariable(environment, stored, { ...edit, value: null }, reserved),
+    ).toEqual({
       environment,
     });
-    expect(editProviderEnvironmentVariable(environment, stored, { ...edit, value: "new" })).toEqual(
-      {
-        environment: [
-          { name: "RENAMED", value: "new", sensitive: false, valueRedacted: false },
-          plain,
-        ],
-      },
-    );
+    expect(
+      editProviderEnvironmentVariable(environment, stored, { ...edit, value: "new" }, reserved),
+    ).toEqual({
+      environment: [
+        { name: "RENAMED", value: "new", sensitive: false, valueRedacted: false },
+        plain,
+      ],
+    });
   });
 
   it("refuses names that are invalid, taken, or pinned by the policy", () => {
@@ -85,10 +91,11 @@ describe("editProviderEnvironmentVariable", () => {
         environment,
         null,
         { name, sensitive: true, value: "x" },
-        new Set(["HTTPS_PROXY"]),
+        reserved,
       );
     expect(issue("1ST")).toEqual({ issue: "name" });
     expect(issue("BASE_URL")).toEqual({ issue: "duplicate" });
+    expect(issue("KIRO_API_KEY")).toEqual({ issue: "field" });
     expect(issue("HTTPS_PROXY")).toEqual({ issue: "managed" });
   });
 });

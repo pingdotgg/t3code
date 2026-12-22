@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  canManageProviderAccount,
   classifyProviderEnvironmentAccess,
   describeProviderInstance,
   isProviderSwitchFixed,
@@ -8,6 +9,7 @@ import {
   providerInstanceRemovalPrompt,
   readCodexSetupMode,
   resolveRemoteOperateAccess,
+  selectedProjectIds,
   withCodexSetupMode,
   withProviderAccentColor,
   withProviderDisplayName,
@@ -15,12 +17,7 @@ import {
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { groupIconColorLabels } from "@t3tools/client-runtime/thread-group-editor";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  ProjectIconColor,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProjectIconColor, type ProviderInstanceId } from "@t3tools/contracts";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -31,7 +28,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -45,7 +42,7 @@ import {
   ProviderEnvironmentSection,
   ProviderValueRow,
 } from "./ProviderFields.tsx";
-import { canManageProvider, ProviderAccount } from "./ProvidersScreen.tsx";
+import { ProviderAccount } from "./ProvidersScreen.tsx";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor.ts";
 
 const HEX_COLOR = /^#[\da-f]{6}$/i;
@@ -122,14 +119,13 @@ function ProviderDetail(props: {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { projectGroups, selectedProjectKey } = useSettingsScopeFilter();
   const project = projectGroups.find((group) => group.key === selectedProjectKey);
-  const projectIds = (project?.members ?? [])
-    .filter((member) => member.project.environmentId === environment.environmentId)
-    .map((member) => member.project.id);
-  const { row, providers, pending, save, remove, setProjectEnabled } = useProviderInstanceEditor(
-    environment,
-    instanceId,
-    projectIds,
+  const projectIds = selectedProjectIds(
+    projectGroups,
+    selectedProjectKey,
+    environment.environmentId,
   );
+  const { row, providers, pending, save, remove, canSetProjectEnabled, setProjectEnabled } =
+    useProviderInstanceEditor(environment, instanceId, projectIds);
   if (!row) {
     return (
       <ProviderPage>
@@ -138,11 +134,13 @@ function ProviderDetail(props: {
     );
   }
   const description = describeProviderInstance(
-    { config: environment.serverConfig, providers, row, projectId: projectIds[0] ?? null },
+    { config: environment.serverConfig, providers, row, projectIds },
     m,
   );
   const { instance, name, provider } = description;
-  const disabled = readOnly || pending;
+  const { projectScoped, projectDenial } = description.enablement;
+  // Everything but the switch belongs to the environment, so a selected project locks it.
+  const disabled = readOnly || pending || projectScoped;
   const fields = { environment, description, disabled, onSave: save };
   const managedCodex = row.driver === "codex" && readCodexSetupMode(instance.config) === "managed";
 
@@ -178,18 +176,29 @@ function ProviderDetail(props: {
           ]}
         />
         <EnabledRows
-          environmentId={environment.environmentId}
           description={description}
           projectLabel={project?.label}
-          disabled={disabled}
+          disabled={
+            pending ||
+            (projectScoped ? projectDenial !== undefined || !canSetProjectEnabled : readOnly)
+          }
           onChange={(enabled) =>
-            description.enablement.projectScoped
+            projectScoped
               ? setProjectEnabled(enabled)
               : void save(withProviderEnabled(instance, enabled))
           }
           onReset={() => setProjectEnabled(undefined)}
         />
       </GroupedSection>
+      {projectScoped ? (
+        <Note>
+          {m(
+            msg(
+              "The settings below apply to the whole environment. Select All projects to change them.",
+            ),
+          )}
+        </Note>
+      ) : null}
       <GroupedSection title={m(msg("Appearance"))}>
         <ProviderValueRow
           environment={environment}
@@ -206,7 +215,7 @@ function ProviderDetail(props: {
           onChange={(color) => save(withProviderAccentColor(instance, color))}
         />
       </GroupedSection>
-      {!readOnly && provider && canManageProvider(provider) ? (
+      {!readOnly && provider && canManageProviderAccount(provider) ? (
         <GroupedSection title={m(msg("Account"))}>
           <ProviderAccount
             environmentId={environment.environmentId}
@@ -288,7 +297,6 @@ function RemovalSection(props: {
 }
 
 function EnabledRows(props: {
-  readonly environmentId: EnvironmentId;
   readonly description: ProviderInstanceDescription;
   readonly projectLabel: string | undefined;
   readonly disabled: boolean;
@@ -296,15 +304,13 @@ function EnabledRows(props: {
   readonly onReset: () => void;
 }) {
   const m = useMessages();
-  const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
-  const { enablement, enableDenial, row } = props.description;
-  const { enabled, override, projectScoped } = enablement;
+  const { enablement, enablementNote, enableDenial, row } = props.description;
+  const { enabled, overridden, projectScoped } = enablement;
   const denied = !enabled && enableDenial !== undefined;
-  const scopeDisabled = projectScoped && !canWriteSettings;
   const help = denied
     ? enableDenial
-    : override !== undefined
-      ? m(msg("Overridden for this project"))
+    : enablementNote !== undefined
+      ? enablementNote
       : projectScoped && props.projectLabel !== undefined
         ? m(msg`Changes apply only to ${{ project: props.projectLabel }}.`)
         : undefined;
@@ -314,10 +320,10 @@ function EnabledRows(props: {
         title={m(msg({ context: "setting state" })`Enabled`)}
         {...(help === undefined ? {} : { description: help })}
         value={enabled}
-        disabled={props.disabled || scopeDisabled || denied || isProviderSwitchFixed(row.driver)}
+        disabled={props.disabled || denied || isProviderSwitchFixed(row.driver)}
         onChange={props.onChange}
       />
-      {override === undefined ? null : (
+      {!overridden ? null : (
         <GroupedRow
           icon="arrow.uturn.backward"
           title={m(msg("Reset to the device setting"))}
@@ -326,7 +332,7 @@ function EnabledRows(props: {
               ? m(msg({ context: "setting state" })`On`)
               : m(msg({ context: "setting state" })`Off`)
           }
-          disabled={props.disabled || scopeDisabled}
+          disabled={props.disabled}
           onPress={props.onReset}
         />
       )}

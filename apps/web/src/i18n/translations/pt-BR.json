@@ -339,6 +339,7 @@
   "883cb1fd1467ce6f": "Uso",
   "66d9d64f86af6d49": "Use letras, números e sublinhados no nome e não comece com um número.",
   "39c008a0b477ef12": "Este provedor já tem uma variável com esse nome.",
+  "9f9e7a9a88cb93e1": "Esta variável tem um campo próprio em Configuração. Defina-a lá.",
   "2686d440417a2cd8": "Esta variável foi removida em outro dispositivo.",
   "cec3e9be0100d829": "Sua organização gerencia esta variável.",
   "a4656c0da1840e7b": [
@@ -18508,7 +18509,9 @@
   "e2b388715f77b641": "Provedor excluído, mas os arquivos gerenciados permanecem",
   "07d441d36e89e44a": "A limpeza do binário gerenciado falhou.",
   "589d377cc1945adc": ["Redefinir o provedor ", ["provider"], " para os padrões?"],
-  "a8c47158ab868bc5": "Ele também será desativado.",
+  "64de83dfff7365ff": "As configurações salvas dele, incluindo qualquer caminho de binário personalizado, serão removidas. Ele também será desativado.",
+  "9b48dee535176302": ["O projeto selecionado não tem checkout em ", ["environment"], "."],
+  "80fc2800a419891f": "Ativado em alguns checkouts deste projeto e desativado em outros.",
   "83df3974f69b8f9e": "Não foi possível redefinir a instância do provedor",
   "0886ab613479add3": "Atualizando provedores",
   "70637b2572ccdabd": "Permissões limitadas",

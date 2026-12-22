@@ -23,6 +23,7 @@ import {
   withProviderConfig,
   withProviderDisplayName,
   withProviderEnabled,
+  withGenericProviderEnvironment,
   withProviderEnvironment,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { deriveProviderSettingsFields } from "@t3tools/client-runtime/provider-settings-form";
@@ -511,7 +512,8 @@ function ProjectOverrideInheritance({
   projectEnabled,
   deviceEnabled,
 }: {
-  readonly projectEnabled: boolean;
+  /** Null when the project's checkouts disagree. */
+  readonly projectEnabled: boolean | null;
   readonly deviceEnabled: boolean;
 }) {
   const gt = useGT();
@@ -575,9 +577,11 @@ function ProjectOverrideInheritance({
                   layer.effective ? "text-foreground" : "text-muted-foreground",
                 )}
               >
-                {layer.enabled
-                  ? gt({ context: "setting state" })`On`
-                  : gt({ context: "setting state" })`Off`}
+                {layer.enabled === null
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : layer.enabled
+                    ? gt({ context: "setting state" })`On`
+                    : gt({ context: "setting state" })`Off`}
                 {layer.effective ? (
                   <CheckIcon aria-hidden className="size-3.5 shrink-0 text-primary" />
                 ) : (
@@ -593,8 +597,12 @@ function ProjectOverrideInheritance({
 }
 
 interface ProjectOverrideControl {
-  readonly value: boolean | undefined;
+  readonly overridden: boolean;
+  readonly mixed: boolean;
   readonly effectiveEnabled: boolean;
+  readonly disabled: boolean;
+  /** Why this environment cannot take a choice for the project. */
+  readonly denial: string | undefined;
   readonly onChange: (next: boolean) => void;
   readonly onReset: () => void;
 }
@@ -706,7 +714,9 @@ export function ProviderInstanceCard({
 }: ProviderInstanceCardProps) {
   const gt = useGT();
   const m = useMessages();
-  const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const switchedOn = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  // On in some of a project's checkouts still runs there, so its status shows.
+  const enabled = switchedOn || projectOverride?.mixed === true;
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
   const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
   const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
@@ -843,12 +853,7 @@ export function ProviderInstanceCard({
   );
   const updateGenericEnvironment = (
     environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
-  ) => {
-    const dedicatedEnvironment = (instance.environment ?? []).filter((variable) =>
-      environmentFieldNames.has(variable.name),
-    );
-    updateEnvironment([...dedicatedEnvironment, ...environment]);
-  };
+  ) => onUpdate(withGenericProviderEnvironment(instance, environmentFieldNames, environment));
   const updateEnvironmentField = (field: ProviderEnvironmentField, value: string) => {
     updateEnvironment(nextProviderEnvironmentWithFieldValue(instance.environment, field, value));
   };
@@ -1085,28 +1090,29 @@ export function ProviderInstanceCard({
           </span>
         </div>
         <span className="pointer-events-none relative flex h-5 shrink-0 items-center gap-1 *:pointer-events-auto">
-          {projectOverride?.value !== undefined ? (
+          {projectOverride?.overridden ? (
             <span className="flex items-center">
               <ProjectOverrideInheritance
-                projectEnabled={projectOverride.value}
+                projectEnabled={projectOverride.mixed ? null : projectOverride.effectiveEnabled}
                 deviceEnabled={resolveProviderInstanceEnabled(instance)}
               />
               <SettingResetButton
                 ariaLabel={gt`Reset ${{ provider: displayName }} enablement to default`}
                 tooltip={gt`Reset to the device setting`}
-                disabled={readOnly || !canWriteSettings}
+                disabled={projectOverride.disabled}
                 onClick={projectOverride.onReset}
               />
             </span>
           ) : null}
           {/* The policy refuses switching it on; switching it off stays the user's call. */}
-          <ManagedControl reason={enabled ? undefined : managedDriverReason}>
+          <ManagedControl
+            reason={projectOverride?.denial ?? (switchedOn ? undefined : managedDriverReason)}
+          >
             <Switch
-              checked={enabled}
+              checked={switchedOn}
               disabled={
                 isProviderSwitchFixed(instance.driver) ||
-                readOnly ||
-                (projectOverride !== undefined && !canWriteSettings)
+                (projectOverride ? projectOverride.disabled : readOnly)
               }
               onCheckedChange={(checked) => updateEnabled(Boolean(checked))}
               aria-label={gt`Enable ${{ provider: displayName }}`}

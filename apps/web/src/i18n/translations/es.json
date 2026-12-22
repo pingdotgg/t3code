@@ -339,6 +339,7 @@
   "883cb1fd1467ce6f": "Uso",
   "66d9d64f86af6d49": "Usa letras, números y guiones bajos en el nombre, y no lo empieces con un número.",
   "39c008a0b477ef12": "Este proveedor ya tiene una variable con ese nombre.",
+  "9f9e7a9a88cb93e1": "Esta variable tiene su propio campo en Configuración. Defínela ahí.",
   "2686d440417a2cd8": "Esta variable se eliminó en otro dispositivo.",
   "cec3e9be0100d829": "Tu organización gestiona esta variable.",
   "a4656c0da1840e7b": [
@@ -18477,7 +18478,13 @@
     ["provider"],
     " a sus valores predeterminados?"
   ],
-  "a8c47158ab868bc5": "También se desactivará.",
+  "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
+  "9b48dee535176302": [
+    "El proyecto seleccionado no tiene ningún checkout en ",
+    ["environment"],
+    "."
+  ],
+  "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
   "83df3974f69b8f9e": "No se pudo restablecer la instancia del proveedor",
   "0886ab613479add3": "Actualizando proveedores",
   "70637b2572ccdabd": "Permisos limitados",

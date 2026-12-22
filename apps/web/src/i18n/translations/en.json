@@ -319,6 +319,7 @@
   "883cb1fd1467ce6f": "Usage",
   "66d9d64f86af6d49": "Use letters, numbers, and underscores for the name, and don't start with a number.",
   "39c008a0b477ef12": "This provider already has a variable with that name.",
+  "9f9e7a9a88cb93e1": "This variable has its own field under Setup. Set it there.",
   "2686d440417a2cd8": "This variable was removed on another device.",
   "cec3e9be0100d829": "Your organization manages this variable.",
   "a4656c0da1840e7b": [
@@ -18256,7 +18257,9 @@
   "e2b388715f77b641": "Provider deleted, but managed files remain",
   "07d441d36e89e44a": "Managed binary cleanup failed.",
   "589d377cc1945adc": ["Reset the ", ["provider"], " provider to its defaults?"],
-  "a8c47158ab868bc5": "It will also be turned off.",
+  "64de83dfff7365ff": "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
+  "9b48dee535176302": ["The selected project has no checkout on ", ["environment"], "."],
+  "80fc2800a419891f": "On in some of this project's checkouts, off in others.",
   "83df3974f69b8f9e": "Could not reset provider instance",
   "0886ab613479add3": "Refreshing providers",
   "70637b2572ccdabd": "Limited permissions",

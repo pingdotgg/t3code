@@ -2662,6 +2662,7 @@
     ["environment"],
     ", pero no cambiar sus ajustes."
   ],
+  "f817505ada9990ba": "Los ajustes siguientes se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "c2beebce85252a36": "Nombre visible",
   "502e1de56ce98af5": "Etiqueta de la instancia",
   "2c11d08fee52b9e3": "No se pudo leer el estado de inicio de sesión.",
@@ -3426,7 +3427,13 @@
     ["provider"],
     " a sus valores predeterminados?"
   ],
-  "a8c47158ab868bc5": "También se desactivará.",
+  "64de83dfff7365ff": "Se quitarán sus ajustes guardados, incluida cualquier ruta de binario personalizada. También se desactivará.",
+  "9b48dee535176302": [
+    "El proyecto seleccionado no tiene ningún checkout en ",
+    ["environment"],
+    "."
+  ],
+  "80fc2800a419891f": "Activado en algunos checkouts de este proyecto y desactivado en otros.",
   "9a12ec418f919ea5": "Ruta del binario",
   "9fe8ab688d5a67b8": "Ruta de CODEX_HOME",
   "1f4893a50a931882": "Ruta del home sombra",
@@ -5022,6 +5029,7 @@
   "883cb1fd1467ce6f": "Uso",
   "66d9d64f86af6d49": "Usa letras, números y guiones bajos en el nombre, y no lo empieces con un número.",
   "39c008a0b477ef12": "Este proveedor ya tiene una variable con ese nombre.",
+  "9f9e7a9a88cb93e1": "Esta variable tiene su propio campo en Configuración. Defínela ahí.",
   "2686d440417a2cd8": "Esta variable se eliminó en otro dispositivo.",
   "cec3e9be0100d829": "Tu organización gestiona esta variable.",
   "1f6bf8c7cb64883d": "Cargando ajustes del proveedor",

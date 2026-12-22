@@ -21,6 +21,7 @@ import {
 } from "@t3tools/client-runtime/provider-settings-form";
 import {
   type SecretRequestSource,
+  isBlankSecretDraft,
   secretSettingDraft,
   type SecretSettingDraft,
   secretSettingDraftValue,
@@ -124,7 +125,9 @@ function useSecretDraft(initial: SecretSettingDraft) {
     /** Fills a plain or reference field when it mounts; a secure field always starts empty. */
     seed: initial.text,
     mount: 0,
-    hasText: initial.text !== "",
+    hasText: initial.text.trim() !== "",
+    /** The mounted secure field is empty while the draft still holds a value typed before it. */
+    kept: false,
     touched: false,
   });
   return {
@@ -132,11 +135,11 @@ function useSecretDraft(initial: SecretSettingDraft) {
     read: (): SecretSettingDraft => ({ sourceId: state.sourceId, text: text.current }),
     changeText: (next: string) => {
       text.current = next;
-      const hasText = next !== "";
+      const hasText = next.trim() !== "";
       setState((current) =>
-        current.touched && current.hasText === hasText
+        current.touched && !current.kept && current.hasText === hasText
           ? current
-          : { ...current, touched: true, hasText },
+          : { ...current, touched: true, hasText, kept: false },
       );
     },
     pickSource: (sourceId: SecretProviderId | null) => {
@@ -146,13 +149,15 @@ function useSecretDraft(initial: SecretSettingDraft) {
         seed: "",
         mount: current.mount + 1,
         hasText: false,
+        kept: false,
         touched: true,
       }));
     },
     /** Remounts the field for the other kind of input, keeping what was typed. */
     showAs: (kind: "secret" | "plain") => {
       const seed = kind === "plain" ? text.current : "";
-      setState((current) => ({ ...current, seed, mount: current.mount + 1 }));
+      const kept = kind === "secret" && text.current !== "";
+      setState((current) => ({ ...current, seed, kept, mount: current.mount + 1 }));
     },
   };
 }
@@ -223,13 +228,26 @@ function SecretValueInput(props: {
         </View>
       ) : null}
       {props.secret && source === undefined ? (
-        <SecureTextField
-          key={draft.mount}
-          placeholder={draft.hasText ? HIDDEN_VALUE : props.placeholder}
-          editable={!props.disabled}
-          onChangeText={onChange}
-          onSubmit={props.onSubmit}
-        />
+        <View layout={{ flexDirection: "row", alignItems: "center" }}>
+          <View layout={{ flex: 1 }}>
+            <SecureTextField
+              key={draft.mount}
+              placeholder={draft.kept ? HIDDEN_VALUE : props.placeholder}
+              editable={!props.disabled}
+              onChangeText={onChange}
+              onSubmit={props.onSubmit}
+            />
+          </View>
+          {draft.kept ? (
+            <Pressable
+              disabled={props.disabled}
+              onPress={() => onChange("")}
+              layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
+            >
+              <Icon name="xmark" size={15} color={theme.muted} />
+            </Pressable>
+          ) : null}
+        </View>
       ) : (
         <PlainInput
           key={draft.mount}
@@ -373,9 +391,9 @@ export function ProviderValueRow(props: {
   const [open, setOpen] = useState(false);
   const { label, saved } = props;
   const secret = props.secret === true;
-  const stored = props.hasStoredSecret === true;
   const reference = isSecretReference(saved) ? saved : undefined;
   const text = typeof saved === "string" ? saved : "";
+  const stored = props.hasStoredSecret === true || (secret && text !== "");
   const sources = props.acceptsReference
     ? settingSecretSources(props.environment.serverConfig, saved, m)
     : [];
@@ -449,7 +467,7 @@ function ValueEditor(props: {
       return;
     }
     // An empty secret field keeps the stored one; Clear removes it.
-    if (props.secret && value === "") return props.onClose();
+    if (props.secret && isBlankSecretDraft(draft.read())) return props.onClose();
     if (typeof value === "string" && value.trim() !== "" && props.accepts?.(value) === false) {
       setError(m(msg("Enter a valid value. It was not saved.")));
       return;
@@ -772,10 +790,15 @@ function EnvironmentVariableForm(
     ? settingSecretSources(props.environment.serverConfig, original?.value, m)
     : [];
   // The server only lets a stored secret be renamed or unlocked along with a new value.
-  const keepsStored = original?.valueRedacted === true && draft.sourceId === null && !draft.hasText;
+  const keepsValue =
+    original?.sensitive === true &&
+    typeof original.value === "string" &&
+    draft.sourceId === null &&
+    !draft.hasText;
+  const keepsStored = keepsValue && original.valueRedacted === true;
   const save = () => {
     const value =
-      keepsStored || (original !== null && !draft.touched)
+      keepsValue || (original !== null && !draft.touched)
         ? null
         : secretSettingDraftValue(draft.read(), sources);
     if (value === undefined) {
@@ -789,7 +812,10 @@ function EnvironmentVariableForm(
       description.environment,
       original,
       { name, sensitive, value },
-      description.locks?.environmentNames,
+      {
+        fieldNames: description.environmentFieldNames,
+        managedNames: description.locks?.environmentNames,
+      },
     );
     if ("issue" in edited) {
       setError(environmentVariableIssueText(edited.issue, description.locks?.reason, m));

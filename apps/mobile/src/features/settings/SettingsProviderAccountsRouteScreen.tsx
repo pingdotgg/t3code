@@ -18,6 +18,7 @@ import {
   CLAUDE_DRIVER,
   deriveProviderInstanceRows,
   describeProviderInstance,
+  selectedProjectIds,
 } from "@t3tools/client-runtime/provider-instance-settings";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useAtomValue } from "@effect/atom-react";
@@ -51,10 +52,17 @@ import { pushSettingsPage } from "./settings-navigation";
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, configPending, projectGroups, selectedProjectKey } =
+  const { selectedTargets, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsEnvironmentFilter();
+  const scopes = selectedTargets.flatMap((environment) => {
+    const projectIds = selectedProjectIds(
+      projectGroups,
+      selectedProjectKey,
+      environment.environmentId,
+    );
+    return projectIds?.length === 0 ? [] : [{ environment, projectIds }];
+  });
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
-  const project = projectGroups.find((group) => group.key === selectedProjectKey);
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
@@ -65,20 +73,22 @@ export function SettingsProviderAccountsRouteScreen() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        {selectedTargets.length === 0 ? (
+        {scopes.length === 0 ? (
           <Text className="text-foreground-muted">
-            {configPending ? <T>Loading…</T> : <T>Select a connected environment.</T>}
+            {scopeConfigPending ? (
+              <T>Loading…</T>
+            ) : selectedProjectKey !== null ? (
+              gt`Select a project with a checkout on a connected environment.`
+            ) : (
+              <T>Select a connected environment.</T>
+            )}
           </Text>
         ) : (
-          selectedTargets.map((environment) => (
+          scopes.map(({ environment, projectIds }) => (
             <EnvironmentProviders
               key={environment.environmentId}
               environment={environment}
-              projectId={
-                project?.members.find(
-                  (member) => member.project.environmentId === environment.environmentId,
-                )?.project.id ?? null
-              }
+              projectIds={projectIds}
               readOnly={!permittedEnvironments.has(environment.environmentId)}
             />
           ))
@@ -90,11 +100,11 @@ export function SettingsProviderAccountsRouteScreen() {
 
 function EnvironmentProviders({
   environment,
-  projectId,
+  projectIds,
   readOnly,
 }: {
   readonly environment: SettingsTarget;
-  readonly projectId: ProjectId | null;
+  readonly projectIds: ReadonlyArray<ProjectId> | null;
   readonly readOnly: boolean;
 }) {
   const gt = useGT();
@@ -104,7 +114,9 @@ function EnvironmentProviders({
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
   const canAddClaude =
-    !readOnly && isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
+    !readOnly &&
+    projectIds === null &&
+    isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
     <SettingsSection
       title={environment.label}
@@ -115,8 +127,8 @@ function EnvironmentProviders({
       }
     >
       {rows.map((row) => {
-        const { enablement, instance, name, provider, summary } = describeProviderInstance(
-          { config: serverConfig, providers, row, projectId },
+        const { enablementNote, instance, name, provider, summary } = describeProviderInstance(
+          { config: serverConfig, providers, row, projectIds },
           m,
         );
         const accentColor = normalizeProviderAccentColor(instance.accentColor);
@@ -135,12 +147,7 @@ function EnvironmentProviders({
               </View>
             }
             label={name}
-            description={[
-              summary.headline,
-              enablement.override !== undefined ? gt`Overridden for this project` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            description={[summary.headline, enablementNote].filter(Boolean).join(" · ")}
             onPress={() =>
               pushSettingsPage(navigation, "SettingsProvider", {
                 environmentId,
@@ -155,12 +162,6 @@ function EnvironmentProviders({
       ) : null}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </SettingsSection>
-  );
-}
-
-export function canManageProvider(provider: ServerProvider) {
-  return Boolean(
-    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 

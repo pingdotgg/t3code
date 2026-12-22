@@ -19,6 +19,7 @@ import {
   readSelectValue,
 } from "@t3tools/client-runtime/provider-settings-form";
 import {
+  isBlankSecretDraft,
   secretSettingDraft,
   secretSettingDraftValue,
   settingSecretSources,
@@ -231,9 +232,9 @@ export function ProviderValueRow(props: {
   const [error, setError] = useState<string | null>(null);
   const { label, saved } = props;
   const secret = props.secret === true;
-  const stored = props.hasStoredSecret === true;
   const reference = isSecretReference(saved) ? saved : undefined;
   const text = typeof saved === "string" ? saved : "";
+  const stored = props.hasStoredSecret === true || (secret && text !== "");
   const sources = props.acceptsReference
     ? settingSecretSources(props.environment.serverConfig, saved, m)
     : [];
@@ -267,7 +268,7 @@ export function ProviderValueRow(props: {
       return;
     }
     // An empty secret field keeps the stored one; Clear removes it.
-    if (secret && value === "") return close();
+    if (secret && isBlankSecretDraft(draft)) return close();
     if (typeof value === "string" && value.trim() !== "" && props.accepts?.(value) === false) {
       setError(gt`Enter a valid value. It was not saved.`);
       return;
@@ -631,11 +632,12 @@ function EnvironmentVariableForm(
     ? settingSecretSources(props.environment.serverConfig, original?.value, m)
     : [];
   // The server only lets a stored secret be renamed or unlocked along with a new value.
-  const keepsStored =
-    original?.valueRedacted === true && draft.sourceId === null && draft.text === "";
+  const keepsValue =
+    original?.sensitive === true && typeof original.value === "string" && isBlankSecretDraft(draft);
+  const keepsStored = keepsValue && original.valueRedacted === true;
   const managedNames = description.locks?.environmentNames;
   const save = () => {
-    const value = keepsStored ? null : secretSettingDraftValue(draft, sources);
+    const value = keepsValue ? null : secretSettingDraftValue(draft, sources);
     if (value === undefined) {
       setError(
         sources.find((source) => source.id === draft.sourceId)?.invalidReferenceMessage ??
@@ -647,7 +649,7 @@ function EnvironmentVariableForm(
       description.environment,
       original,
       { name, sensitive, value },
-      managedNames,
+      { fieldNames: description.environmentFieldNames, managedNames },
     );
     if ("issue" in edited) {
       setError(environmentVariableIssueText(edited.issue, description.locks?.reason, m));

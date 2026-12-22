@@ -149,7 +149,7 @@ export interface EnvironmentVariableEdit {
   readonly value: string | SecretReference | null;
 }
 
-export type EnvironmentVariableIssue = "name" | "duplicate" | "managed" | "changed";
+export type EnvironmentVariableIssue = "name" | "duplicate" | "field" | "managed" | "changed";
 
 export function environmentVariableIssueText(
   issue: EnvironmentVariableIssue,
@@ -163,6 +163,8 @@ export function environmentVariableIssueText(
       );
     case "duplicate":
       return resolve(msg("This provider already has a variable with that name."));
+    case "field":
+      return resolve(msg("This variable has its own field under Setup. Set it there."));
     case "changed":
       return resolve(msg("This variable was removed on another device."));
     case "managed":
@@ -178,7 +180,11 @@ export function editProviderEnvironmentVariable(
   environment: Environment,
   original: ProviderInstanceEnvironmentVariable | null,
   edit: EnvironmentVariableEdit,
-  managedNames?: ReadonlySet<string>,
+  reserved: {
+    /** Variables with their own field, which this form does not list. */
+    readonly fieldNames: ReadonlySet<string>;
+    readonly managedNames?: ReadonlySet<string> | undefined;
+  },
 ): { readonly environment: Environment } | { readonly issue: EnvironmentVariableIssue } {
   const rows = toEnvironmentDraftRows(environment);
   const index =
@@ -189,7 +195,8 @@ export function editProviderEnvironmentVariable(
   const keepsStoredSecret = edit.value === null && current.valueRedacted === true;
   const name = keepsStoredSecret ? current.name : edit.name.trim();
   if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return { issue: "name" };
-  if (managedNames?.has(name)) return { issue: "managed" };
+  if (reserved.managedNames?.has(name)) return { issue: "managed" };
+  if (reserved.fieldNames.has(name)) return { issue: "field" };
   if (rows.some((row, at) => at !== index && row.name === name)) return { issue: "duplicate" };
   const next = keepsStoredSecret
     ? current

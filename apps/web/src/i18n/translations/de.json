@@ -347,6 +347,7 @@
   "883cb1fd1467ce6f": "Nutzung",
   "66d9d64f86af6d49": "Verwende für den Namen Buchstaben, Ziffern und Unterstriche und beginne nicht mit einer Ziffer.",
   "39c008a0b477ef12": "Dieser Anbieter hat bereits eine Variable mit diesem Namen.",
+  "9f9e7a9a88cb93e1": "Diese Variable hat unter Einrichtung ein eigenes Feld. Lege sie dort fest.",
   "2686d440417a2cd8": "Diese Variable wurde auf einem anderen Gerät entfernt.",
   "cec3e9be0100d829": "Deine Organisation verwaltet diese Variable.",
   "a4656c0da1840e7b": [
@@ -18562,7 +18563,9 @@
   "e2b388715f77b641": "Anbieter gelöscht, aber verwaltete Dateien sind noch vorhanden",
   "07d441d36e89e44a": "Bereinigung der verwalteten Binärdatei fehlgeschlagen.",
   "589d377cc1945adc": ["Den Anbieter ", ["provider"], " auf die Standardwerte zurücksetzen?"],
-  "a8c47158ab868bc5": "Er wird außerdem ausgeschaltet.",
+  "64de83dfff7365ff": "Seine gespeicherten Einstellungen, einschließlich eines benutzerdefinierten Binärpfads, werden entfernt. Er wird außerdem ausgeschaltet.",
+  "9b48dee535176302": ["Das ausgewählte Projekt hat keinen Checkout auf ", ["environment"], "."],
+  "80fc2800a419891f": "In einigen Checkouts dieses Projekts an, in anderen aus.",
   "83df3974f69b8f9e": "Anbieterinstanz konnte nicht zurückgesetzt werden",
   "0886ab613479add3": "Anbieter werden aktualisiert",
   "70637b2572ccdabd": "Eingeschränkte Berechtigungen",

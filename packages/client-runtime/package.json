@@ -184,6 +184,10 @@
       "types": "./src/providerEnvironmentVariables.ts",
       "default": "./src/providerEnvironmentVariables.ts"
     },
+    "./provider-instance-saves": {
+      "types": "./src/providerInstanceSaves.ts",
+      "default": "./src/providerInstanceSaves.ts"
+    },
     "./provider-instance-settings": {
       "types": "./src/providerInstanceSettings.ts",
       "default": "./src/providerInstanceSettings.ts"

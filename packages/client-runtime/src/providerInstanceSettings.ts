@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   defaultInstanceIdForDriver,
   disallowedProviderMessage,
+  type EnvironmentId,
   isManagedDriverAllowed,
   isManagedSettingPath,
   type ManagedPolicySummary,
@@ -13,6 +14,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   ProviderInstanceId,
   type ProviderInstanceMutation,
+  requiredScopesForServerSettingsPatch,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
   sessionGrantsScope,
@@ -198,34 +200,104 @@ export function managedProviderEnableDenial(
 }
 
 export interface ProviderInstanceEnablement {
-  /** What the switch shows: the project's value while `projectId` is set, else the device's. */
+  /** What the switch shows: whether every checkout has it on, or the device's value. */
   readonly enabled: boolean;
+  /** The project's checkouts disagree. */
+  readonly mixed: boolean;
   readonly deviceEnabled: boolean;
   readonly projectScoped: boolean;
-  /** The project's own choice, undefined while it follows the device. */
-  readonly override: boolean | undefined;
+  /** At least one checkout has its own choice, so there is one to reset. */
+  readonly overridden: boolean;
+  /** Why the selected project cannot have its own choice here. Never fall back to the device's. */
+  readonly projectDenial: "no-checkout" | "unsupported" | undefined;
 }
 
-/** A null `projectId` is the device scope, also for servers that ignore provider overrides. */
+/**
+ * The selected project's checkouts on an environment, or null without a selected project. A
+ * selected project with none here, or no longer known, gives an empty list.
+ */
+export function selectedProjectIds(
+  groups: ReadonlyArray<{
+    readonly key: string;
+    readonly members: ReadonlyArray<{
+      readonly project: { readonly id: ProjectId; readonly environmentId: EnvironmentId };
+    }>;
+  }>,
+  selectedProjectKey: string | null,
+  environmentId: EnvironmentId,
+): ReadonlyArray<ProjectId> | null {
+  if (selectedProjectKey === null) return null;
+  return (groups.find((group) => group.key === selectedProjectKey)?.members ?? [])
+    .filter(({ project }) => project.environmentId === environmentId)
+    .map(({ project }) => project.id);
+}
+
+/** Null `projectIds` is the device scope. */
 export function resolveProviderInstanceEnablement(
   settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   row: ProviderInstanceRow,
-  projectId: ProjectId | null,
+  projectIds: ReadonlyArray<ProjectId> | null,
+  supportsProjectOverrides: boolean,
 ): ProviderInstanceEnablement {
   const deviceEnabled = resolveProviderInstanceEnabled(
     row.explicitInstance ?? { driver: row.driver },
   );
-  if (projectId === null) {
-    return { enabled: deviceEnabled, deviceEnabled, projectScoped: false, override: undefined };
+  const device = { enabled: deviceEnabled, mixed: false, deviceEnabled, overridden: false };
+  if (projectIds === null) return { ...device, projectScoped: false, projectDenial: undefined };
+  if (projectIds.length === 0 || !supportsProjectOverrides) {
+    return {
+      ...device,
+      projectScoped: true,
+      projectDenial: projectIds.length === 0 ? "no-checkout" : "unsupported",
+    };
   }
+  const values = projectIds.map((id) =>
+    resolveProjectProviderInstanceEnabled(settings, id, row.instanceId),
+  );
+  const enabled = values.every(Boolean);
   return {
-    enabled: resolveProjectProviderInstanceEnabled(settings, projectId, row.instanceId),
+    enabled,
+    mixed: !enabled && values.some(Boolean),
     deviceEnabled,
     projectScoped: true,
-    override:
-      settings.projectSettingsOverrides[projectId]?.providerInstances?.[row.instanceId]?.enabled,
+    overridden: projectIds.some(
+      (id) =>
+        settings.projectSettingsOverrides[id]?.providerInstances?.[row.instanceId]?.enabled !==
+        undefined,
+    ),
+    projectDenial: undefined,
   };
 }
+
+/**
+ * Whether the session may write this override. It is a plain setting, but the write resends each
+ * project's whole entry, which takes more when that holds scripts or the project's own MCP servers.
+ */
+export function canWriteProviderOverride(
+  session: SessionGrantInput | null,
+  settings: Pick<ServerSettings, "projectSettingsOverrides">,
+  projectIds: ReadonlyArray<ProjectId>,
+  instanceId: ProviderInstanceId,
+): boolean {
+  return (
+    session !== null &&
+    requiredScopesForServerSettingsPatch({
+      projectSettingsOverrides: buildProviderInstanceOverridePatch(
+        settings,
+        projectIds,
+        instanceId,
+        undefined,
+      ),
+    }).every((scope) => sessionGrantsScope(session, scope))
+  );
+}
+
+/** Whether the app can sign this provider in or out. */
+export const canManageProviderAccount = (
+  provider: Pick<ServerProvider, "driver" | "installed" | "setup">,
+): boolean =>
+  provider.setup?.canAuthenticate === true ||
+  (provider.driver === ACP_REGISTRY_DRIVER && provider.installed);
 
 export const CLAUDE_DRIVER = ProviderDriverKind.make("claudeAgent");
 const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
@@ -381,6 +453,24 @@ export function withProviderEnvironment(
   return named.length > 0 ? { ...rest, environment: named } : rest;
 }
 
+/**
+ * Replaces the variables that have no field of their own. One named like a field takes its place,
+ * so a name is never saved twice: the last would win while the field shows the first.
+ */
+export function withGenericProviderEnvironment(
+  instance: ProviderInstanceConfig,
+  fieldNames: ReadonlySet<string>,
+  environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>,
+): ProviderInstanceConfig {
+  const names = new Set(environment.map((variable) => variable.name));
+  return withProviderEnvironment(instance, [
+    ...(instance.environment ?? []).filter(
+      (variable) => fieldNames.has(variable.name) && !names.has(variable.name),
+    ),
+    ...environment,
+  ]);
+}
+
 export interface ClaudeAccountDraft {
   readonly name: string;
   readonly configDir: string;
@@ -510,22 +600,24 @@ export function providerInstanceRemovalPrompt(
 ): { readonly question: string; readonly consequence: string } {
   const instance = explicitInstance ?? { driver };
   const provider = providerInstanceName(instance);
-  const consequence = resolve(
-    msg("Its saved settings, including any custom binary path, will be removed."),
-  );
+  const removed = msg("Its saved settings, including any custom binary path, will be removed.");
   if (!isDefault) {
     return {
       question: resolve(msg`Remove the ${{ provider }} provider instance?`),
-      consequence,
+      consequence: resolve(removed),
     };
   }
   const turnsOff =
     resolveProviderInstanceEnabled(instance) && !resolveProviderInstanceEnabled({ driver });
   return {
     question: resolve(msg`Reset the ${{ provider }} provider to its defaults?`),
-    consequence: turnsOff
-      ? `${consequence} ${resolve(msg("It will also be turned off."))}`
-      : consequence,
+    consequence: resolve(
+      turnsOff
+        ? msg(
+            "Its saved settings, including any custom binary path, will be removed. It will also be turned off.",
+          )
+        : removed,
+    ),
   };
 }
 
@@ -546,12 +638,12 @@ export function describeProviderInstance(
     readonly config: Pick<ServerConfig, "environment" | "managedPolicy" | "settings">;
     readonly providers: ReadonlyArray<ServerProvider>;
     readonly row: ProviderInstanceRow;
-    /** The project the page is scoped to on this environment, if any. */
-    readonly projectId: ProjectId | null;
+    /** From `selectedProjectIds`. */
+    readonly projectIds: ReadonlyArray<ProjectId> | null;
   },
   resolve: M = mSource,
 ) {
-  const { config, providers, row, projectId } = input;
+  const { config, providers, row, projectIds } = input;
   const { managedPolicy, settings } = config;
   const { instanceId, driver } = row;
   const instance = row.explicitInstance ?? { driver };
@@ -560,7 +652,8 @@ export function describeProviderInstance(
   const enablement = resolveProviderInstanceEnablement(
     settings,
     row,
-    config.environment.capabilities.projectProviderInstanceOverrides === true ? projectId : null,
+    projectIds,
+    config.environment.capabilities.projectProviderInstanceOverrides === true,
   );
   const environmentFields = definition?.environmentFields ?? [];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
@@ -572,7 +665,20 @@ export function describeProviderInstance(
     definition,
     provider,
     enablement,
-    summary: getProviderInstanceSummary(provider, enablement.enabled, resolve),
+    /** Explains the switch when the project's choice needs it. */
+    enablementNote:
+      enablement.projectDenial === "no-checkout"
+        ? resolve(
+            msg`The selected project has no checkout on ${{ environment: config.environment.label }}.`,
+          )
+        : enablement.projectDenial === "unsupported"
+          ? resolve(msg("This environment does not support this setting. Update T3 Code on it."))
+          : enablement.mixed
+            ? resolve(msg("On in some of this project's checkouts, off in others."))
+            : enablement.overridden
+              ? resolve(msg("Overridden for this project"))
+              : undefined,
+    summary: getProviderInstanceSummary(provider, enablement.enabled || enablement.mixed, resolve),
     versionLabel: getProviderVersionLabel(provider?.version),
     enableDenial: managedProviderEnableDenial(managedPolicy, driver),
     locks: managedInstanceLocks(managedPolicy, driver, resolve),
@@ -594,13 +700,9 @@ export function describeProviderInstance(
     environmentFields,
     /** Variables without a dedicated field above. */
     environment: providerEnvironmentWithoutNames(instance.environment, environmentFieldNames),
+    environmentFieldNames,
     withEnvironment: (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) =>
-      withProviderEnvironment(instance, [
-        ...(instance.environment ?? []).filter((variable) =>
-          environmentFieldNames.has(variable.name),
-        ),
-        ...environment,
-      ]),
+      withGenericProviderEnvironment(instance, environmentFieldNames, environment),
   };
 }
 

@@ -1,6 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  finishProviderInstanceSave,
+  observeProviderInstance,
+  savedProviderInstanceRow,
+  startProviderInstanceSave,
+  trackProviderInstance,
+} from "@t3tools/client-runtime/provider-instance-saves";
+import {
   buildProviderInstanceOverridePatch,
+  canWriteProviderOverride,
   deriveProviderInstanceRows,
   planProviderInstanceUpdate,
   providerInstanceFailureText,
@@ -16,12 +24,13 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { environmentSession, readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
@@ -32,7 +41,8 @@ const COMMAND_OPTIONS = { reportFailure: false, reportDefect: false };
 export function useProviderInstanceEditor(
   environment: SettingsTarget,
   instanceId: ProviderInstanceId,
-  projectIds: readonly ProjectId[],
+  /** Null without a selected project. */
+  projectIds: readonly ProjectId[] | null,
 ) {
   const m = useMessages();
   const { environmentId } = environment;
@@ -46,21 +56,27 @@ export function useProviderInstanceEditor(
       input,
       COMMAND_OPTIONS,
     );
+  const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
+  const canSetProjectEnabled =
+    projectIds !== null &&
+    projectIds.length > 0 &&
+    canWriteProviderOverride(
+      session._tag === "Failure" ? null : AsyncResult.getOrElse(session, () => null),
+      settings,
+      projectIds,
+      instanceId,
+    );
   const pendingRef = useRef(false);
   const [pending, setPending] = useState(false);
-  // The server's reply stands in until the config stream moves past the instance it replaced, so
-  // an edit made in between starts from the saved values.
-  const [reply, setReply] = useState<{
-    readonly replaced: ProviderInstanceConfig | undefined;
-    readonly instance: ProviderInstanceConfig;
-  } | null>(null);
-  const streamed = deriveProviderInstanceRows(settings, providers, instanceId).find(
+  const streamedRow = deriveProviderInstanceRows(settings, providers, instanceId).find(
     (candidate) => candidate.instanceId === instanceId,
   );
-  const row =
-    streamed && reply?.replaced === streamed.explicitInstance && reply !== null
-      ? { ...streamed, explicitInstance: reply.instance }
-      : streamed;
+  const [storedSaves, setSaves] = useState(() =>
+    trackProviderInstance(streamedRow?.explicitInstance),
+  );
+  const saves = observeProviderInstance(storedSaves, streamedRow?.explicitInstance);
+  if (saves !== storedSaves) setSaves(saves);
+  const row = savedProviderInstanceRow(saves, streamedRow);
 
   async function run(write: () => Promise<boolean>) {
     if (pendingRef.current) return false;
@@ -85,17 +101,15 @@ export function useProviderInstanceEditor(
         next,
         canWriteSettings: readEnvironmentScope(environmentId, AuthSettingsWriteScope),
       });
+      setSaves(startProviderInstanceSave);
       const result = settleProviderInstanceSave(
         await mutate({ environmentId, input: { patch, providerInstanceMutation } }),
         providerInstanceMutation,
         m,
       );
-      if (result.saved) {
-        if (result.instance) {
-          setReply({ replaced: streamed?.explicitInstance, instance: result.instance });
-        }
-        return true;
-      }
+      const saved = result.saved && result.instance ? { instance: result.instance } : null;
+      setSaves((current) => finishProviderInstanceSave(current, saved));
+      if (result.saved) return true;
       if (result.error !== null) {
         alert(m(msg("Could not update provider instance")), result.error);
       }
@@ -108,10 +122,17 @@ export function useProviderInstanceEditor(
       return Promise.resolve(false);
     }
     return run(async () => {
+      setSaves(startProviderInstanceSave);
       const result = await mutate({
         environmentId,
         input: { patch: {}, providerInstanceMutation: { operation: "remove", instanceId } },
       });
+      setSaves((current) =>
+        finishProviderInstanceSave(
+          current,
+          result._tag === "Success" ? { instance: undefined } : null,
+        ),
+      );
       if (result._tag === "Failure") {
         const error = providerInstanceFailureText(result, m);
         if (error !== null) {
@@ -124,7 +145,6 @@ export function useProviderInstanceEditor(
         }
         return false;
       }
-      setReply(null);
       const agentId =
         row.isDefault || row.explicitInstance === undefined
           ? null
@@ -146,7 +166,7 @@ export function useProviderInstanceEditor(
 
   /** Undefined drops the project's choice, so it follows the device again. */
   function setProjectEnabled(enabled: boolean | undefined) {
-    if (!readEnvironmentScope(environmentId, AuthSettingsWriteScope)) return;
+    if (projectIds === null || !canSetProjectEnabled) return;
     void run(async () => {
       const result = await runAtomCommand(
         appAtomRegistry,
@@ -173,5 +193,5 @@ export function useProviderInstanceEditor(
     });
   }
 
-  return { row, providers, pending, save, remove, setProjectEnabled };
+  return { row, providers, pending, save, remove, canSetProjectEnabled, setProjectEnabled };
 }
