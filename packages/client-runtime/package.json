@@ -28,6 +28,10 @@
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"
     },
+    "./word-comments": {
+      "types": "./src/wordComments.ts",
+      "default": "./src/wordComments.ts"
+    },
     "./xml-document": {
       "types": "./src/xmlDocument.ts",
       "default": "./src/xmlDocument.ts"
