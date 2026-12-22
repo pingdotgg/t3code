@@ -272,7 +272,7 @@ export const forkedThreadRecord = (input: {
 };
 
 /** apps/server: the newest completed run with a checkpoint, which a fork starts from. */
-export function latestStableRun(
+function latestStableRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
 ): OrchestrationV2Run | null {
   return (
