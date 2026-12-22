@@ -29,6 +29,7 @@ import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+  type CachedDatabase,
   antigravityCacheBase,
   antigravityDatabaseMtime,
   antigravityRateModel,
@@ -72,7 +73,7 @@ const make = Effect.gen(function* () {
   const changesPath = `${cachePath}.changes`;
   const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
   let base: ReturnType<typeof antigravityCacheBase> | undefined;
-  let migrating = false;
+  let legacyState: "migrating" | "damaged" | undefined;
   let damaged = false;
   const readFile = (filePath: string) =>
     fileSystem
@@ -85,56 +86,62 @@ const make = Effect.gen(function* () {
       const changes = current === undefined ? undefined : yield* readFile(changesPath);
       if (current !== undefined) {
         const document = Option.getOrUndefined(decodeCacheFile(current));
-        const decoded = decodeAntigravityUsageCache(document);
-        for (const [canonical, entry] of decoded) cache.databases.set(canonical, entry);
-        if (Predicate.isObject(document) && typeof document.baseId === "string") {
-          base = antigravityCacheBase(document.baseId, decoded);
-        }
+        const { databases, complete } = decodeAntigravityUsageCache(document);
+        for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
+        if (complete && Predicate.isObject(document) && typeof document.baseId === "string") {
+          base = antigravityCacheBase(document.baseId, databases);
+        } else damaged = true;
       }
-      const removedBySidecar = legacy === undefined ? undefined : new Set<string>();
-      if (base !== undefined && changes !== undefined) {
+      const removedBySidecar = legacy === undefined ? undefined : new Map<string, CachedDatabase>();
+      if (changes !== undefined) {
         for (const line of changes.trimEnd().split("\n")) {
           const patch = Option.getOrUndefined(decodeCacheFile(line));
           if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
             damaged = true;
             continue;
           }
-          if (patch.baseId !== base.id) continue;
+          if (base !== undefined && patch.baseId !== base.id) continue;
           if (Array.isArray(patch.removed)) {
             for (const canonical of patch.removed) {
               if (typeof canonical === "string") {
+                const removed = cache.databases.get(canonical);
+                if (removed !== undefined) removedBySidecar?.set(canonical, removed);
                 cache.databases.delete(canonical);
-                removedBySidecar?.add(canonical);
               } else damaged = true;
             }
+            if (patch.databases === undefined) continue;
           }
-          const entries = decodeAntigravityUsageCache(patch);
-          if (entries.size === 0 && !Array.isArray(patch.removed)) damaged = true;
-          for (const [canonical, entry] of entries) {
+          const { databases, complete } = decodeAntigravityUsageCache(patch);
+          if (!complete || databases.size === 0) damaged = true;
+          for (const [canonical, entry] of databases) {
             cache.databases.set(canonical, entry);
             removedBySidecar?.delete(canonical);
           }
         }
       }
+      if (damaged) {
+        cache.dirty = true;
+        if (legacy === undefined) base = undefined;
+      }
       if (legacy !== undefined) {
-        const entries = decodeAntigravityUsageCache(Option.getOrUndefined(decodeCacheFile(legacy)));
-        for (const [canonical, entry] of entries) {
-          if (removedBySidecar?.has(canonical)) continue;
-          const existing = cache.databases.get(canonical);
+        const { databases, complete } = decodeAntigravityUsageCache(
+          Option.getOrUndefined(decodeCacheFile(legacy)),
+        );
+        for (const [canonical, entry] of databases) {
+          const existing = cache.databases.get(canonical) ?? removedBySidecar?.get(canonical);
           if (
             existing === undefined ||
             antigravityDatabaseMtime(entry) > antigravityDatabaseMtime(existing)
           ) {
             cache.databases.set(canonical, entry);
+            cache.dirty = true;
           }
         }
-        migrating = true;
-        cache.dirty = true;
+        legacyState = complete ? "migrating" : "damaged";
+        if (complete) cache.dirty = true;
       }
-      if (damaged) {
-        cache.dirty = true;
-        if (!migrating) base = undefined;
-        yield* Effect.logWarning("Some Antigravity usage cache changes could not be decoded.");
+      if (damaged || legacyState === "damaged") {
+        yield* Effect.logWarning("Some Antigravity usage cache data could not be decoded.");
       }
     }),
     (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
@@ -144,7 +151,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     yield* Effect.gen(function* () {
-      const changes = base?.changes(cache.databases, migrating);
+      const changes = base?.changes(cache.databases, legacyState !== undefined);
       if (changes !== undefined) {
         yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
       } else {
@@ -159,9 +166,9 @@ const make = Effect.gen(function* () {
         yield* fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore({ log: true }));
       }
       damaged = false;
-      if (migrating) {
+      if (legacyState === "migrating") {
         yield* fileSystem.remove(legacyPath, { force: true });
-        migrating = false;
+        legacyState = undefined;
       }
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -311,7 +318,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the Antigravity usage cache.").pipe(Effect.as(false)),
       ),
     );
-    const cacheIncomplete = !loaded || damaged;
+    const cacheIncomplete = !loaded || damaged || legacyState === "damaged";
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {

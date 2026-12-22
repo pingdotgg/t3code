@@ -433,7 +433,7 @@ describe("readAntigravityUsage", () => {
           const next = makeAntigravityUsageCache();
           for (const [canonical, entry] of decodeAntigravityUsageCache(
             JSON.parse([...encodeAntigravityUsageCache(source.databases, "base")].join("")),
-          )) {
+          ).databases) {
             next.databases.set(canonical, entry);
           }
           return next;
@@ -480,7 +480,8 @@ describe("readAntigravityUsage", () => {
             [corruptedKey]: { ...encodedPayload.databases[corruptedKey], c: [corruptedRow] },
           },
         });
-        assert.isFalse(corruptedDecoded.has(corruptedKey));
+        assert.isFalse(corruptedDecoded.databases.has(corruptedKey));
+        assert.isFalse(corruptedDecoded.complete);
 
         // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
         const staleModels = {
@@ -492,7 +493,7 @@ describe("readAntigravityUsage", () => {
             ...encodedPayload,
             version: 2,
             databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
-          }).size,
+          }).databases.size,
           0,
         );
 
@@ -711,7 +712,7 @@ describe("readAntigravityUsage", () => {
       const reloaded = makeAntigravityUsageCache();
       for (const [canonical, entry] of decodeAntigravityUsageCache(
         JSON.parse([...encodeAntigravityUsageCache(cache.databases, "base")].join("")),
-      )) {
+      ).databases) {
         reloaded.databases.set(canonical, entry);
       }
       assert.deepStrictEqual(
@@ -843,7 +844,9 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
 it.effect("merges history saved during a downgrade without undoing newer changes or removals", () =>
   Effect.gen(function* () {
     const { fs, dir, base, changes, legacy, file, addStep, restart } = yield* persistenceFixture;
-    const original = decodeAntigravityUsageCache(JSON.parse(yield* fs.readFileString(base)));
+    const { databases: original } = decodeAntigravityUsageCache(
+      JSON.parse(yield* fs.readFileString(base)),
+    );
     yield* addStep("live", "second", 1);
     yield* fs.utimes(file("live"), 100, 100);
     yield* restart(1001);
@@ -883,6 +886,86 @@ it.effect("merges history saved during a downgrade without undoing newer changes
     yield* fs.writeFileString(legacy, downgraded);
     assert.deepStrictEqual(yield* restart(), merged);
     assert.isFalse(yield* fs.exists(legacy));
+
+    databases[file("bad")] = null;
+    yield* fs.writeFileString(legacy, JSON.stringify({ version, strings, databases }));
+    for (let i = 0; i < 2; i++) {
+      assert.deepStrictEqual(
+        yield* scanUsage(dir, 0, false, "partial").pipe(Effect.provide(AntigravityUsage.layer)),
+        merged,
+      );
+    }
+  }).pipe(Effect.provide(hostLayer)),
+);
+
+it.effect("keeps newer WAL history saved during a downgrade after a removal", () =>
+  Effect.gen(function* () {
+    const { fs, dir, legacy, file, addStep, restart } = yield* persistenceFixture;
+    yield* restart(1001);
+    yield* addStep("saved-0", "after-removal");
+    const olderServer = makeAntigravityUsageCache();
+    yield* readAntigravityUsage(dir, 0, olderServer);
+    const canonical = file("saved-0");
+    const entry = { ...olderServer.databases.get(canonical)!, fingerprint: "10:10:10/5:40:40" };
+    const { version, strings, databases } = JSON.parse(
+      [...encodeAntigravityUsageCache([[canonical, entry]], "legacy")].join(""),
+    );
+    yield* fs.writeFileString(legacy, JSON.stringify({ version, strings, databases }));
+    yield* fs.remove(canonical);
+
+    const merged = yield* restart();
+    assert.include(
+      merged.map((record) => record.dedupeKey),
+      "antigravity:11:after-removal",
+    );
+    assert.isFalse(yield* fs.exists(legacy));
+    assert.deepStrictEqual(yield* restart(), merged);
+  }).pipe(Effect.provide(hostLayer)),
+);
+
+it.effect("recovers cache-only changes when the base is truncated", () =>
+  Effect.gen(function* () {
+    const { fs, dir, base, file, addStep, restart } = yield* persistenceFixture;
+    yield* addStep("added", "new");
+    const saved = yield* restart();
+    yield* fs.remove(file("added"));
+    yield* fs.writeFileString(base, '{"databases":{');
+
+    const recovered = yield* scanUsage(dir, 0, false, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
+    assert.deepStrictEqual(
+      recovered,
+      saved.filter((record) => ["added", "live"].includes(record.sessionId)),
+    );
+    assert.deepStrictEqual(yield* restart(), recovered);
+  }).pipe(Effect.provide(hostLayer)),
+);
+
+it.effect("salvages valid legacy history without deleting a damaged snapshot", () =>
+  Effect.gen(function* () {
+    const { fs, dir, base, legacy, file, initial } = yield* persistenceFixture;
+    const { version, strings, databases } = JSON.parse(yield* fs.readFileString(base));
+    yield* fs.remove(base);
+    databases[file("saved-0")] = null;
+    strings[strings.indexOf("saved-1")] = null;
+    const corrupted = JSON.stringify({ version, strings, databases });
+    yield* fs.writeFileString(legacy, corrupted);
+    const recovered = yield* scanUsage(dir, 0, false, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
+    assert.deepStrictEqual(
+      recovered,
+      initial.filter((record) => !["saved-0", "saved-1"].includes(record.sessionId)),
+    );
+    assert.strictEqual(yield* fs.readFileString(legacy), corrupted);
+
+    yield* fs.writeFileString(legacy, "{");
+    assert.deepStrictEqual(
+      yield* scanUsage(dir, 0, false, "partial").pipe(Effect.provide(AntigravityUsage.layer)),
+      recovered,
+    );
+    assert.strictEqual(yield* fs.readFileString(legacy), "{");
   }).pipe(Effect.provide(hostLayer)),
 );
 
@@ -901,10 +984,10 @@ it.effect("keeps recoverable cache-only changes and removals beside damaged reco
       databases: { [file("bad")]: { f: "bad", c: [null], m: [] } },
     });
     yield* fs.writeFileString(changes, `${broken}\n{\n${delta}`);
-    const partial = yield* scanUsage(dir, 0, true, "partial").pipe(
-      Effect.provide(AntigravityUsage.layer),
-    );
-    assert.deepStrictEqual(partial, saved);
+    yield* Effect.gen(function* () {
+      assert.deepStrictEqual(yield* scanUsage(dir, 0, true, "partial"), saved);
+      assert.deepStrictEqual(yield* scanUsage(dir), saved);
+    }).pipe(Effect.provide(AntigravityUsage.layer));
     assert.isFalse(yield* fs.exists(changes));
     const recovered = yield* restart(1002);
     assert.deepStrictEqual(
@@ -914,9 +997,11 @@ it.effect("keeps recoverable cache-only changes and removals beside damaged reco
     assert.deepStrictEqual(yield* restart(0, true), recovered);
 
     yield* fs.writeFileString(changes, "null");
-    const after = yield* scanUsage(dir, 1003, false, "partial").pipe(
-      Effect.provide(AntigravityUsage.layer),
-    );
+    const after = yield* Effect.gen(function* () {
+      const partial = yield* scanUsage(dir, 1003, false, "partial");
+      assert.deepStrictEqual(yield* scanUsage(dir), partial);
+      return partial;
+    }).pipe(Effect.provide(AntigravityUsage.layer));
     assert.strictEqual(after.length, initial.length - 2);
     assert.isFalse(yield* fs.exists(changes));
     assert.deepStrictEqual(yield* restart(0, true), after);

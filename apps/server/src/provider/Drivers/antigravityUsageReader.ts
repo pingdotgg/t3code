@@ -611,7 +611,7 @@ export function antigravityCacheBase(id: string, databases: Databases) {
   }
   return {
     id,
-    changes(current: Databases, migrating: boolean) {
+    changes(current: Databases, legacyPresent: boolean) {
       const changed = new Map<string, CachedDatabase>();
       const removed: string[] = [];
       let rows = 0;
@@ -625,9 +625,9 @@ export function antigravityCacheBase(id: string, databases: Databases) {
         removed.push(canonical);
         rows += weight;
       }
-      // Keep removals replayable across a crash between publishing the merge and deleting v1.
+      // Keep removals replayable as long as v1 can be read again.
       if (
-        !(migrating && removed.length > 0) &&
+        !(legacyPresent && removed.length > 0) &&
         (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
       )
         return undefined;
@@ -699,9 +699,9 @@ export function* encodeAntigravityUsageCache(
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
+export function decodeAntigravityUsageCache(document: unknown) {
   const databases = new Map<string, CachedDatabase>();
-  if (typeof document !== "object" || document === null) return databases;
+  if (typeof document !== "object" || document === null) return { databases, complete: false };
   const root = document as {
     readonly version?: unknown;
     readonly strings?: unknown;
@@ -711,16 +711,19 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
   if (
     root.version !== ANTIGRAVITY_CACHE_VERSION ||
     !Array.isArray(strings) ||
-    !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
-    root.databases === null
+    root.databases === null ||
+    Array.isArray(root.databases)
   ) {
-    return databases;
+    return { databases, complete: false };
   }
-  const stringAt = (index: unknown): string | undefined =>
-    typeof index === "number" ? strings[index] : undefined;
+  const stringAt = (index: unknown): string | undefined => {
+    const value: unknown = typeof index === "number" ? strings[index] : undefined;
+    return typeof value === "string" ? value : undefined;
+  };
 
-  for (const [canonical, raw] of Object.entries(root.databases as Record<string, unknown>)) {
+  const entries = Object.entries(root.databases as Record<string, unknown>);
+  for (const [canonical, raw] of entries) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedDatabaseEntry>;
     if (typeof entry.f !== "string") continue;
@@ -814,7 +817,9 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     if (!valid) continue;
     databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
   }
-  return databases;
+  const complete =
+    databases.size === entries.length && strings.every((value) => typeof value === "string");
+  return { databases, complete };
 }
 
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (
