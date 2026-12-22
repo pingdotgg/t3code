@@ -2328,7 +2328,7 @@ describe("environment query lifecycle", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       let executions = 0;
-      let answer: Effect.Effect<void> = Effect.void;
+      let answer: Effect.Effect<void, string> = Effect.void;
       const trigger = Atom.make(0).pipe(Atom.keepAlive);
       const harness = yield* makeEnvironmentQueryHarness(
         Effect.suspend(() => Effect.as(answer, (executions += 1))),
@@ -2419,13 +2419,18 @@ describe("environment query lifecycle", () => {
       answer = slow.await;
       const slowRemount = registry.mount(shown);
       yield* Effect.addFinalizer(() => Effect.sync(slowRemount));
-      for (let second = 0; second < 5; second++) {
-        vi.advanceTimersByTime(1_000);
-        yield* Effect.yieldNow;
-      }
+      const poll = Effect.suspend(() => Effect.as(Effect.yieldNow, vi.advanceTimersByTime(1_000)));
+      yield* Effect.repeat(poll, { times: 4 });
       expect(executions).toBe(11);
       slow.openUnsafe();
       expect(yield* read).toBe(10);
+
+      // The first one never answers and the second fails: that ends the run, and the poll goes on.
+      for (const next of [Effect.never, Effect.fail("gone"), Effect.void]) {
+        answer = next;
+        yield* poll;
+      }
+      expect(executions).toBe(14);
     }),
   );
 

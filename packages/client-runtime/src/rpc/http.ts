@@ -210,20 +210,19 @@ const failRemoteRequest = (
 const REMOTE_REQUEST_HEDGE_DELAY = Duration.seconds(2);
 
 /**
- * Starts one identical attempt if an idempotent request has not settled after `delay`. The default
- * is short because Tailscale can black-hole the first connection after a wake.
+ * Starts one identical attempt if an idempotent request has not settled after
+ * `REMOTE_REQUEST_HEDGE_DELAY`: Tailscale can black-hole the first connection after a wake.
  * Once both run, the first success wins; it fails only when both attempts fail.
  */
 export const hedgeIdempotentRequest = <A, E, R>(
   request: Effect.Effect<A, E, R>,
-  delay: Duration.Input = REMOTE_REQUEST_HEDGE_DELAY,
 ): Effect.Effect<A, E, R> =>
   Effect.scopedWith((scope) =>
     Effect.forkIn(request, scope, { startImmediately: true }).pipe(
       Effect.flatMap((first) =>
         Fiber.join(first).pipe(
           Effect.timeoutOrElse({
-            duration: delay,
+            duration: REMOTE_REQUEST_HEDGE_DELAY,
             orElse: () => Effect.race(Fiber.join(first), request),
           }),
         ),

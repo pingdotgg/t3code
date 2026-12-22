@@ -49,7 +49,6 @@ import {
   RpcPermissionGuard,
   subscribe,
 } from "../rpc/client.ts";
-import { hedgeIdempotentRequest } from "../rpc/http.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
@@ -629,6 +628,21 @@ const refreshOnSignalWhileRead =
   };
 
 /**
+ * Sends a request once more when it has not settled after `delayMs`. From then on the second one
+ * decides, as the first may never answer, but a slow first one can still win.
+ */
+const sendOnceMore = <A, E, R>(request: Effect.Effect<A, E, R>, delayMs: number) =>
+  Effect.scopedWith(
+    Effect.fnUntraced(function* (scope) {
+      const first = yield* Effect.forkIn(request, scope, { startImmediately: true });
+      const settled = yield* Fiber.await(first).pipe(Effect.timeoutOption(delayMs));
+      if (Option.isSome(settled)) return yield* settled.value;
+      const firstSuccess = Effect.catchCause(Fiber.join(first), () => Effect.never);
+      return yield* Effect.raceFirst(request, firstSuccess);
+    }),
+  );
+
+/**
  * Runs a query again `intervalMs` after each answer, until `isFinal` holds. The timer belongs to
  * the cached answer, so one that lands after its last reader left expires too. An answer that
  * nobody reads only turns stale, and the next read runs the query.
@@ -636,8 +650,7 @@ const refreshOnSignalWhileRead =
 const refreshEveryUntilFinal =
   (get: Atom.AtomContext, intervalMs: number, isFinal: () => boolean) =>
   <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    // A request that never answers is sent once more, and one slower than the interval gets through.
-    hedgeIdempotentRequest(run, intervalMs).pipe(
+    run.pipe(
       Effect.ensuring(
         Effect.sync(() => {
           // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
@@ -914,17 +927,21 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
               );
           }
         };
-        const onAnswer = options.onAnswer;
+        const { onAnswer, refreshIntervalMs } = options;
+        const ask =
+          refreshIntervalMs === undefined
+            ? execute
+            : () => sendOnceMore(execute(), refreshIntervalMs);
         const polled =
-          options.refreshIntervalMs === undefined
+          refreshIntervalMs === undefined
             ? identity
-            : refreshEveryUntilFinal(get, options.refreshIntervalMs, () =>
+            : refreshEveryUntilFinal(get, refreshIntervalMs, () =>
                 Option.exists(get.self<AsyncResult.AsyncResult<A, unknown>>(), isFinal),
               );
         const answer = () =>
           onAnswer === undefined
-            ? execute().pipe(Effect.map(share), polled)
-            : execute().pipe(
+            ? ask().pipe(Effect.map(share), polled)
+            : ask().pipe(
                 Effect.map(share),
                 Effect.tap((value) => onAnswer(target, value, get.registry)),
                 polled,
