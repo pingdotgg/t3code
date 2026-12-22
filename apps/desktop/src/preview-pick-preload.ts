@@ -1,5 +1,6 @@
 import { PRIMARY_PASTE_DISABLED_ARGUMENT } from "./preview/GuestProtocol.ts";
 import "./preview/PickPreload.ts";
+import "./preview/AssistiveFocus.ts";
 
 // Electron hands webPreferences.additionalArguments to sandboxed preloads in process.argv.
 if (process.argv.includes(PRIMARY_PASTE_DISABLED_ARGUMENT)) {

@@ -52,6 +52,7 @@ interface ElectronWebview extends HTMLElement {
   webpreferences?: string;
   getWebContentsId: () => number;
   executeJavaScript: (code: string, userGesture?: boolean) => Promise<unknown>;
+  send: (channel: string, ...args: ReadonlyArray<unknown>) => Promise<void>;
 }
 
 declare global {
@@ -148,6 +149,7 @@ export function HostedBrowserWebview(props: {
     withDesktopTab(runtimeTabId, () => bridge.setZoomFactor(runtimeTabId, serverZoomFactor));
   }, [runtimeTabId, serverZoomFactor]);
 
+  const assistiveFocusWatchedRef = useRef(false);
   const [webviewGeneration, setWebviewGeneration] = useState(0);
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
@@ -334,6 +336,35 @@ export function HostedBrowserWebview(props: {
     withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, shown));
     return () => withDesktopTab(runtimeTabId, () => bridge.setShown(runtimeTabId, false));
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, shown]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest that watches for a screen reader's focus does so only while its tab is in the panel; each new document asks again
+  useEffect(() => {
+    const webview = webviewRef.current;
+    if (!webview) return;
+    // Mirrors ASSISTIVE_FOCUS_SHOWN_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
+    const channel = "preview:assistive-focus-shown";
+    const tellGuest = () => {
+      try {
+        void webview.send(channel, active).catch(() => {});
+      } catch {
+        // No document yet: it asks once it has loaded.
+      }
+    };
+    const guestAsked = (event: Event) => {
+      if ((event as Event & { channel?: string }).channel !== channel) return;
+      assistiveFocusWatchedRef.current = true;
+      tellGuest();
+    };
+    webview.addEventListener("ipc-message", guestAsked);
+    if (assistiveFocusWatchedRef.current) tellGuest();
+    return () => webview.removeEventListener("ipc-message", guestAsked);
+  }, [
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
+    clientSettingsHydrated,
+    config,
+    active,
+    webviewGeneration,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
   useEffect(() => {

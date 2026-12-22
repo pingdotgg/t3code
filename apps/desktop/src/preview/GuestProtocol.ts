@@ -8,6 +8,10 @@ export const HUMAN_INPUT_CHANNEL = "preview:human-input";
 // Sent to the hosting <webview> element (ipc-message). The web app mirrors this
 // literal in HostedBrowserWebview because it cannot import from the desktop app.
 export const POINTER_DOWN_HOST_CHANNEL = "preview:pointer-down";
+export const ASSISTIVE_FOCUS_WATCH_CHANNEL = "preview:assistive-focus-watch";
+export const ASSISTIVE_FOCUS_CHANNEL = "preview:assistive-focus";
+// To and from the hosting <webview> element. The web app mirrors this literal as well.
+export const ASSISTIVE_FOCUS_SHOWN_CHANNEL = "preview:assistive-focus-shown";
 export const PAGE_UNHANDLED_SHORTCUT_CHANNEL = "preview:page-unhandled-shortcut";
 export const RECORDING_CURSOR_CHANNEL = "preview:recording-cursor";
 export const RECORDING_POINTER_CHANNEL = "preview:recording-pointer";
