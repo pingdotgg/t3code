@@ -6706,6 +6706,8 @@
   "b10f802fa3f8a882": "Réessayez de répondre une fois la connexion ou la saisie en attente résolue.",
   "837993cecee361ca": "Conversation",
   "8199deb7ae65312b": "Fil parent",
+  "da7eaac788ee189c": ["Fork de ", ["title"]],
+  "9387a8ef7971f6fa": ["Démarré par ", ["title"]],
   "0e6e50ef4a7327bf": "Étape de l’exécution du workflow",
   "dbd3febb5f3e109a": "Ouvrir l’exécution",
   "687716a9a272fdbc": ["Impossible de télécharger ", ["name"]],
@@ -6715,6 +6717,8 @@
   "730483f0d07d3c11": "La zone de saisie est occupée ; réessayez quand elle sera prête.",
   "271a3606de81e9f3": "Les messages des apps nécessitent un fil démarré.",
   "94dd8557c6472b2a": "Impossible d’envoyer le message de l’app.",
+  "b0cfab8608b4fb40": ["Ouvrir l’exécution du workflow : ", ["title"]],
+  "06833c1a3d034eac": "Fil source",
   "a3bf0c85c10be78d": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "809d0e3585ae77f9": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "2bf8fbd744403f7e": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
@@ -10507,7 +10511,6 @@
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
   "de5c52c3f47ff209": "Envoyé par T3 Code",
-  "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "6f0e108a57a89d78": "Pull requests indisponibles",
   "41a63028636d3638": "Mettez à jour le serveur T3 Code de cet environnement pour parcourir les pull requests.",
@@ -10929,6 +10932,7 @@
   "70821a606b7a7b4f": "Arrêter tout le workflow",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
+  "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
   "46a1f59b084a6fbe": "Démarrage",
   "9d5919ee08628e3e": "En cours",
   "e5a415ec6e6134ad": "En file d’attente",
@@ -10953,13 +10957,8 @@
   "a0670e2dc3d3c7af": ["Ouvrir sur ", ["label"]],
   "658f0fb266dfb29d": "Impossible d’ouvrir le fil parent",
   "7e2cba596d81ca14": "Le fil parent a été supprimé",
-  "d31763024acacb68": [
-    "Délégué depuis ",
-    ["label"],
-    ". Connectez-vous-y pour ouvrir le fil parent."
-  ],
-  "31c8f30f37ec949b": "Délégué depuis un environnement associé. Connectez-vous-y pour ouvrir le fil parent.",
   "a11ac76703e592b9": ["Ouvrir l’agent parent sur ", ["label"]],
+  "d888e308d64709c6": "Ouvrir l’agent parent dans un environnement associé",
   "2f1833ad03b2c8e2": "Agents précédents",
   "a5e8accd9ab1ecdd": "Impossible de fusionner en retour",
   "23d9cb78e50a71b5": "Impossible de déconnecter la session de l’agent",
@@ -11075,6 +11074,7 @@
   "ff8499f923b0d7d6": "Fil déplacé depuis",
   "f58539dda26ef3a3": "Fil déplacé",
   "bec2ae5558e973aa": "depuis une autre machine",
+  "dd551f89d570c20b": "Ouvrir le fil d’origine",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "L’instantané est trop volumineux pour être copié.",
   "dfcaa7a8efd41b6e": "Vous",
@@ -11200,6 +11200,7 @@
     }
   ],
   "91aadfc843c600de": "Vérifier le compte Google",
+  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "réponse de" }, " ", { "i": 2, "v": "v" }],
   "a2aaca7ff8310186": "Ouvrir la discussion",
   "3a02a2fef4bc8115": "Activité",
   "2e3883e61e916493": "image",
@@ -19070,6 +19071,7 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": ["Planifiée par", " ", { "i": 1, "v": "v" }],
   "f2a687289f3b3c81": "Livraisons",
   "fdf273ca647a967f": "Supprimer",
   "bb8f728be563f991": [
