@@ -6,6 +6,7 @@ import {
   assertBaseProjection,
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
+  assistantTexts,
   projectionFor,
 } from "../shared.ts";
 import { CLAUDE_BACKGROUND_TASK_AFTER_ROOT_PROMPT } from "./input.ts";
@@ -88,10 +89,7 @@ export function assertClaudeBackgroundTaskAfterRootOutput(
   assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks ?? [], []);
   assert.lengthOf(projection.subagents, 0);
 
-  const assistantTexts = projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text] : [],
-  );
-  assert.deepEqual(assistantTexts, ["L2_STARTED", "L2_WAKE: L2_BG_DONE"]);
+  assert.deepEqual(assistantTexts(projection.turnItems), ["L2_STARTED", "L2_WAKE: L2_BG_DONE"]);
 
   const shell = result.shellSnapshot.threads.find((thread) => thread.id === projection.thread.id);
   assert.isDefined(shell);
