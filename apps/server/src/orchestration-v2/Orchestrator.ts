@@ -12337,11 +12337,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task.remoteChild?.environmentId === command.remoteChild.environmentId &&
         task.remoteChild.threadId === command.remoteChild.threadId,
     );
+    // Finding the last run scans the parent's history, so only an idle parent's follow-up does it.
     const parentRuns =
       followsUp && parentProjection.runs.length === 0
         ? (yield* projectionStore
             .getThreadRecords(command.parentThreadId, ["runs"], {
-              runStatuses: ["preparing", "starting", "running", "waiting"],
+              runStatuses: [],
               includeLatestExecutedRun: true,
             })
             .pipe(
