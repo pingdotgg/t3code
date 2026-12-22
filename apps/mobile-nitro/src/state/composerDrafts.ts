@@ -119,6 +119,22 @@ let loading: Promise<void> | undefined;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+function mergeNewChatPicks(
+  existing: ComposerDraft["newChatPicks"],
+  recovered: ComposerDraft["newChatPicks"],
+): ComposerDraft["newChatPicks"] {
+  if (!existing || !recovered) return existing ?? recovered;
+  const ids = new Set(existing.attachments.map((attachment) => attachment.id));
+  return {
+    ...recovered,
+    ...existing,
+    attachments: [
+      ...existing.attachments,
+      ...recovered.attachments.filter((attachment) => !ids.has(attachment.id)),
+    ],
+  };
+}
+
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
@@ -132,10 +148,12 @@ function load() {
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
+          const newChat = existing?.newChat ?? draft.newChat;
+          const newChatPicks = mergeNewChatPicks(existing?.newChatPicks, draft.newChatPicks);
           saved[key] = {
             ...(existing ? putAhead(existing, draft.text, records) : { text: draft.text, records }),
-            ...(draft.newChat ? { newChat: draft.newChat, newChatFromCache: true } : {}),
-            ...(draft.newChatPicks ? { newChatPicks: draft.newChatPicks } : {}),
+            ...(newChat ? { newChat, newChatFromCache: true } : {}),
+            ...(newChatPicks ? { newChatPicks } : {}),
           };
         }
       }
