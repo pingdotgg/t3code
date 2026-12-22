@@ -5,7 +5,7 @@ import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 import {
-  buildReviewParsedDiff,
+  parseReviewDiff,
   type ReviewParsedDiff,
   type ReviewRenderableFile,
 } from "./reviewModel.ts";
@@ -89,11 +89,7 @@ export function combinePullRequestDiffPages(
   const parsed = pages.map((page) => {
     const cached = cache.get(page.result);
     if (cached) return cached;
-    let value = buildReviewParsedDiff(
-      page.result.patch,
-      `${scope}:${page.cursor ?? "first"}`,
-      resolve,
-    );
+    let value = parseReviewDiff(page.result.patch, `${scope}:${page.cursor ?? "first"}`, resolve);
     if (value.kind === "files" && page.result.omittedFileStats?.length) {
       const omittedFileStats = new Map(
         page.result.omittedFileStats.map((stat) => [stat.path, stat]),
@@ -158,7 +154,7 @@ function parseWithheldFile(
 ) {
   const cached = withheldFileParses.get(result);
   if (cached?.locale === locale) return cached.file;
-  const parsed = buildReviewParsedDiff(result.patch, scope, resolve);
+  const parsed = parseReviewDiff(result.patch, scope, resolve);
   const file =
     parsed.kind === "files" ? (parsed.files.find((entry) => entry.rows.length > 0) ?? null) : null;
   withheldFileParses.set(result, { locale, file });

@@ -9,6 +9,7 @@ import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
 import { msg, plural, part } from "gt-i18n";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { m, type MessageResolver } from "../../i18n/messages.ts";
 
 export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
@@ -698,7 +699,8 @@ export function resolveReviewSelectedSectionId(
     : getDefaultReviewSectionId(sections, preferred);
 }
 
-export function buildReviewParsedDiff(
+/** Parses every call, for callers that keep the result themselves. */
+export function parseReviewDiff(
   diff: string | null | undefined,
   cacheScope: string,
   resolve: MessageResolver = m,
@@ -782,10 +784,98 @@ export function buildReviewParsedDiff(
   }
 }
 
+// Totals over every kept diff. Four previews at the server's 120,000 byte cap fit.
+const MAX_KEPT_DIFFS = 4;
+const MAX_KEPT_CHARACTERS = 500_000;
+const MAX_KEPT_ROWS = 20_000;
+
+interface KeptReviewDiff {
+  readonly diff: string;
+  readonly resolve: MessageResolver;
+  readonly parsed: ReviewParsedDiff;
+  readonly rows: number;
+}
+
+// By scope, least recently used first.
+const keptDiffs = new Map<string, KeptReviewDiff>();
+clearWhenEnvironmentRemoved(() => keptDiffs.clear());
+
+function keptDiffsExceedBudget(): boolean {
+  let characters = 0;
+  let rows = 0;
+  for (const kept of keptDiffs.values()) {
+    characters += kept.diff.length;
+    rows += kept.rows;
+  }
+  return (
+    keptDiffs.size > MAX_KEPT_DIFFS || characters > MAX_KEPT_CHARACTERS || rows > MAX_KEPT_ROWS
+  );
+}
+
+/**
+ * Parses a scope's diff, or returns the same object while its text and language are unchanged.
+ * The native adapter keys its rows and word diffs on that object, so they are kept with it.
+ */
+export function buildReviewParsedDiff(
+  diff: string | null | undefined,
+  cacheScope: string,
+  resolve: MessageResolver = m,
+): ReviewParsedDiff {
+  let kept = keptDiffs.get(cacheScope);
+  if (kept?.diff !== diff || kept?.resolve !== resolve) {
+    const parsed = parseReviewDiff(diff, cacheScope, resolve);
+    if (!diff || parsed.kind === "empty") return parsed;
+    const rows =
+      parsed.kind === "files"
+        ? parsed.files.reduce((total, file) => total + file.rows.length, 0)
+        : 0;
+    kept = { diff, resolve, parsed, rows };
+  }
+  keptDiffs.delete(cacheScope);
+  if (kept.diff.length > MAX_KEPT_CHARACTERS || kept.rows > MAX_KEPT_ROWS) return kept.parsed;
+  keptDiffs.set(cacheScope, kept);
+  for (const oldest of keptDiffs.keys()) {
+    if (!keptDiffsExceedBudget()) break;
+    keptDiffs.delete(oldest);
+  }
+  return kept.parsed;
+}
+
+const appliedMetadata = new WeakMap<
+  ReviewParsedDiff,
+  {
+    readonly files: ReviewSectionItem["files"];
+    readonly truncated: boolean | undefined;
+    readonly resolve: MessageResolver;
+    readonly result: ReviewParsedDiff;
+  }
+>();
+
+/** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
   selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
   resolve: MessageResolver = m,
+): ReviewParsedDiff {
+  const files = selectedSection?.files;
+  const truncated = selectedSection?.truncated;
+  const applied = appliedMetadata.get(previewDiff);
+  if (
+    applied?.files === files &&
+    applied?.truncated === truncated &&
+    applied?.resolve === resolve
+  ) {
+    return applied.result;
+  }
+  const result = withReviewDiffMetadata(previewDiff, selectedSection, resolve);
+  appliedMetadata.set(previewDiff, { files, truncated, resolve, result });
+  return result;
+}
+
+function withReviewDiffMetadata(
+  previewDiff: ReviewParsedDiff,
+  selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
+  resolve: MessageResolver,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
   const notice = selectedSection?.truncated

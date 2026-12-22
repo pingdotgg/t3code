@@ -209,10 +209,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   const truncated = section?.truncated;
   const parsed = useMemo(
     () =>
-      applyReviewDiffMetadata(buildReviewParsedDiff(diffText, sectionKey, m), {
-        ...(files === undefined ? {} : { files }),
-        ...(truncated === undefined ? {} : { truncated }),
-      }),
+      applyReviewDiffMetadata(
+        buildReviewParsedDiff(diffText, sectionKey, m),
+        {
+          ...(files === undefined ? {} : { files }),
+          ...(truncated === undefined ? {} : { truncated }),
+        },
+        m,
+      ),
     [diffText, files, truncated, sectionKey, m],
   );
   const pending = useAtomValue(pendingReviewCommentsAtom(threadRef));
