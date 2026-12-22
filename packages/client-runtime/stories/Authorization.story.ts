@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { doStep } from "../testkit/story/Actors.ts";
 import type { StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
@@ -478,7 +479,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       const box = Story.Host.define("env-dpop-relay-recovery", {
         label: "Relay Recovery Box",
         httpBaseUrl: "https://deep-relay.example.test",
-        aliasOrigins: ["https://deep-relay-v2.example.test"],
+        aliasOrigins: ["https://deep-relay-v2.example.test", "https://deep-relay-v3.example.test"],
         dpopEnabled: true,
       });
 
@@ -511,6 +512,25 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.authorize(box, {
           mode: "dpop",
           expectHttpBaseUrl: "https://deep-relay-v2.example.test",
+        }),
+        Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+
+        // A failed descriptor read on the cached tunnel refreshes it too.
+        Auth.rememberCounts(box),
+        doStep("the old tunnel stops serving its descriptor", (state) => {
+          state
+            .host(box)
+            .endpointBehavior("https://deep-relay-v2.example.test").descriptorStatus = 502;
+        }),
+        Auth.setRelay(box, {
+          endpoint: {
+            httpBaseUrl: "https://deep-relay-v3.example.test",
+            wsBaseUrl: "wss://deep-relay-v3.example.test",
+          },
+        }),
+        Auth.authorize(box, {
+          mode: "dpop",
+          expectHttpBaseUrl: "https://deep-relay-v3.example.test",
         }),
         Auth.expectCounts(box, { relayConnectsDelta: 1 }),
 
