@@ -1,7 +1,7 @@
 import {
+  type detectPastedSecrets,
   pastedSecretReference,
   pastedSecretReferenceFiles,
-  type pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -13,9 +13,9 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
-type Paste = NonNullable<ReturnType<typeof pastedSecretsInEdit>>;
+type Paste = Pick<NonNullable<ReturnType<typeof detectPastedSecrets>>, "secrets">;
 
-/** Web's pasted-key prompt: whether to save the keys one edit inserted instead of sending them. */
+/** Web's pasted-key prompt: whether to save the keys a paste holds instead of sending them. */
 export async function confirmSecurePaste(paste: Paste): Promise<boolean> {
   const names = paste.secrets.map((secret) => secret.name).join(", ");
   const single = paste.secrets.length === 1;

@@ -479,7 +479,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     serverEnvironment.storePastedSecret.permissionAtom(props.environmentId),
   );
   const canAddSecret = props.canOperateThread && mayStorePastedSecret && supportsPastedSecretFiles;
-  const offerToSecurePastedKeys = useSecurePastedKeys({
+  const securePastedKeys = useSecurePastedKeys({
     environmentId: props.environmentId,
     threadId: props.selectedThread.id,
     draftKey: composerDraftKey,
@@ -694,6 +694,65 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
 
   const { pendingImages: pendingNativeImageCount, pendingText: pendingPastedTextAttachmentCount } =
     nativePasteSubmit;
+  /** Puts a paste the editor handed over into the draft, as a file when it is long. */
+  const deliverPastedText = async (paste: ComposerTextPaste): Promise<boolean> => {
+    const insertPaste = () => {
+      const insertion = replaceTextSelection({
+        value: paste.value,
+        selection: paste.selection,
+        text: paste.text,
+      });
+      const selection = { start: insertion.cursor, end: insertion.cursor };
+      props.onChangeDraftMessage(insertion.value);
+      composerMenu.onSelectionChange(selection);
+    };
+    const capabilities = props.serverConfig?.environment.capabilities;
+    const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
+    const maxBytes =
+      advertisedMax === undefined ? null : clampFileAttachmentUploadBytes(advertisedMax);
+    const wouldExceedInputLimit =
+      paste.value.length -
+        Math.max(0, paste.selection.end - paste.selection.start) +
+        paste.text.length >
+      PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+    const retained = getComposerDraftAfterSelection(composerDraftKey, {
+      text: paste.value,
+      ...paste.selection,
+    });
+    const keptCount =
+      queuedEdit === null ? 0 : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
+    const canAttach =
+      maxBytes !== null &&
+      retained.attachments.length + keptCount < PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+      new TextEncoder().encode(paste.text).byteLength <= maxBytes;
+    if (
+      pastedTextDisposition({
+        text: paste.text,
+        wouldExceedInputLimit,
+        canAttach: true,
+      }) === "attachment"
+    ) {
+      if (!canAttach && !wouldExceedInputLimit) {
+        insertPaste();
+        return true;
+      }
+      const finish = nativePasteSubmit.beginTextPaste();
+      if (canAttach) {
+        const attached = await props.onNativePasteText(paste).catch(() => false);
+        finish(attached);
+        return attached;
+      }
+      finish(false);
+      Dialog.alert(
+        gt`Pasted text is too large for this message`,
+        gt`Remove some text or an attachment, then paste again.`,
+      );
+      return false;
+    }
+    insertPaste();
+    return true;
+  };
+
   const hasEditingAttachments =
     queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
@@ -1215,7 +1274,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     }
                     const previous = getComposerDraftSnapshot(composerDraftKey).text;
                     props.onChangeDraftMessage(text);
-                    offerToSecurePastedKeys(previous, text);
+                    securePastedKeys.offerForEdit(previous, text);
                   }}
                   onSelectionChange={(selection) => {
                     const accepted = acceptedSuggestionRef.current;
@@ -1235,64 +1294,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onPasteImagesPending={nativePasteSubmit.imagesPending}
                   onPasteText={(paste) => {
                     if (composerLocked || !ownsActiveDraft()) return;
-                    const insertPaste = () => {
-                      const insertion = replaceTextSelection({
-                        value: paste.value,
-                        selection: paste.selection,
-                        text: paste.text,
-                      });
-                      const selection = { start: insertion.cursor, end: insertion.cursor };
-                      props.onChangeDraftMessage(insertion.value);
-                      composerMenu.onSelectionChange(selection);
-                    };
-                    const capabilities = props.serverConfig?.environment.capabilities;
-                    const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
-                    const maxBytes =
-                      advertisedMax === undefined
-                        ? null
-                        : clampFileAttachmentUploadBytes(advertisedMax);
-                    const wouldExceedInputLimit =
-                      paste.value.length -
-                        Math.max(0, paste.selection.end - paste.selection.start) +
-                        paste.text.length >
-                      PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
-                    const retained = getComposerDraftAfterSelection(composerDraftKey, {
-                      text: paste.value,
-                      ...paste.selection,
-                    });
-                    const keptCount =
-                      queuedEdit === null
-                        ? 0
-                        : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
-                    const canAttach =
-                      maxBytes !== null &&
-                      retained.attachments.length + keptCount <
-                        PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-                      new TextEncoder().encode(paste.text).byteLength <= maxBytes;
-                    if (
-                      pastedTextDisposition({
-                        text: paste.text,
-                        wouldExceedInputLimit,
-                        canAttach: true,
-                      }) === "attachment"
-                    ) {
-                      if (!canAttach && !wouldExceedInputLimit) {
-                        insertPaste();
-                        return;
-                      }
-                      const finish = nativePasteSubmit.beginTextPaste();
-                      if (canAttach) {
-                        void props.onNativePasteText(paste).then(finish, () => finish(false));
-                      } else {
-                        finish(false);
-                        Dialog.alert(
-                          gt`Pasted text is too large for this message`,
-                          gt`Remove some text or an attachment, then paste again.`,
-                        );
-                      }
+                    const offered = securePastedKeys.offerForPaste(paste, deliverPastedText);
+                    if (offered === null) {
+                      void deliverPastedText(paste);
                       return;
                     }
-                    insertPaste();
+                    // A send waits until the paste and its saved keys are in the draft.
+                    const finish = nativePasteSubmit.beginContextPaste();
+                    void offered.then(finish, () => finish(false));
                   }}
                   placeholder={editorPlaceholder}
                   placeholderHint={editorPlaceholderHint}

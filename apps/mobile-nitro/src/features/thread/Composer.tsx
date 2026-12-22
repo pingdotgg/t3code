@@ -169,6 +169,7 @@ import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
 import { openComposerSecretSheet } from "./ComposerSecretSheet.tsx";
 import { fillPendingSecretRequest } from "./AgentRequestCards.tsx";
 import {
+  detectPastedSecrets,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
   secretRequestPrivacyNote,
@@ -1589,9 +1590,11 @@ export const Composer = memo(function Composer(props: {
   );
   const editorScrolls = textSize.height + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
 
-  // apps/mobile's onPasteText: a paste too long for the draft becomes a text attachment.
-  const pasteText = async (text: string, state: ComposerEditorState) => {
-    if (!editable) return;
+  // apps/mobile's deliverPastedText: a paste too long for the draft becomes a text attachment.
+  const attachOrInsertPaste = async (
+    text: string,
+    state: Omit<ComposerEditorState, "documentId">,
+  ) => {
     const range = { start: state.selectionStart, end: state.selectionEnd };
     const insert = () => {
       const insertion = replaceTextSelection({ value: state.text, selection: range, text });
@@ -1624,6 +1627,64 @@ export const Composer = memo(function Composer(props: {
         "Remove some text or an attachment, then paste again.",
       );
     }
+  };
+
+  // The editor hands long pastes over instead of inserting them, so their keys are offered here.
+  const pasteText = async (text: string, state: ComposerEditorState) => {
+    if (!editable) return;
+    const paste =
+      (canAddSecret || canOperate) && !securingPaste.current ? detectPastedSecrets(text) : null;
+    if (paste === null) return attachOrInsertPaste(text, state);
+    const [only] = paste.secrets;
+    if (
+      canOperate &&
+      only !== undefined &&
+      paste.secrets.length === 1 &&
+      paste.text === "" &&
+      fillPendingSecretRequest(environmentId, props.threadRef.threadId, only.value, () => {})
+    ) {
+      return;
+    }
+    if (!canAddSecret) return attachOrInsertPaste(text, state);
+    securingPaste.current = true;
+    const secure = async () => {
+      const confirmed = await confirmSecurePaste(paste);
+      if (latestDraftKey.current !== draftKey) return;
+      // Dictation can change the draft behind the alert; the paste then goes to the caret.
+      const now = draftRef.current;
+      const landing =
+        now === state.text
+          ? state
+          : {
+              text: now,
+              selectionStart: selection.current?.start ?? now.length,
+              selectionEnd: selection.current?.end ?? now.length,
+            };
+      if (!confirmed) return attachOrInsertPaste(text, landing);
+      setSavingPaste(true);
+      // The rest goes in first, so leaving the draft while the keys save cannot lose it.
+      if (paste.text !== "") await attachOrInsertPaste(paste.text, landing);
+      const references = await storePastedKeys({
+        environmentId,
+        threadId: props.threadRef.threadId,
+        paste,
+        draft: draftRef.current,
+      });
+      if (references.length === 0 || latestDraftKey.current !== draftKey) return;
+      const current = draftRef.current;
+      const range = selection.current ?? { start: current.length, end: current.length };
+      const before = current[range.start - 1];
+      const insertion = replaceTextSelection({
+        value: current,
+        selection: range,
+        text: `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `,
+      });
+      latestReplaceDraft.current(insertion.value, insertion.cursor);
+    };
+    await secure().finally(() => {
+      setSavingPaste(false);
+      securingPaste.current = false;
+    });
   };
 
   const insertCitation = (citation: AssistantCitation) => {
