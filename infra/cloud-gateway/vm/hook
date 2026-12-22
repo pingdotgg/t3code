@@ -1,0 +1,6 @@
+#!/bin/sh
+# Every step an agent takes passes through here first. No answer from the gateway means the step does not run.
+[ -n "$T3_CLOUD_HOOK" ] || exit 0
+curl -sS --fail --max-time 45 -H 'content-type: application/json' --data-binary @- "$T3_CLOUD_HOOK/$1" 2>/dev/null && exit 0
+[ "$2" = pre ] || exit 0
+echo "T3 Cloud could not record this step, so it was not run. Wait a few seconds, then try it again." >&2; exit 2

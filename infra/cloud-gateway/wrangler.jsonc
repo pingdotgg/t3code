@@ -1,0 +1,38 @@
+{
+  // Secrets, set with `wrangler secret put`: OWNER_TOKEN (the pairing code), SESSION_KEY, and optionally WEBHOOK_SECRET, ANTHROPIC_API_KEY, OPENAI_API_KEY.
+  "name": "t3-cloud",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": {
+    "directory": "./site",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/oauth/*",
+      "/ws",
+      "/ssh",
+      "/box",
+      "/slot",
+      "/relay",
+      "/mcp",
+      "/model/*",
+      "/hooks/*",
+      "/fleet/*",
+      "/.well-known/*",
+    ],
+  },
+  "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
+  "vars": {
+    // Prefix for the names of the machines it starts.
+    "LAB": "t3-cloud",
+    "HUB_URL": "https://t3-cloud.example.workers.dev",
+    "HUB_NAME": "owner-1",
+    "HUB_REGION": "weur",
+    "ENVIRONMENT_ID": "00000000-0000-4000-8000-0000000c1a0e",
+    // The saved Boat image, built by the gateway on first use.
+    "BASE": "t3-cloud-base",
+    "T3_VERSION": "0.1.18-nightly.20261222.6600",
+  },
+}

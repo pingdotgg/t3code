@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>T3 Cloud machines</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fff;
+        --ink: #191919;
+        --soft: #666;
+        --line: #e7e7e7;
+        --card: #fafafa;
+        --blue: #2a78d6;
+        --track: #dbe8f8;
+        --good: #0aac23;
+        --warn: #fbb315;
+        --bad: #dc3c3d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #191919;
+          --ink: #efefef;
+          --soft: #9c9c9c;
+          --line: #303030;
+          --card: #202020;
+          --blue: #3987e5;
+          --track: #22354d;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          14px/1.45 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 20px 16px 60px;
+      }
+      h1 {
+        font-size: 20px;
+        margin: 0;
+      }
+      h2 {
+        font-size: 15px;
+        margin: 28px 0 10px;
+      }
+      header {
+        display: flex;
+        align-items: baseline;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header span {
+        color: var(--soft);
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: 10px;
+        margin-top: 16px;
+      }
+      .tile,
+      .box {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+      }
+      .tile b {
+        display: block;
+        font-size: 22px;
+        font-weight: 600;
+      }
+      .tile span,
+      .soft {
+        color: var(--soft);
+      }
+      .boxes {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+        gap: 12px;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        align-items: center;
+      }
+      .row.wrap {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+      }
+      .meter {
+        margin-top: 10px;
+      }
+      .meter div {
+        height: 6px;
+        border-radius: 4px;
+        background: var(--track);
+        overflow: hidden;
+        margin-top: 3px;
+      }
+      .meter i {
+        display: block;
+        height: 100%;
+        background: var(--blue);
+        border-radius: 0 4px 4px 0;
+      }
+      .state {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        white-space: nowrap;
+      }
+      .state::before {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--soft);
+      }
+      .state.up::before {
+        background: var(--good);
+      }
+      .state.starting::before,
+      .state.waiting::before,
+      .state.stopping::before {
+        background: var(--warn);
+      }
+      .state.lost::before,
+      .state.retired::before {
+        background: var(--bad);
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+      }
+      th {
+        text-align: left;
+        font-weight: 500;
+        color: var(--soft);
+      }
+      th,
+      td {
+        padding: 7px 10px 7px 0;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      td.num,
+      th.num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      tbody tr.open {
+        cursor: pointer;
+      }
+      tbody tr.open:hover {
+        background: var(--card);
+      }
+      button {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 5px 10px;
+        cursor: pointer;
+        min-height: 32px;
+      }
+      button:hover {
+        border-color: var(--soft);
+      }
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      tr:focus-visible {
+        outline: 2px solid var(--blue);
+        outline-offset: 2px;
+      }
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        padding: 6px 8px;
+      }
+      input.n {
+        width: 110px;
+      }
+      textarea {
+        width: 100%;
+        min-height: 60px;
+      }
+      .knobs {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+        gap: 10px 24px;
+      }
+      .knob {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 2px 10px;
+        align-items: center;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .knob small {
+        grid-column: 1 / -1;
+        color: var(--soft);
+      }
+      pre,
+      code {
+        font:
+          12px/1.5 ui-monospace,
+          monospace;
+      }
+      pre {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        margin: 6px 0;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px;
+        max-height: 320px;
+        overflow: auto;
+      }
+      dialog {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: var(--bg);
+        color: var(--ink);
+        width: min(900px, calc(100vw - 24px));
+        max-height: 88vh;
+        padding: 18px;
+      }
+      dialog::backdrop {
+        background: #0008;
+      }
+      .step {
+        border-bottom: 1px solid var(--line);
+        padding: 8px 0;
+      }
+      .step code {
+        overflow-wrap: anywhere;
+      }
+      #note {
+        color: var(--soft);
+        min-height: 20px;
+      }
+      td.name {
+        white-space: nowrap;
+      }
+      @media (max-width: 640px) {
+        #tt thead {
+          display: none;
+        }
+        #tt,
+        #tt tbody {
+          display: block;
+        }
+        #tt tr {
+          display: grid;
+          grid-template-columns: 1fr auto;
+          gap: 4px 12px;
+          border-bottom: 1px solid var(--line);
+          padding: 12px 0;
+        }
+        #tt td {
+          border: 0;
+          padding: 0;
+        }
+        #tt td:nth-child(4) {
+          grid-column: 1 / -1;
+          order: 9;
+          color: var(--soft);
+          overflow-wrap: anywhere;
+        }
+        #tt td:nth-child(3) {
+          text-align: left;
+        }
+        #tt td br {
+          display: none;
+        }
+        #tt td .soft {
+          margin-left: 6px;
+        }
+        #tt td:first-child .soft {
+          display: block;
+          margin: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>T3 Cloud</h1>
+        <span id="when">Connecting…</span>
+      </header>
+      <form id="login" hidden>
+        <p>Enter the pairing code for this cloud.</p>
+        <div class="row wrap">
+          <input id="code" type="password" autocomplete="off" aria-label="Pairing code" /><button>
+            Sign in
+          </button>
+        </div>
+      </form>
+      <div id="app" hidden>
+        <h2>Your accounts</h2>
+        <p class="soft">Kept encrypted in your own gateway. Machines never see them.</p>
+        <div class="boxes" id="accounts"></div>
+        <section class="tiles" id="tiles" aria-label="Summary"></section>
+        <h2>Machines</h2>
+        <div class="boxes" id="boxes"></div>
+        <h2>Threads</h2>
+        <div class="scroll">
+          <table id="tt">
+            <thead>
+              <tr>
+                <th>Thread</th>
+                <th>State</th>
+                <th>Machine</th>
+                <th>Doing now</th>
+                <th class="num">Memory</th>
+                <th class="num">Saved copy</th>
+              </tr>
+            </thead>
+            <tbody id="threads"></tbody>
+          </table>
+        </div>
+        <h2>Settings</h2>
+        <p class="soft">Changes take effect straight away.</p>
+        <div class="knobs" id="knobs"></div>
+        <h2>SSH</h2>
+        <p class="soft">
+          Machines have no open port. SSH travels through the gateway, on the connection the machine
+          dialled out.
+        </p>
+        <pre id="sshhow"></pre>
+        <label
+          >Public keys that may sign in, one per line<textarea
+            id="keys"
+            spellcheck="false"
+            placeholder="ssh-ed25519 AAAA…"
+          ></textarea>
+        </label>
+        <p><button id="savekeys">Save keys</button></p>
+        <h2>What happened</h2>
+        <pre id="log"></pre>
+      </div>
+      <p id="note" role="status"></p>
+    </main>
+    <dialog id="detail">
+      <div class="row">
+        <h2 id="dtitle" style="margin: 0"></h2>
+        <button id="dclose">Close</button>
+      </div>
+      <div id="dbody"></div>
+    </dialog>
+    <script>
+      const $ = (id) => document.getElementById(id),
+        esc = (s) =>
+          String(s ?? "").replace(
+            /[&<>"']/g,
+            (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+          );
+      const get = async (p, q = {}) => {
+        const r = await fetch(`/fleet/${p}?${new URLSearchParams(q)}`);
+        if (r.status === 401) throw Object.assign(new Error("signed out"), { out: true });
+        return r.json();
+      };
+      const post = async (p, body) => {
+        const r = await (
+          await fetch(`/fleet/${p}`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        ).json();
+        $("note").textContent = r.error ? `Not done: ${r.error}` : "Done.";
+        refresh();
+        return r;
+      };
+      const ago = (t, now) => {
+        if (!t) return "never";
+        const s = Math.max(0, Math.round((now - t) / 1000));
+        return s < 60
+          ? `${s}s ago`
+          : s < 3600
+            ? `${Math.round(s / 60)} min ago`
+            : s < 86400
+              ? `${Math.round(s / 3600)} h ago`
+              : `${Math.round(s / 86400)} d ago`;
+      };
+      const usd = (n) => `$${(n ?? 0).toFixed(n < 1 ? 3 : 2)}`,
+        mb = (n) => (n == null ? "–" : n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${n} MB`);
+      const WORDS = {
+        up: "Running",
+        starting: "Starting",
+        asleep: "Asleep",
+        dozing: "Asleep, still warm",
+        waiting: "Waiting for a machine",
+        lost: "Recovering",
+        stopping: "Going to sleep",
+        retired: "Replaced, shutting down",
+        kept: "Replaced and off, disk kept",
+        building: "Building the image",
+        new: "New",
+        failed: "Failed",
+      };
+      const state = (s) => `<span class="state ${esc(s)}">${esc(WORDS[s] ?? s)}</span>`,
+        meter = (label, used, total, text) =>
+          `<div class="meter"><span class="row"><span>${label}</span><span class="soft">${text}</span></span><div><i style="width:${Math.min(100, Math.round((used / (total || 1)) * 100))}%"></i></div></div>`;
+      let last,
+        keysTouched = false,
+        editing = false;
+      function draw(s) {
+        last = s;
+        $("when").textContent = `Updated ${new Date(s.now).toLocaleTimeString()}`;
+        const up = s.boxes.filter((b) => b.state === "up"),
+          work = s.slots.filter((x) => x.working && !x.spare),
+          b = s.budget ?? {};
+        $("tiles").innerHTML = [
+          [`${up.length}`, `machine${up.length === 1 ? "" : "s"} running`],
+          [
+            `${work.length}`,
+            `thread${work.length === 1 ? "" : "s"} working, of ${s.slots.filter((x) => x.thread).length}`,
+          ],
+          [`${usd(s.cost.perHourNow)}`, "per hour right now"],
+          [
+            usd(s.cost.today + s.cost.extraStarts24h),
+            `last 24 hours${s.cost.extraStarts24h ? `, ${usd(s.cost.extraStarts24h)} of it extra starts` : ""}`,
+          ],
+          [b.limit ? `${b.used} / ${b.limit}` : "–", "machine starts today, whole Boat account"],
+          [s.unknownSteps, "steps with an unknown outcome"],
+        ]
+          .map(([n, t]) => `<div class="tile"><b>${esc(n)}</b><span>${esc(t)}</span></div>`)
+          .join("");
+        $("boxes").innerHTML =
+          s.boxes
+            .map((x) => {
+              const on = x.state === "up",
+                mine = s.slots.filter((t) => t.box === x.name);
+              return `<div class="box"><div class="row"><b>${esc(x.name)}</b>${state(x.state)}</div><div class="soft">${esc(x.type)} · ${esc(x.vm ?? "no VM yet")} · since ${ago(x.since, s.now)}${on && x.heardMsAgo != null ? ` · heard ${Math.round(x.heardMsAgo / 1000)}s ago` : ""}</div>${on && x.cpu != null ? meter("CPU", x.cpu, 1, `${Math.round(x.cpu * 100)}% of ${x.cpus} cores`) + meter("Memory", x.memUsedMb, x.memTotalMb, `${mb(x.memUsedMb)} of ${mb(x.memTotalMb)}`) : ""}<p>${mine.length ? mine.map((t) => `${esc(t.spare ? "Spare, ready for a new thread" : (t.title ?? (t.thread ? t.name : "Receiving a thread")))}${t.working ? " (working)" : ""}`).join("<br>") : '<span class="soft">No threads here</span>'}</p><div class="row wrap">${on ? `<button data-box="${esc(x.name)}" data-do="ssh">SSH</button><button data-box="${esc(x.name)}" data-do="sleep">Sleep</button><button data-box="${esc(x.name)}" data-do="lose">Replace</button>` : x.state === "kept" ? `<button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : x.state === "asleep" ? `<button data-box="${esc(x.name)}" data-do="wake">Wake</button><button data-box="${esc(x.name)}" data-do="delete">Delete</button>` : ""}</div></div>`;
+            })
+            .join("") || '<p class="soft">No machines. One starts when a thread needs it.</p>';
+        $("threads").innerHTML =
+          s.slots
+            .filter((x) => x.thread)
+            .sort((a, c) => c.working - a.working || (c.quietSince ?? 0) - (a.quietSince ?? 0))
+            .map((x) => {
+              let step = "";
+              if (x.step) {
+                let i = {};
+                try {
+                  i = JSON.parse(x.step.input);
+                } catch {}
+                step = `${x.step.state === "running" ? "" : "Last: "}${x.step.tool} ${i.command ?? i.file_path ?? ""}`;
+              }
+              return `<tr class="open" tabindex="0" data-slot="${esc(x.name)}"><td><b>${esc(x.title ?? x.name)}</b><br><span class="soft">${esc([x.project, x.model].filter(Boolean).join(" · "))}</span></td><td>${x.problem ? state("failed") : x.state === "up" && !x.working ? '<span class="state">Ready</span>' : state(x.state)}${x.recovering ? '<br><span class="soft">continuing after a lost machine</span>' : ""}${x.problem ? `<br><span class="soft">${esc(x.problem.slice(0, 140))}</span>` : ""}</td><td class="name">${esc(x.box ?? "none")}<br><span class="soft">lease ${x.lease}</span></td><td>${esc(step.slice(0, 90))}</td><td class="num">${x.memMb ? mb(x.memMb) : "0"}</td><td class="num">${x.copyKb ? `${x.copyKb} KB` : "–"}<br><span class="soft">${ago(x.copyAt, s.now)}</span></td></tr>`;
+            })
+            .join("") || '<tr><td colspan="6" class="soft">No threads yet.</td></tr>';
+        if (!editing)
+          $("knobs").innerHTML = Object.entries(s.knobs)
+            .map(
+              ([k, d]) =>
+                `<label class="knob"><span>${esc(k.replace(/([A-Z])/g, " $1").toLowerCase())}</span>${d.options ? `<select data-knob="${k}">${d.options.map((o) => `<option${o === d.value ? " selected" : ""}>${o}</option>`).join("")}</select>` : `<input class="n" type="number" step="any" min="${d.min}" max="${d.max}" value="${d.value}" data-knob="${k}" />`}<small>${esc(d.help)}${d.value !== d.default ? ` Normally ${d.default}.` : ""}</small></label>`,
+            )
+            .join("");
+      }
+      async function accounts() {
+        const a = await get("account"),
+          b = a.boat,
+          form = (id, label, hint, link) =>
+            `<form data-connect="${id}"><label class="soft">${label}<br><input type="password" autocomplete="off" style="width:100%" aria-label="${label}" /></label><p class="soft">${hint} <a href="${link}" target="_blank" rel="noreferrer">Get one</a></p><button>Connect</button></form>`;
+        $("accounts").innerHTML =
+          `<div class="box"><div class="row"><b>Boat</b>${b && !b.problem ? '<span class="state up">Connected</span>' : ""}</div>${b ? (b.problem ? `<p>${esc(b.problem)}</p>` : `<div class="soft">${esc(b.plan ?? "")}${b.startsLimit ? ` · ${b.startsUsed} of ${b.startsLimit} machine starts used in the last day` : ""}${b.wallet != null ? ` · ${usd(b.wallet)} in your wallet` : ""}</div><p class="soft">${{ ready: "Machine image ready", building: "Preparing your machine image, about a minute", missing: "No machine image yet" }[b.image]}</p>`) : '<p class="soft">Runs the machines your threads work on, on your own Boat plan.</p>'}${b && !b.problem ? '<button data-disconnect="boat">Disconnect</button>' : form("boat", "Boat API key", "Your key is checked, then encrypted.", "https://boat.dev/dashboard")}</div>
+  <div class="box"><div class="row"><b>GitHub</b>${a.github ? '<span class="state up">Connected</span>' : ""}</div>${a.github ? `<div class="soft">Signed in as ${esc(a.github.login)}</div><p class="soft">Threads can read your repositories, and change only the one they belong to.</p><button data-disconnect="github">Disconnect</button>` : `<p class="soft">Lets you pick and create repositories, and lets agents push and open pull requests.</p>${form("github", "GitHub token", "Needs the repo scope.", "https://github.com/settings/tokens")}`}</div>`;
+      }
+      document.addEventListener("submit", async (e) => {
+        const n = e.target.dataset?.connect;
+        if (!n) return;
+        e.preventDefault();
+        const r = await post("account", { [n]: e.target.querySelector("input").value });
+        if (!r.error) accounts();
+      });
+      document.addEventListener("click", async (e) => {
+        const n = e.target.dataset?.disconnect;
+        if (n && confirm(`Disconnect ${n === "boat" ? "Boat" : "GitHub"}?`)) {
+          await post("disconnect", { name: n });
+          accounts();
+        }
+      });
+      let accountsShown = false;
+      async function refresh() {
+        try {
+          const [s, l] = await Promise.all([get("state"), get("log", { limit: 60 })]);
+          $("login").hidden = true;
+          $("app").hidden = false;
+          if (!accountsShown) {
+            accountsShown = true;
+            accounts();
+          }
+          draw(s);
+          $("log").textContent = l
+            .reverse()
+            .map((x) => `${new Date(x.at).toLocaleTimeString()}  ${x.kind}  ${x.info}`)
+            .join("\n");
+        } catch (e) {
+          if (e.out) {
+            $("login").hidden = false;
+            $("app").hidden = true;
+            $("when").textContent = "Signed out";
+          } else $("when").textContent = "Lost contact, trying again";
+        }
+      }
+      async function detail(name) {
+        const x = last.slots.find((t) => t.name === name);
+        $("dtitle").textContent = x.title ?? name;
+        $("dbody").innerHTML = '<p class="soft">Loading…</p>';
+        $("detail").showModal();
+        const [steps, brief] = await Promise.all([
+          get("steps", { slot: name, limit: 200 }),
+          get("brief", { slot: name }),
+        ]);
+        const mark = {
+          done: "Done",
+          failed: "Failed",
+          running: "Running",
+          unknown: "Outcome unknown",
+        };
+        $("dbody").innerHTML =
+          `<p class="soft">${esc(name)} · lease ${x.lease} · ${x.modelCalls} model calls · copy ${x.copyKb} KB</p><div class="row wrap"><button data-slot-do="restart" data-name="${esc(name)}">Restart from the saved copy</button><button data-slot-do="move" data-name="${esc(name)}">Put to sleep</button></div>${brief ? `<h2>What the agent was told after the last lost machine</h2><pre>${esc(brief)}</pre>` : ""}<h2>Steps, newest first</h2>${steps.map((s) => `<div class="step"><div class="row"><span><b>${mark[s.state] ?? esc(s.state)}</b>${s.exit == null ? "" : `, exit ${s.exit}`} · ${esc(s.agent)} ${esc(s.tool)}</span><span class="soft">${new Date(s.at).toLocaleTimeString()}${s.ended ? ` · ${((s.ended - s.at) / 1000).toFixed(1)}s` : ""} · lease ${s.epoch}</span></div><code>${esc(s.input.command ?? s.input.file_path ?? JSON.stringify(s.input)).slice(0, 1500)}</code>${s.out && s.kind !== "local" ? `<pre>${esc(s.out)}</pre>` : ""}</div>`).join("") || '<p class="soft">No steps recorded.</p>'}`;
+      }
+      document.addEventListener("click", (e) => {
+        const b = e.target.closest("button"),
+          r = e.target.closest("tr.open");
+        if (b?.dataset.do === "ssh") {
+          const c = $("sshhow");
+          c.scrollIntoView({ block: "center" });
+          c.textContent = how(b.dataset.box);
+        } else if (b?.dataset.do) {
+          if (
+            ["lose", "delete"].includes(b.dataset.do) &&
+            !confirm(
+              b.dataset.do === "lose"
+                ? "Write this machine off and move its working threads to another one?"
+                : "Delete this stopped machine? Threads keep their saved copy.",
+            )
+          )
+            return;
+          post("box", { name: b.dataset.box, do: b.dataset.do });
+        } else if (b?.dataset.slotDo) {
+          post("slot", { name: b.dataset.name, do: b.dataset.slotDo });
+          $("detail").close();
+        } else if (r) detail(r.dataset.slot);
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && e.target.matches("tr.open")) detail(e.target.dataset.slot);
+      });
+      $("dclose").onclick = () => $("detail").close();
+      $("knobs").addEventListener("focusin", () => (editing = true));
+      $("knobs").addEventListener("focusout", () => (editing = false));
+      $("knobs").addEventListener("change", (e) =>
+        post("knob", { name: e.target.dataset.knob, value: e.target.value }),
+      );
+      $("savekeys").onclick = () =>
+        post("keys", {
+          keys: $("keys")
+            .value.split("\n")
+            .map((k) => k.trim())
+            .filter((k) => /^(ssh|ecdsa|sk)-/.test(k)),
+        });
+      const how = (box = "<machine>") =>
+        `# once: the small helper that carries SSH through the gateway\nmkdir -p ~/.t3 && curl -fsS ${location.origin}/cloud/ssh.mjs -o ~/.t3/t3-cloud-ssh.mjs\n# then\nssh -o ProxyCommand="node ~/.t3/t3-cloud-ssh.mjs ${location.origin} %h" user@${box}`;
+      $("sshhow").textContent = how();
+      const signIn = async (credential) => {
+        const r = await fetch("/api/auth/browser-session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ credential }),
+        });
+        $("note").textContent = r.ok ? "" : "That code was not accepted.";
+        await refresh();
+      };
+      $("login").onsubmit = (e) => {
+        e.preventDefault();
+        signIn($("code").value.trim());
+      };
+      const token = /token=([\w-]+)/.exec(location.hash)?.[1];
+      if (token) {
+        history.replaceState(null, "", "/fleet");
+        signIn(token);
+      } else refresh();
+      setInterval(
+        () => document.visibilityState === "visible" && !$("app").hidden && refresh(),
+        2500,
+      );
+    </script>
+  </body>
+</html>

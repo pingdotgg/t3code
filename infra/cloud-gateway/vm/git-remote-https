@@ -1,0 +1,5 @@
+#!/bin/sh
+# Git runs this for every https remote. GitHub addresses go through the gateway, which adds the user's login. Nothing here holds one.
+real=/usr/lib/git-core/git-remote-https; name=$1; url=${2:-$1}
+case "$url" in https://github.com/*) [ -n "$T3_CLOUD_GIT" ] && url="$T3_CLOUD_GIT/${url#https://github.com/}" ;; esac
+exec "$real" "$name" "$url"

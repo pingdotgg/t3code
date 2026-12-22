@@ -1,0 +1,8 @@
+#!/bin/bash
+# Claude Code starts every shell command through this. It tells the slot where the output goes, and how the command ended.
+case "$1" in */t3cloud/hook\ *) exec bash -c "$1" ;; esac
+[ -n "$T3_CLOUD_HOOK" ] || exec bash -c "$1"
+say() { curl -s -m 2 "$T3_CLOUD_HOOK/shell" --data-urlencode "command=$1" -d "pid=$$" --data-urlencode "out=$2" -d "code=$3" >/dev/null 2>&1 </dev/null; }
+say "$1" "$(readlink /proc/$$/fd/1)" ""
+bash -c "$1"; code=$?
+say "" "" "$code"; exit $code
