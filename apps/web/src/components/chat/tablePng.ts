@@ -1,3 +1,5 @@
+import { numberedListItems } from "@t3tools/shared/markdownClipboard";
+
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
 import { textDirection } from "~/textDirection";
@@ -65,23 +67,39 @@ interface Scope {
   /** Decorations propagate to descendant text without being inherited in computed style. */
   readonly decorations: readonly CSSStyleDeclaration[];
   readonly ellipsis: Ellipsis | null;
-  readonly list: { next: number } | null;
+  /** The numbers of the nearest list's items. */
+  readonly itemNumbers: ReadonlyMap<Element, number> | null;
 }
 
-const ROMAN = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
-const SYMS = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"];
+const ROMAN_DIGITS = Object.entries({
+  m: 1000,
+  cm: 900,
+  d: 500,
+  cd: 400,
+  c: 100,
+  xc: 90,
+  l: 50,
+  xl: 40,
+  x: 10,
+  ix: 9,
+  v: 5,
+  iv: 4,
+  i: 1,
+});
 
-function listMarkerText(type: string, value: number): string | null {
-  if (type === "decimal") return `${value}.`;
-  let out = "";
-  if (/^(?:lower|upper)-(?:alpha|latin)$/.test(type)) {
-    for (let n = value; n > 0; n = Math.floor((n - 1) / 26))
-      out = String.fromCharCode(97 + ((n - 1) % 26)) + out;
-  } else if (type === "lower-roman" || type === "upper-roman") {
-    for (let n = value, i = 0; n > 0 && n < 4000 && i < ROMAN.length; i++)
-      for (; n >= ROMAN[i]!; n -= ROMAN[i]!) out += SYMS[i]!;
-  } else return null;
-  return `${out ? (type[0] === "u" ? out.toUpperCase() : out) : value}.`;
+/** The text of an ordered marker, for the list styles chat Markdown uses. */
+function orderedMarkerText(type: string, number: number): string | null {
+  if (type !== "decimal" && type !== "lower-alpha" && type !== "lower-roman") return null;
+  let text = "";
+  let rest = number;
+  if (type === "lower-alpha") {
+    for (; rest > 0; rest = Math.floor((rest - 1) / 26))
+      text = String.fromCharCode(97 + ((rest - 1) % 26)) + text;
+  } else if (type === "lower-roman" && number < 4000) {
+    for (const [digit, value] of ROMAN_DIGITS) for (; rest >= value; rest -= value) text += digit;
+  }
+  // Browsers also fall back to decimal outside a style's range.
+  return `${text || number}.`;
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
@@ -617,74 +635,91 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     });
   };
 
-  const pushListMarker = (el: Element, style: CSSStyleDeclaration, alpha: number, idx: number) => {
-    const type = style.listStyleType;
-    if (type === "none") return;
-    const liRect = el.getBoundingClientRect();
-    const ms = getComputedStyle(el, "::marker");
-    const fontStyle = ms.fontFamily ? ms : style;
-    const font = canvasFont(fontStyle);
-    const fs = Number.parseFloat(fontStyle.fontSize) || 16;
-    const isList = (n: Node) => n instanceof HTMLUListElement || n instanceof HTMLOListElement;
-    const acceptNode = (n: Node) =>
-      isList(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-      acceptNode,
-    });
-    let lineRect: DOMRect | null = null;
-    for (let n = walker.nextNode(); n && !lineRect; n = walker.nextNode()) {
+  /** The first line of an item's own content, and the font that placed it. */
+  const firstLineOf = (item: Element, style: CSSStyleDeclaration) => {
+    const walker = document.createTreeWalker(
+      item,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      (node) =>
+        /^[OU]L$/.test(node.nodeName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       let rect: DOMRect | undefined;
-      if (n instanceof HTMLBRElement) rect = n.getClientRects()[0];
-      else if (n instanceof Text) {
-        const s = n.textContent?.search(/\S/) ?? -1;
-        if (s < 0) continue;
-        range.setStart(n, s);
-        range.setEnd(n, s + 1);
+      if (node instanceof HTMLBRElement) {
+        rect = node.getClientRects()[0];
+      } else if (node instanceof Text) {
+        const start = node.data.search(/\S/);
+        if (start < 0) continue;
+        range.setStart(node, start);
+        range.setEnd(node, start + 1);
         rect = range.getClientRects()[0];
       }
-      if (rect?.height) lineRect = rect;
+      if (rect?.height && node.parentElement) {
+        return { rect, font: canvasFont(getComputedStyle(node.parentElement)) };
+      }
     }
-    const h = Math.min(liRect.height, Number.parseFloat(style.lineHeight) || fs * 1.2);
-    lineRect ??= new DOMRect(liRect.left, liRect.top, liRect.width, h);
-    if (lineRect.height <= 0) return;
+    const { left, top, width: itemWidth } = item.getBoundingClientRect();
+    const lineHeight =
+      Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.2;
+    return { rect: new DOMRect(left, top, itemWidth, lineHeight), font: canvasFont(style) };
+  };
+
+  /** A `::marker` has no node or rect to read, so its place comes from the item's first line. */
+  const pushListMarker = (item: Element, number: number, scope: Scope) => {
+    const { style, alpha } = scope;
+    const type = style.listStyleType;
+    if (type === "none") return;
+    const { color } = style;
     const rtl = style.direction === "rtl";
-    const anchor = rtl ? liRect.right : liRect.left;
-    const color = ms.color || style.color;
-    const y = baselineIn(lineRect, font);
+    const itemRect = item.getBoundingClientRect();
+    const edge = (rtl ? itemRect.right : itemRect.left) - originX;
+    const line = firstLineOf(item, style);
+    const baseline = baselineIn(line.rect, line.font);
     if (type === "disc" || type === "circle" || type === "square") {
-      const s = Math.max(4, fs * 0.35);
-      const x = (rtl ? anchor + fs * 0.75 : anchor - fs * 0.75 - s) - originX;
-      const box = { x, y: y - fs * 0.3 - s / 2, width: s, height: s };
-      const [radius, width] = [type === "square" ? 0 : s / 2, Math.max(1, s * 0.16)];
-      const op: DrawOp =
+      const fontSize = Number.parseFloat(style.fontSize);
+      const size = Math.max(4, fontSize * 0.35);
+      const gap = fontSize * 0.55;
+      const box = {
+        x: rtl ? edge + gap : edge - gap - size,
+        y: baseline - fontSize * 0.3 - size / 2,
+        width: size,
+        height: size,
+      };
+      const radius = type === "square" ? 0 : size / 2;
+      contentOps.push(
         type === "circle"
-          ? { kind: "stroke", box, color, width, radius, alpha }
-          : { kind: "fill", box, color, radius, alpha };
-      contentOps.push(op);
+          ? { kind: "stroke", box, color, width: 1, radius, alpha }
+          : { kind: "fill", box, color, radius, alpha },
+      );
       return;
     }
-    const text = listMarkerText(type, idx);
+    const text = orderedMarkerText(type, number);
     if (!text) return;
+    const font = canvasFont(style);
     context.font = font;
     const gap = context.measureText(" ").width;
-    const x = (rtl ? anchor + gap : anchor - gap - context.measureText(text).width) - originX;
-    const letterSpacing = fontStyle.letterSpacing === "normal" ? "0px" : fontStyle.letterSpacing;
-    const direction = rtl ? "rtl" : "ltr";
-    contentOps.push({ kind: "text", text, x, y, font, color, direction, letterSpacing, alpha });
+    contentOps.push({
+      kind: "text",
+      text,
+      x: rtl ? edge + gap : edge - gap - context.measureText(text).width,
+      y: baseline,
+      font,
+      color,
+      direction: rtl ? "rtl" : "ltr",
+      letterSpacing: "0px",
+      alpha,
+    });
   };
 
   const visitElement = (element: Element, parent: Scope | null) => {
     const style = getComputedStyle(element);
-    if (style.display === "none") return;
-    let listIdx = 1;
-    if (element instanceof HTMLLIElement && style.display === "list-item" && parent?.list) {
-      const val = Number.parseInt(element.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(val)) parent.list.next = val;
-      listIdx = parent.list.next++;
-    }
     // Clipping hides visually hidden labels; other clip shapes are skipped too.
     const clipRect = style.getPropertyValue("clip");
-    if (style.clipPath !== "none" || (clipRect !== "" && clipRect !== "auto")) {
+    if (
+      style.display === "none" ||
+      style.clipPath !== "none" ||
+      (clipRect !== "" && clipRect !== "auto")
+    ) {
       return;
     }
     const alpha = (parent?.alpha ?? 1) * (Number.parseFloat(style.opacity) || 0);
@@ -748,16 +783,6 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         ellipsis = { right: contentRight + originX, done: false };
       }
     }
-    if (visible && element instanceof HTMLLIElement && style.display === "list-item") {
-      pushListMarker(element, style, alpha, listIdx);
-    }
-    let list = parent?.list ?? null;
-    if (element instanceof HTMLOListElement) {
-      const start = Number.parseInt(element.getAttribute("start") ?? "", 10);
-      list = { next: Number.isNaN(start) ? 1 : start };
-    } else if (element instanceof HTMLUListElement) {
-      list = { next: 1 };
-    }
     const scope: Scope = {
       style,
       alpha,
@@ -767,8 +792,14 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           ? (parent?.decorations ?? [])
           : [...(parent?.decorations ?? []), style],
       ellipsis,
-      list,
+      itemNumbers: /^[OU]L$/.test(element.tagName)
+        ? new Map(numberedListItems(element).map(({ item, number }) => [item, number]))
+        : (parent?.itemNumbers ?? null),
     };
+    const itemNumber = parent?.itemNumbers?.get(element);
+    if (visible && itemNumber !== undefined && style.display === "list-item") {
+      pushListMarker(element, itemNumber, scope);
+    }
     for (const child of element.childNodes) {
       if (child instanceof Element) visitElement(child, scope);
       else if (child instanceof Text) visitText(child, scope);

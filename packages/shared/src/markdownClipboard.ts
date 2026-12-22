@@ -191,7 +191,7 @@ function serializeListItem(
 }
 
 /** A list's items with the numbers an ordered list shows: from `start`, reset by each `value`. */
-function numberedListItems(list: Element): { item: Element; number: number }[] {
+export function numberedListItems(list: Element): { item: Element; number: number }[] {
   const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
   let next = Number.isNaN(start) ? 1 : start;
   return [...list.children]
