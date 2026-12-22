@@ -876,16 +876,29 @@ function toMergeTrainQueueState(
 export function decodeMergeTrainEntryJson(
   raw: string,
   number: number,
-): Result.Result<PullRequestMergeQueueEntry | undefined, DecodeFailure> {
+  offset = 0,
+): Result.Result<
+  {
+    readonly entry: PullRequestMergeQueueEntry | undefined;
+    readonly matched: boolean;
+    readonly rawCount: number;
+  },
+  DecodeFailure
+> {
   const decoded = decodeUnknownList(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const rawCount = decoded.success.length;
   for (const [index, entry] of decoded.success.entries()) {
     const car = decodeMergeTrainCarEntry(entry);
     if (Exit.isFailure(car) || car.value.merge_request?.iid !== number) continue;
     const state = toMergeTrainQueueState(car.value);
-    return Result.succeed(state === null ? undefined : { state, position: index + 1 });
+    return Result.succeed({
+      entry: state === null ? undefined : { state, position: offset + index + 1 },
+      matched: true,
+      rawCount,
+    });
   }
-  return Result.succeed(undefined);
+  return Result.succeed({ entry: undefined, matched: false, rawCount });
 }
 
 export interface GitLabDiffRefs {

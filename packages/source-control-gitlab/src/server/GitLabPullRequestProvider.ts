@@ -279,12 +279,17 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const projectMergeKey = (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+  }) => JSON.stringify([input.cwd, input.repository, input.host]);
+
   const projectMerge = (input: {
     readonly cwd: string;
     readonly host: string;
     readonly repository: string;
-  }) =>
-    Cache.get(projectMergeCapabilities, JSON.stringify([input.cwd, input.repository, input.host]));
+  }) => Cache.get(projectMergeCapabilities, projectMergeKey(input));
 
   const mergeTrainsOn = (input: {
     readonly cwd: string;
@@ -680,7 +685,13 @@ export const make = Effect.gen(function* () {
 
     runAction: writing((input) =>
       Effect.gen(function* () {
-        const mergeTrainsEnabled = input.action === "merge" ? yield* mergeTrainsOn(input) : false;
+        const mergeTrainsEnabled =
+          input.action === "merge"
+            ? yield* Cache.invalidate(projectMergeCapabilities, projectMergeKey(input)).pipe(
+                Effect.andThen(projectMerge(input)),
+                Effect.map((caps) => caps.mergeTrainsEnabled === true),
+              )
+            : false;
         const summary = yield* cli.runMergeRequestAction({
           cwd: input.cwd,
           host: input.host,
@@ -695,11 +706,11 @@ export const make = Effect.gen(function* () {
             : { expectedHeadSha: input.expectedHeadSha }),
         });
         if (summary !== undefined || !mergeTrainsEnabled) return summary;
-        const mr = yield* recoverRead(
-          cli
-            .getMergeRequestDetail({ ...input, maintainerEdits: false })
-            .pipe(Effect.flatMap((detail) => withMergeTrain(input, detail, true))),
-          undefined,
+        const mr = yield* cli.getMergeRequestDetail({ ...input, maintainerEdits: false }).pipe(
+          Effect.flatMap((detail) =>
+            withMergeTrain(input, detail, true).pipe(Effect.orElseSucceed(() => detail)),
+          ),
+          Effect.orElseSucceed(() => undefined),
         );
         if (mr === undefined) return;
         const {

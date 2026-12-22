@@ -2750,32 +2750,34 @@ export const make = Effect.gen(function* () {
       },
     ),
 
-    getMergeTrainEntry: Effect.fn("GitLabPullRequestCli.getMergeTrainEntry")(function (input) {
-      return api({
-        cwd: input.cwd,
-        host: input.host,
-        path: `projects/${projectPath(input.repository)}/merge_trains/${encodeURIComponent(input.targetBranch)}?${query(
-          [
+    getMergeTrainEntry: Effect.fn("GitLabPullRequestCli.getMergeTrainEntry")(function* (input) {
+      const basePath = `projects/${projectPath(input.repository)}/merge_trains/${encodeURIComponent(input.targetBranch)}`;
+      let offset = 0;
+      for (let page = 1; page <= CONVERSATION_PAGES; page++) {
+        const result = yield* api({
+          cwd: input.cwd,
+          host: input.host,
+          path: `${basePath}?${query([
             ["scope", "active"],
             ["sort", "asc"],
             ["per_page", String(MAX_PAGE_SIZE)],
-          ],
-        )}`,
-      }).pipe(
-        Effect.flatMap((result) => {
-          const decoded = decodeMergeTrainEntryJson(result.stdout.trim(), input.number);
-          return Result.isSuccess(decoded)
-            ? Effect.succeed(decoded.success)
-            : Effect.fail(
-                new GitLabMergeRequestReadError({
-                  command: "glab",
-                  cwd: input.cwd,
-                  operation: "getMergeTrainEntry",
-                  cause: decoded.failure,
-                }),
-              );
-        }),
-      );
+            ["page", String(page)],
+          ])}`,
+        });
+        const decoded = decodeMergeTrainEntryJson(result.stdout.trim(), input.number, offset);
+        if (!Result.isSuccess(decoded)) {
+          return yield* new GitLabMergeRequestReadError({
+            command: "glab",
+            cwd: input.cwd,
+            operation: "getMergeTrainEntry",
+            cause: decoded.failure,
+          });
+        }
+        if (decoded.success.matched) return decoded.success.entry;
+        if (decoded.success.rawCount < MAX_PAGE_SIZE) return undefined;
+        offset += decoded.success.rawCount;
+      }
+      return undefined;
     }),
 
     listProjectLabels: Effect.fn("GitLabPullRequestCli.listProjectLabels")(function (input) {
