@@ -2783,7 +2783,9 @@ function renderFeedEntry(
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const messageStatus = message.projectedItem?.item.status;
       const intentBadge =
-        entry.userMessageGrouping.continuesSteer && messageStatus !== "cancelled"
+        entry.userMessageGrouping.continuesSteer &&
+        messageStatus !== "cancelled" &&
+        messageStatus !== "failed"
           ? null
           : resolveUserMessageIntentBadge(message.inputIntent, messageStatus, props.m);
       const referenceIds = new Set(
@@ -3055,14 +3057,16 @@ function renderFeedEntry(
                   accessibilityLabel={intentBadge.accessibilityLabel}
                   className="flex-row items-center gap-1"
                 >
-                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+                  {intentBadge.label ? (
+                    <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
+                  ) : null}
                   <Text className="font-t3-medium text-xs text-foreground-secondary">
                     {intentBadge.label}
-                    {intentBadge.cancelledLabel ? (
+                    {intentBadge.problemLabel ? (
                       <>
-                        {" · "}
+                        {intentBadge.label ? " · " : null}
                         <Text className="font-t3-medium text-xs text-danger-foreground">
-                          {intentBadge.cancelledLabel}
+                          {intentBadge.problemLabel}
                         </Text>
                       </>
                     ) : null}

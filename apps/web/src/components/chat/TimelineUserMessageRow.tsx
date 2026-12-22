@@ -11,7 +11,6 @@ import {
   type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
-  type OrchestrationV2TurnItem,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -494,13 +493,7 @@ function AutomationMessageRow({
 
   return (
     <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
-      {row.message.inputIntent === "steer" ||
-      row.message.inputIntent === "promoted_queued_to_steer" ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          status={row.projectedItem?.item.status}
-        />
-      ) : null}
+      <UserMessageDeliveryMarker row={row} />
       <div
         className={cn(
           "min-w-0 max-w-[80%] rounded-2xl bg-message text-message-foreground",
@@ -1139,14 +1132,7 @@ function UserTimelineRow({
           <GuestMessageName name={userMessage.guestName} />
         </div>
       ) : null}
-      {(row.message.inputIntent === "steer" ||
-        row.message.inputIntent === "promoted_queued_to_steer") &&
-      (!row.continuesSteer || row.projectedItem?.item.status === "cancelled") ? (
-        <UserMessageIntentMarker
-          intent={row.message.inputIntent}
-          status={row.projectedItem?.item.status}
-        />
-      ) : null}
+      <UserMessageDeliveryMarker row={row} />
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1375,44 +1361,45 @@ function UserTimelineRow({
 const ACTIONS_REVEAL_CLASS_NAME =
   "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
 
-function UserMessageIntentMarker({
-  intent,
-  status,
-}: {
-  readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly status: OrchestrationV2TurnItem["status"] | undefined;
-}) {
+function UserMessageDeliveryMarker({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const gt = useGT();
-  const unread = status === "pending";
-  const cancelled = status === "cancelled";
+  const intent = row.message.inputIntent;
+  const status = row.projectedItem?.item.status;
+  const isSteer = intent === "steer" || intent === "promoted_queued_to_steer";
+  // A queued message whose turn could not start is failed.
+  const failed = status === "failed";
+  const cancelled = isSteer && status === "cancelled";
+  const unread = isSteer && status === "pending";
+  if (!failed && !cancelled && (!isSteer || row.continuesSteer)) return null;
+  const className =
+    "me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground";
+  const problem = failed ? (
+    <span className="text-destructive">{gt`Not sent`}</span>
+  ) : cancelled ? (
+    <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
+  ) : null;
+  if (!isSteer) return <div className={className}>{problem}</div>;
   return (
     <SharedTooltipTrigger
-      render={
-        <div
-          className="me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground"
-          data-user-message-intent={intent}
-        />
-      }
+      render={<div className={className} data-user-message-intent={intent} />}
       label={
         unread
           ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
           : cancelled
             ? gt`Stopped before the agent confirmed reading this. It may not have been delivered.`
-            : intent === "promoted_queued_to_steer"
-              ? gt`Originally queued, then promoted to steer the active turn`
-              : gt`Steered the active turn`
+            : failed
+              ? gt`Not sent`
+              : intent === "promoted_queued_to_steer"
+                ? gt`Originally queued, then promoted to steer the active turn`
+                : gt`Steered the active turn`
       }
     >
       <Redo2Icon aria-hidden="true" className="size-3" />
       {unread
         ? gt`Steer · waiting to be read`
         : gt({ context: "noun, a message that steers the running turn" })`Steer`}
-      {cancelled ? (
-        <>
-          <span aria-hidden="true">·</span>
-          <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
-        </>
-      ) : null}
+      {problem ? <span aria-hidden="true">·</span> : null}
+      {problem}
     </SharedTooltipTrigger>
   );
 }
