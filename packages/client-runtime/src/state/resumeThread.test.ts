@@ -3,7 +3,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resumeThread } from "./resumeThread.ts";
+import { resumeThread, sendInDefaultMode } from "./resumeThread.ts";
 
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
@@ -35,6 +35,36 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
   } as const;
   return { calls, base };
 }
+
+describe("sendInDefaultMode", () => {
+  const send = async (interactionMode: "plan" | "default", refused = false) => {
+    const { calls, base } = setup();
+    const result = await sendInDefaultMode({
+      thread: { ...base.thread, interactionMode },
+      waitForSession: true,
+      setInteractionMode: async (request) => {
+        await base.setInteractionMode(request);
+        return refused ? failure : AsyncResult.success(undefined);
+      },
+      send: () => base.startTurn({ input: "hi" }),
+    });
+    return { result: result._tag, calls };
+  };
+  const leavePlan = {
+    command: "setInteractionMode",
+    input: { threadId: "thread", interactionMode: "default", waitForSession: true },
+  };
+  const message = { command: "startTurn", input: "hi" };
+
+  it("takes a thread saved in plan mode out of it before the message", async () => {
+    expect(await send("plan")).toEqual({ result: "Success", calls: [leavePlan, message] });
+    expect(await send("default")).toEqual({ result: "Success", calls: [message] });
+  });
+
+  it("does not send in plan mode when the server refuses the change", async () => {
+    expect(await send("plan", true)).toEqual({ result: "Failure", calls: [leavePlan] });
+  });
+});
 
 describe("resumeThread", () => {
   it("continues the limited run before resuming its held queue", async () => {
