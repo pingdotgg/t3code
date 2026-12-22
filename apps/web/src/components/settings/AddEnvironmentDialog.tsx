@@ -475,6 +475,7 @@ export function AddEnvironmentDialog({
             <T>Host</T>
           </span>
           <Input
+            dir="ltr"
             onInput={delayTypedWarning}
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}

@@ -1,4 +1,4 @@
-import { NonBlankString, PositiveInt } from "@t3tools/contracts";
+import { PositiveInt } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
@@ -8,7 +8,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
@@ -16,28 +15,49 @@ import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceD
 import { resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
 
-const decodeTraceSpanLine = Schema.decodeUnknownOption(
-  Schema.fromJsonString(
-    Schema.Struct({
-      name: Schema.String,
-      durationMs: Schema.Finite,
-      endTimeUnixNano: NonBlankString.pipe(
-        Schema.decodeTo(Schema.Union([Schema.BigIntFromString, Schema.FiniteFromString])),
-      ),
-      exit: Schema.optional(Schema.Struct({ _tag: Schema.String })),
-      // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
-      status: Schema.optional(
-        Schema.Struct({
-          code: Schema.optional(Schema.String),
-          message: Schema.optional(Schema.String),
-        }),
-      ),
-      attributes: Schema.optional(
-        Schema.Struct({ "effect.fiber.interrupted": Schema.optional(Schema.Unknown) }),
-      ),
-    }),
-  ),
-);
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isOptString = (v: unknown) => v === undefined || typeof v === "string";
+const optRecord = (v: unknown) => (v === undefined ? undefined : isRecord(v) ? v : null);
+
+function parseTraceSpanLine(line: string) {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(raw)) return undefined;
+  const { name, durationMs, endTimeUnixNano: rawEnd } = raw;
+  const exit = optRecord(raw.exit);
+  const status = optRecord(raw.status);
+  const attributes = optRecord(raw.attributes);
+  if (
+    typeof name !== "string" ||
+    typeof rawEnd !== "string" ||
+    typeof durationMs !== "number" ||
+    !Number.isFinite(durationMs) ||
+    exit === null ||
+    (exit !== undefined && typeof exit._tag !== "string") ||
+    status === null ||
+    (status !== undefined && (!isOptString(status.code) || !isOptString(status.message))) ||
+    attributes === null
+  )
+    return undefined;
+  if (rawEnd.trim().length === 0) return undefined;
+  const isInt = /^-?\d+$/.test(rawEnd);
+  const endFloat = Number(rawEnd);
+  // The report prints end times as dates, so skip ones outside the Date range.
+  if (!(Math.abs(endFloat / 1_000_000) <= 8_640_000_000_000_000)) return undefined;
+  return {
+    name,
+    durationMs,
+    endTimeUnixNano: isInt ? BigInt(rawEnd) : endFloat,
+    exit,
+    status,
+    attributes,
+  };
+}
 
 export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duration.Duration }) {
   const sinceMs = window ? window.nowMs - Duration.toMillis(window.duration) : -Infinity;
@@ -58,17 +78,12 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
 
   const addLine = (line: string) => {
     if (line.trim().length === 0) return;
-    const span = Option.getOrUndefined(decodeTraceSpanLine(line));
+    const span = parseTraceSpanLine(line);
     if (span === undefined) {
       skippedLineCount += 1;
       return;
     }
     const endMs = Number(span.endTimeUnixNano) / 1_000_000;
-    // The report prints end times as dates, so skip ones outside the Date range.
-    if (Option.isNone(DateTime.make(endMs))) {
-      skippedLineCount += 1;
-      return;
-    }
     const beforeWindow =
       sinceNanos !== undefined && typeof span.endTimeUnixNano === "bigint"
         ? span.endTimeUnixNano < sinceNanos
@@ -93,6 +108,7 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     lastPrintedMs = Math.max(lastPrintedMs, printedMs);
     const stats = byName.get(span.name) ?? { durations: [], interrupted: 0, failures: 0 };
     stats.durations.push(span.durationMs);
+    // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
     if (
       span.exit?._tag === "Interrupted" ||
       span.attributes?.["effect.fiber.interrupted"] === true ||
