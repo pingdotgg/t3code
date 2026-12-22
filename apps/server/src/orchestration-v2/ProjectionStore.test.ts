@@ -14308,7 +14308,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         yield* createCompletedRun(indexThread, runSel, nodeSel, promptSel, 2);
         yield* addUserPrompt(indexThread, runSel, nodeSel, promptSel, ord++, "Selected run");
         const selAnchorOrd = ord;
-        for (let i = 0; i < 10; i += 1) {
+        for (let i = 0; i < THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT; i += 1) {
           yield* addWork(indexThread, runSel, nodeSel, ord++);
         }
         const selIntermediate = yield* addAssistant(
@@ -14323,9 +14323,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           runSel,
           nodeSel,
           ord++,
-          `Completed the full review across every contract, store query, and client merge path, verified all wire bounds, and confirmed no duplicate rows remain across pages. ${"Detailed verification notes. ".repeat(15)}`,
+          `Completed the full review across every contract, store query, and client merge path, verified all wire bounds, and confirmed no duplicate rows remain across pages. ${"Detailed verification notes. ".repeat(5)}`,
         );
-        yield* addWork(indexThread, runSel, nodeSel, ord++, "mcp__t3-code__watch_pull_request");
+        // Three housekeeping tools require a second pass before the short sign-off.
+        const housekeepingIds = [];
+        for (const name of ["link_issue", "link_pull_request", "watch_pull_request"]) {
+          housekeepingIds.push(`item:${indexThread}:tool:${ord}`);
+          yield* addWork(indexThread, runSel, nodeSel, ord++, `mcp__t3-code__${name}`);
+        }
         const selSignoff = yield* addAssistant(indexThread, runSel, nodeSel, ord++, "Watching PR.");
 
         // Reply-only run after runSel, plus a latest cursor run.
@@ -14365,6 +14370,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           position: tailPromptOrd - 1,
           ordinal: tailPromptOrd,
         });
+
+        const older = yield* store.getThreadHistoryPage(
+          indexThread,
+          tailCursor,
+          undefined,
+          false,
+          "deferred-turns",
+        );
+        const olderIds = new Set(older.items.map((row) => row.sourceItemId));
+        assert.isTrue(olderIds.has(selSubstantive.itemId));
+        assert.isTrue(olderIds.has(selSignoff.itemId));
+        assert.isFalse(olderIds.has(selIntermediate.itemId));
 
         // Non-detached jump to replyOnlyAns uses readSnapshotTimelineIndex; no foldable run is in
         // the jumped page, so zero turn-fold metadata queries run and the index scan never reads $.text.
@@ -14407,25 +14424,24 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isDefined(selAnchor?.item.deferredWork);
         assert.isTrue(selAnchor!.item.deferredWork!.deferredTurn);
-        // Full timeline index was cached and not re-read; only the scoped run metadata query ran.
+        // Keep the index cached and read only the tools needed to classify the sign-off.
         assert.isEmpty(
-          foldJumpTrace.statements.filter(
-            (stmt) =>
-              stmt.includes("FROM orchestration_v2_projection_turn_items AS item") &&
-              !stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          foldJumpTrace.statements.filter((stmt) =>
+            stmt.includes("FROM orchestration_v2_projection_turn_items AS item"),
           ),
         );
-        assert.equal(
-          foldJumpTrace.statements.filter((stmt) =>
-            stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
-          ).length,
-          1,
-        );
         const turnMetaQueries = foldJumpCompiled.filter(([query]) =>
-          query.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          query.includes("orchestration_v2_projection_turn_items_fold_run_idx"),
         );
         assert.equal(turnMetaQueries.length, 1);
         const [turnMetaSql, turnMetaParams] = turnMetaQueries[0]!;
+        assert.notInclude(turnMetaSql, "$.input");
+        assert.notInclude(turnMetaSql, "$.toolName");
+        const detailQueries = foldJumpCompiled.filter(([query]) => query.includes("$.toolName"));
+        const requestedIds = detailQueries.flatMap(
+          ([, params]) => JSON.parse(String(params[0])) as string[],
+        );
+        assert.sameMembers(requestedIds, housekeepingIds);
         const wantedRunsClause = "FROM json_each(?) AS wanted";
         const wantedRunsIndex = turnMetaSql.indexOf(wantedRunsClause);
         assert.isAtLeast(wantedRunsIndex, 0);
