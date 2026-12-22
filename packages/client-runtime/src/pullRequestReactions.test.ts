@@ -81,7 +81,6 @@ describe("pending reactions", () => {
       togglePullRequestReaction(
         "heart",
         reacted,
-        shown,
         () => Promise.resolve(true),
         (update) => {
           entries = update(entries);
