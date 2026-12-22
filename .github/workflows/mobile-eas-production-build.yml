@@ -35,8 +35,10 @@ permissions:
   contents: read
 
 jobs:
-  # ARM-only, without release lint (see the production profile in eas.json),
-  # with Gradle, ccache, and pnpm state on a sticky disk.
+  # ARM and x86_64, without release lint (see the production profile in eas.json),
+  # with Gradle, ccache, and pnpm state on a sticky disk. Play installs an ARM-only
+  # build on x86_64 devices that translate ARM, where SoLoader looks only in
+  # lib/x86_64 and the app crashes on launch.
   android:
     name: Build
     if: ${{ !cancelled() && inputs.platform == 'android' }}
@@ -89,8 +91,8 @@ jobs:
         run: |
           abis="$(unzip -Z1 "$RUNNER_TEMP/t3code.aab" | sed -n 's|^base/lib/\([^/]*\)/.*|\1|p' | sort -u | paste -sd, -)"
           echo "### Android $BUILD_TAG: \`$abis\`" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$abis" != "arm64-v8a,armeabi-v7a" ]; then
-            echo "::error::Expected only ARM native libraries in the AAB, found $abis"
+          if [ "$abis" != "arm64-v8a,armeabi-v7a,x86_64" ]; then
+            echo "::error::Expected arm64-v8a,armeabi-v7a,x86_64 native libraries in the AAB, found $abis"
             exit 1
           fi
 

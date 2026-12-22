@@ -68,7 +68,7 @@
         "APP_VARIANT": "production",
         "NODE_OPTIONS": "--max-old-space-size=4096",
         "SOURCEMAP_FILE": "/tmp/t3code-ios-main.jsbundle.map",
-        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
+        "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a,x86_64"
       },
       "channel": "production",
       "environment": "production",
