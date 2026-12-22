@@ -38,13 +38,13 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
   for (const { instanceId } of yield* registry.refresh()) {
     // Re-read: an update's result lands on every instance sharing its installation.
     const next = (yield* registry.getProviders).find((p) => p.instanceId === instanceId);
-    const latest = next?.versionAdvisory?.latestVersion;
+    const advisory = next?.versionAdvisory;
+    const latest = advisory?.latestVersion;
     const compatibility = next?.compatibilityAdvisory?.latestVersionStatus;
     if (
       !next?.enabled ||
-      next.versionAdvisory?.status !== "behind_latest" ||
-      !next.versionAdvisory.canUpdate ||
-      !latest
+      !advisory?.canUpdate ||
+      (advisory.status !== "current" && (advisory.status !== "behind_latest" || !latest))
     )
       continue;
     // Accounts sharing one CLI share its record; separate CLIs of one provider each have their own.
@@ -53,7 +53,12 @@ export const sweep = Effect.fn("ProviderAutoUpdate.sweep")(function* (
         next.driver,
         yield* registry.getProviderMaintenanceCapabilitiesForInstance(instanceId, next.driver),
       ) ?? instanceId;
-    if (compatibility === "broken" || compatibility === "unsupported") {
+    if (
+      advisory.status === "current" ||
+      !latest ||
+      compatibility === "broken" ||
+      compatibility === "unsupported"
+    ) {
       yield* sql`DELETE FROM provider_auto_update_releases WHERE installation = ${installation}`;
       continue;
     }
