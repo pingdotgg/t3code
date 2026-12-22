@@ -1,5 +1,4 @@
-import type { OrchestrationV2ContextTransfer, ScopedThreadRef } from "@t3tools/contracts";
-import { withMergedForks } from "@t3tools/client-runtime/thread-origin";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
@@ -23,7 +22,6 @@ export function ThreadTimeline({
   entriesInput,
   draftEntries,
   activeThreadKey,
-  contextTransfers,
   syncing,
   detailLoading,
   ...timelineProps
@@ -33,7 +31,6 @@ export function ThreadTimeline({
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
-  contextTransfers: ReadonlyArray<OrchestrationV2ContextTransfer> | null;
   activeThreadKey: string | null;
   syncing: boolean;
   detailLoading: boolean;
@@ -62,12 +59,7 @@ export function ThreadTimeline({
     }
     rememberReadyThreadTimeline({ threadKey: activeThreadKey, entries });
   }, [activeThreadKey, detailLoading, entries]);
-  // Added last: the entries remembered for a thread switch are matched by identity.
-  const timelineEntries =
-    threadDetailRef === null || contextTransfers === null
-      ? displayedEntries
-      : withMergedForks(displayedEntries, contextTransfers, threadDetailRef.threadId);
   return (
-    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={timelineEntries} />
+    <MessagesTimeline {...timelineProps} syncing={syncing} timelineEntries={displayedEntries} />
   );
 }

@@ -612,7 +612,8 @@ export function FoldedMessageHeader(props: {
       onClick={props.onToggle}
       className={cn(
         "flex min-w-0 items-center gap-1.5 rounded-2xl py-2 pr-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring",
-        props.onOpenLabel ? "flex-1" : "w-full pl-3",
+        // Beside a link, it still takes clicks anywhere else on the row.
+        props.onOpenLabel ? "flex-1 before:absolute before:inset-0" : "w-full pl-3",
       )}
     >
       {props.onOpenLabel ? null : (
@@ -637,7 +638,7 @@ export function FoldedMessageHeader(props: {
   );
   if (!props.onOpenLabel) return toggle;
   return (
-    <div className="flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
+    <div className="relative flex w-full min-w-0 items-center gap-1.5 pl-3 text-sm">
       {icon}
       <SharedTooltipTrigger
         render={
@@ -646,7 +647,7 @@ export function FoldedMessageHeader(props: {
             onClick={props.onOpenLabel}
             className={cn(
               labelClassName,
-              "cursor-pointer rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+              "relative z-1 cursor-pointer rounded-sm underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring",
             )}
             dir={labelDirection}
           />

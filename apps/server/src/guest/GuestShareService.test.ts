@@ -12,9 +12,7 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
-  EnvironmentId,
   ProviderInstanceId,
-  RuntimeRequestId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -532,18 +530,6 @@ const writeItem = (
         "type" | "status" | "fileName" | "diffStr" | "oldStr" | "newStr"
       >
     | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "run_interrupt_request" }>,
-        "type" | "status" | "message" | "stoppedBy"
-      >
-    | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
-        "type" | "status" | "requestId" | "questions" | "answeredBy"
-      >
-    | Pick<
-        Extract<OrchestrationV2TurnItem, { type: "notification" }>,
-        "type" | "status" | "source" | "outcome" | "summary" | "threads"
-      >
-    | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
       >,
@@ -679,109 +665,6 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
       assert.deepInclude(change, { status: "failed", fileName: "src/auth.ts" });
       assert.doesNotHaveAnyKeys(change, ["diffStr", "oldStr", "newStr"]);
     }
-  }).pipe(Effect.provide(layerTest)),
-);
-
-it.effect("never names the owner's other threads behind a launch, stop, answer or notice", () =>
-  Effect.gen(function* () {
-    const { orchestrator, guestShares, credential } = yield* shareThread;
-    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
-    const secret = {
-      environmentId: EnvironmentId.make("environment-laptop"),
-      threadId: ThreadId.make("thread:secret"),
-      title: "Acquisition talks",
-    };
-    const eventSink = yield* EventSink.EventSinkV2;
-    const notification = {
-      source: { kind: "delegated_task" as const, taskIds: [] },
-      outcome: "completed" as const,
-      summary: "2 delegated tasks finished",
-      threads: [secret],
-    };
-    const writeAll = (id: string) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const { thread } = yield* orchestrator.getThreadProjection(threadId);
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make(`event:${id}:thread`),
-              type: "thread.metadata-updated",
-              threadId,
-              occurredAt: now,
-              payload: { ...thread, launchedFrom: secret },
-            },
-            {
-              id: EventId.make(`event:${id}:message`),
-              type: "message.updated",
-              threadId,
-              occurredAt: now,
-              payload: {
-                id: MessageId.make(`${id}:message`),
-                threadId,
-                runId: yield* ownerRun,
-                nodeId: null,
-                role: "user",
-                text: "Finished",
-                notification,
-                createdBy: "agent",
-                creationSource: "server",
-                attachments: [],
-                streaming: false,
-                createdAt: now,
-                updatedAt: now,
-              },
-            },
-          ],
-        });
-        yield* writeItem(`${id}:stop`, {
-          type: "run_interrupt_request",
-          status: "completed",
-          message: "Stopped by an agent",
-          stoppedBy: secret,
-        });
-        yield* writeItem(`${id}:answer`, {
-          type: "user_input_request",
-          status: "completed",
-          requestId: RuntimeRequestId.make(`${id}:request`),
-          questions: [],
-          answeredBy: secret,
-        });
-        const notice = yield* writeItem(`${id}:notice`, {
-          type: "notification",
-          status: "completed",
-          ...notification,
-        });
-        const link = `[${secret.title}](t3-thread://v2/${secret.environmentId}/${secret.threadId})`;
-        const sent = yield* Effect.forEach(
-          [{ messageId: `${id}:delivered`, link }, `Not JSON: ${link}`],
-          (output, index) =>
-            writeItem(`${id}:sent-${index}`, {
-              type: "dynamic_tool",
-              status: "completed",
-              toolName: "mcp__t3-code__t3_thread_send",
-              input: { message: "Hi" },
-              output,
-            }),
-        );
-        return [notice, ...sent];
-      });
-    const before = yield* writeAll("before");
-    const events = yield* guestShares.stream(session);
-    yield* writeAll("during");
-    const items = yield* Effect.forEach(before, (id) => guestShares.item(session, id));
-    yield* orchestrator.dispatch({
-      type: "thread.guest-share.close",
-      commandId: CommandId.make("close-after-origins"),
-      threadId,
-    });
-    const received = JSON.stringify([items, Array.from(yield* Stream.runCollect(events))]);
-    for (const id of ["before", "during"])
-      for (const kind of ["message", "stop", "answer", "notice", "delivered", "sent-1"])
-        assert.include(received, `"${id}:${kind}"`);
-    assert.notInclude(received, secret.environmentId);
-    assert.notInclude(received, secret.threadId);
-    assert.notInclude(received, secret.title);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -37,7 +37,7 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
-import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -125,7 +125,7 @@ import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
-import { type HandoffTimelineRun, MergedForkRow } from "./V2LifecycleRow";
+import { type HandoffTimelineRun } from "./V2LifecycleRow";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { TimelineMinimap } from "./TimelineMinimap";
@@ -2182,7 +2182,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "worktree-setup" ||
                   row.kind === "context-compaction" ||
                   row.kind === "event" ||
-                  row.kind === "merged-fork" ||
                   row.kind === "attempt-fold" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
@@ -2244,20 +2243,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
       {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
       {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
-      {row.kind === "merged-fork" ? <MergedForkTimelineRow row={row} /> : null}
     </div>
   );
 });
-
-function MergedForkTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "merged-fork" }> }) {
-  const ctx = use(TimelineRowCtx);
-  return (
-    <MergedForkRow
-      forkRef={scopeThreadRef(ctx.activeThreadEnvironmentId, row.sourceThreadId)}
-      onOpenThread={ctx.onOpenThread}
-    />
-  );
-}
 
 function WorktreeSetupTimelineRow({
   row,

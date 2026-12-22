@@ -17,7 +17,6 @@ import {
   type TurnItemId,
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
-import type { MergedForkEntry } from "@t3tools/client-runtime/thread-origin";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -166,7 +165,6 @@ export type TimelineEntry = (
       readonly createdAt: string;
       readonly projectedItem: OrchestrationV2ProjectedTurnItem;
     }
-  | MergedForkEntry
 ) & {
   readonly attempt?: TimelineAttempt;
   readonly historyOrdinal?: number;

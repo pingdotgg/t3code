@@ -1,15 +1,12 @@
 import {
   type EnvironmentId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2WorkflowOrigin,
   type ScopedThreadRef,
-  type ThreadId,
   sideChatContextThreadId,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 
 /** Where a thread came from, for the one link that leads back there. */
 export type ThreadOrigin =
@@ -124,44 +121,4 @@ export function splitThreadNames(
     parts,
     unnamed: threads.filter((thread) => !names.some((name) => name.thread === thread)),
   };
-}
-
-/** Where a fork was merged back into a thread, among the entries of its timeline. */
-export interface MergedForkEntry {
-  readonly id: string;
-  readonly kind: "merged-fork";
-  readonly createdAt: string;
-  readonly sourceThreadId: ThreadId;
-}
-
-/**
- * Marks where each fork was merged back into the thread, which leaves no turn item of its own. A
- * merge follows the run it forked from, so one older than every entry is in history not loaded yet.
- */
-export function withMergedForks<Entry extends { readonly createdAt: string }>(
-  entries: ReadonlyArray<Entry>,
-  transfers: ReadonlyArray<OrchestrationV2ContextTransfer>,
-  threadId: ThreadId,
-): ReadonlyArray<Entry | MergedForkEntry> {
-  const merges = transfers.filter(
-    (transfer) =>
-      transfer.type === "merge_back" &&
-      transfer.targetThreadId === threadId &&
-      transfer.status !== "superseded" &&
-      transfer.status !== "failed",
-  );
-  if (merges.length === 0) return entries;
-  const merged: Array<Entry | MergedForkEntry> = [...entries];
-  for (const { id, sourceThreadId, createdAt: at } of merges) {
-    const createdAt = DateTime.formatIso(at);
-    const index = merged.findIndex((entry) => entry.createdAt > createdAt);
-    if (index === 0 || merged.length === 0) continue;
-    merged.splice(index === -1 ? merged.length : index, 0, {
-      id,
-      kind: "merged-fork",
-      createdAt,
-      sourceThreadId,
-    });
-  }
-  return merged;
 }

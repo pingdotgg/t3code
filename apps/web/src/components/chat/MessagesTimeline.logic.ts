@@ -739,12 +739,6 @@ type MessagesTimelineRowContent =
       stoppedBy?: OrchestrationV2ThreadReference | undefined;
     }
   | {
-      kind: "merged-fork";
-      id: string;
-      createdAt: string;
-      sourceThreadId: ThreadId;
-    }
-  | {
       kind: "proposed-plan";
       id: string;
       createdAt: string;
@@ -2818,11 +2812,6 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (timelineEntry.kind === "merged-fork") {
-      nextRows.push(timelineEntry);
-      continue;
-    }
-
     const compactionRunId = timelineEntry.message.runId;
     const compactionRun =
       compactionRunId !== null && isCompactionCommandMessage(timelineEntry.message);
@@ -3211,8 +3200,6 @@ function replaceStreamingMessageRows(
       plans.set(entry.id, entry.proposedPlan);
       continue;
     }
-    // Made anew with every update; its id names one merge.
-    if (entry.kind === "merged-fork") continue;
     if (entry.kind !== "message" || previousEntry.kind !== "message") return null;
     if (
       entry.projectedItem !== previousEntry.projectedItem &&
@@ -3474,9 +3461,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         shallow(a.agentDisclosure, (b as typeof a).agentDisclosure) &&
         Equal.equals(a.subagents, (b as typeof a).subagents)
       );
-
-    case "merged-fork":
-      return true;
 
     case "work": {
       const bw = b as typeof a;

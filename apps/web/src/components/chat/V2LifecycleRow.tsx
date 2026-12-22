@@ -80,7 +80,6 @@ import { formatShortTimestamp } from "../../timestampFormat";
 import { getTriggerDisplayModelName } from "./providerIconUtils";
 import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon";
 import { cn } from "~/lib/utils";
-import { useThreadTitle } from "../../state/threadTitles";
 import { ThreadNameLink } from "./ThreadNameLink";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
@@ -806,24 +805,6 @@ function EnvironmentHandoffRow({
 }) {
   const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
   return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
-}
-
-/** Marks where a fork's conversation was merged back into this one. */
-export function MergedForkRow(props: {
-  readonly forkRef: ScopedThreadRef;
-  readonly onOpenThread: (threadId: ThreadId) => void;
-}) {
-  const gt = useGT();
-  const title = useThreadTitle(props.forkRef, props.forkRef.environmentId);
-  return (
-    <TimelineSystemDivider
-      label={gt`Merged from fork`}
-      detail={title}
-      icon={GitForkIcon}
-      actionLabel={gt`Open fork`}
-      onAction={() => props.onOpenThread(props.forkRef.threadId)}
-    />
-  );
 }
 
 /** Marks where `/clear` or an automation started a new provider session in this thread. */

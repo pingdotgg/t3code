@@ -2251,19 +2251,8 @@ describe("streaming v2 row projection", () => {
     ["Visible", "★ Insight\nKeep these line breaks"],
   ])("keeps row parity and history identity from %j to %j", (before, after) => {
     const initial = fixture(before);
-    // The timeline adds this entry anew with every update.
-    const withMerge = (entries: ReadonlyArray<TimelineEntry>): ReadonlyArray<TimelineEntry> => [
-      {
-        id: "merge",
-        kind: "merged-fork",
-        createdAt: initial.time(0),
-        sourceThreadId: ThreadId.make("fork"),
-      },
-      ...entries,
-    ];
     const previous = deriveMessagesTimelineRowsWithState({
       ...initial.input,
-      timelineEntries: withMerge(initial.input.timelineEntries),
       availableRevertTurnCounts: new Map([[null, 0]]),
       pendingApprovalRequestIds: new Set<RuntimeRequestId>(),
     });
@@ -2279,7 +2268,7 @@ describe("streaming v2 row projection", () => {
     );
     const input = {
       ...initial.input,
-      timelineEntries: withMerge(timeline.entries),
+      timelineEntries: timeline.entries,
       latestRun: { ...initial.input.latestRun },
       turnDiffSummaries: initial.input.turnDiffSummaries.map((summary) => ({ ...summary })),
       availableRevertTurnCounts: new Map([[null, 0]]),
@@ -2289,7 +2278,7 @@ describe("streaming v2 row projection", () => {
     expect(next.rows).toEqual(
       deriveMessagesTimelineRows({
         ...input,
-        timelineEntries: withMerge(deriveTimelineEntriesFromVisibleTurnItems(timelineInput)),
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems(timelineInput),
       }),
     );
     for (const [index, row] of previous.rows.entries()) {
