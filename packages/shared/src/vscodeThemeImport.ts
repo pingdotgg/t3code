@@ -481,29 +481,28 @@ export function parseVsCodeThemeFile(value: unknown, resolve: M = mSource): Them
     derived.messageActionForeground,
     "button.foreground",
   );
-  const actionForegroundRgb = hexToRgb(actionForeground);
-  const isReadableHover = (c: string) => contrastRatio(actionForegroundRgb, hexToRgb(c)) >= 4.5;
-  const buttonHoverHex = solidOver(canvas, "button.hoverBackground");
+  overrides.messageActionForeground = actionForeground;
   const actionRgb = hexToRgb(actionHex);
-  const darken = relativeLuminance(actionForegroundRgb) >= 0.179;
-  const mixHover = (dark: boolean) =>
-    themeRgbToHexColor(
-      mixThemeRgbColors(actionRgb, dark ? THEME_BLACK_FOREGROUND : THEME_WHITE_FOREGROUND, 0.12),
-    );
-  const mixedHover = mixHover(darken);
-  const fallbackHover = mixedHover !== actionHex ? mixedHover : mixHover(!darken);
-  const useButtonHover =
-    actionHex === buttonHex &&
-    buttonHoverHex !== null &&
+  const actionForegroundRgb = hexToRgb(actionForeground);
+  const isReadableHover = (candidate: string) =>
+    contrastRatio(actionForegroundRgb, hexToRgb(candidate)) >= 4.5;
+  const buttonHoverHex =
+    actionHex === buttonHex ? solidOver(canvas, "button.hoverBackground") : null;
+  // Shading away from the label only adds contrast. The other direction is for
+  // a black or white button, which has no room left to move away.
+  const hoverShades =
+    relativeLuminance(actionForegroundRgb) > relativeLuminance(actionRgb)
+      ? [THEME_BLACK_FOREGROUND, THEME_WHITE_FOREGROUND]
+      : [THEME_WHITE_FOREGROUND, THEME_BLACK_FOREGROUND];
+  overrides.messageActionHover =
+    buttonHoverHex &&
     standsApart(buttonHoverHex, canvasHex) &&
     standsApart(buttonHoverHex, surfaceRaisedHex) &&
-    isReadableHover(buttonHoverHex);
-  overrides.messageActionForeground = actionForeground;
-  overrides.messageActionHover = useButtonHover
-    ? buttonHoverHex
-    : isReadableHover(fallbackHover)
-      ? fallbackHover
-      : actionHex;
+    isReadableHover(buttonHoverHex)
+      ? buttonHoverHex
+      : (hoverShades
+          .map((shade) => themeRgbToHexColor(mixThemeRgbColors(actionRgb, shade, 0.12)))
+          .find((candidate) => candidate !== actionHex && isReadableHover(candidate)) ?? actionHex);
   overrides.accentForeground = readableOn(accentHex, derived.accentForeground, "button.foreground");
 
   const name = resolveName(value, resolve);
