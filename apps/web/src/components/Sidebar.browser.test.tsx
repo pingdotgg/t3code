@@ -775,6 +775,43 @@ describe("sidebar settle sweep", () => {
   });
 });
 
+describe("sidebar working shelf", () => {
+  // regression: #63104 the header reported a collapsed section while its only row stayed listed
+  it("does not report a collapsed section while its only thread is listed", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: true });
+    const activeProject = project("active");
+    const thread = { ...threadShell(activeProject.id, 0), remoteWorking: true };
+    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([thread]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef });
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+      { router: "/local/thread-0" },
+    );
+    await expect.element(screen.getByTestId("sidebar-working-header")).toBeVisible();
+
+    const toggle = screen.container.querySelector('[data-testid="sidebar-working-shelf-toggle"]');
+    const row = screen.container.querySelector(
+      `[data-sidebar-row="${scopedThreadKey(threadRef)}"]`,
+    );
+    expect({
+      collapsed: toggle?.getAttribute("aria-expanded") === "false",
+      listed: row !== null,
+    }).not.toEqual({ collapsed: true, listed: true });
+  });
+});
+
 describe("sidebar thread click", () => {
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {
