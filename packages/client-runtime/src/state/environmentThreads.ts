@@ -26,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 import * as Option from "effect/Option";
@@ -2005,7 +2006,8 @@ const make = Effect.gen(function* () {
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
-  const activeStateKeys = new Set<string>();
+  // Open once the thread can load history, which is after its kept rows already show.
+  const activeStates = new Map<string, Latch.Latch>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2038,7 +2040,7 @@ const make = Effect.gen(function* () {
     Stream.runForEach((environmentId) =>
       Effect.sync(() => {
         for (const [key, cache] of activeResumes.get(environmentId) ?? []) {
-          if (activeStateKeys.has(key)) continue;
+          if (activeStates.has(key)) continue;
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
@@ -2050,10 +2052,12 @@ const make = Effect.gen(function* () {
     lookup: Effect.fn("EnvironmentThreads.sync")(function* (key: string) {
       const { environmentId, threadId } = parseThreadKey(key);
       const resume = yield* RcMap.get(resumes, key);
-      activeStateKeys.add(key);
+      const ready = Latch.makeUnsafe();
+      activeStates.set(key, ready);
       yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          activeStateKeys.delete(key);
+        Effect.suspend(() => {
+          activeStates.delete(key);
+          return ready.open;
         }),
       );
       const state = yield* SubscriptionRef.make(
@@ -2064,14 +2068,17 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume).pipe(
+            Effect.tap(ready.open),
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
-            Effect.sync(() => {
+            Effect.suspend(() => {
               resume.snapshot = undefined;
               resume.owner = undefined;
-              return EMPTY_ENVIRONMENT_THREAD_STATE;
+              return Effect.as(ready.open, EMPTY_ENVIRONMENT_THREAD_STATE);
             }),
           ),
         },
@@ -2089,6 +2096,7 @@ const make = Effect.gen(function* () {
       Stream.unwrap(Effect.map(RcMap.get(states, threadKey(ref)), SubscriptionRef.changes)),
     loadEarlier: Effect.fn("EnvironmentThreads.loadEarlier")(function* (ref, options) {
       if (Option.isNone(historyController)) return { _tag: "noop" } as const;
+      yield* activeStates.get(threadKey(ref))?.await ?? Effect.void;
       return yield* historyController.value.loadEarlier(
         ref.environmentId,
         ref.threadId,
