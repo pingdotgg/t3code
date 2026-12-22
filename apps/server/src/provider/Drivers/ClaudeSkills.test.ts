@@ -833,15 +833,16 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
 it("keeps variadic and repeated Claude tool list launch arguments", () => {
   const parsed = parseCliArgs(
-    '--allowedTools Read Grep --allowed-tools Write --disallowedTools "Bash(git *)" Edit --disallowed-tools Glob',
+    '--allowedTools Read Grep --allowed-tools Write --disallowedTools "Bash(git *)" Edit --disallowedTools=Write --disallowedTools= --disallowed-tools Glob --model sonnet',
     claudeLaunchArgParseOptions,
   );
   assert.deepEqual(parsed, {
     flags: {
       allowedTools: "Read,Grep",
       "allowed-tools": "Write",
-      disallowedTools: "Bash(git *),Edit",
+      disallowedTools: "Bash(git *),Edit,Write",
       "disallowed-tools": "Glob",
+      model: "sonnet",
     },
     positionals: [],
   });

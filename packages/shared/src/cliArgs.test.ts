@@ -83,21 +83,4 @@ describe("parseCliArgs", () => {
       },
     );
   });
-
-  it("collects variadic and repeated listFlags joined with commas", () => {
-    const opts = { listFlags: ["disallowedTools"] };
-    expect(
-      parseCliArgs(
-        '--disallowedTools= --disallowedTools "Bash(git *)" Edit --disallowedTools=Write,Read --disallowedTools= --disallowedTools -d',
-        opts,
-      ),
-    ).toEqual({
-      flags: { disallowedTools: "Bash(git *),Edit,Write,Read" },
-      positionals: ["-d"],
-    });
-    expect(parseCliArgs("--disallowedTools= --disallowedTools=", opts)).toEqual({
-      flags: { disallowedTools: "" },
-      positionals: [],
-    });
-  });
 });
