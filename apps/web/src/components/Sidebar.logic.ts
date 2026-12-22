@@ -343,6 +343,12 @@ export function resolveSidebarDropTarget(
       activeIndex === overIndex
     )
       return null;
+    const snoozedGroupOrder = moved
+      .filter(
+        (item) => item.kind === "thread" && item.section === section && item.group === active.group,
+      )
+      .map(sidebarListItemId);
+    const position = snoozedGroupOrder.indexOf(activeKey);
     return {
       section,
       group: active.group,
@@ -351,12 +357,12 @@ export function resolveSidebarDropTarget(
       rows: moved
         .filter((item) => item.kind !== "marker" && item.section === section)
         .map(sidebarListItemId),
-      snoozedGroupOrder: moved
-        .filter(
-          (item) =>
-            item.kind === "thread" && item.section === section && item.group === active.group,
-        )
-        .map(sidebarListItemId),
+      snoozedGroupOrder,
+      bounds: {
+        before: snoozedGroupOrder[position - 1] ?? null,
+        after: snoozedGroupOrder[position + 1] ?? null,
+      },
+      ...(items[activeIndex - 1]?.kind === "group" ? { heir: snoozedGroupOrder[0]! } : {}),
     };
   }
   if (active.kind === "group" && (section !== active.section || section === "settled")) return null;
@@ -568,7 +574,8 @@ function orderKeysWithin(
   if (before === undefined || after === undefined) return null;
   const taken = new Set(keysById.values());
   // Leave space above the first Active row for future returns.
-  const topKey = section === "active" ? activeOrderKeyAt(Date.now()) : null;
+  const topKey =
+    section === "active" || section === "snoozed" ? activeOrderKeyAt(Date.now()) : null;
   let lower =
     before === null && topKey !== null && (after === null || topKey < after) ? topKey : before;
   const keys: string[] = [];
@@ -620,6 +627,7 @@ export function planSidebarThreadDrop(input: {
   readonly reorderableKeys: ReadonlySet<string>;
   readonly activeOrder: readonly string[];
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
+  readonly impliedKeys?: ReadonlySet<string>;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -721,7 +729,7 @@ export function planSidebarThreadDrop(input: {
     });
     if (assignments.some(({ id }) => !writable.has(id))) return null;
 
-    // Keyless Active rows sort before keyed rows; keyless Pinned and Snoozed rows sort after them.
+    // Keyless Active rows sort before keyed rows; keyless Pinned rows sort after them.
     // Materializing any row across a frozen keyless boundary cannot persist that position.
     const assignedIds = new Set(assignments.map(({ id }) => id));
     let hasFrozenKeylessBefore = false;
@@ -731,7 +739,7 @@ export function planSidebarThreadDrop(input: {
       const isAssigned = assignedIds.has(id);
       if (
         (target.section === "active" && isFrozenKeyless && hasAssignedBefore) ||
-        (target.section !== "active" && isAssigned && hasFrozenKeylessBefore)
+        (target.section === "pinned" && isAssigned && hasFrozenKeylessBefore)
       ) {
         return null;
       }
@@ -746,8 +754,17 @@ export function planSidebarThreadDrop(input: {
     case "snoozed": {
       const order = target.snoozedGroupOrder;
       if (activeSection !== "snoozed" || !order) return { kind: "none" };
-      const assignments = arrange(order, activeKeysById);
-      if (!assignments?.length) return { kind: "none" };
+      const moved = arrange(order, activeKeysById);
+      if (!moved?.length) return { kind: "none" };
+      // Moving a group's first or oldest member can change the implied keys of its siblings.
+      // Save those positions while the original anchors still define them.
+      const assignments = [...moved];
+      for (const id of order) {
+        if (!input.impliedKeys?.has(id) || moved.some((write) => write.id === id)) continue;
+        const orderKey = activeKeysById.get(id);
+        if (orderKey == null || !writable.has(id)) return { kind: "none" };
+        assignments.push({ id, orderKey });
+      }
       return {
         kind: "move-active",
         order,

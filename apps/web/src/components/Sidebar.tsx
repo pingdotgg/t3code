@@ -467,6 +467,7 @@ function deriveSidebarReorderKeys(input: {
     return {
       pinnedKeysById: EMPTY_ORDER_KEYS,
       activeKeysById: EMPTY_ORDER_KEYS,
+      impliedKeys: EMPTY_REORDERABLE_KEYS,
       reorderableKeys: EMPTY_REORDERABLE_KEYS,
     };
   }
@@ -476,12 +477,15 @@ function deriveSidebarReorderKeys(input: {
   const activeKeysById = new Map<string, string | null>(
     input.threads.map((thread) => [threadShellKey(thread), thread.activeOrderKey ?? null] as const),
   );
+  const impliedKeys = new Set<string>();
   for (const [thread, key] of activeSortKeys(
     input.activeThreads,
     input.workingShelfEnabled ? inboxActiveOrder(input.inboxReturnAt) : undefined,
     input.visibleThreads,
   )) {
-    activeKeysById.set(threadShellKey(thread), key);
+    const id = threadShellKey(thread);
+    if (thread.activeOrderKey !== key) impliedKeys.add(id);
+    activeKeysById.set(id, key);
   }
   const reorderableKeys = new Set<string>();
   for (const key of input.draggableThreadKeys) {
@@ -490,7 +494,7 @@ function deriveSidebarReorderKeys(input: {
       reorderableKeys.add(key);
     }
   }
-  return { pinnedKeysById, activeKeysById, reorderableKeys };
+  return { pinnedKeysById, activeKeysById, impliedKeys, reorderableKeys };
 }
 
 function scrollSidebarToTop(content: HTMLElement | null) {
@@ -895,13 +899,15 @@ function isOptimisticDropReleased(input: {
   )
     return false;
   if (optimisticDrop.section === "snoozed") {
+    let pending = false;
     for (const [key, orderKey] of optimisticDrop.assignedKeys) {
       const member = canonicalByKey.get(key);
       if (!member || !effectiveSnoozed(member, { now })) return true;
       if (member.activeOrderKey === orderKey) continue;
-      if ((member.activeOrderKey ?? null) === optimisticDrop.keysAtDrop.get(key)) return false;
+      if ((member.activeOrderKey ?? null) !== optimisticDrop.keysAtDrop.get(key)) return true;
+      pending = true;
     }
-    return true;
+    return !pending;
   }
   if (optimisticDrop.order === null) {
     // Settle emits unpin/unsnooze too; hold projected fields and sort times until the whole move completes.
@@ -2646,17 +2652,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
     AuthOrchestrationOperateScope,
   );
-  const { pinnedKeysById, activeKeysById, reorderableKeys } = deriveSidebarReorderKeys({
-    enabled: dragState !== null,
-    threads: listedThreads,
-    activeThreads,
-    visibleThreads,
-    workingShelfEnabled,
-    inboxReturnAt,
-    draggableThreadKeys,
-    threadByKey,
-    operableEnvironments,
-  });
+  const { pinnedKeysById, activeKeysById, impliedKeys, reorderableKeys } = deriveSidebarReorderKeys(
+    {
+      enabled: dragState !== null,
+      threads: listedThreads,
+      activeThreads:
+        dragState?.activeSection === "snoozed"
+          ? [...activeThreads, ...snoozedThreads]
+          : activeThreads,
+      visibleThreads,
+      workingShelfEnabled,
+      inboxReturnAt,
+      draggableThreadKeys,
+      threadByKey,
+      operableEnvironments,
+    },
+  );
   const draggedKey = dragState?.activeKey;
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
@@ -2713,6 +2724,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       reorderableKeys,
       activeOrder: activeKeys,
       activeKeysById,
+      impliedKeys,
     });
     // A pin with no key goes to the top of Pinned, and the thread's group would go with it.
     if (

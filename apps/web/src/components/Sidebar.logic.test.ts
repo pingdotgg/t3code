@@ -38,6 +38,7 @@ import {
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
+  activeSortKeys,
   activeThreadSortKey,
   sortActiveThreadsByOrderKey,
   sortPinnedThreadsByOrderKey,
@@ -657,6 +658,57 @@ describe("Working shelf (beta)", () => {
           unsettle: false,
         });
       });
+
+      it.each([
+        { stored: "A", drag: "B", over: "A", before: "ABC", after: "BAC" },
+        { stored: "B", drag: "A", over: "B", before: "ACDB", after: "CDBA" },
+        { stored: "", drag: "A", over: "C", before: "ABCD", after: "BCAD" },
+      ])(
+        "persists $before → $after with implied member positions",
+        ({ stored, drag, over, before, after }) => {
+          const members = [...before].sort().map((id, index) => ({
+            id,
+            group: { id: "G", name: "Group" },
+            createdAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+            activeOrderKey: id === stored ? "b" : null,
+            activeOrderAt: id === stored ? "2026-02-01T00:00:00.000Z" : null,
+          }));
+          const sorted = sortActiveThreadsByOrderKey(members);
+          expect(sorted.map((t) => t.id).join("")).toBe(before);
+          const rows: SidebarListItem[] = [
+            marker("snoozed-header"),
+            { kind: "group", section: "snoozed", group: "G", key: "heading:G" },
+            ...sorted.map(
+              ({ id }) => ({ kind: "thread", section: "snoozed", group: "G", key: id }) as const,
+            ),
+          ];
+          const target = resolveSidebarDropTarget(rows, drag, over)!;
+          const plan = planSidebarThreadDrop({
+            activeKey: drag,
+            activeSection: "snoozed",
+            target,
+            pinnedOrder: [],
+            activeOrder: [],
+            pinnedKeysById: new Map(),
+            activeKeysById: new Map([...activeSortKeys(members)].map(([t, key]) => [t.id, key])),
+            impliedKeys: new Set(members.filter((t) => t.activeOrderKey === null).map((t) => t.id)),
+            reorderableKeys: new Set(before),
+          });
+          if (plan.kind !== "move-active") throw new Error("Expected reorder");
+          const persisted = members.map((t) => {
+            const write = plan.assignments.find((a) => a.id === t.id);
+            return write
+              ? { ...t, activeOrderKey: write.orderKey, activeOrderAt: "2026-03-01T00:00:00.000Z" }
+              : t;
+          });
+          expect(
+            sortActiveThreadsByOrderKey(persisted)
+              .map((t) => t.id)
+              .join(""),
+          ).toBe(after);
+          if (drag === before[0]) expect(target.heir).toBe(before[1]);
+        },
+      );
 
       // G is open. H is collapsed, so its member draws no row.
       const grouped: readonly SidebarListItem[] = [
