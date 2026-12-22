@@ -42,8 +42,8 @@ export interface StoryProviderConfig {
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
-  /** Sessions offer background compaction; the stub never expects it to be called. */
-  readonly prepareCompaction?: true;
+  /** Sessions offer background compaction; `true` never expects a call, "ready" prepares a copy. */
+  readonly prepareCompaction?: true | "ready";
 }
 
 /** The latest turn a thread started; `Story.emit` sends provider events into its session. */
@@ -190,6 +190,20 @@ export const make = (input: {
           : { hasPendingBackgroundWork: input.config.hasPendingBackgroundWork }),
         ...(input.config.prepareCompaction === true
           ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
+        ...(input.config.prepareCompaction === "ready"
+          ? {
+              prepareCompaction: ({ providerThread }) => {
+                const sourceNativeThreadId = providerThread.nativeThreadRef?.nativeId ?? "source";
+                return Effect.succeed({
+                  nativeThreadId: `${sourceNativeThreadId}:copy`,
+                  sourceNativeThreadId,
+                  cutPoint: "cut",
+                });
+              },
+              applyPreparedCompaction: () => Effect.succeed(null),
+              discardPreparedCompaction: () => Effect.void,
+            }
           : {}),
         events: Stream.fromQueue(events),
         ensureThread: Effect.fn("Story.StubAdapter.ensureThread")(function* ({

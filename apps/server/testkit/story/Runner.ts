@@ -25,6 +25,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../src/persistence/Sqlite.ts";
 import * as PreviewAgentActivity from "../../src/preview/PreviewAgentActivity.ts";
+import * as BackgroundCompactionService from "../../src/orchestration-v2/BackgroundCompactionService.ts";
+import * as ServerSettings from "../../src/serverSettings.ts";
 import * as EffectWorker from "../../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
@@ -136,6 +138,15 @@ const run = Effect.fn("Story.run")(function* (
   );
   const sql = Context.get(runtime, SqlClient.SqlClient);
   const previewActivity = Context.get(runtime, PreviewAgentActivity.PreviewAgentActivity);
+
+  if (providers.some(([, config]) => config.prepareCompaction === "ready")) {
+    const compaction = yield* BackgroundCompactionService.make.pipe(
+      Effect.provide(runtime),
+      Effect.provide(ServerSettings.layerTest(settings)),
+      Effect.orDie,
+    );
+    yield* compaction.start(orchestrator.streamDomainEvents);
+  }
 
   const recorded: Array<OrchestrationV2StoredEvent> = [];
   let recordedSignal = Deferred.makeUnsafe<void>();

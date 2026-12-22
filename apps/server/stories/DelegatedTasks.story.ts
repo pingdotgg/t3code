@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -227,6 +228,38 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.turnStarts(parent, /FINAL_STEP_2/),
       Story.emit(Provider.turnCompleted(parent)),
       Story.runs(parent, ["completed", "completed"]),
+    );
+  });
+
+  it.effect("[#63259] a finished delegate with a prepared summary closes by idle expiry", () => {
+    const parent = Thread.ref("compacted-parent");
+    const child = Thread.ref("compacted-child");
+    const compactingStory = Story.make({
+      name: "delegated-background-compaction",
+      providers: {
+        claude: {
+          driver: "claudeAgent",
+          prepareCompaction: "ready",
+          capabilities: { sessions: { supportsMultipleProviderThreadsPerSession: false } },
+        },
+      },
+      defaultModel: { instanceId: ProviderInstanceId.make("claude"), model: "claude-opus-5-5" },
+      settings: { backgroundCompactionEnabled: true },
+    });
+    return compactingStory(
+      Story.runningTurn(parent, "delegate a review"),
+      Story.when(Thread.delegate(parent, "review diff", { as: child, completionWake: "always" })),
+      Story.turnStarts(child, /review diff/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.emit(Provider.usageTicks(child, 70_000, 1, 100_000)),
+      Story.emit(Provider.assistantMessage(child, "DIFF_REVIEWED")),
+      Story.emit(Provider.turnCompleted(child)),
+      Story.turnStarts(parent, /DIFF_REVIEWED/),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.advance("5 minutes"),
+      Story.events(child, (events) => {
+        assert.isTrue(events.some((event) => event.type === "provider-session.detached"));
+      }),
     );
   });
 });
