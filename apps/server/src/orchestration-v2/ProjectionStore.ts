@@ -613,6 +613,7 @@ const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "turnItemRequestIds",
   "turnItemStatuses",
   "firstUserMessageItemForMessageId",
+  "conversationFollowUp",
 ] as const satisfies ReadonlyArray<keyof ProjectionRecordFilter>;
 
 export interface ProjectionRecordFilter {
@@ -704,6 +705,11 @@ export interface ProjectionRecordFilter {
     readonly keepMessageId?: MessageId;
     /** Same-provider planning can omit completed runs superseded by a visible prompt. */
     readonly omitOlderCompletedRuns?: true | "dispatch";
+  };
+  /** Keeps one conversation follow-up run (and its user message) on this provider thread after `afterOrdinal`. */
+  readonly conversationFollowUp?: {
+    readonly providerThreadId: ProviderThreadId;
+    readonly afterOrdinal: number;
   };
 }
 
@@ -5528,19 +5534,66 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const delivery = filter?.mailboxDelivery;
         const deliveryRun = sql`SELECT run_id FROM orchestration_v2_projection_messages
           WHERE message_id = ${delivery?.messageId ?? null} AND +thread_id = ${threadId}`;
+        const conversationFollowUp =
+          window === undefined && filter?.conversationFollowUp !== undefined
+            ? (yield* sql<{
+                readonly run_id: RunId;
+                readonly user_message_id: MessageId | null;
+              }>`
+                SELECT run.run_id,
+                  json_extract(run.payload_json, '$.userMessageId') AS user_message_id
+                FROM orchestration_v2_projection_runs AS run
+                  INDEXED BY orchestration_v2_projection_runs_provider_thread_idx
+                LEFT JOIN orchestration_v2_projection_messages AS message
+                  ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+                  AND +message.thread_id = run.thread_id
+                WHERE run.provider_thread_id = ${filter.conversationFollowUp.providerThreadId}
+                  AND run.thread_id = ${threadId}
+                  AND run.ordinal > ${filter.conversationFollowUp.afterOrdinal}
+                  AND run.status NOT IN ('queued', 'rolled_back')
+                  AND NOT (
+                    run.status = 'cancelled'
+                    AND json_extract(run.payload_json, '$.startedAt') IS NULL
+                  )
+                  AND json_valid(run.payload_json)
+                  AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+                  AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
+                  AND (
+                    message.message_id IS NULL
+                    OR (
+                      json_valid(message.payload_json)
+                      AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+                      AND json_extract(message.payload_json, '$.notification') IS NULL
+                      AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
+                    )
+                  )
+                LIMIT 1
+              `)[0]
+            : undefined;
+        const selectedMessageIds =
+          window === undefined && filter?.conversationFollowUp !== undefined
+            ? conversationFollowUp?.user_message_id == null
+              ? []
+              : [conversationFollowUp.user_message_id]
+            : filter?.messageIds;
         const selectedRunIds =
-          recentRuns !== null && filter?.recentCommandRuns?.omitOlderCompletedRuns === "dispatch"
-            ? yield* dispatchRunIds(threadId, recentRuns)
-            : delivery !== undefined
-              ? [
-                  delivery.parentRunId,
-                  ...(yield* sql<{ run_id: RunId }>`${deliveryRun} AND run_id IS NOT NULL`).map(
-                    (row) => row.run_id,
-                  ),
-                ]
-              : window === undefined && filter?.stopRunIds !== undefined
-                ? yield* recentCommandRunIds(threadId, { keepRunIds: filter.stopRunIds }, true)
-                : filter?.runIds;
+          window === undefined && filter?.conversationFollowUp !== undefined
+            ? conversationFollowUp === undefined
+              ? []
+              : [conversationFollowUp.run_id]
+            : recentRuns !== null &&
+                filter?.recentCommandRuns?.omitOlderCompletedRuns === "dispatch"
+              ? yield* dispatchRunIds(threadId, recentRuns)
+              : delivery !== undefined
+                ? [
+                    delivery.parentRunId,
+                    ...(yield* sql<{ run_id: RunId }>`${deliveryRun} AND run_id IS NOT NULL`).map(
+                      (row) => row.run_id,
+                    ),
+                  ]
+                : window === undefined && filter?.stopRunIds !== undefined
+                  ? yield* recentCommandRunIds(threadId, { keepRunIds: filter.stopRunIds }, true)
+                  : filter?.runIds;
         const readsWholeHistory =
           (fields === undefined || fields.includes("runs")) &&
           PROMPT_NARROWING_BLOCKING_FILTERS.every((key) => filter?.[key] === undefined);
@@ -6448,15 +6501,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (fields !== undefined && !fields.includes("messages")) ||
           pruneWindowMessages ||
           (window === undefined &&
-            matchesNothing(filter?.messageIds, filter?.messageRoles, filter?.messageRunIds))
+            matchesNothing(selectedMessageIds, filter?.messageRoles, filter?.messageRunIds))
             ? Effect.succeed([])
             : window === undefined
               ? sql<PayloadRow>`
                 SELECT payload_json FROM orchestration_v2_projection_messages
                 ${filter?.messageRunIds === undefined ? recentRunIndex("messages_run_idx") : sql`INDEXED BY orchestration_v2_projection_messages_run_idx`}
-                WHERE ${recentRunIds === null ? threadColumn(filter?.messageIds) : sql.literal("thread_id")} = ${threadId}
+                WHERE ${recentRunIds === null ? threadColumn(selectedMessageIds) : sql.literal("thread_id")} = ${threadId}
                   ${inRecentRuns("run_id")}
-                  ${filter?.messageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageIds)}))`}
+                  ${selectedMessageIds === undefined ? sql`` : sql`AND message_id IN (SELECT value FROM json_each(${encodeIdList(selectedMessageIds)}))`}
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
