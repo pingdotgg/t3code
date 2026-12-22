@@ -12,6 +12,7 @@ import { awaitServiceLauncherStop } from "../cloud/serviceLauncherClient.ts";
 import * as ServerConfig from "../config.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
   type CliServerFlags,
@@ -46,8 +47,8 @@ const runServerCommand = Effect.fnUntraced(function* (
   yield* markServerRunning;
   // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
   // the application later, while the login shell runs.
-  const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
-    Promise.all([import("../serverStartup.ts"), import("../persistence/DatabaseMaintenance.ts")]),
+  const DatabaseMaintenance = yield* Effect.promise(
+    () => import("../persistence/DatabaseMaintenance.ts"),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));

@@ -58,6 +58,15 @@ export type PosixProbe = (
 ) => Effect.Effect<string, PosixProbeTimeoutError | PosixProbeError>;
 
 /**
+ * A probe's timeout starts once this completes. Work that blocks the event loop beside the probe
+ * would otherwise use up the timeout of a command that has already finished.
+ */
+export const PosixProbeTimeoutStart = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/shared/shell/PosixProbeTimeoutStart",
+  { defaultValue: () => Effect.void },
+);
+
+/**
  * Reads a command's stdout without blocking the event loop. Like execFileSync, it waits for stdout
  * to close, which a background job started by a shell profile can delay until the timeout.
  */
@@ -126,12 +135,12 @@ export const runPosixProbe: PosixProbe = (file, args, timeout) => {
     });
     return Effect.sync(stop);
   });
-  return read.pipe(
-    Effect.timeoutOrElse({
-      duration: timeout,
-      orElse: () => Effect.fail(new PosixProbeTimeoutError({ file })),
-    }),
+  const expire = PosixProbeTimeoutStart.pipe(
+    Effect.flatten,
+    Effect.andThen(Effect.sleep(timeout)),
+    Effect.andThen(Effect.fail(new PosixProbeTimeoutError({ file }))),
   );
+  return Effect.raceFirst(read, expire);
 };
 
 function canExecuteFile(filePath: string): boolean {

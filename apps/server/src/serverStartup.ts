@@ -1,4 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PosixProbeTimeoutStart } from "@t3tools/shared/shell";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -24,10 +26,15 @@ const layerServer = Layer.unwrap(
     yield* pointServicePathAtRuntime(config.baseDir, packageJson.version);
     // The login shell runs while the application's modules load. Nothing in the application may be
     // built before both finish: its services copy the environment.
+    const modulesLoaded = yield* Deferred.make<void>();
     const [, { layerApplication }] = yield* Effect.all(
       [
-        fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared }),
-        Effect.promise(() => import("./server.ts")),
+        fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared }).pipe(
+          Effect.provideService(PosixProbeTimeoutStart, Deferred.await(modulesLoaded)),
+        ),
+        Effect.promise(() => import("./server.ts")).pipe(
+          Effect.tap(() => Deferred.succeed(modulesLoaded, undefined)),
+        ),
       ],
       { concurrency: 2 },
     );

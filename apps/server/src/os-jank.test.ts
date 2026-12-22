@@ -1,3 +1,5 @@
+import * as NodeNet from "node:net";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -18,41 +20,31 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const directory = yield* fileSystem.makeTempDirectoryScoped();
+      const node = yield* HostProcess.ExecutablePath;
+      const server = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeNet.createServer((socket) => socket.end("answer"))),
+        (server) => Effect.sync(() => server.close()),
+      );
+      yield* Effect.callback<void>((resume) => {
+        server.listen(0, "127.0.0.1", () => resume(Effect.void));
+      });
+      const { port } = server.address() as NodeNet.AddressInfo;
       const shell = `${directory}/login-shell`;
-      // The shell waits for this process to answer, and gives up when the probe has blocked it.
+      // The shell finishes only after this process answers it, which a blocking probe prevents.
       yield* fileSystem.writeFileString(
         shell,
         `#!/bin/sh
+"${node}" -e 'require("node:net").connect(${port}, "127.0.0.1").resume()' || exit 1
 PATH="/opt/tools/bin:$PATH"
 export PATH
-tries=0
-while [ ! -e "${directory}/answer" ]; do
-  tries=$((tries + 1))
-  if [ "$tries" -gt 60 ]; then echo blocked >> "${directory}/blocked"; break; fi
-  sleep 0.05
-done
 eval "$2"
 `,
         { mode: 0o755 },
       );
       const env: NodeJS.ProcessEnv = { HOME: "/home/user", SHELL: shell, PATH: "/usr/bin" };
 
-      yield* Effect.all(
-        [
-          fixPath().pipe(Effect.provideService(HostProcess.Environment, env)),
-          fileSystem.writeFileString(`${directory}/answer`, ""),
-        ],
-        { concurrency: 2 },
-      );
+      yield* fixPath().pipe(Effect.provideService(HostProcess.Environment, env));
 
-      const blocked = yield* fileSystem
-        .readFileString(`${directory}/blocked`)
-        .pipe(Effect.orElseSucceed(() => ""));
-      assert.lengthOf(
-        blocked.split("\n").filter(Boolean),
-        0,
-        "login shell runs that blocked the event loop",
-      );
       assert.equal(env.PATH?.split(":")[0], "/opt/tools/bin");
     }).pipe(Effect.provide(NodeServices.layer)),
 );
