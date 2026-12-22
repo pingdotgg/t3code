@@ -17777,27 +17777,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 const newerWakeStarted =
                   supersededRateLimit &&
                   drained.slice(lastResultIndex + 1).some(isClaudeRootTurnFrame);
-                if (newerWakeStarted) {
+                const completeNow =
+                  wakeAbsorbed ||
+                  (supersededRateLimit && !newerWakeStarted) ||
+                  (hasOpaqueTaskNotification && !context.nativeWakeStarted);
+                if (newerWakeStarted && !completeNow) {
                   context.steeredSegmentUsage.push(lastResult.usage);
                   context.steeredLedgerUsage = addClaudeLedgerUsage(
                     context.steeredLedgerUsage,
                     resultLedgerUsage.get(lastResult),
                   );
                 }
-                const wakeLimitRecovered = supersededRateLimit && !newerWakeStarted;
-                if (
-                  wakeAbsorbed ||
-                  wakeLimitRecovered ||
-                  (!context.nativeWakeStarted &&
-                    (hasOpaqueTaskNotification || (querySession.streamEnded && !turnInput.resume)))
-                ) {
+                if (completeNow) {
                   const completedAt = yield* DateTime.now;
                   yield* finalizeActiveTurn({
                     context,
                     status: "completed",
                     completedAt,
                     // Keep metering from the 429 without using it as the turn's outcome.
-                    ...(wakeLimitRecovered ? { usageResult: lastResult } : {}),
+                    ...(supersededRateLimit ? { usageResult: lastResult } : {}),
                   });
                   if (leavesLaterWake) yield* offerBufferedWake(nativeThreadId);
                 } else if (
