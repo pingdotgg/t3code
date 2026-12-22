@@ -55,29 +55,17 @@ jobs:
         run: |
           base_sha=$(git rev-parse HEAD^1)
           echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-          # Only paths that can affect @expo/fingerprint: Expo config, plugins,
-          # native modules, assets, widget initialLayouts in apps/mobile/src/widgets/,
-          # root assets/patches/lockfile, and extraSources in fingerprint.config.js.
-          paths=$(
-            {
-              git diff --no-renames --name-only "$base_sha" HEAD -- \
-                apps/mobile/ \
-                ':(exclude)apps/mobile/src/' \
-                ':(glob,exclude)apps/mobile/**/*.test.*' \
-                ':(glob,exclude)apps/mobile/**/*.spec.*' \
-                ':(glob,exclude)apps/mobile/**/*.md' \
-                assets/ patches/ \
-                native/apple-speech/AppleSpeechEngine.swift \
-                scripts/lib/brand-assets.ts scripts/lib/public-config.ts \
-                package.json pnpm-lock.yaml pnpm-workspace.yaml \
-                .github/workflows/mobile-fingerprint-check.yml
-              git diff --no-renames --name-only "$base_sha" HEAD -- \
-                apps/mobile/src/widgets/ \
-                ':(glob,exclude)apps/mobile/src/widgets/**/*.test.*' \
-                ':(glob,exclude)apps/mobile/src/widgets/**/*.spec.*' \
-                ':(glob,exclude)apps/mobile/src/widgets/**/*.md'
-            }
-          )
+          # Only what @expo/fingerprint hashes. The test and Markdown exclusions mirror
+          # apps/mobile/.fingerprintignore: other such files in native modules are hashed.
+          # App source is not, not even widget layouts (only their configured path is).
+          paths=$(git diff --no-renames --name-only "$base_sha" HEAD -- \
+            apps/mobile/ ':(exclude)apps/mobile/src/' \
+            ':(glob,exclude)apps/mobile/**/*.test.ts' ':(glob,exclude)apps/mobile/**/*.test.tsx' \
+            ':(glob,exclude)apps/mobile/*.md' \
+            native/apple-speech/AppleSpeechEngine.swift \
+            scripts/lib/brand-assets.ts scripts/lib/public-config.ts \
+            assets/ patches/ package.json pnpm-lock.yaml pnpm-workspace.yaml \
+            .github/workflows/mobile-fingerprint-check.yml)
           if [[ -n "$paths" ]]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
