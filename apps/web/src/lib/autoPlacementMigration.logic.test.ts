@@ -155,21 +155,24 @@ describe("migration targets", () => {
       weights: { [SOURCE]: 0, [MANUAL]: 0 },
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
     });
     expect(eligible.map((candidate) => candidate.environmentId)).toEqual([BIG]);
   });
 
-  it("skips machines where the user would have to choose the project", () => {
-    const eligible = eligibleMigrationTargets(
-      [{ ...option(SMALL), projectSelectionRequired: true }, option(BIG)],
-      {
+  it("takes a machine without the project only when it can be cloned there", () => {
+    const missing = { ...option(SMALL, "No project there."), projectSelectionRequired: true };
+    const several = { ...option(BIG, "Pick one."), projectSelectionRequired: true };
+    const eligible = (canClone: boolean) =>
+      eligibleMigrationTargets([missing, { ...several, projectChoices: [] }], {
         sourceEnvironmentId: SOURCE,
         weights: { [SOURCE]: 0 },
         isConnected: connected,
         canRunThread: canRunAnywhere,
-      },
-    );
-    expect(eligible.map((candidate) => candidate.environmentId)).toEqual([BIG]);
+        canCloneProject: () => canClone,
+      }).map((candidate) => candidate.environmentId);
+    expect(eligible(true)).toEqual([SMALL]);
+    expect(eligible(false)).toEqual([]);
   });
 
   it("picks the machine with the most free capacity, weighted by its preference", () => {
@@ -185,6 +188,7 @@ describe("migration targets", () => {
       sourceEnvironmentId: SOURCE,
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources,
       now: NOW,
     };
@@ -205,6 +209,7 @@ describe("migration targets", () => {
       weights: { [BIG]: 25, [SMALL]: 100 },
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources: new Map(),
       now: NOW,
     });
@@ -217,6 +222,7 @@ describe("migration targets", () => {
       weights: { [MANUAL]: 0 },
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources: new Map([[MANUAL, sample(8, 0)]]),
       now: NOW,
     });
@@ -304,6 +310,7 @@ describe("provider eligibility", () => {
       isConnected: connected,
       canRunThread: (candidate) =>
         machineCanRunThread(providersByMachine.get(candidate.environmentId), required, enabled),
+      canCloneProject: () => false,
       resources: new Map([
         [BIG, sample(64, 0)],
         [SMALL, sample(2, 0.5)],
@@ -318,6 +325,7 @@ describe("provider eligibility", () => {
         isConnected: connected,
         canRunThread: (candidate) =>
           machineCanRunThread(providersByMachine.get(candidate.environmentId), required, enabled),
+        canCloneProject: () => false,
         resources: new Map(),
         now: NOW,
       }),
@@ -332,6 +340,7 @@ describe("saturated machines", () => {
       weights: {},
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources: new Map([
         [BIG, sample(64, 0, false)],
         [SMALL, sample(2, 0.5)],
@@ -348,6 +357,7 @@ describe("saturated machines", () => {
       weights: { [BIG]: 100, [SMALL]: 25 },
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources: new Map([[BIG, sample(8, 0.99)]]),
       now: NOW,
     });
@@ -360,6 +370,7 @@ describe("saturated machines", () => {
       weights: { [BIG]: 25, [SMALL]: 100 },
       isConnected: connected,
       canRunThread: canRunAnywhere,
+      canCloneProject: () => false,
       resources: new Map([
         [BIG, sample(8, 0.99)],
         [SMALL, sample(8, 0.97)],
