@@ -261,8 +261,9 @@ export function parseForgejoRemote(value: string) {
       return null;
     }
   }
-  // SCP remotes may omit the username; URL treats these as a custom scheme.
+  // A one-letter prefix before a slash is a Windows drive, not an SCP host.
   if (/^[a-z]:[/\\]/i.test(value)) return null;
+  // SCP remotes may omit the username; URL treats these as a custom scheme.
   const ssh = /^(?:[^@/]+@)?([^:/]+):\/?([^/].*)$/.exec(value);
   return ssh?.[1] && ssh[2]
     ? {
