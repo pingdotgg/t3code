@@ -65,9 +65,11 @@
     ["openCode"],
     ", los cambios se aplican la próxima vez que T3 Code inicia el servidor."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " resume una conversación larga mientras sigue trabajando, en lugar de detenerse uno o dos minutos. Esto consume un poco más de tus límites. Los ajustes de compactación de tu configuración de Codex tienen prioridad. Los cambios se aplican en el siguiente turno."
+    " resume una conversación larga mientras sigue trabajando, en lugar de detenerse uno o dos minutos. Esto consume un poco más de tus límites. Los ajustes de compactación de tu configuración de ",
+    ["provider"],
+    " tienen prioridad. Los cambios se aplican en el siguiente turno."
   ],
   "5d32a2f2dc3fa825": "Usar valor predeterminado",
   "9166fb07e13f1ba7": "Cuando vuelvas",
@@ -17618,8 +17620,12 @@
   "bb45f1f3e73b1a88": "Mixto",
   "8c876bf61f962449": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno, en los proveedores que lo admiten. Tab lo usa en la web y el escritorio, y Espacio en el móvil. Cada uno es una solicitud extra en caché de tu plan. Los hilos abiertos pueden necesitar reiniciarse para aplicar un cambio.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
-  "9c6b4b12277e3c01": "Restablecer la compactación en segundo plano para Codex al valor predeterminado",
-  "0e83c4edadc56b8c": "Compactación en segundo plano para Codex",
+  "560bb70d6dcb8111": [
+    "Restablecer la compactación en segundo plano para ",
+    ["provider"],
+    " al valor predeterminado"
+  ],
+  "c8f7b11707581c21": ["Compactación en segundo plano para ", ["provider"]],
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "26cd67453faa971d": "T3 Code gestiona el inicio de sesión en servidores MCP HTTP. Si iniciaste sesión en otro lugar, vuelve a hacerlo aquí. Una vez que T3 Code conoce las herramientas, Claude inicia los servidores de comandos al usarlos por primera vez. Para iniciar un servidor en cada sesión, ve a Configuración → Herramientas. Los cambios se aplican al reiniciar el agente.",
   "889c35cc22f62748": "Pasarela MCP",

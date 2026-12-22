@@ -1628,7 +1628,7 @@ export const ServerSettings = Schema.Struct({
   backgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
-  /** Beta: Codex compacts beside the turn. On unless stored false; see `ServerSettingsFullWire`. Threads follow a change at their next turn. */
+  /** Codex compacts beside the turn. On unless stored false; see `ServerSettingsFullWire`. Threads follow a change at their next turn. */
   codexBackgroundCompactionEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),

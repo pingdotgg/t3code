@@ -1121,7 +1121,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "codex-background-compaction",
-    title: msg("Background compaction for Codex"),
+    title: msg`Background compaction for ${{ provider: "Codex" }}`,
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [msg("compact context window summarize pause limits quota turn off")],

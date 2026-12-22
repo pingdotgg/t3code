@@ -2023,7 +2023,7 @@ function CodexBackgroundCompactionRow() {
         settings.codexBackgroundCompactionEnabled !==
           DEFAULT_UNIFIED_SETTINGS.codexBackgroundCompactionEnabled ? (
           <SettingResetButton
-            ariaLabel={gt`Reset background compaction for Codex to default`}
+            ariaLabel={gt`Reset background compaction for ${{ provider: "Codex" }} to default`}
             onClick={() =>
               updateSettings({
                 codexBackgroundCompactionEnabled:
@@ -2040,7 +2040,7 @@ function CodexBackgroundCompactionRow() {
           onCheckedChange={(checked) =>
             updateSettings({ codexBackgroundCompactionEnabled: Boolean(checked) })
           }
-          aria-label={gt`Background compaction for Codex`}
+          aria-label={gt`Background compaction for ${{ provider: "Codex" }}`}
         />
       }
     />

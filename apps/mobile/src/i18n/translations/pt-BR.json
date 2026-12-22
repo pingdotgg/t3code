@@ -2850,7 +2850,7 @@
   "6e01051c277edcf0": "Streaming de respostas",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "8c876bf61f962449": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
-  "0e83c4edadc56b8c": "Compactação em segundo plano para o Codex",
+  "c8f7b11707581c21": ["Compactação em segundo plano para o ", ["provider"]],
   "080216bcb7953282": "Navegador de pré-visualização",
   "cc274ca68179cb42": "Acesso dos agentes ao navegador",
   "f10b70ce3d236ea6": "Permite que os agentes usem o navegador de pré-visualização do app.",
@@ -4601,9 +4601,11 @@
     ["openCode"],
     ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " resume uma conversa longa enquanto continua trabalhando, em vez de parar por um ou dois minutos. Isso consome um pouco mais dos seus limites. As opções de compactação da sua configuração do Codex têm prioridade. As mudanças valem a partir do próximo turno."
+    " resume uma conversa longa enquanto continua trabalhando, em vez de parar por um ou dois minutos. Isso consome um pouco mais dos seus limites. As opções de compactação da sua configuração do ",
+    ["provider"],
+    " têm prioridade. As mudanças valem a partir do próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",

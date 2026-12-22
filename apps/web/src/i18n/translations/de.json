@@ -68,9 +68,11 @@
     ["openCode"],
     " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " fasst eine lange Unterhaltung zusammen, während es weiterarbeitet, statt dafür ein bis zwei Minuten anzuhalten. Das verbraucht etwas mehr von deinen Limits. Komprimierungseinstellungen in deiner Codex-Konfiguration haben Vorrang. Änderungen gelten ab der nächsten Runde."
+    " fasst eine lange Unterhaltung zusammen, während es weiterarbeitet, statt dafür ein bis zwei Minuten anzuhalten. Das verbraucht etwas mehr von deinen Limits. Komprimierungseinstellungen in deiner ",
+    ["provider"],
+    "-Konfiguration haben Vorrang. Änderungen gelten ab der nächsten Runde."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",
@@ -17714,8 +17716,12 @@
   "bb45f1f3e73b1a88": "Gemischt",
   "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
-  "9c6b4b12277e3c01": "„Komprimierung im Hintergrund für Codex“ auf Standard zurücksetzen",
-  "0e83c4edadc56b8c": "Komprimierung im Hintergrund für Codex",
+  "560bb70d6dcb8111": [
+    "„Komprimierung im Hintergrund für ",
+    ["provider"],
+    "“ auf Standard zurücksetzen"
+  ],
+  "c8f7b11707581c21": ["Komprimierung im Hintergrund für ", ["provider"]],
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
   "26cd67453faa971d": "T3 Code übernimmt die Anmeldung bei HTTP-MCP-Servern. Wenn du dich anderswo angemeldet hast, melde dich hier erneut an. Sobald T3 Code die Tools kennt, startet Claude Befehlsserver bei der ersten Nutzung. Soll ein Server bei jeder Sitzung starten, wähle ihn unter Einstellungen → Tools aus. Änderungen gelten nach dem Neustart des Agenten.",
   "889c35cc22f62748": "MCP-Gateway",

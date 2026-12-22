@@ -2954,7 +2954,7 @@
   "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
   "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
-  "0e83c4edadc56b8c": "Kompaktowanie w tle dla Codex",
+  "c8f7b11707581c21": ["Kompaktowanie w tle dla ", ["provider"]],
   "080216bcb7953282": "Przeglądarka podglądu",
   "cc274ca68179cb42": "Dostęp agenta do przeglądarki",
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
@@ -4740,9 +4740,11 @@
     ["openCode"],
     " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez T3 Code."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " streszcza długą rozmowę, nie przerywając pracy, zamiast zatrzymywać się na minutę lub dwie. Zużywa to nieco więcej Twoich limitów. Ustawienia kompaktowania w konfiguracji Codex mają pierwszeństwo. Zmiany działają od następnej tury."
+    " streszcza długą rozmowę, nie przerywając pracy, zamiast zatrzymywać się na minutę lub dwie. Zużywa to nieco więcej Twoich limitów. Ustawienia kompaktowania w konfiguracji ",
+    ["provider"],
+    " mają pierwszeństwo. Zmiany działają od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnych",
   "9166fb07e13f1ba7": "Gdy wrócisz",

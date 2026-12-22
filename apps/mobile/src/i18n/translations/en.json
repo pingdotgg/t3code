@@ -2807,7 +2807,7 @@
   "6e01051c277edcf0": "Response streaming",
   "ab8c13ed56c1c28b": "Suggest next prompt",
   "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
-  "0e83c4edadc56b8c": "Background compaction for Codex",
+  "c8f7b11707581c21": ["Background compaction for ", ["provider"]],
   "080216bcb7953282": "Preview browser",
   "cc274ca68179cb42": "Agent browser access",
   "f10b70ce3d236ea6": "Allow agents to use the in-app preview browser.",
@@ -4527,9 +4527,11 @@
     ["openCode"],
     ", changes apply the next time T3 Code starts the server."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your Codex config take priority. Changes apply on the next turn."
+    " summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your ",
+    ["provider"],
+    " config take priority. Changes apply on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",

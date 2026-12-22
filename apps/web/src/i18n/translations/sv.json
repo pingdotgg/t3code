@@ -64,9 +64,11 @@
     ["openCode"],
     " börjar ändringarna gälla nästa gång T3 Code startar servern."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " sammanfattar en lång konversation medan det fortsätter arbeta, i stället för att stanna i en eller två minuter. Det använder lite mer av dina gränser. Komprimeringsinställningar i din Codex-konfiguration har företräde. Ändringar gäller från nästa tur."
+    " sammanfattar en lång konversation medan det fortsätter arbeta, i stället för att stanna i en eller två minuter. Det använder lite mer av dina gränser. Komprimeringsinställningar i din ",
+    ["provider"],
+    "-konfiguration har företräde. Ändringar gäller från nästa tur."
   ],
   "5d32a2f2dc3fa825": "Använd standard",
   "9166fb07e13f1ba7": "När du kommer tillbaka",
@@ -17530,8 +17532,8 @@
   "bb45f1f3e73b1a88": "Blandat",
   "8c876bf61f962449": "Visa ett förutsagt nästa meddelande i det tomma inmatningsfältet efter en omgång, för leverantörer som stöder det. Tab använder det på webben och datorn, mellanslag i mobilen. Varje förslag är en extra cachad begäran i ditt abonnemang. Öppna trådar kan behöva startas om för att ta in en ändring.",
   "ab8c13ed56c1c28b": "Föreslå nästa prompt",
-  "9c6b4b12277e3c01": "Återställ komprimering i bakgrunden för Codex till standard",
-  "0e83c4edadc56b8c": "Komprimering i bakgrunden för Codex",
+  "560bb70d6dcb8111": ["Återställ komprimering i bakgrunden för ", ["provider"], " till standard"],
+  "c8f7b11707581c21": ["Komprimering i bakgrunden för ", ["provider"]],
   "bfe8496c33b2169d": "Komprimering i bakgrunden",
   "26cd67453faa971d": "T3 Code hanterar inloggning på MCP-servrar via HTTP. Om du loggade in någon annanstans loggar du in igen här. När T3 Code känner till verktygen startar Claude kommandoservrar vid första användningen. Om en server ska starta vid varje session väljer du Inställningar → Verktyg. Ändringarna gäller när agenten startas om.",
   "889c35cc22f62748": "MCP-gateway",

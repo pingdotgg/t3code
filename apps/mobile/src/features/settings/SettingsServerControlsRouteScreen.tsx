@@ -428,7 +428,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                     <SettingsSwitchRow
                       icon="arrow.down.right.and.arrow.up.left"
-                      label={gt`Background compaction for Codex`}
+                      label={gt`Background compaction for ${{ provider: "Codex" }}`}
                       subtitle={managedSubtitle(
                         "codexBackgroundCompactionEnabled",
                         m(codexBackgroundCompactionDescription),

@@ -68,9 +68,11 @@
     ["openCode"],
     ", les changements prennent effet au prochain démarrage du serveur par T3 Code."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " résume une longue conversation tout en continuant à travailler, au lieu de s’arrêter une minute ou deux. Cela consomme un peu plus de vos limites. Les réglages de compactage de votre configuration Codex sont prioritaires. Les changements s’appliquent au tour suivant."
+    " résume une longue conversation tout en continuant à travailler, au lieu de s’arrêter une minute ou deux. Cela consomme un peu plus de vos limites. Les réglages de compactage de votre configuration ",
+    ["provider"],
+    " sont prioritaires. Les changements s’appliquent au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",
@@ -17711,8 +17713,12 @@
   "bb45f1f3e73b1a88": "Mixte",
   "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
-  "9c6b4b12277e3c01": "Réinitialiser le compactage en arrière-plan pour Codex à la valeur par défaut",
-  "0e83c4edadc56b8c": "Compactage en arrière-plan pour Codex",
+  "560bb70d6dcb8111": [
+    "Réinitialiser le compactage en arrière-plan pour ",
+    ["provider"],
+    " à la valeur par défaut"
+  ],
+  "c8f7b11707581c21": ["Compactage en arrière-plan pour ", ["provider"]],
   "bfe8496c33b2169d": "Compactage en arrière-plan",
   "26cd67453faa971d": "T3 Code gère la connexion aux serveurs MCP HTTP. Si vous vous êtes connecté ailleurs, reconnectez-vous ici. Dès que T3 Code connaît les outils, Claude démarre les serveurs de commandes à la première utilisation. Pour démarrer un serveur à chaque session, ouvrez Paramètres → Outils. Les changements prennent effet au redémarrage de l’agent.",
   "889c35cc22f62748": "Passerelle MCP",

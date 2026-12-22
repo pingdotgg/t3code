@@ -740,7 +740,7 @@ export function ServerSettingsScreen() {
                 )}
                 {toggle(
                   "codexBackgroundCompactionEnabled",
-                  m(msg("Background compaction for Codex")),
+                  m(msg`Background compaction for ${{ provider: "Codex" }}`),
                   m(codexBackgroundCompactionDescription),
                 )}
               </GroupedSection>

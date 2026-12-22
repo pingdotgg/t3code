@@ -55,9 +55,11 @@
     ["openCode"],
     ", changes apply the next time T3 Code starts the server."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your Codex config take priority. Changes apply on the next turn."
+    " summarizes a long conversation while it keeps working, instead of stopping for a minute or two. This uses slightly more of your limits. Compaction settings in your ",
+    ["provider"],
+    " config take priority. Changes apply on the next turn."
   ],
   "5d32a2f2dc3fa825": "Use default",
   "9166fb07e13f1ba7": "When you return",
@@ -17419,8 +17421,8 @@
   "bb45f1f3e73b1a88": "Mixed",
   "8c876bf61f962449": "Show a predicted next message in the empty composer after a turn, for providers that support it. Tab uses it on web and desktop, Space on mobile. Each is an extra cached request on your plan. Open threads may need a restart to pick up a change.",
   "ab8c13ed56c1c28b": "Suggest next prompt",
-  "9c6b4b12277e3c01": "Reset background compaction for Codex to default",
-  "0e83c4edadc56b8c": "Background compaction for Codex",
+  "560bb70d6dcb8111": ["Reset background compaction for ", ["provider"], " to default"],
+  "c8f7b11707581c21": ["Background compaction for ", ["provider"]],
   "bfe8496c33b2169d": "Background compaction",
   "26cd67453faa971d": "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
   "889c35cc22f62748": "MCP gateway",

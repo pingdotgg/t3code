@@ -68,9 +68,11 @@
     ["openCode"],
     " zmiany zaczną obowiązywać przy następnym uruchomieniu serwera przez T3 Code."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " streszcza długą rozmowę, nie przerywając pracy, zamiast zatrzymywać się na minutę lub dwie. Zużywa to nieco więcej Twoich limitów. Ustawienia kompaktowania w konfiguracji Codex mają pierwszeństwo. Zmiany działają od następnej tury."
+    " streszcza długą rozmowę, nie przerywając pracy, zamiast zatrzymywać się na minutę lub dwie. Zużywa to nieco więcej Twoich limitów. Ustawienia kompaktowania w konfiguracji ",
+    ["provider"],
+    " mają pierwszeństwo. Zmiany działają od następnej tury."
   ],
   "5d32a2f2dc3fa825": "Użyj domyślnej",
   "9166fb07e13f1ba7": "Gdy wrócisz",
@@ -19090,8 +19092,8 @@
   "bb45f1f3e73b1a88": "Mieszane",
   "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
   "ab8c13ed56c1c28b": "Proponuj następny prompt",
-  "9c6b4b12277e3c01": "Przywróć domyślne ustawienie kompaktowania w tle dla Codex",
-  "0e83c4edadc56b8c": "Kompaktowanie w tle dla Codex",
+  "560bb70d6dcb8111": ["Przywróć domyślne ustawienie kompaktowania w tle dla ", ["provider"]],
+  "c8f7b11707581c21": ["Kompaktowanie w tle dla ", ["provider"]],
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "26cd67453faa971d": "T3 Code obsługuje logowanie do serwerów MCP przez HTTP. Jeśli logujesz się gdzie indziej, zaloguj się ponownie tutaj. Gdy T3 Code pozna narzędzia, Claude uruchomi serwery poleceń przy pierwszym użyciu. Aby uruchamiać serwer w każdej sesji, wybierz Ustawienia → Narzędzia. Zmiany zaczną obowiązywać po ponownym uruchomieniu agenta.",
   "889c35cc22f62748": "Brama MCP",

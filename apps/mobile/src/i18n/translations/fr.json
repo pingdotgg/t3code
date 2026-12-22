@@ -2870,7 +2870,7 @@
   "6e01051c277edcf0": "Affichage progressif des réponses",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "8c876bf61f962449": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour, pour les fournisseurs qui le prennent en charge. Tab l’utilise sur le web et le bureau, Espace sur mobile. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Les fils ouverts peuvent nécessiter un redémarrage pour appliquer un changement.",
-  "0e83c4edadc56b8c": "Compactage en arrière-plan pour Codex",
+  "c8f7b11707581c21": ["Compactage en arrière-plan pour ", ["provider"]],
   "080216bcb7953282": "Navigateur d’aperçu",
   "cc274ca68179cb42": "Accès des agents au navigateur",
   "f10b70ce3d236ea6": "Autorise les agents à utiliser le navigateur d’aperçu intégré.",
@@ -4628,9 +4628,11 @@
     ["openCode"],
     ", les changements prennent effet au prochain démarrage du serveur par T3 Code."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " résume une longue conversation tout en continuant à travailler, au lieu de s’arrêter une minute ou deux. Cela consomme un peu plus de vos limites. Les réglages de compactage de votre configuration Codex sont prioritaires. Les changements s’appliquent au tour suivant."
+    " résume une longue conversation tout en continuant à travailler, au lieu de s’arrêter une minute ou deux. Cela consomme un peu plus de vos limites. Les réglages de compactage de votre configuration ",
+    ["provider"],
+    " sont prioritaires. Les changements s’appliquent au tour suivant."
   ],
   "5d32a2f2dc3fa825": "Utiliser la valeur par défaut",
   "9166fb07e13f1ba7": "À votre retour",

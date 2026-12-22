@@ -2823,7 +2823,7 @@
   "6e01051c277edcf0": "Antwort-Streaming",
   "ab8c13ed56c1c28b": "Nächsten Prompt vorschlagen",
   "8c876bf61f962449": "Nach einer Runde eine vorhergesagte nächste Nachricht im leeren Eingabefeld anzeigen, sofern der Anbieter das unterstützt. Im Web und auf dem Desktop übernimmt Tab sie, auf Mobilgeräten die Leertaste. Jede ist eine zusätzliche gecachte Anfrage in deinem Tarif. Offene Threads übernehmen eine Änderung eventuell erst nach einem Neustart.",
-  "0e83c4edadc56b8c": "Komprimierung im Hintergrund für Codex",
+  "c8f7b11707581c21": ["Komprimierung im Hintergrund für ", ["provider"]],
   "080216bcb7953282": "Vorschau-Browser",
   "cc274ca68179cb42": "Browserzugriff für Agenten",
   "f10b70ce3d236ea6": "Agenten den In-App-Vorschau-Browser nutzen lassen.",
@@ -4587,9 +4587,11 @@
     ["openCode"],
     " werden Änderungen beim nächsten Start des Servers durch T3 Code wirksam."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " fasst eine lange Unterhaltung zusammen, während es weiterarbeitet, statt dafür ein bis zwei Minuten anzuhalten. Das verbraucht etwas mehr von deinen Limits. Komprimierungseinstellungen in deiner Codex-Konfiguration haben Vorrang. Änderungen gelten ab der nächsten Runde."
+    " fasst eine lange Unterhaltung zusammen, während es weiterarbeitet, statt dafür ein bis zwei Minuten anzuhalten. Das verbraucht etwas mehr von deinen Limits. Komprimierungseinstellungen in deiner ",
+    ["provider"],
+    "-Konfiguration haben Vorrang. Änderungen gelten ab der nächsten Runde."
   ],
   "5d32a2f2dc3fa825": "Standard verwenden",
   "9166fb07e13f1ba7": "Wenn du zurückkommst",

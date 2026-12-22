@@ -65,9 +65,11 @@
     ["openCode"],
     ", as alterações entram em vigor na próxima vez que o T3 Code iniciar o servidor."
   ],
-  "7af3b8884fe77914": [
+  "04eb017f6d346bc3": [
     ["codex"],
-    " resume uma conversa longa enquanto continua trabalhando, em vez de parar por um ou dois minutos. Isso consome um pouco mais dos seus limites. As opções de compactação da sua configuração do Codex têm prioridade. As mudanças valem a partir do próximo turno."
+    " resume uma conversa longa enquanto continua trabalhando, em vez de parar por um ou dois minutos. Isso consome um pouco mais dos seus limites. As opções de compactação da sua configuração do ",
+    ["provider"],
+    " têm prioridade. As mudanças valem a partir do próximo turno."
   ],
   "5d32a2f2dc3fa825": "Usar padrão",
   "9166fb07e13f1ba7": "Quando você voltar",
@@ -17662,8 +17664,12 @@
   "bb45f1f3e73b1a88": "Misto",
   "8c876bf61f962449": "Mostra uma próxima mensagem prevista no editor vazio após um turno, nos provedores que oferecem suporte. Tab a usa na web e no desktop, Espaço no celular. Cada uma é uma requisição extra em cache no seu plano. Threads abertas podem precisar ser reiniciadas para aplicar uma mudança.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
-  "9c6b4b12277e3c01": "Redefinir a compactação em segundo plano para o Codex para o padrão",
-  "0e83c4edadc56b8c": "Compactação em segundo plano para o Codex",
+  "560bb70d6dcb8111": [
+    "Redefinir a compactação em segundo plano para o ",
+    ["provider"],
+    " para o padrão"
+  ],
+  "c8f7b11707581c21": ["Compactação em segundo plano para o ", ["provider"]],
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "26cd67453faa971d": "O T3 Code gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o T3 Code identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
   "889c35cc22f62748": "Gateway MCP",
