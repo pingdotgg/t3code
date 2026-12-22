@@ -494,7 +494,7 @@ it.effect(
 );
 
 /** A named wait on a queued message that Send now moved into the running turn. */
-const waitForPromotedMessage = Effect.gen(function* () {
+const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSettled = false) {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const sink = yield* EventSink.EventSinkV2;
   const now = yield* DateTime.now;
@@ -547,50 +547,105 @@ const waitForPromotedMessage = Effect.gen(function* () {
       threadId: thread.id,
       projectId: thread.projectId,
       runId: original.id,
-      untilDelegatedWorkSettled: true,
+      untilDelegatedWorkSettled,
       timeoutMs: 15_000,
     })
     .pipe(Effect.forkChild);
   yield* TestClock.adjust(0);
-  return { sink, now, active, message, steer, waiter };
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const hasUnreadSteer = orchestrator.hasUnreadSteer;
+  const sawUnread = yield* Deferred.make<void>();
+  vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
+    hasUnreadSteer(...args).pipe(
+      Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
+    ),
+  );
+  const retry = makeRun(active.threadId, RunId.make("retry"), now, {
+    ordinal: 3,
+    userMessageId: message.id,
+    status: "queued",
+  });
+  const requeue = sink.write({
+    events: [
+      runEvent("retry", "run.created", retry),
+      messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
+      turnItemUpdatedEvent("steer-requeued", {
+        ...steer,
+        runId: retry.id,
+        inputIntent: "queued_turn",
+      }),
+    ],
+  });
+  const endHost = sink.write({
+    events: [
+      runEvent("active-done", "run.updated", { ...active, status: "completed", completedAt: now }),
+    ],
+  });
+  const endRetry = sink.write({
+    events: [
+      runEvent("retry-done", "run.updated", {
+        ...retry,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      }),
+    ],
+  });
+  return {
+    sink,
+    now,
+    active,
+    steer,
+    waiter,
+    retry,
+    requeue,
+    endHost,
+    endRetry,
+    sawUnread: Deferred.await(sawUnread),
+  };
 });
+
+it.effect("waitForThread follows an unread promoted message after its host turn ends", () =>
+  Effect.gen(function* () {
+    const { waiter, retry, requeue, endHost, endRetry, sawUnread } =
+      yield* waitForPromotedMessage();
+    yield* endHost;
+    const premature = yield* Effect.raceFirst(Fiber.join(waiter), sawUnread);
+    expect(premature?.run?.id).toBeUndefined();
+    yield* requeue;
+    yield* endRetry;
+    expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect("waitForThread sees a declined promoted message cancelled while its host runs", () =>
+  Effect.gen(function* () {
+    const { sink, now, waiter, retry, requeue } = yield* waitForPromotedMessage();
+    yield* requeue;
+    yield* sink.write({
+      events: [
+        runEvent("retry-cancelled", "run.updated", {
+          ...retry,
+          status: "cancelled",
+          completedAt: now,
+        }),
+      ],
+    });
+    expect(yield* Fiber.join(waiter)).toMatchObject({
+      timedOut: false,
+      run: { id: retry.id, status: "cancelled" },
+    });
+  }).pipe(Effect.provide(makeLayer())),
+);
 
 it.effect(
   "waitForThread follows a promoted message back to the queue when steering is declined",
   () =>
     Effect.gen(function* () {
-      const { sink, now, active, message, steer, waiter } = yield* waitForPromotedMessage;
-      const retry = makeRun(active.threadId, RunId.make("retry"), now, {
-        ordinal: 3,
-        userMessageId: message.id,
-        status: "queued",
-      });
-      yield* sink.write({
-        events: [
-          runEvent("retry", "run.created", retry),
-          messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
-          turnItemUpdatedEvent("steer-requeued", {
-            ...steer,
-            runId: retry.id,
-            inputIntent: "queued_turn",
-          }),
-          runEvent("active-done", "run.updated", {
-            ...active,
-            status: "completed",
-            completedAt: now,
-          }),
-        ],
-      });
-      yield* sink.write({
-        events: [
-          runEvent("retry-done", "run.updated", {
-            ...retry,
-            status: "completed",
-            startedAt: now,
-            completedAt: now,
-          }),
-        ],
-      });
+      const { waiter, retry, requeue, endHost, endRetry } = yield* waitForPromotedMessage(true);
+      yield* requeue;
+      yield* endHost;
+      yield* endRetry;
       const waited = yield* Fiber.join(waiter);
       expect(waited.run?.id).toBe(retry.id);
       expect(waited.resultRun?.id).toBe(retry.id);
@@ -599,15 +654,7 @@ it.effect(
 
 it.effect("waitForThread settles once Stop discards the promoted message's unread steer", () =>
   Effect.gen(function* () {
-    const { sink, now, active, steer, waiter } = yield* waitForPromotedMessage;
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const hasUnreadSteer = orchestrator.hasUnreadSteer;
-    const sawUnread = yield* Deferred.make<void>();
-    vi.spyOn(orchestrator, "hasUnreadSteer").mockImplementation((...args) =>
-      hasUnreadSteer(...args).pipe(
-        Effect.tap((unread) => (unread ? Deferred.succeed(sawUnread, undefined) : Effect.void)),
-      ),
-    );
+    const { sink, now, active, steer, waiter, sawUnread } = yield* waitForPromotedMessage(true);
     yield* sink.write({
       events: [
         runEvent("active-stopped", "run.updated", {
@@ -617,7 +664,7 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
         }),
       ],
     });
-    yield* Deferred.await(sawUnread);
+    yield* sawUnread;
     yield* sink.write({
       events: [
         turnItemUpdatedEvent("steer-discarded", {
