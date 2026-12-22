@@ -2003,11 +2003,7 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.forEach(
       repositories,
-      (repository) =>
-        commonGitDir(repository).pipe(
-          Effect.flatMap(comparable),
-          Effect.map((key) => (hostPlatform === "win32" ? key.toLowerCase() : key)),
-        ),
+      (repository) => commonGitDir(repository).pipe(Effect.flatMap(comparable)),
       { concurrency: REPOSITORY_CONCURRENCY },
     ).pipe(
       Effect.flatMap((keys) =>
