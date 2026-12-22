@@ -228,6 +228,8 @@ class T3ComposerEditorModule : Module() {
         "onComposerPasteContext",
         "onComposerPasteText",
         "onComposerContentSizeChange",
+        "onComposerReplayImages",
+        "onComposerImageRedoEnd",
       )
 
       AsyncFunction("focus") { view: T3ComposerEditorView ->

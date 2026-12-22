@@ -185,6 +185,8 @@ private constructor(
   private var onPasteText: Callback<(text: String, state: ComposerEditorState) -> Unit>? = null
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
+  private var onReplayImages: Callback<(stepId: Double, undo: Boolean) -> Unit>? = null
+  private var onImageRedoEnd: Callback<() -> Unit>? = null
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
   private var lastViewWidth = -1.0
@@ -205,6 +207,10 @@ private constructor(
     editor.onImagePaste = { urls, providerFailed ->
       onPasteImages?.callAndForget(urls.toTypedArray(), false, providerFailed)
     }
+    editor.undoHistory.onReplayImages = { stepId, undo ->
+      onReplayImages?.callAndForget(stepId.toDouble(), undo)
+    }
+    editor.undoHistory.onImageRedoEnd = { onImageRedoEnd?.callAndForget() }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
       if (focused) {
@@ -288,7 +294,7 @@ private constructor(
   override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {
     editor.applying = true
     documentId = state.documentId
-    editor.setText(state.text)
+    editor.undoHistory.replaceText { editor.setText(state.text) }
     editor.applyChipsToCurrentText(state.text, chips)
     val length = state.text.length
     editor.setSelection(
@@ -304,6 +310,14 @@ private constructor(
     if (current != text) return
     editor.applyChipsToCurrentText(text, chips)
     reportContentSize()
+  }
+
+  override fun setImageUndo(draftKey: String, past: DoubleArray, future: DoubleArray) {
+    editor.undoHistory.applyImages(draftKey, past.map { it.toInt() }, future.map { it.toInt() })
+  }
+
+  override fun setOnImageRedoEnd(listener: Callback<() -> Unit>?) {
+    onImageRedoEnd = listener
   }
 
   override fun setSelection(start: Double, end: Double) {
@@ -353,6 +367,10 @@ private constructor(
   ) {
     onPasteText = listener
     editor.hasTextPasteHandler = listener != null
+  }
+
+  override fun setOnReplayImages(listener: Callback<(stepId: Double, undo: Boolean) -> Unit>?) {
+    onReplayImages = listener
   }
 
   override fun setOnChipPress(
@@ -487,6 +505,7 @@ class ComposerEditText(context: Context) : EditText(context) {
   private var downY = 0f
   private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  internal val undoHistory = ComposerUndoHistory(this).also { addTextChangedListener(it) }
 
   init {
     background = null
@@ -658,7 +677,12 @@ class ComposerEditText(context: Context) : EditText(context) {
   // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
   override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
 
+  override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean =
+    undoHistory.onKeyShortcut(keyCode, event) || super.onKeyShortcut(keyCode, event)
+
   override fun onTextContextMenuItem(id: Int): Boolean {
+    if (id == android.R.id.undo) return undoHistory.undo()
+    if (id == android.R.id.redo) return undoHistory.redo()
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
       val clip = cm?.primaryClip

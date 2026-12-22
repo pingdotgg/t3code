@@ -149,6 +149,8 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
+  type ComposerThreadTarget,
   type DraftId,
   composerFileNeedsReattach,
   composerDraftHasNonPromptContent,
@@ -169,6 +171,7 @@ import {
   type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
   useRetainedContextPayloads,
+  recordDraftImageChange,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
 import { ReadAloudBar } from "./ReadAloudBar";
@@ -366,6 +369,7 @@ import {
   useHasSoftwareKeyboard,
   useSoftwareKeyboardOpen,
 } from "../../hooks/useSoftwareKeyboardOpen";
+import { releaseThreadUndoShortcut } from "../../hooks/showThreadUndoNotice";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { TimelineScrollKey } from "./pageScrollController";
 import { usePanelAnimationSettings } from "../../panelAnimations";
@@ -1718,10 +1722,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       appendReference: questionAttachmentTarget === null,
     });
 
+  const recordImageChange = useStableCallback(
+    (target: ComposerThreadTarget, before: ComposerThreadDraftState | null) => {
+      if (
+        composerMountedRef.current &&
+        composerTargetKey(target) === attachmentTargetKeyRef.current &&
+        recordDraftImageChange(composerEditorRef, target, before) &&
+        !hiddenThread
+      )
+        releaseThreadUndoShortcut();
+    },
+  );
+
+  // Puts the undo shortcut in reach; on phones this would open the keyboard.
+  const focusEditorAfterImageChange = isMobileViewport
+    ? undefined
+    : () => composerEditorRef.current?.focus();
+
   const removeComposerImageFromDraft = (imageId: string) => {
     if (questionAttachmentTarget && activePendingIsResponding) return;
+    const before = getComposerDraft(attachmentDraftTarget);
     releaseAttachmentUpload(imageId);
     removeComposerDraftImage(attachmentDraftTarget, imageId);
+    recordImageChange(attachmentDraftTarget, before);
+    focusEditorAfterImageChange?.();
   };
 
   const removeComposerFileFromDraft = (fileId: string) => {
@@ -1832,13 +1856,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }).catch(() => null);
     if (!prepared?.ok) return null;
     await readComposerImageBytes(prepared.file);
+    const before = getComposerDraft(attachmentDraftTarget);
     // The edited bytes replace the old ones under the same id, so its finished upload is stale.
     releaseAttachmentUpload(imageId);
     if (!replaceComposerDraftImageFile(attachmentDraftTarget, imageId, prepared.file)) return null;
     const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
       (image) => image.id === imageId,
     );
-    return stored ? { src: stored.previewUrl, file: stored.file } : null;
+    recordImageChange(attachmentDraftTarget, before);
+    return stored
+      ? { src: stored.previewUrl, file: stored.file, returnFocus: focusEditorAfterImageChange }
+      : null;
   };
   const saveComposerImageEditStable = useStableCallback(saveComposerImageEdit);
   // Stable after the callbacks it reads, so the compiler can cache the actions every chip reads.
@@ -1864,6 +1892,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     pendingUserInputs,
     composerContextRecords,
     composerImages,
+    composerEditorRef,
     pendingThreadImportsRef,
     addComposerFilesToDraft,
     removedQueuedAttachments: activeRemovedEditingQueuedAttachments,
@@ -2490,7 +2519,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     committedQuestionVoiceDraftRef.current =
       questionAttachmentTarget && questionVoicePersistentDraft
-        ? { draftKey: `${composerDraftTargetKey}\u0000answer`, draft: questionVoicePersistentDraft }
+        ? {
+            draftKey: questionAttachmentTarget,
+            draft: questionVoicePersistentDraft,
+          }
         : null;
   });
   const submissionTarget = activePendingProgress ? "pending-user-input" : "provider-turn";
@@ -3871,20 +3903,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerImagesToDraft,
       addComposerFilesToDraft,
       removeComposerImageFromDraft,
+      recordImageChange,
       insertAttachmentReferences,
       createLocalFileFallbackPathResolver,
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
+  // Intake can finish after a switch to another chat; leave that chat's focus alone.
+  const focusAfterIntake = useStableCallback((draftKey: string, inserted: boolean) => {
+    if (!composerMountedRef.current || attachmentTargetKeyRef.current !== draftKey) return;
+    if (!inserted) focusComposer();
+    else if (!hiddenThread) focusEditorAfterImageChange?.();
+  });
+
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
-    // Inserting a chip refocuses the editor after the draft renders. Intake can finish after a
-    // switch to another chat; leave that chat's focus alone.
-    void addComposerAttachments(files).then((inserted) => {
-      const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-      if (!inserted && sameDraft) focusComposer();
-    });
+    void addComposerAttachments(files).then((inserted) => focusAfterIntake(draftKey, inserted));
   };
 
   const onComposerCommandKeyStable = useStableCallback(onComposerCommandKey);
@@ -4569,10 +4604,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // A preview read already claimed this draft before dictation locked new edits.
         if (speechInput.freezesEditor && options?.reservedDraftKey !== draftKey) return null;
         return stageComposerAttachments(files, options).then(({ inserted, staged }) => {
-          // Intake can finish after a switch to another chat; leave that chat's caret alone.
-          const sameDraft =
-            composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-          if (!inserted && sameDraft && options?.focus !== false) focusComposer();
+          if (options?.focus !== false) focusAfterIntake(draftKey, inserted);
           return staged > 0;
         });
       },
@@ -5297,7 +5329,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerPromptEditor
-                    draftKey={composerDraftTargetKey}
+                    // Each question keeps its own undo history.
+                    draftKey={questionAttachmentTarget ?? composerDraftTargetKey}
+                    questionDraft={questionAttachmentTarget !== null}
                     answeringQuestion={activePendingProgress !== null}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={
@@ -5323,6 +5357,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     contextRecords={composerContextRecords}
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
+                    countReservedAttachments={countReservedAttachmentsStable}
+                    retainedAttachments={retainedContextPayloads}
                     skills={selectedProviderSkills}
                     className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                     onChange={onPromptChangeStable}

@@ -35,6 +35,13 @@ private struct ComposerControlledDocumentPayload: Decodable {
   let isNativeEcho: Bool
   let dictationId: Int?
   let resetGeneration: Int
+  let imageUndo: ComposerImageUndoPayload?
+}
+
+private struct ComposerImageUndoPayload: Decodable {
+  let draft: String
+  let past: [Int]
+  let future: [Int]
 }
 
 private struct ComposerThemePayload: Decodable {
@@ -342,13 +349,13 @@ private final class ComposerTextView: UITextView {
     super.deleteBackward()
   }
 
-  private func replaceDisplayRange(_ range: NSRange) {
+  func replaceDisplayRange(_ range: NSRange, withText text: String = "") {
     guard let start = position(from: beginningOfDocument, offset: range.location),
           let end = position(from: start, offset: range.length),
           let textRange = textRange(from: start, to: end) else {
       return
     }
-    replace(textRange, withText: "")
+    replace(textRange, withText: text)
   }
 
   func loadAttachments(from providers: [NSItemProvider]) {
@@ -601,6 +608,91 @@ private final class ComposerTextView: UITextView {
   }
 }
 
+/// Orders image changes, which JS holds, with the text edits in the text view's undo.
+private final class ComposerImageUndo: NSObject {
+  weak var textView: UITextView?
+  var onReplay: ((_ stepId: Int, _ undo: Bool) -> Void)?
+  var onRedoEnd: (() -> Void)?
+  private var draft: String?
+  private var latest = 0
+  private var past: [Int] = []
+  /// The next redo is last.
+  private var future: [Int] = []
+  private var isRestoring = false
+  private var undoManager: UndoManager? { textView?.undoManager }
+
+  func isOneNewStep(draft: String, past: [Int]) -> Bool {
+    draft == self.draft && past.filter { $0 > latest }.count == 1
+  }
+
+  func apply(draft: String, past: [Int], future: [Int]) {
+    if draft != self.draft {
+      if self.draft != nil { undoManager?.removeAllActions(withTarget: self) }
+      self.draft = draft
+      latest = (past + future).max() ?? 0
+      load(past: past, future: future)
+    } else if past.isEmpty && future.isEmpty {
+      if !self.past.isEmpty || !self.future.isEmpty { undoManager?.removeAllActions(withTarget: self) }
+      self.past = []
+      self.future = []
+    } else {
+      for step in past where step > latest {
+        latest = step
+        register(step)
+        self.future = []
+      }
+    }
+  }
+
+  /// A new edit ends what redo could reach.
+  func textChanged() {
+    guard let undoManager, !undoManager.isUndoing, !undoManager.isRedoing, !future.isEmpty else { return }
+    future = []
+    onRedoEnd?()
+  }
+
+  /// UIKit drops the whole undo stack when the text is replaced.
+  func restoreAfterTextReplaced() {
+    guard !past.isEmpty || !future.isEmpty else { return }
+    undoManager?.removeAllActions()
+    load(past: past, future: future)
+  }
+
+  private func load(past: [Int], future: [Int]) {
+    self.past = []
+    self.future = []
+    guard let undoManager, !past.isEmpty || !future.isEmpty else { return }
+    let groupsByEvent = undoManager.groupsByEvent
+    undoManager.groupsByEvent = false
+    for step in past + future.reversed() {
+      undoManager.beginUndoGrouping()
+      register(step)
+      undoManager.endUndoGrouping()
+    }
+    isRestoring = true
+    for _ in future { undoManager.undo() }
+    isRestoring = false
+    undoManager.groupsByEvent = groupsByEvent
+  }
+
+  private func register(_ step: Int) {
+    past.append(step)
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: true) }
+  }
+
+  private func replay(_ step: Int, undo: Bool) {
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: !undo) }
+    if undo {
+      past.removeAll { $0 == step }
+      future.append(step)
+    } else {
+      future.removeAll { $0 == step }
+      past.append(step)
+    }
+    if !isRestoring { onReplay?(step, undo) }
+  }
+}
+
 public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDropDelegate, UIGestureRecognizerDelegate {
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
@@ -638,6 +730,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var hasDeferredForcedRebuild = false
   private var pendingContentOffset: CGPoint?
   private var needsSelectionReveal = false
+  private let imageUndo = ComposerImageUndo()
   private var selectionBeforeFocusingTap: (selection: ComposerSelectionPayload, value: String)?
 
   let onComposerChange = EventDispatcher()
@@ -651,6 +744,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   let onComposerPasteContext = EventDispatcher()
   let onComposerPasteText = EventDispatcher()
   let onComposerContentSizeChange = EventDispatcher()
+  let onComposerReplayImages = EventDispatcher()
+  let onComposerImageRedoEnd = EventDispatcher()
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -675,6 +770,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
         edge.isHidden = true
       }
     }
+    imageUndo.textView = textView
+    imageUndo.onReplay = { [weak self] stepId, undo in
+      self?.onComposerReplayImages(["stepId": stepId, "undo": undo])
+    }
+    imageUndo.onRedoEnd = { [weak self] in self?.onComposerImageRedoEnd() }
     textView.onPasteImages = { [weak self] urls in
       guard let self else { return }
       self.onComposerPasteImages(["uris": urls, "resetGeneration": self.resetGeneration])
@@ -893,11 +993,18 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     let previousSelection = sourceSelection()
     value = document.value
     requestedSelection = document.selection
+    if let images = document.imageUndo, imageUndo.isOneNewStep(draft: images.draft, past: images.past) {
+      editTextUndoably()
+    }
     applyControlledDocument(force: tokensNeedRebuild)
     applyRequestedSelection()
     cancelFocusingTapRestoreIfSelectionMoved(from: previousSelection)
     if tokensMatchCurrentValue() {
       tokensNeedRebuild = false
+    }
+    // After the text edit it belongs to, so one undo takes both.
+    if let images = document.imageUndo {
+      imageUndo.apply(draft: images.draft, past: images.past, future: images.future)
     }
   }
 
@@ -1166,7 +1273,14 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       pendingContentOffset = pendingContentOffset ?? textView.contentOffset
     }
     isApplyingControlledValue = true
-    textView.attributedText = makeAttributedDocument()
+    let document = makeAttributedDocument()
+    if document.string == textView.attributedText.string {
+      // Only the look changed. Replacing the text would drop UIKit's undo.
+      applyAttributes(of: document, at: 0)
+    } else {
+      textView.attributedText = document
+      imageUndo.restoreAfterTextReplaced()
+    }
     let targetSelection = requestedSelection ?? previousSelection
     requestedSelection = nil
     textView.selectedRange = displayRange(for: targetSelection)
@@ -1177,6 +1291,49 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     } else {
       setNeedsLayout()
     }
+    updatePlaceholderVisibility()
+    emitContentSizeIfNeeded()
+  }
+
+  private func applyAttributes(of document: NSAttributedString, at location: Int) {
+    textView.textStorage.beginEditing()
+    document.enumerateAttributes(in: NSRange(location: 0, length: document.length)) { attributes, range, _ in
+      textView.textStorage.setAttributes(attributes, range: NSRange(location: location + range.location, length: range.length))
+    }
+    textView.textStorage.endEditing()
+  }
+
+  /// Changes the text to `value` through UITextInput, so the chip that comes or goes with an image
+  /// joins undo and the edits before it stay in it.
+  private func editTextUndoably() {
+    guard textView.markedTextRange == nil, textView.serializedText() != value else { return }
+    let current = textView.attributedText ?? NSAttributedString()
+    let target = makeAttributedDocument()
+    let old = current.string as NSString
+    let new = target.string as NSString
+    func source(_ text: NSAttributedString, _ index: Int) -> String? {
+      (text.attribute(.attachment, at: index, effectiveRange: nil) as? ComposerTextAttachment)?.source
+    }
+    func same(_ i: Int, _ j: Int) -> Bool {
+      old.character(at: i) == new.character(at: j) && source(current, i) == source(target, j)
+    }
+    let limit = min(old.length, new.length)
+    var prefix = 0
+    while prefix < limit, same(prefix, prefix) { prefix += 1 }
+    // Never cut an emoji in half.
+    if prefix > 0, UTF16.isLeadSurrogate(old.character(at: prefix - 1)) { prefix -= 1 }
+    var suffix = 0
+    while suffix < limit - prefix, same(old.length - suffix - 1, new.length - suffix - 1) { suffix += 1 }
+    if suffix > 0, UTF16.isTrailSurrogate(old.character(at: old.length - suffix)) { suffix -= 1 }
+    let inserted = target.attributedSubstring(from: NSRange(location: prefix, length: new.length - prefix - suffix))
+    let selection = textView.selectedRange
+    isApplyingControlledValue = true
+    textView.replaceDisplayRange(NSRange(location: prefix, length: old.length - prefix - suffix), withText: inserted.string)
+    applyAttributes(of: inserted, at: prefix)
+    textView.selectedRange = NSRange(location: min(selection.location, textView.textStorage.length), length: 0)
+    restoreBaseTypingAttributes()
+    isApplyingControlledValue = false
+    revealSelectionAfterLayout()
     updatePlaceholderVisibility()
     emitContentSizeIfNeeded()
   }
@@ -1395,6 +1552,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
+    imageUndo.textChanged()
     value = textView.serializedText()
     revealSelectionAfterLayout()
     let selection = sourceSelection()

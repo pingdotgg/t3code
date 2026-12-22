@@ -158,6 +158,7 @@ it.each(["available", "full", "duplicate"] as const)(
             addComposerImagesToDraft: (images) => store.addImages(question, images),
             addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
             removeComposerImageFromDraft: () => {},
+            recordImageChange: () => {},
             insertAttachmentReferences: () => false,
           }}
           ready={(value) => {
@@ -256,6 +257,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
     addComposerImagesToDraft: addImages,
     addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft: () => {},
+    recordImageChange: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
   let intake!: Intake;
@@ -319,6 +321,7 @@ it("keeps a file whose bytes differ from a held file with the same name, type an
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
+        recordImageChange: () => {},
         insertAttachmentReferences: () => false,
       }}
       ready={(value) => {
@@ -380,6 +383,7 @@ it("keeps an edited copy of a file restored after reload without its bytes", asy
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
+        recordImageChange: () => {},
         insertAttachmentReferences: () => false,
       }}
       ready={(value) => {
@@ -431,6 +435,7 @@ it("names folded pastes from the draft's current files", async () => {
       return store.addFiles(target, files);
     },
     removeComposerImageFromDraft: () => {},
+    recordImageChange: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
   let intake!: Intake;
@@ -535,6 +540,7 @@ it("falls back to local file paths when files exceed attachment limits", async (
     addComposerImagesToDraft: () => [],
     addComposerFilesToDraft,
     removeComposerImageFromDraft: () => {},
+    recordImageChange: () => {},
     insertAttachmentReferences: () => false,
     createLocalFileFallbackPathResolver: () => (file) => pathsByFile.get(file) ?? null,
     insertLocalFileFallbackPaths,
@@ -667,6 +673,7 @@ it("adds a pasted file whose held match was removed while a path fallback ran", 
         addComposerImagesToDraft: () => [],
         addComposerFilesToDraft: (files, options) => store.addFiles(target, files, options),
         removeComposerImageFromDraft: () => {},
+        recordImageChange: () => {},
         insertAttachmentReferences: () => false,
         createLocalFileFallbackPathResolver: () => (file) =>
           file === archive ? "/Users/test/Downloads/archive.7z" : null,

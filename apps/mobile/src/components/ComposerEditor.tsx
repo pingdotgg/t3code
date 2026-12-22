@@ -41,6 +41,7 @@ import {
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
+import { useComposerImageUndo } from "../state/useComposerImageUndo";
 import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
 import { useModelMentions } from "../state/model-mentions";
@@ -91,6 +92,9 @@ export function ComposerEditor({
   const contextHistory = createComposerDraftContextHistory();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
+  const imageUndo = useComposerImageUndo(draftKey ?? "", () =>
+    draftKey ? queuedEditAttachmentIds(draftKey).size : 0,
+  );
   const changeText = (text: string) => {
     const restored = contextHistory.restore(
       text,
@@ -290,6 +294,7 @@ export function ComposerEditor({
         enterBehavior={props.enterBehavior ?? preferredEnterBehavior}
         onChangeText={changeText}
         readResetGeneration={readResetGeneration}
+        {...imageUndo}
         readOnly={props.readOnly || importing}
         onSubmit={importing ? undefined : props.onSubmit}
         clipboardFragment={clipboardFragment ?? undefined}

@@ -16,7 +16,7 @@ extension T3ComposerEditorView {
   }
 }
 
-func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]", dictationId: Int? = nil) -> String {
+func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]", dictationId: Int? = nil, images: (draft: String, past: [Int], future: [Int])? = nil) -> String {
   var payload: [String: Any] = [
     "value": value,
     "selection": NSNull(),
@@ -26,6 +26,7 @@ func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNative
     "resetGeneration": resetGeneration,
   ]
   payload["dictationId"] = dictationId
+  payload["imageUndo"] = images.map { ["draft": $0.draft, "past": $0.past, "future": $0.future] as [String: Any] }
   return String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
 }
 
@@ -200,6 +201,55 @@ do {
   check(view.chip(at: 3) === restored, "The parent's echo of the restored chip rebuilt the text and dropped Redo")
   view.editor.undoManager?.redo()
   check(view.text == "hi ok", "Redo did not cut again: \(view.text)")
+}
+
+// Image changes undo in order with typing, chips included, and come back with their draft.
+do {
+  let view = makeEditor("")
+  // UIKit groups undo by run loop turn.
+  func turn() { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+  func show(_ past: [Int], _ future: [Int] = [], draft: String = "a", text: String? = nil, chipAt: Int? = nil) {
+    let revision = view.onComposerChange.payloads.last?["eventCount"] as? Int ?? 0
+    let tokens = chipAt.map { mention("README.md", at: $0) } ?? "[]"
+    view.setControlledDocumentJson(document(text ?? view.text, revision: revision, isNativeEcho: text == nil, tokensJson: tokens, images: (draft, past, future)))
+    turn()
+  }
+  func type(_ text: String) {
+    text.forEach { view.editor.insertText(String($0)) }
+    turn()
+  }
+  func press(undo: Bool) -> String {
+    let count = view.onComposerReplayImages.payloads.count
+    let undoManager = view.editor.undoManager!
+    guard undo ? undoManager.canUndo : undoManager.canRedo else { return "nothing" }
+    if undo { undoManager.undo() } else { undoManager.redo() }
+    turn()
+    let replayed = view.onComposerReplayImages.payloads.dropFirst(count).map { "\($0["undo"] as! Bool ? "-" : "+")\($0["stepId"]!)" }
+    return ([view.text] + replayed).joined(separator: " ")
+  }
+  show([])
+  type("one")
+  show([1], text: "one @README.md ", chipAt: 4)
+  check(view.chip(at: 4) is ComposerTextAttachment, "The image's chip was not drawn")
+  view.setSelection(start: 15, end: 15)
+  type("two")
+  // A chip icon that loads late, or another theme, redraws the text.
+  view.setThemeJson(##"{"text":"#ffffff","placeholder":"#8e8e93"}"##)
+  show([1, 2], chipAt: 4)
+  let chipped = "one @README.md two"
+  check((0..<5).map { _ in press(undo: true) } == ["\(chipped) -2", "one @README.md ", "one -1", "", "nothing"], "Undo left the order of typing, chips and images")
+  check((0..<5).map { _ in press(undo: false) } == ["one", "one @README.md  +1", chipped, "\(chipped) +2", "nothing"], "Redo left the order of typing, chips and images")
+  check(view.chip(at: 4) is ComposerTextAttachment, "Redo did not bring the chip back")
+
+  _ = press(undo: true)
+  show([], draft: "b", text: "other")
+  check(press(undo: true) == "nothing", "Another draft undid the first one's image")
+  show([1], [2], text: "back")
+  check([press(undo: false), press(undo: true), press(undo: true)] == ["back +2", "back -2", "back -1"], "The draft's image steps did not come back with it")
+  type("!")
+  check(view.onComposerImageRedoEnd.payloads.count == 1, "Typing after an undo must end the image redo")
+  show([], text: "")
+  check(press(undo: true) == "nothing", "A sent draft's image came back")
 }
 
 print("composer editor tests passed")

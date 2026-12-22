@@ -168,6 +168,7 @@ it.each([
     pendingUserInputs: isQuestion ? [request] : [],
     composerContextRecords: new Map(),
     composerImages: [],
+    composerEditorRef: { current: null },
     pendingThreadImportsRef: { current: new Map() },
     addComposerFilesToDraft: (files: Parameters<typeof store.addFiles>[1]) =>
       store.addFiles(target, files, { appendReference: !isQuestion }),
@@ -392,6 +393,7 @@ it.each([
       pendingUserInputs: [],
       composerContextRecords: new Map(),
       composerImages: [],
+      composerEditorRef: { current: null },
       pendingThreadImportsRef: { current: new Map() },
       addComposerFilesToDraft: (files: Parameters<typeof store.addFiles>[1]) =>
         store.addFiles(target, files, { appendReference: true }),
@@ -499,6 +501,7 @@ it.each([
       pendingUserInputs: [],
       composerContextRecords: new Map(),
       composerImages: [],
+      composerEditorRef: { current: null },
       pendingThreadImportsRef: { current: new Map() },
       addComposerFilesToDraft: (
         files: Parameters<typeof store.addFiles>[1],

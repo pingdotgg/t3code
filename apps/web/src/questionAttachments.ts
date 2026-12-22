@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { setComposerDraftImagesUndoable } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import {
   setPendingUserInputCustomAnswer,
   type PendingUserInputDraftAnswer,
@@ -317,6 +318,11 @@ export function moveDraftAttachments(
   const destination = useComposerDraftStore.getState().getComposerDraft(to);
   const arrived = new Set(
     [...(destination?.images ?? []), ...(destination?.files ?? [])].map(({ id }) => id),
+  );
+  setComposerDraftImagesUndoable(
+    composerTargetKey(to),
+    images.filter(({ id }) => arrived.has(id)),
+    true,
   );
   // Only a mounted composer re-serializes images, so carry their saved copies for a reload.
   void store.appendPersistedAttachments(to, images, draft.persistedAttachments);

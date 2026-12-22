@@ -103,13 +103,16 @@ import {
   pickDraftAttachments,
   previewDraftAttachments,
   readDraftAttachments,
+  dropDraftImageRedo,
   removeDraftAttachment,
+  replayDraftImages,
   restoreDraftAttachments,
   takeDraftAttachments,
   trackDraftImport,
   uploadAttachmentsForSend,
   useAttachmentUploadStatuses,
   useDraftAttachments,
+  useDraftImageUndo,
   useDraftImportsPending,
 } from "../../state/composerAttachments.ts";
 import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
@@ -857,6 +860,8 @@ export const Composer = memo(function Composer(props: {
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
   const attachments = useDraftAttachments(draftKey);
+  const imageUndo = useDraftImageUndo(draftKey);
+  useEffect(() => editor.current?.setImageUndo(draftKey, imageUndo), [draftKey, imageUndo]);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
   const importsPending = useDraftImportsPending(draftKey) || loadingPaste;
@@ -2049,6 +2054,7 @@ export const Composer = memo(function Composer(props: {
                     },
                     chipsFor(text),
                   );
+                  handle.setImageUndo(draftKey, imageUndo);
                   return () => {
                     if (editor.current === handle) editor.current = null;
                     props.onFocusChange?.(false);
@@ -2102,6 +2108,16 @@ export const Composer = memo(function Composer(props: {
                   setLoadingPaste(loading);
                 }}
                 onPasteText={(text, state) => void pasteText(text, state)}
+                onImageRedoEnd={() => dropDraftImageRedo(draftKey)}
+                onReplayImages={(stepId, undo) =>
+                  replayDraftImages({
+                    key: draftKey,
+                    environmentId,
+                    stepId,
+                    undo,
+                    existingCount: keptAttachments.length,
+                  })
+                }
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
                   setTextSize((size) =>

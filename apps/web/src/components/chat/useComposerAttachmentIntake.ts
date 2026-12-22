@@ -17,6 +17,8 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
+  type ComposerThreadTarget,
   type DraftId,
   composerFileDedupKey,
   composerFileMatchesReattachMarker,
@@ -115,6 +117,11 @@ export function useComposerAttachmentIntake(input: {
     readonly committedIds: ReadonlyArray<string>;
   };
   readonly removeComposerImageFromDraft: (imageId: string) => void;
+  /** Makes image changes since `before` undoable. */
+  readonly recordImageChange: (
+    target: ComposerThreadTarget,
+    before: ComposerThreadDraftState | null,
+  ) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
@@ -165,6 +172,7 @@ export function useComposerAttachmentIntake(input: {
     addComposerImagesToDraft,
     addComposerFilesToDraft,
     removeComposerImageFromDraft,
+    recordImageChange,
     insertAttachmentReferences,
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
@@ -554,6 +562,7 @@ export function useComposerAttachmentIntake(input: {
       }));
     const unrestoredImageNames: string[] = [];
     const draftStore = useComposerDraftStore.getState();
+    const draftBeforeImages = draftStore.getComposerDraft(attachmentDraftTarget);
     const storedImageIds = joinPreparedImagesToDraft(
       () =>
         new Set(
@@ -598,6 +607,7 @@ export function useComposerAttachmentIntake(input: {
           ),
         ) || insertedAny;
     }
+    if (!movedThread) recordImageChange(attachmentDraftTarget, draftBeforeImages);
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a
     // thread error this call knows nothing about, and clearing it would

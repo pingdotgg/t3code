@@ -44,6 +44,7 @@ import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -72,6 +73,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerPasteContext by EventDispatcher()
   private val onComposerPasteText by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
+  private val onComposerReplayImages by EventDispatcher()
+  private val onComposerImageRedoEnd by EventDispatcher()
   private var applyingNativeValue = false
   private var desiredLineHeightPx = 0
   private var lastContentHeight = 0
@@ -185,6 +188,10 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         ),
       )
     }
+    editor.undoHistory.onReplayImages = { stepId, undo ->
+      onComposerReplayImages(mapOf("stepId" to stepId, "undo" to undo))
+    }
+    editor.undoHistory.onImageRedoEnd = { onComposerImageRedoEnd(emptyMap<String, Any>()) }
     editor.submitListener = { alternate ->
       onComposerSubmit(mapOf("alternate" to alternate))
     }
@@ -254,10 +261,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
     val valueChanged = editor.text.toString() != value
 
+    val images = document.optJSONObject("imageUndo")
+    val draft = images?.optString("draft").orEmpty()
+    val past = images?.optJSONArray("past").toIntList()
+
     applyingNativeValue = true
     try {
       if (valueChanged) {
-        editor.setText(value)
+        val joinsImage = editor.undoHistory.isOneNewImageStep(draft, past)
+        editor.undoHistory.replaceText(joinsImage) { editor.setText(value) }
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -272,6 +284,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
     } finally {
       applyingNativeValue = false
+    }
+    if (images != null) {
+      editor.undoHistory.applyImages(draft, past, images.optJSONArray("future").toIntList())
     }
     emitContentSizeIfNeeded()
   }
@@ -590,6 +605,9 @@ private fun Context.resolveThemeColor(attribute: Int, fallback: Int): Int {
   return if (theme.resolveAttribute(attribute, value, true)) value.data else fallback
 }
 
+private fun JSONArray?.toIntList(): List<Int> =
+  if (this == null) emptyList() else List(length()) { getInt(it) }
+
 private data class ComposerToken(
   val type: String,
   val source: String,
@@ -684,6 +702,7 @@ internal class SelectionAwareEditText(
   private var touchDownY = 0f
   private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  val undoHistory = ComposerUndoHistory(this).also { addTextChangedListener(it) }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -967,7 +986,7 @@ internal class SelectionAwareEditText(
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     val pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText
-    if (readOnly && (id == android.R.id.cut || pasting)) {
+    if (readOnly && (pasting || id in EDITING_MENU_ITEMS)) {
       return false
     }
     val handled = when {
@@ -977,6 +996,11 @@ internal class SelectionAwareEditText(
         pasteInterceptedText(clipboard?.primaryClip, foldLargeText = false)
       }
       pasting -> pasteContextOrImages()
+      // Handled even with nothing left, or EditText would replay its own, older history.
+      id == android.R.id.undo || id == android.R.id.redo -> {
+        if (id == android.R.id.undo) undoHistory.undo() else undoHistory.redo()
+        true
+      }
       else -> false
     }
     return handled || super.onTextContextMenuItem(id)
@@ -1083,7 +1107,12 @@ internal class SelectionAwareEditText(
     if (keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed && event.isShiftPressed) {
       return onTextContextMenuItem(android.R.id.pasteAsPlainText)
     }
-    return super.onKeyShortcut(keyCode, event)
+    val replayed = !readOnly && undoHistory.onKeyShortcut(keyCode, event)
+    return replayed || super.onKeyShortcut(keyCode, event)
+  }
+
+  private companion object {
+    val EDITING_MENU_ITEMS = setOf(android.R.id.cut, android.R.id.undo, android.R.id.redo)
   }
 }
 

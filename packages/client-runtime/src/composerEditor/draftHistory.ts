@@ -1,21 +1,62 @@
 import { closeHistory, history, redo, redoDepth, undo, undoDepth } from "@tiptap/pm/history";
-import type { Schema } from "@tiptap/pm/model";
+import type { Node, Schema } from "@tiptap/pm/model";
 import { EditorState, type Plugin, Selection } from "@tiptap/pm/state";
+import { Step, StepResult } from "@tiptap/pm/transform";
 
 import { collapseDetachedMarkdownSource } from "./markdownSource.ts";
 import { COMPOSER_UNDO_GROUP_DELAY } from "./undoGrouping.ts";
 import {
-  type CachedComposerDraftEntry,
   type ComposerEditorMode,
   deleteEntry,
   draftHistoryByKey,
-  evictOverflowEntries,
+  getOrCreateEntry,
   touchEntry,
 } from "./draftHistoryCache.ts";
+
+/** Attachments an undo or redo moves with its chips, next to what its side effects move. */
+export interface ComposerReplayAttachments {
+  /** Slots taken before the undo or redo. */
+  readonly reserved: number;
+  /** Attachments whose chips come back. */
+  readonly restored: number;
+  /** Context ids of the chips that go away. */
+  readonly leaving: ReadonlySet<string>;
+}
+
+/** A change outside the document, such as an attached image, that undo orders with the text. */
+export class ComposerSideEffectStep extends Step {
+  /** Undo and redo call these before they apply; returning false refuses that undo or redo. */
+  readonly run: (attachments: ComposerReplayAttachments) => boolean;
+  readonly revert: ComposerSideEffectStep["run"];
+
+  constructor(run: ComposerSideEffectStep["run"], revert: ComposerSideEffectStep["run"]) {
+    super();
+    this.run = run;
+    this.revert = revert;
+  }
+
+  override apply(doc: Node) {
+    return StepResult.ok(doc);
+  }
+
+  override invert() {
+    return new ComposerSideEffectStep(this.revert, this.run);
+  }
+
+  override map() {
+    return this;
+  }
+
+  override toJSON() {
+    return { stepType: "composerSideEffect" };
+  }
+}
 
 interface HistorySnapshot {
   readonly doc: Record<string, unknown>;
   readonly selection: Record<string, unknown>;
+  /** Side effects of the change that led to this snapshot from the one before it. */
+  sideEffects: ReadonlyArray<ComposerSideEffectStep>;
 }
 
 function hasComposerHistory(state: EditorState): boolean {
@@ -26,7 +67,12 @@ function snapshotOf(state: EditorState): HistorySnapshot {
   return {
     doc: state.doc.toJSON() as Record<string, unknown>,
     selection: state.selection.toJSON() as Record<string, unknown>,
+    sideEffects: [],
   };
+}
+
+function sideEffectsOf(steps: ReadonlyArray<Step>): ComposerSideEffectStep[] {
+  return steps.filter((step) => step instanceof ComposerSideEffectStep);
 }
 
 function applySnapshotSelection(state: EditorState, snapshot: HistorySnapshot): EditorState {
@@ -52,6 +98,7 @@ function rehydrateEditorState(
   const cleanState = collapsed.reconfigure({
     plugins: collapsed.plugins.filter((plugin) => !plugin.spec.appendTransaction),
   });
+  const current = snapshotOf(cleanState);
   const past: HistorySnapshot[] = [];
   const future: HistorySnapshot[] = [];
 
@@ -61,6 +108,9 @@ function rehydrateEditorState(
     let next: EditorState | null = null;
     const applied = undo(cursor, (tr) => {
       next = cursor.apply(tr);
+      (past.at(-1) ?? current).sideEffects = sideEffectsOf(tr.steps).map((effect) =>
+        effect.invert(),
+      );
     });
     if (!applied || !next) break;
     cursor = next;
@@ -71,15 +121,17 @@ function rehydrateEditorState(
   const maxRedo = redoDepth(cursor);
   for (let step = 0; step < maxRedo && redoDepth(cursor) > 0; step += 1) {
     let next: EditorState | null = null;
+    let sideEffects: ComposerSideEffectStep[] = [];
     const applied = redo(cursor, (tr) => {
       next = cursor.apply(tr);
+      sideEffects = sideEffectsOf(tr.steps);
     });
     if (!applied || !next) break;
     cursor = next;
-    future.push(snapshotOf(cursor));
+    future.push({ ...snapshotOf(cursor), sideEffects });
   }
 
-  const timeline = [...past.reverse(), snapshotOf(cleanState), ...future];
+  const timeline = [...past.reverse(), current, ...future];
   const [first, ...rest] = timeline;
   if (!first || rest.length === 0) return null;
 
@@ -95,10 +147,12 @@ function rehydrateEditorState(
     for (let index = 0; index < rest.length; index += 1) {
       const entry = rest[index]!;
       const nextDoc = targetSchema.nodeFromJSON(entry.doc);
+      const tr = closeHistory(replayed.tr);
       if (!replayed.doc.eq(nextDoc)) {
-        const tr = closeHistory(
-          replayed.tr.replaceWith(0, replayed.doc.content.size, nextDoc.content),
-        );
+        tr.replaceWith(0, replayed.doc.content.size, nextDoc.content);
+      }
+      for (const effect of entry.sideEffects) tr.step(effect);
+      if (tr.docChanged) {
         replayed = replayed.apply(tr);
         if (index >= futureStartIndex) replayedFutureSteps += 1;
       }
@@ -133,15 +187,9 @@ export function saveComposerDraftEditorState(
     deleteEntry(draftKey);
     return;
   }
-  const entry: CachedComposerDraftEntry = draftHistoryByKey.get(draftKey) ?? {
-    editorState: null,
-    mode: null,
-    retained: null,
-  };
+  const entry = getOrCreateEntry(draftKey);
   entry.editorState = state;
   entry.mode = mode;
-  touchEntry(draftKey, entry);
-  evictOverflowEntries();
 }
 
 export function restoreComposerDraftEditorState(input: {

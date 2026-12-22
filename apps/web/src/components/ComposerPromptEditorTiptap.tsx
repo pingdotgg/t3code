@@ -41,6 +41,7 @@ import {
   type NodeType,
   type ResolvedPos,
 } from "@tiptap/pm/model";
+import { ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
@@ -157,10 +158,15 @@ import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationCommentEditor";
 import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
+  ComposerSideEffectStep,
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
-import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import {
+  type ComposerEditorMode,
+  draftHistoryByKey,
+} from "@t3tools/client-runtime/composer-editor/draft-history-cache";
+import type { RetainedAttachmentContextPayloads } from "./chat/composerContextUndo";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
@@ -204,6 +210,8 @@ export interface ComposerPromptEditorHandle {
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: () => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
+  /** Adds a change made outside the text to undo, as its own step or as part of the last one. */
+  recordSideEffect: (step: ComposerSideEffectStep, joinLastStep: boolean) => void;
   waitForComposition: (signal: AbortSignal) => Promise<void> | undefined;
   requestSelectionRange: (value: string, range: { start: number; end: number }) => void;
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
@@ -218,6 +226,8 @@ export interface ComposerPromptEditorHandle {
 
 export interface ComposerPromptEditorProps {
   draftKey?: string;
+  /** `draftKey` is one question's own draft, whose undo is kept like any other draft's. */
+  questionDraft?: boolean;
   /** The value is a question answer that temporarily replaces the draft. */
   answeringQuestion?: boolean;
   value: string;
@@ -231,6 +241,10 @@ export interface ComposerPromptEditorProps {
   importContextFragment?:
     | ((fragment: ComposerContextClipboardFragment) => ReadonlyMap<string, string>)
     | undefined;
+  /** Attachment slots already taken, which undo and redo must leave alone. */
+  countReservedAttachments?: () => number;
+  /** Attachments that come back when undo or redo restores their chip. */
+  retainedAttachments?: RetainedAttachmentContextPayloads;
   skills: ReadonlyArray<ServerProviderSkill>;
   disabled: boolean;
   workspaceUnavailable?: boolean;
@@ -1163,7 +1177,7 @@ function installSteadyIdleCaret(editor: TiptapEditor) {
 const SILENT_SELECTION_META = "composerSilentSelection";
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
-// A question answer is temporary, and each request starts a fresh one.
+// An answer without a draft of its own is temporary, and each request starts a fresh one.
 const isPersistentDraftKey = (draftKey: string) =>
   draftKey.length > 0 && !draftKey.endsWith("\u0000answer");
 
@@ -1223,18 +1237,64 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   );
 }
 
+interface ComposerUndoStorage {
+  previous: ComposerChangeKind | null;
+  /** Undoes or redoes what the document does not hold; false refuses the whole transaction. */
+  replaySideEffects: (transaction: Transaction) => boolean;
+  /** False when a chip's image left the draft for good, or the held image to show instead. */
+  resolveImage: (contextId: string) => boolean | string | undefined;
+}
+
+declare module "@tiptap/core" {
+  interface Storage {
+    "composer-undo-grouping": ComposerUndoStorage;
+  }
+}
+
+const isImageChip = (node: ProseMirrorNode) =>
+  node.type.name === "composer-context-reference" && node.attrs.kind === "image";
+
+/** Reads only what the undo puts back, so undoing text does not walk the draft. */
+function bringsImageChip({ steps }: Transaction): boolean {
+  let found = false;
+  for (const step of steps) {
+    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) continue;
+    step.slice.content.descendants((node) => {
+      found ||= isImageChip(node);
+      return !found;
+    });
+  }
+  return found;
+}
+
 /** Decide grouping in dispatch middleware before the history plugin applies the transaction. */
-const ComposerUndoGroupingExtension = Extension.create<
-  Record<string, never>,
-  { previous: ComposerChangeKind | null }
->({
+const ComposerUndoGroupingExtension = Extension.create<Record<string, never>, ComposerUndoStorage>({
   name: "composer-undo-grouping",
   addStorage() {
-    return { previous: null };
+    return { previous: null, replaySideEffects: () => true, resolveImage: () => true };
   },
   dispatchTransaction({ transaction, next }) {
+    const isHistory = isHistoryTransaction(transaction);
+    if (isHistory && !this.storage.replaySideEffects(transaction)) return;
     this.storage.previous = groupUndoByChangeKind(transaction, this.storage.previous);
     next(transaction);
+    if (!isHistory || !bringsImageChip(transaction)) return;
+    const { doc, tr } = this.editor.state;
+    doc.descendants((node, pos) => {
+      if (!isImageChip(node)) return;
+      const image = this.storage.resolveImage(node.attrs.contextId);
+      if (typeof image === "string") {
+        const source = node.attrs.source.replace(node.attrs.contextId, image);
+        const attrs = { ...node.attrs, contextId: image, source };
+        tr.setNodeMarkup(tr.mapping.map(pos), undefined, attrs);
+      }
+      if (image !== false) return;
+      const end = pos + node.nodeSize;
+      const spaced = doc.textBetween(end, end + 1) === " ";
+      tr.delete(tr.mapping.map(pos), tr.mapping.map(spaced ? end + 1 : end));
+    });
+    // Outside history, which then maps the steps around it.
+    if (tr.docChanged) this.editor.view.dispatch(tr.setMeta("addToHistory", false));
   },
 });
 
@@ -1372,6 +1432,8 @@ function ComposerPromptEditorTiptapInner(
     contextRecords,
     buildContextClipboardFragment,
     importContextFragment,
+    countReservedAttachments,
+    retainedAttachments,
     skills,
     disabled,
     workspaceUnavailable = false,
@@ -1415,6 +1477,31 @@ function ComposerPromptEditorTiptapInner(
     importContextFragment,
   }));
 
+  const replaySideEffects = useStableCallback(({ before, doc, steps }: Transaction) => {
+    const sideEffects = steps.filter((step) => step instanceof ComposerSideEffectStep);
+    if (sideEffects.length === 0) return true;
+    const shown = new Set(serializeEditorDoc(before).contextIds);
+    const next = new Set(serializeEditorDoc(doc).contextIds);
+    const restored = [...next].filter(
+      (id) =>
+        !shown.has(id) &&
+        (retainedAttachments?.files.has(id) ||
+          retainedAttachments?.previewAnnotations.get(id)?.image),
+    ).length;
+    const leaving = new Set([...shown].filter((id) => !next.has(id)));
+    return sideEffects.every((step) =>
+      step.run({ reserved: countReservedAttachments?.() ?? 0, restored, leaving }),
+    );
+  });
+  const resolveImage = useStableCallback((contextId: string) => {
+    if (contextRecords.has(contextId)) return true;
+    const entry = draftHistoryByKey.get(props.draftKey ?? "");
+    const image =
+      entry?.undoableImages.get(contextId) ?? (entry?.droppedImages ? false : undefined);
+    // The held image a repeat points at can itself have left for good.
+    return typeof image === "string" && entry?.undoableImages.get(image) === false ? false : image;
+  });
+
   const { environmentId } = use(ComposerContextActionsContext);
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   // Stable so a skills or models refresh does not rerun the controlled-value effect.
@@ -1441,9 +1528,10 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
-  const draftKey = props.answeringQuestion
-    ? questionAnswerKey(props.draftKey ?? "")
-    : (props.draftKey ?? "");
+  const draftKey =
+    props.answeringQuestion && !props.questionDraft
+      ? questionAnswerKey(props.draftKey ?? "")
+      : (props.draftKey ?? "");
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
@@ -1724,6 +1812,11 @@ function ComposerPromptEditorTiptapInner(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
       editable: !disabled,
+      onBeforeCreate: ({ editor: created }) => {
+        const undoStorage = created.storage["composer-undo-grouping"];
+        undoStorage.replaySideEffects = replaySideEffects;
+        undoStorage.resolveImage = resolveImage;
+      },
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
       editorProps: {
@@ -2603,6 +2696,14 @@ function ComposerPromptEditorTiptapInner(
         editor
           ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
+      recordSideEffect: (step, joinLastStep) => {
+        if (!editor) return;
+        const { tr } = editor.state;
+        tr.step(step);
+        // The history plugin keeps an appended transaction in the undo step before it.
+        if (joinLastStep) tr.setMeta("appendedTransaction", tr);
+        editor.view.dispatch(tr);
+      },
       waitForComposition: (signal) => {
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;
         const { dom } = editor.view;

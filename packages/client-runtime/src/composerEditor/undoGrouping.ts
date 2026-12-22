@@ -46,6 +46,7 @@ export function groupUndoByChangeKind(
   previous: ComposerChangeKind | null,
 ): ComposerChangeKind | null {
   if (isHistoryTransaction(tr)) return "other";
+  if (tr.getMeta("appendedTransaction")) return previous;
   const kind = changeKindOf(tr);
   if (kind === null) return previous;
   if (previous !== null && (kind !== previous || kind === "other")) closeHistory(tr);
