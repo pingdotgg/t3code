@@ -631,6 +631,7 @@ describe("wordsHast", () => {
     );
     expect(units).toContain("<table ");
     expect(units).not.toContain("<svg ");
+    expect(toHtml(wordsHast("$]0,1) \\cup (1,2[$", options))).toContain("<svg ");
   });
 
   it.each([
