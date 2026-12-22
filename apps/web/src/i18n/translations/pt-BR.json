@@ -23994,7 +23994,7 @@
   "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
-  "a48f6d959a7db167": "Novas threads em projetos compartilhados são distribuídas entre as máquinas pelo tamanho, CPU e memória livres e pelas threads que cada uma já executa, ponderado pela preferência de cada máquina. Se uma máquina continuar sobrecarregada, o Automático move uma thread em execução que colocou nela para uma máquina com capacidade livre. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
+  "ce91a92e885749c4": "Novas threads em projetos compartilhados são distribuídas entre as máquinas pelo tamanho, CPU e memória livres e pelas threads que cada uma já executa, ponderado pela preferência de cada máquina. Se uma máquina continuar sobrecarregada, o Automático move uma thread em execução que colocou nela para uma máquina com capacidade livre. Subagentes com worktree próprio começam na máquina vinculada menos ocupada. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
   "b34bb790e2673ed6": "Perfil",
   "9da6536d88c81f79": "Adicionar perfil",
   "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",

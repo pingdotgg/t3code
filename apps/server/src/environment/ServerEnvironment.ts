@@ -328,6 +328,7 @@ export const make = Effect.gen(function* () {
       linkPairingForLink: true,
       placementCooldowns: true,
       threadImport: true,
+      delegatedWork: true,
       runScopedThreadWait: true,
       mcpApprovalCodes: true,
       peerLinkPairingCodes: true,

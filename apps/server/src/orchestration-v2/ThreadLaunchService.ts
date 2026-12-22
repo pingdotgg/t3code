@@ -1,4 +1,5 @@
 import type { ResolvedTarget } from "../pullRequest/pullRequestTarget.ts";
+import { DELEGATED_BRANCH_PREFIX } from "../peer/handoff/HandoffGit.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
@@ -319,6 +320,8 @@ export class ThreadLaunchService extends Context.Service<
     >;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** Whether a worktree of the project is one checkout, with no nested repository beside it. */
+    readonly isSingleRepository: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
      * The repositories a worktree child gets in a project with several: those of the task folder
      * at `parentWorktreePath`, else every one, since an agent cannot choose them. Fails when that
@@ -1540,11 +1543,19 @@ const make = Effect.gen(function* () {
     });
 
   const schedulePreparation = Effect.fn("ThreadLaunchService.schedulePreparation")(function* (
-    input: PreparationInput,
+    requested: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
-    reservation: CommandId = input.commandId,
+    reservation: CommandId = requested.commandId,
   ) {
+    const { workspaceStrategy } = requested;
+    // A checkout prepared for a linked environment's subagent is new, so its agent waits for
+    // the setup script as in a worktree made here.
+    const input: PreparationInput =
+      workspaceStrategy.type === "existing_worktree" &&
+      workspaceStrategy.branch?.startsWith(DELEGATED_BRANCH_PREFIX) === true
+        ? { ...requested, reusedWorktree: { baseRef: workspaceStrategy.branch } }
+        : requested;
     // Hold before forking, so a message sent once the launch returns sees the pending worktree.
     const holdsWorkspace =
       input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined;
@@ -2124,6 +2135,12 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const isSingleRepository: ThreadLaunchService["Service"]["isSingleRepository"] = (projectId) =>
+    taskFolders.plan({ projectId }).pipe(
+      Effect.map((plan) => plan === null),
+      Effect.orElseSucceed(() => false),
+    );
+
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
       const parentFolder =
@@ -2155,6 +2172,7 @@ const make = Effect.gen(function* () {
     launch: launchPlaced,
     checkWorktreeBase,
     isNonGitProject,
+    isSingleRepository,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,

@@ -3370,6 +3370,10 @@ const make = Effect.gen(function* () {
             : readTask(scope, taskId, false, true);
         }
         const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+        const startedThere = (taskId: NodeId) =>
+          input.mode === "wait"
+            ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+            : readTask(scope, taskId, false, true);
         if (
           input.target?.projectId !== undefined &&
           input.target.projectId !== parent.thread.projectId
@@ -3392,6 +3396,9 @@ const make = Effect.gen(function* () {
             "Delegated tasks require an active run owned by this MCP provider session.",
           );
         }
+        // Auto may have sent this request's task away already, whatever changed here since.
+        const sentBefore = yield* remoteDelegation.accepted(scope, input.clientRequestId);
+        if (sentBefore !== null) return yield* startedThere(sentBefore.taskId);
         const providers = yield* loadProviders;
         const key = yield* requestKey(input.clientRequestId);
         const commandId = stableCommandId({
@@ -3524,6 +3531,23 @@ const make = Effect.gen(function* () {
             ...repositories,
           };
         } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+          const placedTask =
+            input.target?.environmentId === undefined &&
+            (yield* threadLaunch.isSingleRepository(parent.thread.projectId))
+              ? yield* remoteDelegation.delegateToLeastBusy(
+                  scope,
+                  { ...input, ...(title === undefined ? {} : { title }) },
+                  {
+                    runs:
+                      childProfile === null
+                        ? { modelSelection: target.modelSelection }
+                        : { placementProfile: childProfile },
+                    runtimeMode,
+                    interactionMode,
+                  },
+                )
+              : null;
+          if (placedTask !== null) return yield* startedThere(placedTask.taskId);
           const project = yield* requireProject(parent.thread.projectId);
           const base = yield* gitDriver
             .resolveCommit({

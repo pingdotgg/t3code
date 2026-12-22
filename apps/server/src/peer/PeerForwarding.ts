@@ -178,7 +178,12 @@ const make = Effect.gen(function* () {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
       params,
-    ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
+    ).pipe(
+      Effect.mapError(() => {
+        const { code, message } = unavailable();
+        return new PeerMcpClient.PeerCallNotSent({ code, message });
+      }),
+    )) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
