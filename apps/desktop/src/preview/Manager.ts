@@ -85,6 +85,8 @@ import {
   ANNOTATION_THEME_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
+  ASSISTIVE_FOCUS_CHANNEL,
+  ASSISTIVE_FOCUS_WATCH_CHANNEL,
   HUMAN_INPUT_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
@@ -98,6 +100,7 @@ import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import focusGuestScript from "./focusGuest.js?raw";
 import pictureInPictureHtml from "./pictureInPicture.html?raw";
 
 export type PreviewNavStatus =
@@ -537,6 +540,10 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
   );
 };
 
+const HOST_TYPING_MS = 1_000;
+// Outlasts the activation an agent's input leaves, which the guest's preload uses up after a second.
+const AGENT_ACTIVATION_MS = 2_000;
+
 // The app menu's Settings accelerator ("CmdOrCtrl+,") stays live from a focused page on every layout.
 const isPreviewSettingsShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
@@ -653,6 +660,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let currentMainWindow: BrowserWindow | undefined;
   /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
   const leavingGuests = new Set<number>();
+  // Shared by every tab: a listener per tab would pass Node's limit on the one host and app.
+  const hostTypedAt = new WeakMap<Electron.WebContents, number>();
+  const assistiveFocusWatchers = new Set<() => void>();
+  const accessibilityChanged = (): void => {
+    for (const watch of assistiveFocusWatchers) watch();
+  };
+  app.on("accessibility-support-changed", accessibilityChanged);
+  yield* Scope.addFinalizer(
+    parentScope,
+    Effect.sync(() => app.off("accessibility-support-changed", accessibilityChanged)),
+  );
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
   const tabLifecycleLocks = new Map<
     string,
@@ -1737,6 +1755,31 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
+    const watchAssistiveFocus = (): void => {
+      if (!wc.isDestroyed())
+        wc.send(ASSISTIVE_FOCUS_WATCH_CHANNEL, app.accessibilitySupportEnabled);
+    };
+    const trackHostTyping = (host: Electron.WebContents): void => {
+      if (hostTypedAt.has(host)) return;
+      hostTypedAt.set(host, Number.NEGATIVE_INFINITY);
+      host.on("before-input-event", (_event, input) => {
+        if (input.type === "keyDown" && input.key.length === 1)
+          hostTypedAt.set(host, performance.now());
+      });
+    };
+    const assistiveFocus = (_event: Electron.IpcMainEvent, certain: unknown): void => {
+      const host = wc.hostWebContents;
+      if (!host || host.isDestroyed() || !host.isFocused() || holdsKeyboardFocus(wc)) return;
+      if (certain !== true && browserHost.agentLedPage(wc, AGENT_ACTIVATION_MS)) return;
+      // A screen reader keeps browse mode letters to itself, so one that reached the host means
+      // the person is typing in the app.
+      const typedAt = hostTypedAt.get(host) ?? Number.NEGATIVE_INFINITY;
+      if (performance.now() - typedAt < HOST_TYPING_MS) return;
+      // Electron reports this guest as focused already, so wc.focus() would do nothing.
+      host
+        .executeJavaScript(focusGuestScript.replace("__guestId__", String(wc.id)))
+        .catch(() => undefined);
+    };
     yield* Scope.addFinalizer(
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
@@ -1759,6 +1802,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.off("before-mouse-event", beforeMouse);
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.off(RECORDING_INPUT_CHANNEL, recordingInput);
+        wc.off("dom-ready", watchAssistiveFocus);
+        assistiveFocusWatchers.delete(watchAssistiveFocus);
+        wc.ipc.off(ASSISTIVE_FOCUS_CHANNEL, assistiveFocus);
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys();
       }).pipe(Effect.ignore),
@@ -1780,6 +1826,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.on("found-in-page", foundInPage as never);
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
+        wc.on("dom-ready", watchAssistiveFocus);
+        assistiveFocusWatchers.add(watchAssistiveFocus);
+        if (wc.hostWebContents) trackHostTyping(wc.hostWebContents);
+        watchAssistiveFocus();
+        wc.ipc.on(ASSISTIVE_FOCUS_CHANNEL, assistiveFocus);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {

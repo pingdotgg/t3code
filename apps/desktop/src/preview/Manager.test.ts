@@ -115,7 +115,7 @@ const {
 }));
 
 vi.mock("electron", () => ({
-  app: { getPath: vi.fn() },
+  app: { getPath: vi.fn(), on: vi.fn(), off: vi.fn() },
   BrowserWindow: browserWindowConstructor,
   // oxlint-disable-next-line typescript/no-extraneous-class -- This constructor-only mock implements the browser ClipboardItem API.
   ClipboardItem: class {
@@ -252,6 +252,7 @@ interface TestHostWebContents {
   readonly mainFrame: { readonly frameTreeNodeId: number };
   readonly executeJavaScript: ReturnType<typeof vi.fn>;
   readonly isDestroyed: () => boolean;
+  readonly on: ReturnType<typeof vi.fn>;
   readonly session: {
     readonly setDisplayMediaRequestHandler: ReturnType<typeof vi.fn>;
   };
@@ -269,6 +270,7 @@ const makeTestHostWebContents = (): TestHostWebContents => {
     mainFrame: { frameTreeNodeId: 7 },
     executeJavaScript: vi.fn(async () => true),
     isDestroyed: () => false,
+    on: vi.fn(),
     session: {
       setDisplayMediaRequestHandler: vi.fn((next: TestDisplayMediaHandler) => {
         handler = next;
@@ -593,7 +595,7 @@ describe("PreviewManager", () => {
             const preview = makeFaviconWebContents();
             const send = vi.fn();
             Object.assign(preview.webContents, {
-              hostWebContents: { isDestroyed: () => false, send },
+              hostWebContents: { isDestroyed: () => false, send, on: vi.fn() },
             });
             fromId.mockReturnValue(preview.webContents);
             yield* manager.createTab("tab_alt_graph");
@@ -808,7 +810,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const send = vi.fn();
         const focus = vi.fn();
-        const host = { isDestroyed: () => false, send, focus };
+        const host = { isDestroyed: () => false, send, focus, on: vi.fn() };
         const older = makeFaviconWebContents({ id: 42 });
         const newer = makeFaviconWebContents({ id: 43 });
         for (const tab of [older, newer]) Object.assign(tab.webContents, { hostWebContents: host });
@@ -906,7 +908,7 @@ describe("PreviewManager", () => {
             const send = vi.fn();
             const mainFrame = { processId: 1, routingId: 1 };
             Object.assign(preview.webContents, {
-              hostWebContents: { isDestroyed: () => false, send },
+              hostWebContents: { isDestroyed: () => false, send, on: vi.fn() },
               mainFrame,
               focusedFrame: mainFrame,
             });

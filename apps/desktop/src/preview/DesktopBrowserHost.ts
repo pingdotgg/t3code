@@ -228,7 +228,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly setCaptureDrawn: (key: DesktopBrowserTabKey, drawn: boolean | undefined) => void;
     readonly humanStartedDownload: (source: Electron.WebContents) => boolean;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
-    readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    readonly agentLedPage: (source: Electron.WebContents, withinMs?: number) => boolean;
     readonly placeDownload: (
       source: Electron.WebContents,
       item: Electron.DownloadItem,
@@ -1074,9 +1074,9 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentInputAt > AGENT_INPUT_WINDOW_MS;
   };
 
-  const agentLedPage = (source: Electron.WebContents) => {
+  const agentLedPage = (source: Electron.WebContents, withinMs = AGENT_INPUT_WINDOW_MS) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
-    return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
+    return tab !== undefined && performance.now() - tab.agentLedAt <= withinMs;
   };
 
   const announceAll = Effect.suspend(() => {

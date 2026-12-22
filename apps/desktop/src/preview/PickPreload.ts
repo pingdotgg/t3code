@@ -38,6 +38,8 @@ import {
   ANNOTATION_SEND_ENABLED_CHANNEL,
   ANNOTATION_THEME_CHANNEL,
   ANNOTATION_VOICE_EVENT_CHANNEL,
+  ASSISTIVE_FOCUS_CHANNEL,
+  ASSISTIVE_FOCUS_WATCH_CHANNEL,
   ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
@@ -223,6 +225,85 @@ const reportHumanKeyInput = (event: KeyboardEvent): void => {
 
 window.addEventListener("pointerdown", reportHumanPointerInput, true);
 window.addEventListener("keydown", reportHumanKeyInput, true);
+
+const ASSISTIVE_FOCUS_POLL_MS = 100;
+// Screen readers focus each new document themselves, which activates it as its scripts autofocus.
+const ASSISTIVE_FOCUS_LOAD_MS = 1_000;
+// Long enough for a page to act on the activation after a short wait of its own.
+const ACTIVATION_KEEP_MS = 1_000;
+let assistiveFocusTimer: ReturnType<typeof setInterval> | undefined;
+let lastFocused: Element | null = null;
+let inputInFlight = false;
+let lastInputAt = 0;
+let scriptOnStack = true;
+
+const markInput = (event: Event): void => {
+  if (!event.isTrusted) return;
+  inputInFlight = true;
+  lastInputAt = performance.now();
+  setTimeout(() => (inputInFlight = false));
+};
+// Microtasks run between two listeners only when no page script is on the stack.
+const markScript = (): void => {
+  scriptOnStack = true;
+  queueMicrotask(() => (scriptOnStack = false));
+};
+// Focus that came from neither a script nor an input event came from a screen reader. Focus events
+// also repeat for the same element when an agent's session makes the page act focused.
+const reportAssistiveFocus = (event: FocusEvent): void => {
+  const moved = event.target !== lastFocused;
+  lastFocused = document.activeElement;
+  if (scriptOnStack || inputInFlight || !moved) return;
+  setTimeout(() => {
+    if (navigator.userActivation.isActive && performance.now() >= ASSISTIVE_FOCUS_LOAD_MS)
+      ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, true);
+  });
+};
+const ASSISTIVE_FOCUS_LISTENERS = [
+  ["pointerdown", markInput],
+  ["mousedown", markInput],
+  ["click", markInput],
+  ["keydown", markInput],
+  ["focusin", markScript],
+  ["focusin", reportAssistiveFocus],
+] as const;
+
+// A guest without keyboard focus usually fires no focus event when a screen reader sets DOM focus,
+// but unlike a script's focus() it activates the page. An agent's input does too.
+ipcRenderer.on(ASSISTIVE_FOCUS_WATCH_CHANNEL, (_event, enabled: unknown) => {
+  clearInterval(assistiveFocusTimer);
+  for (const [type, listener] of ASSISTIVE_FOCUS_LISTENERS)
+    window.removeEventListener(type, listener as EventListener, true);
+  if (enabled !== true) return;
+  for (const [type, listener] of ASSISTIVE_FOCUS_LISTENERS)
+    window.addEventListener(type, listener as EventListener, true);
+  lastFocused = document.activeElement;
+  let wasActivated = navigator.userActivation.isActive;
+  let activatedAt = performance.now();
+  let checkedAt = activatedAt;
+  assistiveFocusTimer = setInterval(() => {
+    const focused = document.activeElement;
+    const activated = navigator.userActivation.isActive;
+    const now = performance.now();
+    const hadInput = lastInputAt >= checkedAt;
+    const moved = focused !== lastFocused || !wasActivated;
+    if (hadInput || (activated && !wasActivated)) activatedAt = now;
+    lastFocused = focused;
+    wasActivated = activated;
+    checkedAt = now;
+    if (activated && now - activatedAt >= ACTIVATION_KEEP_MS) {
+      // Uses up the activation, so a screen reader entering the same element again shows as a new
+      // one. Nothing opens: a text input has no picker. Documents that are not HTML throw.
+      try {
+        document.createElement("input").showPicker();
+        wasActivated = false;
+      } catch {}
+    }
+    if (!activated || !moved || hadInput || now < ASSISTIVE_FOCUS_LOAD_MS) return;
+    if (focused === null || focused === document.body) return;
+    ipcRenderer.send(ASSISTIVE_FOCUS_CHANNEL, false);
+  }, ASSISTIVE_FOCUS_POLL_MS);
+});
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
