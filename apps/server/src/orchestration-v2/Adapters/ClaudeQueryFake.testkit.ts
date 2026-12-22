@@ -60,6 +60,7 @@ export interface FakeClaudeQueryOptions {
   readonly onStopTask?: QueryHook<string>;
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
+  readonly hasListeningServer?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["hasListeningServer"];
   readonly mcp?: Partial<
     Pick<
       ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
@@ -475,6 +476,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
             ? options.onClose(controller, processIndex).pipe(Effect.andThen(finish))
             : finish;
         }),
+        hasListeningServer: options.hasListeningServer ?? Effect.succeed(false),
       };
       return querySession;
     }),
