@@ -38,6 +38,7 @@ describe("settings search", () => {
     for (const id of ["unpin-confirmation", "terminal-close-confirmation"]) {
       assert.include(ids("confirmations"), id);
     }
+    assert.deepStrictEqual(ids("opening threads"), ["open-threads-at-last-user-message"]);
   });
 
   it("finds image attachment resizing by its search terms, as apps/web (#52130)", () => {
