@@ -13,7 +13,7 @@ import type {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { MaskedView, Text, View } from "nitro-ui-renderer";
 import { msg, select, plural, part } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -363,6 +363,44 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
   );
 }
 
+function ReviewerName({
+  login,
+  verdict,
+}: {
+  readonly login: string;
+  readonly verdict: string | undefined;
+}) {
+  const theme = useTheme();
+  const name = (
+    <Text
+      fontSize={14}
+      fontWeight="medium"
+      color={theme.foreground}
+      numberOfLines={1}
+      iosRenderer="core-text"
+      layout={{ flex: 1 }}
+    >
+      {login}
+    </Text>
+  );
+  if (!verdict) return name;
+  // Nitro has no accessibilityLabel. Mask the spoken text with just the visible login.
+  return (
+    <MaskedView layout={{ flex: 1 }} maskElement={name}>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        numberOfLines={1}
+        iosRenderer="core-text"
+        color="#00000000"
+        style={{ background: theme.foreground }}
+      >
+        {`${login}, ${verdict}`}
+      </Text>
+    </MaskedView>
+  );
+}
+
 function ReviewersRow(props: {
   readonly pr: PullRequestDetail;
   readonly activity: PullRequestActivity | null;
@@ -423,17 +461,11 @@ function ReviewersRow(props: {
                 }
               />
               <Avatar actor={review.author} size={32} />
-              <Text
-                fontSize={14}
-                fontWeight="medium"
-                color={theme.foreground}
-                numberOfLines={1}
-                iosRenderer="core-text"
-                layout={{ flex: 1 }}
-              >
-                {review.author?.login ?? m(msg("Unknown reviewer"))}
-              </Text>
-              {"label" in review ? (
+              <ReviewerName
+                login={review.author?.login ?? m(msg("Unknown reviewer"))}
+                verdict={"showLabel" in review && !review.showLabel ? review.label : undefined}
+              />
+              {"showLabel" in review && review.showLabel ? (
                 <Text fontSize={14} color={theme.secondary}>
                   {review.label}
                 </Text>
