@@ -6,9 +6,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { dpopKeyFromAppsWeb, loadOrCreateProofKey } from "./dpop.ts";
+import { loadOrCreateProofKey } from "./dpop.ts";
 
-const OWN_DATABASE = "t3code:web-effect:cloud-auth";
 const APPS_WEB_DATABASE = "t3code:cloud-auth";
 const decodePublicJwk = Schema.decodeUnknownSync(DpopPublicJwk);
 
@@ -60,54 +59,30 @@ const putAppsWebKey = (key: unknown) =>
       }),
   );
 
-const fresh = Effect.acquireRelease(
-  Effect.all([deleteDatabase(OWN_DATABASE), deleteDatabase(APPS_WEB_DATABASE)]),
-  () => Effect.all([deleteDatabase(OWN_DATABASE), deleteDatabase(APPS_WEB_DATABASE)]),
+const fresh = Effect.acquireRelease(deleteDatabase(APPS_WEB_DATABASE), () =>
+  deleteDatabase(APPS_WEB_DATABASE),
 );
 
 const load = loadOrCreateProofKey().pipe(
   Effect.provide(Signature.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
 );
 
-it.live("apps/web's key is adopted only when it has the shape apps/web stores", () =>
-  Effect.gen(function* () {
-    const key = yield* appsWebKey;
-    const adopted = dpopKeyFromAppsWeb(key);
-    assert.strictEqual(adopted?.privateKey, key.privateKey);
-    assert.deepStrictEqual(adopted?.publicJwk, key.publicJwk);
-    assert.strictEqual(adopted?.thumbprint, key.thumbprint);
-    assert.isNull(dpopKeyFromAppsWeb(undefined));
-    assert.isNull(dpopKeyFromAppsWeb({ ...key, privateKey: "not a key" }));
-    assert.isNull(dpopKeyFromAppsWeb({ privateKey: key.privateKey, thumbprint: key.thumbprint }));
-  }),
-);
-
 it.live(
-  "the relay proof key apps/web made carries over, so its relay tokens stay valid after the switch",
+  "the relay proof key is the one apps/web keeps, so relay tokens bound to it stay valid in both apps",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* fresh;
         const key = yield* appsWebKey;
         yield* putAppsWebKey(key);
-
-        const adopted = yield* load;
-        assert.deepStrictEqual(adopted.publicJwk, key.publicJwk);
-        // Kept in this app's own database, so it stays even if apps/web's is cleared.
-        yield* deleteDatabase(APPS_WEB_DATABASE);
         assert.deepStrictEqual((yield* load).publicJwk, key.publicJwk);
+
+        // A key made here is saved where apps/web reads it.
+        yield* deleteDatabase(APPS_WEB_DATABASE);
+        const made = yield* load;
+        const names = (yield* promise(() => indexedDB.databases())).map(({ name }) => name);
+        assert.include(names, APPS_WEB_DATABASE);
+        assert.deepStrictEqual((yield* load).publicJwk, made.publicJwk);
       }),
     ),
-);
-
-it.live("without apps/web's key, a new one is made and apps/web's database is not created", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* fresh;
-      const first = yield* load;
-      assert.deepStrictEqual((yield* load).publicJwk, first.publicJwk);
-      const names = (yield* promise(() => indexedDB.databases())).map(({ name }) => name);
-      assert.notInclude(names, APPS_WEB_DATABASE);
-    }),
-  ),
 );

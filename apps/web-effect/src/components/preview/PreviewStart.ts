@@ -17,16 +17,13 @@ import { ArrowLeft, ArrowRight, RefreshCw } from "lucide";
 
 import { Button, LucideIcon, type LucideIconNode, Spinner, Toast } from "../../ui/index.ts";
 import {
-  BrowserHistoryEntry,
   browserHistoryKey,
-  ImportAppsWebHistory,
   recentEntries,
   recordsHistory,
   recordVisit,
   removeVisit,
   StampVisit,
   StoredBrowserHistory,
-  withAppsWebHistory,
 } from "./browserHistory.ts";
 import { BrowserFavicons, faviconFor } from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
@@ -59,7 +56,6 @@ export type PreviewStartModel = typeof PreviewStartModel.Type;
 
 export const PreviewStartMessage = UiSchema.TaggedEnum({
   /** The visits apps/web recorded for this history, on its first use here. */
-  ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedServer: { url: Schema.String },
@@ -120,28 +116,8 @@ export const PreviewStartNoDeps = Html.component({
   },
   restore: false,
 }).make({
-  init: ($) =>
-    $.set({ url: "", servers: [], opening: false, error: null }).run(
-      ImportAppsWebHistory.make({
-        key: browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-        threadId: $.props.threadId,
-        projectKey: $.props.historyProjectKey ?? null,
-      }).pipe(
-        Command.map((entries) =>
-          entries.length === 0
-            ? Component.noop
-            : PreviewStartMessage.ImportedAppsWebHistory({ entries }),
-        ),
-      ),
-    ),
+  init: ($) => $.set({ url: "", servers: [], opening: false, error: null }),
   update: {
-    ImportedAppsWebHistory: ($, { entries }) =>
-      $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          withAppsWebHistory($.reads.history, entries),
-        ),
-      ),
     UpdatedUrl: ($, { value }) => $.evolve({ url: value, error: null }),
     SubmittedUrl: ($) => {
       const result = resolveAddressBar(

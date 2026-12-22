@@ -11,22 +11,16 @@ import * as Semaphore from "effect/Semaphore";
 
 import { msg } from "gt-i18n";
 
-import { readAppsWebIndexedDbValue } from "../../lib/appsWebIndexedDb.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
+import { CATALOG_STORE_NAME, openDatabase, read, write } from "./cacheStore.ts";
 
-// Its own key: apps/web keeps its catalog in IndexedDB, and each app writes only its own. In
-// Electron both keep it in the desktop's secure store, as only one of them runs in a profile.
-const CATALOG_KEY = "t3code:web-effect:connection-catalog";
-// apps/web's connection/storage.ts catalog, read once to carry saved machines over.
-const APPS_WEB_DATABASE = "t3code:connection-runtime";
-const APPS_WEB_CATALOG_STORE = "catalog";
-const APPS_WEB_CATALOG_KEY = "document";
+// In a browser, apps/web's catalog in its connection database, which both apps read and write. In
+// Electron both keep it in the desktop's secure store.
+const CATALOG_KEY = "document";
 
 const CatalogJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeCatalog = Schema.decodeUnknownEffect(CatalogJson);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
-const decodeCatalogOption = Schema.decodeUnknownOption(CatalogJson);
-const encodeCatalogOption = Schema.encodeOption(CatalogJson);
 
 export const storageError = (cause: unknown) =>
   new ConnectionTransientError({
@@ -42,45 +36,19 @@ export interface CatalogBackend {
   ) => Effect.Effect<void, ConnectionTransientError>;
 }
 
-/**
- * apps/web's stored catalog as this app stores it: the same document, re-encoded so only what
- * decodes is kept. None when it is missing or doesn't decode.
- */
-export const catalogFromAppsWeb = (stored: unknown): Option.Option<string> =>
-  typeof stored === "string" && stored.trim() !== ""
-    ? decodeCatalogOption(stored).pipe(Option.flatMap(encodeCatalogOption))
-    : Option.none();
+/** One use of the connection database, closed after. */
+const withCatalogStore = <A, E>(use: (database: IDBDatabase) => Effect.Effect<A, E>) =>
+  Effect.acquireUseRelease(openDatabase, use, (database) => Effect.sync(() => database.close()));
 
-/**
- * This browser's catalog. Before this app saved one, the machines saved and paired in apps/web on
- * this origin carry over once, credentials included; apps/web's own copy is left as it was.
- */
 export const browserCatalogBackend: CatalogBackend = {
-  read: Effect.gen(function* () {
-    const own = yield* Effect.try({
-      try: () => window.localStorage.getItem(CATALOG_KEY),
-      catch: storageError,
-    });
-    if (own !== null) return own;
-    const carried = catalogFromAppsWeb(
-      yield* readAppsWebIndexedDbValue(
-        APPS_WEB_DATABASE,
-        APPS_WEB_CATALOG_STORE,
-        APPS_WEB_CATALOG_KEY,
-      ),
-    );
-    if (Option.isNone(carried)) return null;
-    yield* Effect.try({
-      try: () => window.localStorage.setItem(CATALOG_KEY, carried.value),
-      catch: storageError,
-    }).pipe(Effect.ignore);
-    return carried.value;
-  }),
+  read: withCatalogStore((database) => read(database, CATALOG_STORE_NAME, CATALOG_KEY)).pipe(
+    Effect.map((raw) => (typeof raw === "string" ? raw : null)),
+    Effect.mapError(storageError),
+  ),
   write: (raw) =>
-    Effect.try({
-      try: () => window.localStorage.setItem(CATALOG_KEY, raw),
-      catch: storageError,
-    }),
+    withCatalogStore((database) => write(database, CATALOG_STORE_NAME, CATALOG_KEY, raw)).pipe(
+      Effect.mapError(storageError),
+    ),
 };
 
 // The desktop keeps saved connections (and their credentials) encrypted, and settles an SSH add's

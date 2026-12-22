@@ -16,13 +16,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
-import { makeAppsWebIndexedDbReader } from "../../lib/appsWebIndexedDb.ts";
-
-// While this database has no copy of a row, apps/web's (`t3code:connection-runtime`) is read, so
-// what a user had there carries over; it is never written, upgraded or pruned. Rows this app
-// removed on purpose are marked in CLEARED_STORE_NAME so apps/web's older copy stays unread.
-const DATABASE_NAME = "t3code:web-effect:connection-cache";
-const DATABASE_VERSION = 3;
+// apps/web's connection database (its connection/storage.ts), which both apps read and write: the
+// saved connection catalog and each environment's offline cache, at apps/web's version and stores.
+export const DATABASE_NAME = "t3code:connection-runtime";
+const DATABASE_VERSION = 5;
+export const CATALOG_STORE_NAME = "catalog";
 const SHELL_STORE_NAME = "shell";
 const THREAD_STORE_NAME = "thread";
 const SERVER_CONFIG_STORE_NAME = "server-config";
@@ -37,16 +35,12 @@ const QUERY_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 const QUERY_PRUNE_BATCH_ROWS = 32;
 const QUERY_PRUNE_BATCH_BYTES = 1024 * 1024;
-// Rows keyed `${storeName}|${environmentId}` (every row of that environment) or
-// `${storeName}|${rowKey}` (one row).
-const CLEARED_STORE_NAME = "cleared";
-const APPS_WEB_DATABASE_NAME = "t3code:connection-runtime";
 const STORE_NAMES = [
+  CATALOG_STORE_NAME,
   SHELL_STORE_NAME,
   THREAD_STORE_NAME,
   SERVER_CONFIG_STORE_NAME,
   VCS_REFS_STORE_NAME,
-  CLEARED_STORE_NAME,
 ];
 
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(
@@ -96,7 +90,7 @@ const persistenceError = (operation: Operation) => (cause: unknown) =>
         message: `Could not ${operation.replaceAll("-", " ")}: ${String(cause)}`,
       });
 
-const openDatabase = Effect.callback<IDBDatabase, DatabaseError>((resume) => {
+export const openDatabase = Effect.callback<IDBDatabase, DatabaseError>((resume) => {
   if (typeof indexedDB === "undefined") {
     resume(Effect.fail(databaseError("IndexedDB is unavailable in this browser context.")));
     return;
@@ -125,7 +119,6 @@ const openDatabase = Effect.callback<IDBDatabase, DatabaseError>((resume) => {
 /** One shared connection, reopened when the browser closes it or another tab upgrades. */
 const makeDatabaseHandle = Effect.gen(function* () {
   const lock = yield* Semaphore.make(1);
-  const appsWeb = makeAppsWebIndexedDbReader(APPS_WEB_DATABASE_NAME);
   let current: IDBDatabase | null = null;
   const forget = (database: IDBDatabase) => {
     if (current === database) current = null;
@@ -161,10 +154,10 @@ const makeDatabaseHandle = Effect.gen(function* () {
     current?.close();
     current = null;
   });
-  return { withDatabase, close, appsWeb };
+  return { withDatabase, close };
 });
 
-const read = (database: IDBDatabase, storeName: string, key: IDBValidKey) =>
+export const read = (database: IDBDatabase, storeName: string, key: IDBValidKey) =>
   Effect.callback<unknown, DatabaseError>((resume) => {
     try {
       const request = database.transaction(storeName, "readonly").objectStore(storeName).get(key);
@@ -193,78 +186,15 @@ const readAllKeys = (database: IDBDatabase, storeName: string) =>
     }
   });
 
-const clearedKey = (storeName: string, key: string) => `${storeName}|${key}`;
-
-/** Single readonly transaction for own value plus cleared markers when apps/web fallback may run. */
-const readWithCleared = (
-  database: IDBDatabase,
-  storeName: string,
-  environmentId: EnvironmentId,
-  key: string,
-) =>
-  Effect.callback<{ readonly own: unknown; readonly cleared: boolean }, DatabaseError>((resume) => {
-    try {
-      const tx = database.transaction([storeName, CLEARED_STORE_NAME], "readonly");
-      const ownReq = tx.objectStore(storeName).get(key);
-      const clearedStore = tx.objectStore(CLEARED_STORE_NAME);
-      const envReq = clearedStore.get(clearedKey(storeName, environmentId));
-      const rowReq = clearedStore.get(clearedKey(storeName, key));
-      tx.addEventListener("error", () =>
-        resume(Effect.fail(databaseError(tx.error ?? "Unknown IndexedDB read error"))),
-      );
-      tx.addEventListener("abort", () =>
-        resume(Effect.fail(databaseError(tx.error ?? "Unknown IndexedDB read error"))),
-      );
-      tx.addEventListener("complete", () =>
-        resume(
-          Effect.succeed({
-            own: ownReq.result,
-            cleared: envReq.result !== undefined || rowReq.result !== undefined,
-          }),
-        ),
-      );
-    } catch (cause) {
-      resume(Effect.fail(databaseError(cause)));
-    }
-  });
-
 type WithDatabase = <A>(
   use: (database: IDBDatabase) => Effect.Effect<A, DatabaseError>,
 ) => Effect.Effect<A, DatabaseError>;
 
-type AppsWebReader = ReturnType<typeof makeAppsWebIndexedDbReader>;
-
-/**
- * This database's row, else apps/web's (`fromAppsWeb`), which is read and never changed, unless
- * this app cleared the row since.
- */
-const readOwnOrAppsWeb = (
-  withDatabase: WithDatabase,
-  appsWeb: AppsWebReader,
-  storeName: string,
-  environmentId: EnvironmentId,
-  key: string,
-) =>
-  Effect.suspend(() =>
-    appsWeb.isMissing()
-      ? withDatabase((db) => read(db, storeName, key)).pipe(
-          Effect.map((own) => ({
-            raw: typeof own === "string" ? own : undefined,
-            fromAppsWeb: false,
-          })),
-        )
-      : Effect.flatMap(
-          withDatabase((db) => readWithCleared(db, storeName, environmentId, key)),
-          ({ own, cleared }) =>
-            typeof own === "string"
-              ? Effect.succeed({ raw: own, fromAppsWeb: false })
-              : cleared
-                ? Effect.succeed({ raw: undefined, fromAppsWeb: false })
-                : Effect.map(appsWeb.read(storeName, key), (raw) => ({
-                    raw,
-                    fromAppsWeb: true,
-                  })),
-        ),
+/** A row's text, or undefined when there is none. */
+const readText = (withDatabase: WithDatabase, storeName: string, key: string) =>
+  Effect.map(
+    withDatabase((db) => read(db, storeName, key)),
+    (raw) => (typeof raw === "string" ? raw : undefined),
   );
 
 /** Runs `change` in one readwrite transaction; it settles when the transaction does. */
@@ -289,7 +219,7 @@ const transact = (
     }
   });
 
-const write = (database: IDBDatabase, storeName: string, key: IDBValidKey, value: unknown) =>
+export const write = (database: IDBDatabase, storeName: string, key: IDBValidKey, value: unknown) =>
   transact(database, storeName, (store) => store.put(value, key));
 
 // The read and the write share a transaction, so another tab cannot write between them.
@@ -314,18 +244,6 @@ const replace = (
 
 const remove = (database: IDBDatabase, storeName: string, key: IDBValidKey) =>
   transact(database, storeName, (store) => store.delete(key));
-
-/** Marks rows as deliberately removed, before removing them, so no read falls back to apps/web. */
-const markCleared = (database: IDBDatabase, keys: ReadonlyArray<string>) =>
-  transact(database, CLEARED_STORE_NAME, (store) => {
-    for (const key of keys) store.put(true, key);
-  });
-
-/** Removes this app's row and keeps apps/web's copy of it from being read in its place. */
-const removeRow = (database: IDBDatabase, storeName: string, key: string) =>
-  markCleared(database, [clearedKey(storeName, key)]).pipe(
-    Effect.andThen(remove(database, storeName, key)),
-  );
 
 const removeRange = (database: IDBDatabase, storeName: string, range: IDBKeyRange) =>
   transact(database, storeName, (store, fail) => {
@@ -369,29 +287,26 @@ const yieldToBrowserTask = Effect.callback<void>((resume) => {
 
 /** The runtime's offline cache in IndexedDB; the connection closes with the layer's scope. */
 export const make = Effect.gen(function* () {
-  const { withDatabase, close, appsWeb } = yield* makeDatabaseHandle;
+  const { withDatabase, close } = yield* makeDatabaseHandle;
   yield* Effect.addFinalizer(() => close);
-  // Warm apps/web presence check + saved thread key set once so cold cache misses stay sync.
+  // The saved thread keys, read once, so cold cache misses stay sync.
   let knownThreadKeys: Set<string> | null = null;
   let threadKeysLoaded = false;
   const ensureThreadKeys = Effect.suspend(() => {
     if (threadKeysLoaded) return Effect.void;
-    return Effect.all([
-      appsWeb.probe(),
-      withDatabase((db) => readAllKeys(db, THREAD_STORE_NAME)).pipe(
-        Effect.tap((keys) =>
-          Effect.sync(() => {
-            const set = new Set<string>();
-            for (const key of keys) {
-              if (typeof key === "string") set.add(key);
-            }
-            knownThreadKeys = set;
-            threadKeysLoaded = true;
-          }),
-        ),
-        Effect.ignore,
+    return withDatabase((db) => readAllKeys(db, THREAD_STORE_NAME)).pipe(
+      Effect.tap((keys) =>
+        Effect.sync(() => {
+          const set = new Set<string>();
+          for (const key of keys) {
+            if (typeof key === "string") set.add(key);
+          }
+          knownThreadKeys = set;
+          threadKeysLoaded = true;
+        }),
       ),
-    ]).pipe(Effect.asVoid);
+      Effect.ignore,
+    );
   });
   yield* Effect.forkScoped(ensureThreadKeys);
   // Remembers each row's encoding, so a save only encodes rows that changed.
@@ -406,14 +321,8 @@ export const make = Effect.gen(function* () {
 
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("EnvironmentCacheStore.loadShell")(function (environmentId) {
-      return readOwnOrAppsWeb(
-        withDatabase,
-        appsWeb,
-        SHELL_STORE_NAME,
-        environmentId,
-        environmentId,
-      ).pipe(
-        Effect.flatMap(({ raw, fromAppsWeb }) =>
+      return readText(withDatabase, SHELL_STORE_NAME, environmentId).pipe(
+        Effect.flatMap((raw) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeOrDiscardOrchestrationCache(
@@ -429,9 +338,7 @@ export const make = Effect.gen(function* () {
                       : Option.none(),
                   ),
                 ),
-                fromAppsWeb
-                  ? Effect.void
-                  : withDatabase((db) => remove(db, SHELL_STORE_NAME, environmentId)),
+                withDatabase((db) => remove(db, SHELL_STORE_NAME, environmentId)),
               ),
         ),
         Effect.mapError(persistenceError("load-shell")),
@@ -450,14 +357,8 @@ export const make = Effect.gen(function* () {
       Effect.mapError(persistenceError("save-shell")),
     ),
     loadServerConfig: Effect.fn("EnvironmentCacheStore.loadServerConfig")(function (environmentId) {
-      return readOwnOrAppsWeb(
-        withDatabase,
-        appsWeb,
-        SERVER_CONFIG_STORE_NAME,
-        environmentId,
-        environmentId,
-      ).pipe(
-        Effect.flatMap(({ raw }) =>
+      return readText(withDatabase, SERVER_CONFIG_STORE_NAME, environmentId).pipe(
+        Effect.flatMap((raw) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeStoredServerConfig(raw).pipe(
@@ -484,11 +385,9 @@ export const make = Effect.gen(function* () {
     ),
     loadThread: Effect.fn("EnvironmentCacheStore.loadThread")(function (environmentId, threadId) {
       const key = threadKey(environmentId, threadId);
-      if (appsWeb.isMissing() && knownThreadKeys !== null && !knownThreadKeys.has(key)) {
-        return Effect.succeedNone;
-      }
-      return readOwnOrAppsWeb(withDatabase, appsWeb, THREAD_STORE_NAME, environmentId, key).pipe(
-        Effect.flatMap(({ raw, fromAppsWeb }) =>
+      if (knownThreadKeys !== null && !knownThreadKeys.has(key)) return Effect.succeedNone;
+      return readText(withDatabase, THREAD_STORE_NAME, key).pipe(
+        Effect.flatMap((raw) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeOrDiscardOrchestrationCache(
@@ -500,11 +399,9 @@ export const make = Effect.gen(function* () {
                       : Option.none(),
                   ),
                 ),
-                fromAppsWeb
-                  ? Effect.void
-                  : withDatabase((db) => remove(db, THREAD_STORE_NAME, key)).pipe(
-                      Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
-                    ),
+                withDatabase((db) => remove(db, THREAD_STORE_NAME, key)).pipe(
+                  Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
+                ),
               ),
         ),
         Effect.mapError(persistenceError("load-thread")),
@@ -525,7 +422,7 @@ export const make = Effect.gen(function* () {
             // An older copy of a thread now too large to keep would paint stale on reopen.
             yield* Option.match(encoded, {
               onNone: () =>
-                withDatabase((db) => removeRow(db, THREAD_STORE_NAME, key)).pipe(
+                withDatabase((db) => remove(db, THREAD_STORE_NAME, key)).pipe(
                   Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
                 ),
               onSome: (payload) =>
@@ -563,21 +460,15 @@ export const make = Effect.gen(function* () {
       function (environmentId, threadId) {
         threadWriteOrder.removeThread(environmentId, threadId);
         const key = threadKey(environmentId, threadId);
-        return withDatabase((db) => removeRow(db, THREAD_STORE_NAME, key)).pipe(
+        return withDatabase((db) => remove(db, THREAD_STORE_NAME, key)).pipe(
           Effect.tap(() => Effect.sync(() => knownThreadKeys?.delete(key))),
           Effect.mapError(persistenceError("remove-thread")),
         );
       },
     ),
     loadVcsRefs: Effect.fn("EnvironmentCacheStore.loadVcsRefs")(function (environmentId, cwd) {
-      return readOwnOrAppsWeb(
-        withDatabase,
-        appsWeb,
-        VCS_REFS_STORE_NAME,
-        environmentId,
-        vcsRefsKey(environmentId, cwd),
-      ).pipe(
-        Effect.flatMap(({ raw }) =>
+      return readText(withDatabase, VCS_REFS_STORE_NAME, vcsRefsKey(environmentId, cwd)).pipe(
+        Effect.flatMap((raw) =>
           typeof raw !== "string"
             ? Effect.succeedNone
             : decodeStoredVcsRefs(raw).pipe(
@@ -602,14 +493,12 @@ export const make = Effect.gen(function* () {
     ),
     removeVcsRefs: Effect.fn("EnvironmentCacheStore.removeVcsRefs")(function (environmentId, cwd) {
       return withDatabase((db) =>
-        removeRow(db, VCS_REFS_STORE_NAME, vcsRefsKey(environmentId, cwd)),
+        remove(db, VCS_REFS_STORE_NAME, vcsRefsKey(environmentId, cwd)),
       ).pipe(Effect.mapError(persistenceError("remove-vcs-refs")));
     }),
     clearVcsRefs: Effect.fn("EnvironmentCacheStore.clearVcsRefs")(function (environmentId) {
       return withDatabase((db) =>
-        markCleared(db, [clearedKey(VCS_REFS_STORE_NAME, environmentId)]).pipe(
-          Effect.andThen(removeRange(db, VCS_REFS_STORE_NAME, environmentRange(environmentId))),
-        ),
+        removeRange(db, VCS_REFS_STORE_NAME, environmentRange(environmentId)),
       ).pipe(Effect.mapError(persistenceError("clear-vcs-refs")));
     }),
     clear: Effect.fn("EnvironmentCacheStore.clear")(function (environmentId) {
@@ -620,18 +509,6 @@ export const make = Effect.gen(function* () {
           if (key.startsWith(prefix)) knownThreadKeys.delete(key);
         }
       }
-      const markEnvironmentCleared = withDatabase((db) =>
-        markCleared(
-          db,
-          [
-            SHELL_STORE_NAME,
-            THREAD_STORE_NAME,
-            SERVER_CONFIG_STORE_NAME,
-            VCS_REFS_STORE_NAME,
-            QUERY_STORE_NAME,
-          ].map((storeName) => clearedKey(storeName, environmentId)),
-        ),
-      );
       const removeRows = Effect.all(
         [
           withDatabase((db) => remove(db, SHELL_STORE_NAME, environmentId)),
@@ -644,8 +521,7 @@ export const make = Effect.gen(function* () {
         ],
         { concurrency: "unbounded", discard: true },
       );
-      return markEnvironmentCleared.pipe(
-        Effect.andThen(removeRows),
+      return removeRows.pipe(
         Effect.mapError(persistenceError("clear-environment")),
         Effect.ensuring(
           Effect.promise(() =>
@@ -721,12 +597,11 @@ const saveQuery = (
   });
 
 /**
- * client-runtime's EnvironmentQueryStore over this app's database: apps/web's per-query cache,
- * which a machine that is not connected answers from. A row only apps/web kept is read from its
- * database and copied here; apps/web's own is never changed.
+ * client-runtime's EnvironmentQueryStore over apps/web's per-query cache, which a machine that is
+ * not connected answers from.
  */
 export const makeQueryStore = Effect.gen(function* () {
-  const { withDatabase, close, appsWeb } = yield* makeDatabaseHandle;
+  const { withDatabase, close } = yield* makeDatabaseHandle;
   yield* Effect.addFinalizer(() => close);
   const fresh = (stored: unknown, environmentId: EnvironmentId, now: number) =>
     isStoredQuery(stored) &&
@@ -743,28 +618,12 @@ export const makeQueryStore = Effect.gen(function* () {
       function* (environmentId: EnvironmentId, key: string) {
         const now = yield* Clock.currentTimeMillis;
         const cacheKey = queryCacheKey(environmentId, key);
-        if (appsWeb.isMissing()) {
-          const own = fresh(
-            yield* withDatabase((db) => read(db, QUERY_STORE_NAME, cacheKey)),
-            environmentId,
-            now,
-          );
-          return Option.map(own, (entry) => entry.payload);
-        }
-        const { own: rawOwn, cleared } = yield* withDatabase((db) =>
-          readWithCleared(db, QUERY_STORE_NAME, environmentId, cacheKey),
-        );
-        const own = fresh(rawOwn, environmentId, now);
-        if (Option.isSome(own)) return Option.some(own.value.payload);
-        if (cleared) return Option.none<string>();
-        const appsWebValue = fresh(
-          yield* appsWeb.read(QUERY_STORE_NAME, cacheKey),
+        const own = fresh(
+          yield* withDatabase((db) => read(db, QUERY_STORE_NAME, cacheKey)),
           environmentId,
           now,
         );
-        if (Option.isNone(appsWebValue)) return Option.none<string>();
-        yield* save(environmentId, key, appsWebValue.value.payload, appsWebValue.value.updatedAt);
-        return Option.some(appsWebValue.value.payload);
+        return Option.map(own, (entry) => entry.payload);
       },
       Effect.catch(() => Effect.succeedNone),
     ),

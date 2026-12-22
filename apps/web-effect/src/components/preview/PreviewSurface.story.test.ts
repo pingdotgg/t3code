@@ -6,7 +6,6 @@ import { BrowserAction } from "../../domain/preview.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { Toast } from "../../ui/index.ts";
 import { CopyTextReportingFailure } from "../panel/clipboard.ts";
-import { ImportAppsWebHistory } from "./browserHistory.ts";
 import {
   captureAttachPlan,
   CommitViewport,
@@ -36,7 +35,6 @@ const props = {
 it("the Browser panel says why its headless browser cannot start until Try again, as apps/web (#50651)", () => {
   const s = Story.start(PreviewSurfaceNoDeps, props)
     .keepPending("settings")
-    .keepPending(ImportAppsWebHistory)
     .send(
       PreviewSurfaceMessage.ReportedBrowser({
         event: ServerBrowserEvent.BrowserUnavailable({ reason: "Chromium is still installing." }),
@@ -58,7 +56,6 @@ it("the page's file picker is answered here and stays open after a rejected uplo
   };
   const s = Story.start(PreviewSurfaceNoDeps, props)
     .keepPending("settings")
-    .keepPending(ImportAppsWebHistory)
     .send(
       PreviewSurfaceMessage.ReportedBrowser({
         event: ServerBrowserEvent.ChangedControl({
@@ -124,7 +121,6 @@ it("a recording past the chat's limit attaches from the recorder's bytes with it
 it("Hard reload of a page the desktop draws reloads it there, which asks before leaving, as apps/web (#51570)", () => {
   const s = Story.start(PreviewSurfaceNoDeps, props)
     .keepPending("settings")
-    .keepPending(ImportAppsWebHistory)
     .send(PreviewSurfaceMessage.ReceivedDesktopHosted({ hosted: true }))
     .send(PreviewSurfaceMessage.PickedMoreItem({ value: "hard-reload" }));
   assert.deepStrictEqual(
@@ -144,7 +140,6 @@ const sizedProps = (width: number, height: number) => ({
 const openToolbar = (width: number, height: number) =>
   Story.start(PreviewSurfaceNoDeps, sizedProps(width, height))
     .keepPending("settings")
-    .keepPending(ImportAppsWebHistory)
     .send(PreviewSurfaceMessage.ToggledDeviceToolbar());
 
 const commitKeys = (s: ReturnType<typeof openToolbar>) =>
@@ -249,7 +244,6 @@ it("the capture notice says Copied! only once the path is copied, as apps/web (#
   };
   const s = Story.start(PreviewSurfaceNoDeps, props)
     .keepPending("settings")
-    .keepPending(ImportAppsWebHistory)
     .send(PreviewSurfaceMessage.SavedCapture({ kind: "screenshot", artifact }))
     .send(PreviewSurfaceMessage.PressedCopyCapturePath())
     .resolve(CopyTextReportingFailure, "Failed to copy text to the clipboard.")
