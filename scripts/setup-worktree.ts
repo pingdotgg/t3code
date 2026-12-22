@@ -46,6 +46,11 @@ if (!projectRoot) {
   throw new Error("T3CODE_PROJECT_ROOT is not set. Run this through the t3.json setup action.");
 }
 
+// Without a global vp, use the main checkout's; this worktree has no node_modules yet.
+process.env.PATH = [process.env.PATH, NodePath.join(projectRoot, "node_modules", ".bin")].join(
+  NodePath.delimiter,
+);
+
 // Use the shell for Windows vp shims. Unattended installs need pnpm's confirmation
 // flag and closed stdin so other prompts fail. A stale lockfile must fail, not be rewritten.
 // Pipe output so the failure marker can keep its tail.
