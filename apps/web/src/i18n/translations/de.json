@@ -23868,6 +23868,13 @@
     ]
   ],
   "a1a771c26098257d": ["Verschiebe Auto-Threads von ", ["machine"]],
+  "c23239ac7f077205": [
+    ["project"],
+    " konnte nicht auf ",
+    ["target"],
+    " geklont werden: ",
+    ["reason"]
+  ],
   "d78f8a5899b5fa86": ["Verschiebe ", ["thread"], " nach ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " bleibt auf ", ["machine"]],
   "867c76cfbe1c4f99": "Kein anderer Rechner für Auto kann ihn übernehmen.",

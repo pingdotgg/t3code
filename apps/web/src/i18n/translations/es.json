@@ -23810,6 +23810,7 @@
     ]
   ],
   "a1a771c26098257d": ["Moviendo hilos automáticos fuera de ", ["machine"]],
+  "c23239ac7f077205": ["No se pudo clonar ", ["project"], " en ", ["target"], ": ", ["reason"]],
   "d78f8a5899b5fa86": ["Moviendo ", ["thread"], " a ", ["target"]],
   "b7fd613d4c8484e4": [["thread"], " se queda en ", ["machine"]],
   "867c76cfbe1c4f99": "Ninguna otra máquina disponible para Automático puede recibirlo.",

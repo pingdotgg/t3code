@@ -9,6 +9,7 @@ import {
   type MigrationThreadShell,
   eligibleMigrationTargets,
   isAvailableForAuto,
+  optionLacksProject,
   pickMigrationTarget,
   selectAutoPlacedThreadsToMigrate,
   threadIsBusyForMigration,
@@ -80,6 +81,12 @@ export interface AutoPlacementMigrationDeps<Thread extends MigrationThreadShell>
     ref: ScopedThreadRef,
   ) => Promise<Result<ReadonlyArray<ThreadHandoffOption>>>;
   readonly canRunThread: (thread: Thread, option: ThreadHandoffOption) => boolean;
+  readonly canCloneProject: (thread: Thread, option: ThreadHandoffOption) => boolean;
+  /** Clones the thread's repository there and resolves with the option as it then stands. */
+  readonly cloneProject: (
+    thread: Thread,
+    option: ThreadHandoffOption,
+  ) => Promise<ThreadHandoffOption>;
   readonly readResources: (environmentIds: ReadonlyArray<EnvironmentId>) => Promise<
     ReadonlyMap<
       EnvironmentId,
@@ -205,6 +212,7 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
       weights: beforeLookup.weights,
       isConnected: deps.isConnected,
       canRunThread: (option) => deps.canRunThread(beforeLookup.thread, option),
+      canCloneProject: (option) => deps.canCloneProject(beforeLookup.thread, option),
     });
     if (candidates.length === 0) return { kind: "no-target" };
     const resources = await deps.readResources(candidates.map((option) => option.environmentId));
@@ -213,15 +221,24 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     // machine turned Manual only. Check again right before the move, with nothing awaited between.
     const latest = stillLeaving(ref);
     if ("kind" in latest) return latest;
-    const target = pickMigrationTarget(candidates, {
+    let target = pickMigrationTarget(candidates, {
       sourceEnvironmentId: ref.environmentId,
       weights: latest.weights,
       isConnected: deps.isConnected,
       canRunThread: (option) => deps.canRunThread(latest.thread, option),
+      canCloneProject: (option) => deps.canCloneProject(latest.thread, option),
       resources,
       now: deps.now(),
     });
     if (target === null) return { kind: "no-target" };
+    if (optionLacksProject(target)) {
+      target = await deps.cloneProject(latest.thread, target);
+      const afterClone = stillLeaving(ref);
+      if ("kind" in afterClone) return afterClone;
+      if (!isAvailableForAuto(afterClone.weights, target.environmentId)) {
+        return { kind: "deferred" };
+      }
+    }
     const result = await deps.startMove(ref, target);
     if (result.ok) return { kind: "moving", target };
     if (result.refusal === "busy") return { kind: "deferred", refused: true };
