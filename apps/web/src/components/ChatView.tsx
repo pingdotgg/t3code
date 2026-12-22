@@ -4931,13 +4931,13 @@ export default function ChatView(props: ChatViewProps) {
       checkpointScopes={serverProjection?.checkpointScopes}
     >
       <div
-        data-file-workspace={inWorkspace ? "" : undefined}
+        data-file-workspace={inWorkspace ? (focusMode ? "focus" : "") : undefined}
         className={
           inWorkspace
             ? cn(
                 "grid min-h-0 min-w-0 flex-1 grid-rows-[auto_auto_minmax(0,1fr)] bg-background",
                 dockOpen
-                  ? "grid-cols-[minmax(0,1fr)_clamp(22rem,29vw,32rem)]"
+                  ? "grid-cols-[minmax(0,1fr)_min(60%,clamp(22rem,29%,32rem))]"
                   : "grid-cols-[minmax(0,1fr)]",
               )
             : "contents"

@@ -44,7 +44,9 @@ export const useWorkspaceMode = create<{
   mounted: {
     threadKey: string;
     open: (path: string, line: number | null) => void;
-    toggleSidebar: () => void;
+    exitFocus: (() => void) | null;
+    explorerVisible: boolean;
+    toggleExplorer: () => void;
     toggleAgent: () => void;
   } | null;
   reference: { key: string; file: File } | null;

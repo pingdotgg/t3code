@@ -2,7 +2,7 @@ import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { useEnvironments } from "~/state/environments";
 import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ThreadId, EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import {
   BookOpenIcon,
   ChevronDownIcon,
@@ -15,7 +15,7 @@ import {
   MessageSquareIcon,
   MinimizeIcon,
   PanelBottomIcon,
-  PanelLeftIcon,
+  FolderTreeIcon,
   PaperclipIcon,
   SquarePenIcon,
   XIcon,
@@ -25,7 +25,9 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { useRef, useLayoutEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { observeResize } from "~/lib/observeResize";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { FileExplorerPane } from "../files/FileExplorerPane";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Menu, MenuTrigger, MenuPopup, MenuItem } from "../ui/menu";
@@ -91,6 +93,7 @@ export default function WorkspaceView({
   toggleFile,
 }: Props) {
   const gt = useGT();
+  const m = useMessages();
   const projects = useProjects();
   const { environments } = useEnvironments();
   const environmentNames = new Map(environments.map((env) => [env.environmentId, env.label]));
@@ -103,12 +106,10 @@ export default function WorkspaceView({
     state.reference?.key === storageKey ? state.reference.file : null,
   );
   const { active, secondary, agent, explorer } = layout;
-  const narrow = useMediaQuery("(max-width: 1300px)");
-  const compact = useMediaQuery("(max-width: 940px)");
-  const stack = useMediaQuery("(max-width: 1080px)");
+  const [tight, setTight] = useState(false);
   const split = !focus && (ref !== null || secondary !== null);
   const showAgent = agent && !focus;
-  const showExplorer = explorer && !focus && !(showAgent && (compact || (split && narrow)));
+  const showExplorer = explorer && !focus && !(showAgent && tight);
   const project = projects.find(
     (p) => p.environmentId === preview.environmentId && p.id === preview.projectId,
   );
@@ -128,12 +129,14 @@ export default function WorkspaceView({
     setReveal((prev) => ({ path, line, id: prev.id + 1 }));
     update((prev) => openTab(prev, path));
   };
-  const toggleSidebar = useStableCallback(() => {
+  const local = projectThreads.find((t) => !t.worktreePath);
+  const exitFocus = useStableCallback(() => setFocus(false));
+  const toggleExplorer = useStableCallback(() => {
     setFocus(false);
     update((prev) => ({
       ...prev,
       explorer: !showExplorer,
-      agent: !showExplorer && (compact || (split && narrow)) ? false : prev.agent,
+      agent: !showExplorer && tight ? false : prev.agent,
     }));
   });
   const toggleAgent = useStableCallback(() => {
@@ -142,13 +145,20 @@ export default function WorkspaceView({
   });
   const openInWorkspace = useStableCallback((path: string, line: number | null) => {
     if (path !== ".") open(path, line);
-    else if (!showExplorer) toggleSidebar();
+    else if (!showExplorer) toggleExplorer();
   });
   const threadKey = scopedThreadKey(preview.threadRef);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route panel commands only while this workspace is mounted
   useLayoutEffect(() => {
     useWorkspaceMode.setState({
-      mounted: { threadKey, open: openInWorkspace, toggleSidebar, toggleAgent },
+      mounted: {
+        threadKey,
+        open: openInWorkspace,
+        exitFocus: focus ? exitFocus : null,
+        explorerVisible: showExplorer,
+        toggleExplorer,
+        toggleAgent,
+      },
     });
     const unsubscribe = useRightPanelStore.subscribe((state, prev) => {
       if (
@@ -163,7 +173,7 @@ export default function WorkspaceView({
       unsubscribe();
       useWorkspaceMode.setState({ mounted: null });
     };
-  }, [threadKey, openInWorkspace, toggleSidebar, toggleAgent]);
+  }, [threadKey, openInWorkspace, focus, exitFocus, showExplorer, toggleExplorer, toggleAgent]);
   const close = (path: string) => update((prev) => closeTab(prev, path));
   const setReference = (file: File | null) =>
     useWorkspaceMode.setState({ reference: file ? { key: storageKey, file } : null });
@@ -217,56 +227,57 @@ export default function WorkspaceView({
           if (file) setReference(file);
         }}
       />
-      <header className="drag-region col-span-full row-start-1 flex h-(--workspace-topbar-height) shrink-0 items-center justify-between gap-1 border-b bg-sidebar px-3 wco:pr-(--workspace-native-controls-inset)">
-        <div className="flex min-w-0 items-center gap-1 pl-(--workspace-controls-left)">
+      <WorkspacePageHeader
+        reserveNativeControls
+        className={cn(
+          "drag-region col-span-full row-start-1 justify-between gap-1 border-b bg-sidebar",
+          focus && "pl-(--workspace-controls-left)!",
+        )}
+      >
+        <div className="flex min-w-0 items-center gap-1">
           <FileSurfaceAction
-            label={gt`Toggle sidebar`}
+            label={gt`File explorer`}
             pressed={showExplorer}
-            onPress={toggleSidebar}
+            onPress={toggleExplorer}
           >
-            <PanelLeftIcon />
+            <FolderTreeIcon />
           </FileSurfaceAction>
+          <span className="max-w-40 truncate text-sm font-medium">{preview.projectName}</span>
           <Menu>
             <MenuTrigger className="min-w-0" render={<Button size="compact" variant="ghost" />}>
-              <FolderOpenIcon />
-              <span className="max-w-40 truncate">{preview.projectName}</span>
+              <GitBranchIcon />
+              <span className="max-w-48 truncate">
+                {branch ?? (worktree ? filename(worktree) : m(msg("Local checkout")))}
+              </span>
               <ChevronDownIcon />
             </MenuTrigger>
             <MenuPopup align="start">
-              {projects
-                .filter((p) => !p.archivedAt && !p.isScratch)
-                .map((p) => (
-                  <MenuItem
-                    key={JSON.stringify([p.environmentId, p.id])}
-                    onClick={() => {
-                      if (p === project && !worktree) return;
-                      const existing = threads.find(
-                        (t) =>
-                          t.environmentId === p.environmentId &&
-                          t.projectId === p.id &&
-                          !t.worktreePath &&
-                          !t.archivedAt &&
-                          !t.deletedAt,
-                      );
-                      if (existing) openThread(existing);
-                      else
-                        void start(scopeProjectRef(p.environmentId, p.id), {
-                          envMode: "local",
-                          worktreePath: null,
-                          branch: null,
-                          startFromOrigin: false,
-                        });
-                    }}
-                  >
-                    <FolderOpenIcon />
-                    {p.title}
-                    <span className="max-w-48 truncate text-xs text-muted-foreground">
-                      {environmentNames.get(p.environmentId)} · {p.workspaceRoot}
-                    </span>
-                  </MenuItem>
-                ))}
+              <MenuItem
+                onClick={() => {
+                  if (!worktree || !project) return;
+                  if (local) openThread(local);
+                  else
+                    void start(scopeProjectRef(project.environmentId, project.id), {
+                      envMode: "local",
+                      worktreePath: null,
+                      branch: null,
+                      startFromOrigin: false,
+                    });
+                }}
+              >
+                <FolderOpenIcon />
+                {m(msg("Local checkout"))}
+                <span className="max-w-48 truncate text-xs text-muted-foreground">
+                  {project?.workspaceRoot}
+                </span>
+              </MenuItem>
               {Array.from(worktrees, ([path, t]) => (
-                <MenuItem key={path} onClick={() => openThread(t)}>
+                <MenuItem
+                  key={path}
+                  onClick={() => {
+                    if (path !== worktree) openThread(t);
+                  }}
+                >
                   <GitBranchIcon />
                   {t.branch ?? filename(path)}
                   <span className="max-w-48 truncate text-xs text-muted-foreground">{path}</span>
@@ -307,35 +318,51 @@ export default function WorkspaceView({
             {gt`Agent`}
           </Button>
         </div>
-      </header>
-      <div className="col-start-1 row-span-2 row-start-2 flex min-h-0 min-w-0">
+      </WorkspacePageHeader>
+      <div
+        className="col-start-1 row-span-2 row-start-2 flex min-h-0 min-w-0"
+        ref={(row) => {
+          const workspace = row?.parentElement;
+          if (!workspace) return;
+          const measure = () => setTight(workspace.clientWidth <= (split ? 1300 : 940));
+          measure();
+          return observeResize(workspace, measure);
+        }}
+      >
         {showExplorer ? (
-          <aside className="flex w-[clamp(12rem,18vw,21rem)] shrink-0 flex-col border-r bg-sidebar">
-            <div className="flex h-9 items-center gap-2 border-b px-3 text-xs font-medium">
-              {gt`Files`}
-              <span className="truncate text-muted-foreground">
-                {environmentNames.get(preview.environmentId)} · {branch ?? preview.cwd}
-              </span>
+          <FileExplorerPane
+            resizable
+            edge="right"
+            storageKey="sanu.workspace.explorerWidth"
+            defaultWidthFraction={0.25}
+          >
+            <div className="flex min-w-0 flex-1 flex-col bg-sidebar">
+              <div className="flex h-9 items-center gap-2 border-b px-3 text-xs font-medium">
+                {gt`Files`}
+                <span className="truncate text-muted-foreground">
+                  {environmentNames.get(preview.environmentId)}
+                </span>
+              </div>
+              <FileBrowserPanel
+                environmentId={preview.environmentId}
+                cwd={preview.cwd}
+                projectName={preview.projectName}
+                selectedPath={active}
+                selectedPathRevealId={reveal.id}
+                onOpenFile={(path) => open(path)}
+                workspaceMutationId={preview.workspaceMutationId}
+              />
+              <div className="border-t p-2">
+                <Button size="compact" variant="ghost" onClick={chooseReference}>
+                  <BookOpenIcon />
+                  {gt`Open reference`}
+                </Button>
+              </div>
             </div>
-            <FileBrowserPanel
-              environmentId={preview.environmentId}
-              cwd={preview.cwd}
-              projectName={preview.projectName}
-              selectedPath={active}
-              selectedPathRevealId={reveal.id}
-              onOpenFile={(path) => open(path)}
-              workspaceMutationId={preview.workspaceMutationId}
-            />
-            <div className="border-t p-2">
-              <Button size="compact" variant="ghost" onClick={chooseReference}>
-                <BookOpenIcon />
-                {gt`Open reference`}
-              </Button>
-            </div>
-          </aside>
+          </FileExplorerPane>
         ) : null}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <div className={cn("flex min-h-0 flex-1", stack && showAgent && split && "flex-col")}>
+        <div className="@container/editor flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1 @max-[640px]/editor:flex-col">
             <section className="flex min-h-0 min-w-0 flex-1 flex-col">
               {!focus ? (
                 <div className="flex h-9 shrink-0 items-center border-b bg-sidebar">
@@ -405,12 +432,7 @@ export default function WorkspaceView({
               )}
             </section>
             {split && ref ? (
-              <section
-                className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col",
-                  stack && showAgent ? "border-t" : "border-l",
-                )}
-              >
+              <section className="flex min-h-0 min-w-0 flex-1 flex-col border-l @max-[640px]/editor:border-l-0 @max-[640px]/editor:border-t">
                 <div className="flex h-9 shrink-0 items-center gap-2 border-b bg-sidebar px-2 text-xs">
                   <BookOpenIcon className="size-4 shrink-0 text-warning" />
                   <span className="truncate">{gt`Reference`}</span>
@@ -433,12 +455,7 @@ export default function WorkspaceView({
                 />
               </section>
             ) : split && secondary ? (
-              <section
-                className={cn(
-                  "flex min-h-0 min-w-0 flex-1 flex-col",
-                  stack && showAgent ? "border-t" : "border-l",
-                )}
-              >
+              <section className="flex min-h-0 min-w-0 flex-1 flex-col border-l @max-[640px]/editor:border-l-0 @max-[640px]/editor:border-t">
                 <div className="flex h-9 shrink-0 items-center gap-2 border-b bg-sidebar px-2 text-xs">
                   <FileTextIcon className="size-4" />
                   <button

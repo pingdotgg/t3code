@@ -76,6 +76,7 @@ import {
   FileSearchIcon,
   FolderGit2Icon,
   FolderIcon,
+  FolderTreeIcon,
   FolderInputIcon,
   ServerIcon,
   FolderPlusIcon,
@@ -608,7 +609,7 @@ function OpenCommandPaletteDialog(props: {
             : null;
   const activeCopyThreadOrDraft =
     activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
-  const workspaceActive = useWorkspaceMode((state) => state.mounted !== null);
+  const workspace = useWorkspaceMode((state) => state.mounted);
   const mobileViewport = useMediaQuery("max-sm");
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
@@ -2000,15 +2001,26 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:workspace-view",
       searchTerms: ["workspace", "chat", "files", "editor"],
-      title: workspaceActive ? gt`Chat` : gt`Workspace`,
-      icon: workspaceActive ? (
+      title: workspace ? gt`Chat` : gt`Workspace`,
+      icon: workspace ? (
         <MessageSquareIcon className={ITEM_ICON_CLASS} />
       ) : (
         <FileSearchIcon className={ITEM_ICON_CLASS} />
       ),
       run: async () => {
-        useWorkspaceMode.setState({ enabled: !workspaceActive });
+        useWorkspaceMode.setState({ enabled: !workspace });
       },
+    });
+  }
+
+  if (workspace) {
+    actionItems.push({
+      kind: "action",
+      value: "action:workspace-explorer",
+      searchTerms: ["workspace", "files", "tree", "explorer"],
+      title: workspace.explorerVisible ? gt`Hide file explorer` : gt`Show file explorer`,
+      icon: <FolderTreeIcon className={ITEM_ICON_CLASS} />,
+      run: async () => workspace.toggleExplorer(),
     });
   }
 

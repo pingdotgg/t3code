@@ -53,7 +53,9 @@ describe("rightPanelStore", () => {
       mounted: {
         threadKey: scopedThreadKey(refA),
         open: (path, line) => reveals.push([path, line]),
-        toggleSidebar: () => {},
+        exitFocus: null,
+        explorerVisible: true,
+        toggleExplorer: () => {},
         toggleAgent: () => {
           toggles++;
         },
