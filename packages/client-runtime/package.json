@@ -219,6 +219,7 @@
     "./pull-request-stack": "./src/pullRequestStack.ts",
     "./pull-request-agent-tasks": "./src/pullRequestAgentTasks.ts",
     "./pull-request-review-drafts": "./src/pullRequestReviewDrafts.ts",
+    "./review-diff-reuse": "./src/reviewDiffReuse.ts",
     "./review-guide-tour": "./src/reviewGuideTour.ts",
     "./state/query-persistence": "./src/state/queryPersistence.ts",
     "./pull-request-markdown": "./src/pullRequestMarkdown.ts",
