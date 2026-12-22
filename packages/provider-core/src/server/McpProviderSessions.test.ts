@@ -117,6 +117,36 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 
+it.effect("a thread that is gone hands its MCP sign-in to one still waiting", () =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    const instance = ProviderInstanceId.make("codex");
+    const [archived, waiting] = [ThreadId.make("archived"), ThreadId.make("waiting")];
+    for (const threadId of [waiting, archived]) {
+      yield* sessions.set({
+        environmentId: EnvironmentId.make("env"),
+        threadId,
+        providerSessionId: threadId,
+        providerInstanceId: instance,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer token",
+        browserToolsAvailable: false,
+      });
+      yield* sessions.reportStartup(threadId, instance, "docs", {
+        canDisable: true,
+        signIn: { threadId, providerThreadId: ProviderThreadId.make(`provider-${threadId}`) },
+      });
+    }
+
+    yield* sessions.clear(archived);
+
+    assert.deepEqual(
+      (yield* sessions.startupFailures).map((failure) => failure.signIn?.threadId),
+      [waiting],
+    );
+  }).pipe(Effect.provide(McpProviderSessions.layer)),
+);
+
 describe("McpProviderSessions tool results", () => {
   const threadId = ThreadId.make("thread-tool-results");
 
