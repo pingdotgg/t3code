@@ -3,6 +3,7 @@ import {
   DeviceId,
   DeviceOperationError,
   LOCAL_DEVICE_HOST_ID,
+  ProjectId,
   ThreadId,
   type DeviceSummary,
   type ServerSettings as Settings,
@@ -150,6 +151,7 @@ const fixture = Effect.fn("fixture")(function* (
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
     readonly onPlatformAvailability?: Effect.Effect<void>;
+    readonly launchers?: DeviceService.AgentDeviceLaunchers;
   } = {},
 ) {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
@@ -393,6 +395,7 @@ const fixture = Effect.fn("fixture")(function* (
     undefined,
     () => Effect.succeed("/host.json"),
     installTool,
+    options.launchers,
   ).pipe(
     Effect.provide(NodeCrypto.layer),
     Effect.provideService(DeviceHost.DeviceHost, host),
@@ -462,6 +465,64 @@ describe("device setup consent", () => {
         sessions: [],
       });
       expect(starts.at(-1)).toBe("stop");
+    }),
+  );
+  it.effect("a project losing agent access ends only its own agent sessions", () =>
+    Effect.gen(function* () {
+      const launchers = new Set<string>();
+      const { service, settings, agentStops } = yield* fixture(
+        undefined,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        {
+          launchers: {
+            bind: ({ session }) =>
+              Effect.sync(() => launchers.add(session)).pipe(Effect.as(session)),
+            prune: (live) =>
+              Effect.sync(() => {
+                for (const session of launchers) if (!live.has(session)) launchers.delete(session);
+              }),
+          },
+        },
+      );
+      const first = ProjectId.make("first");
+      const second = ProjectId.make("second");
+      const allow = (projectId: ProjectId, enableAgentDeviceAccess: boolean) =>
+        settings.updateSettings({
+          projectSettingsOverrides: { [projectId]: { enableAgentDeviceAccess } },
+        });
+      yield* settings.updateSettings({ enableDeviceSupport: true });
+      yield* allow(first, true);
+      yield* allow(second, true);
+      yield* service.list;
+      const bind = Effect.fnUntraced(function* (projectId: ProjectId) {
+        const threadId = ThreadId.make(`thread-${projectId}`);
+        const { deviceId, hostId } = yield* service.open({
+          threadId,
+          deviceId: DeviceId.make("Pixel_API_35"),
+          platform: "android",
+        });
+        const target = { threadId, projectId, hostId, deviceId };
+        const { args } = yield* service.agentTarget(target);
+        return Option.getOrThrow(yield* service.agentLauncher({ ...target, targetArgs: args }));
+      });
+      const firstLauncher = yield* bind(first);
+      const secondLauncher = yield* bind(second);
+      expect(launchers).toEqual(new Set([firstLauncher, secondLauncher]));
+
+      yield* allow(first, false);
+      yield* service.syncSettings;
+      expect(launchers).toEqual(new Set([secondLauncher]));
+      expect(agentStops).toEqual([]);
+      expect(yield* service.agentReadinessIfSupported(undefined, first)).toBeNull();
+
+      yield* allow(second, false);
+      yield* service.syncSettings;
+      expect(launchers).toEqual(new Set());
+      expect(agentStops).toEqual(["stop"]);
     }),
   );
   it.effect("listing and provider startup do not start helpers before consent", () =>
