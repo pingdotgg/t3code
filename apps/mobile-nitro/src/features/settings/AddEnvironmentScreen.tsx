@@ -1,3 +1,8 @@
+import {
+  hostExpansionWarning,
+  nativeHostWarningDeadline,
+} from "@t3tools/client-runtime/connection-host";
+import { useDeadlinePassed } from "../../state/threadList.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -54,6 +59,9 @@ export function AddEnvironmentScreen() {
   const linkedPairingUrl = params?.pairingUrl ?? "";
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
+  const [warnAfter, setWarnAfter] = useState<number | null>(null);
+  const delayPassed = useDeadlinePassed(warnAfter);
+  const warning = warnAfter === null || delayPassed ? hostExpansionWarning(host) : null;
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
@@ -69,6 +77,7 @@ export function AddEnvironmentScreen() {
   const connectDisabled = connecting || host.trim() === "";
 
   const fill = (next: { readonly host: string; readonly code: string }) => {
+    setWarnAfter(null);
     setHost(next.host);
     setCode(next.code);
     setFieldsKey((key) => key + 1);
@@ -87,7 +96,10 @@ export function AddEnvironmentScreen() {
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
     if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    else {
+      setWarnAfter(nativeHostWarningDeadline(host, value));
+      setHost(value);
+    }
     setError(null);
   };
 
@@ -292,6 +304,17 @@ export function AddEnvironmentScreen() {
               }}
             />
           </View>
+          {warning ? (
+            <Text
+              fontSize={14}
+              lineHeight={20}
+              color={theme.warningForeground}
+              numberOfLines={0}
+              layout={{ paddingLeft: 16, paddingRight: 16 }}
+            >
+              {m(warning)}
+            </Text>
+          ) : null}
           <Text
             fontSize={14}
             lineHeight={20}

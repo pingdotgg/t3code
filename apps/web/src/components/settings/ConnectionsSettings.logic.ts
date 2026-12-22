@@ -1,4 +1,4 @@
-import { parseUrl } from "@t3tools/shared/url";
+import { pairingHostForDisplay } from "@t3tools/client-runtime/connection-host";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as DateTime from "effect/DateTime";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -181,23 +181,6 @@ export function formatAccessTimestamp(value: string, timestampFormat: TimestampF
   return formatDateTimeTimestamp(value, timestampFormat) || value;
 }
 
-// Inspect the typed authority before URL parsing expands e.g. 192.168.1 to 192.168.0.1.
-// Only describe the possible destination. SSH may resolve the original text as an alias.
-export function abbreviatedIpv4(input: string) {
-  const authority = input
-    .trim()
-    .replace(/^(?:[a-z][a-z\d+.-]*:)?\/\//iu, "")
-    .split(/[/?#]/u, 1)[0]!;
-  const host = authority
-    .slice(authority.lastIndexOf("@") + 1)
-    .replace(/:\d*$/u, "")
-    .replace(/^\[(.+)\]$/u, "$1")
-    .trim();
-  if (!/^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){0,3}\.?$/iu.test(host)) return null;
-  const url = parseUrl(`http://${host}`);
-  return url && url.hostname !== host.replace(/\.$/u, "") ? { host, address: url.hostname } : null;
-}
-
 function decodeSshUriUsername(value: string): string {
   try {
     return decodeURIComponent(value);
@@ -291,13 +274,8 @@ export function parsePairingUrlFields(
 
     const pairingCode = getPairingTokenFromUrl(url);
     if (!pairingCode) return null;
-    // Keep the typed host visible alongside the warning, without copying credentials or the token.
-    const abbreviation = abbreviatedIpv4(trimmed);
     return {
-      host:
-        abbreviation?.address === url.hostname
-          ? url.origin.replace(url.hostname, abbreviation.host)
-          : url.origin,
+      host: pairingHostForDisplay(trimmed, url),
       pairingCode,
     };
   } catch {

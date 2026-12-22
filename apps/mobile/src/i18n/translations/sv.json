@@ -3603,6 +3603,7 @@
   "306dc7a7b3d1ea18": [["host"], " frös i ", ["seconds"], " s"],
   "3fefb8cc98706b0e": ["Processorn är överbelastad (belastning ", ["load"], " på ", ["cpuCount", "plural", { "one": [["cpuCount"], " kärna"], "other": [["cpuCount"], " kärnor"] }], ")."],
   "c8b5aa11f271a13f": ["T3 Code på ", ["host"], " var för upptagen för att svara."],
+  "af8f76679ef37129": ["Den här adressen kan tolkas som ", ["address"], "."],
   "8abbb805af80b2a5": "Uppgifterna för parkopplingen är ogiltiga.",
   "f0d1a3ad1f6a872f": ["Den adressen leder till ", ["host"], ", en annan dator. Lägg till den som en egen miljö i stället."],
   "9e0bfb0117e752dd": "Miljöns URL är ogiltig.",

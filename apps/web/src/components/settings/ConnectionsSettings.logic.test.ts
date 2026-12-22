@@ -2,7 +2,6 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { ServerClientSessionRecord } from "~/environments/primary";
 import {
-  abbreviatedIpv4,
   isServerNetworkAccessible,
   resolveCurrentOriginPairingUrl,
   resolveLocalVersionStatusLabel,
@@ -156,20 +155,4 @@ describe("summarizeAuthorizedClients", () => {
     expect(summarizeAuthorizedClients(null, false)).toBeNull();
     expect(summarizeAuthorizedClients({ sessions: [], links: [] }, false)).toBe("0 clients");
   });
-});
-
-it.each([
-  ["ssh://u@1.2.3/", "1.2.0.3"],
-  ["[1.2.3]:22", "1.2.0.3"],
-  ["127.1.", "127.0.0.1"],
-  ["1.2.3:", "1.2.0.3"],
-  ["3232235777", "192.168.1.1"],
-  ["0177.0.0.1", "127.0.0.1"],
-  ["0x7f.1", "127.0.0.1"],
-  ["999.1", null],
-  ["https://192.168.0.1:3773", null],
-  ["[::1]:22", null],
-  ["devbox", null],
-] as const)("checks IPv4 expansion for %s", (input, expected) => {
-  expect(abbreviatedIpv4(input)?.address ?? null).toBe(expected);
 });

@@ -1,3 +1,8 @@
+import {
+  hostExpansionWarning,
+  nativeHostWarningDeadline,
+} from "@t3tools/client-runtime/connection-host";
+import { useDeadlinePassed } from "../../lib/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
@@ -100,6 +105,9 @@ function PairingForm({
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
+  const [warnAfter, setWarnAfter] = useState<number | null>(null);
+  const delayPassed = useDeadlinePassed(warnAfter);
+  const warning = warnAfter === null || delayPassed ? hostExpansionWarning(hostInput) : null;
   const [codeInput, setCodeInput] = useState(initialPairing.code);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -140,6 +148,7 @@ function PairingForm({
 
   const handleHostChange = (value: string) => {
     const pairing = parsePairingUrl(value);
+    setWarnAfter(pairing.code ? null : nativeHostWarningDeadline(hostInput, value));
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
@@ -181,6 +190,7 @@ function PairingForm({
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
       const { host, code } = parsePairingUrl(pairingUrl);
+      setWarnAfter(null);
       setHostInput(host);
       setCodeInput(code);
       onChangeConnectionPairingUrl(pairingUrl);
@@ -312,6 +322,14 @@ function PairingForm({
                 }}
               />
             </View>
+            {warning ? (
+              <Text
+                accessibilityLiveRegion="polite"
+                className="px-4 text-sm leading-normal text-warning-foreground"
+              >
+                {m(warning)}
+              </Text>
+            ) : null}
             <Text
               accessibilityLiveRegion="polite"
               className={cn(

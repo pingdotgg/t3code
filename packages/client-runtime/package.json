@@ -68,6 +68,7 @@
     "./scheduled-task-time-zone": "./src/scheduledTaskTimeZone.ts",
     "./scheduled-task-model": "./src/scheduledTaskModel.ts",
     "./scheduled-task-worktree": "./src/scheduledTaskWorktree.ts",
+    "./connection-host": "./src/connection/hostInput.ts",
     "./connection": "./src/connection/index.ts",
     "./authorization": "./src/authorization/index.ts",
     "./connect-device-notices": "./src/connectDeviceNotices.ts",
