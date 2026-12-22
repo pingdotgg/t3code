@@ -16,6 +16,7 @@ import {
   type CodexArtifactTemplate,
 } from "./codexArtifactTemplates.ts";
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
+import { blankCodexQuestionDelimiters } from "./codexQuestionBlocks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 
 const COLON = 58;
@@ -361,6 +362,7 @@ export function renderCodexInlineDirectivesAsMarkdown(
   markdown: string,
   { gfm = false }: { gfm?: boolean } = {},
 ): string {
+  markdown = blankCodexQuestionDelimiters(markdown);
   if (
     !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
     !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`)
@@ -380,6 +382,7 @@ export function renderCodexInlineDirectivesAsMarkdown(
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {
+  markdown = blankCodexQuestionDelimiters(markdown, "");
   if (!hasCodexDirectiveMarker(markdown)) return markdown;
 
   return renderDirectiveMatches(markdown, (match) => {

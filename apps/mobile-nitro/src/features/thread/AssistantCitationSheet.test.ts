@@ -37,6 +37,13 @@ describe("AssistantCitationSheet helpers", () => {
     expect(passages[2]?.text).toBe("Third.");
   });
 
+  it("does not offer the delimiters of a Codex question block", () => {
+    const markdown = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+    const passages = extractQuotablePassages(markdown);
+    expect(passages.map((passage) => passage.text)).toEqual(["How often?"]);
+    expect(markdown.slice(passages[0]!.start, passages[0]!.end)).toBe("How often?");
+  });
+
   it("checks draft length limit with citations", () => {
     expect(assistantCitationDraftWithinLimit("Short reply")).toBe(true);
     expect(assistantCitationDraftWithinLimit("a".repeat(200_000))).toBe(false);

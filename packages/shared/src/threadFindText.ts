@@ -6,6 +6,7 @@ import {
   type InlineSkill,
 } from "./inlineSkills.ts";
 import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
+import { blankCodexQuestionDelimiters } from "./codexQuestionBlocks.ts";
 import {
   artifactTemplateFromHastProperties,
   codexArtifactTemplatePresentationLabel,
@@ -188,6 +189,7 @@ function markdownThreadFindText(
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
   if (fast !== null) return fast;
+  markdown = blankCodexQuestionDelimiters(markdown);
   const renderer = renderInsights
     ? lineBreaks
       ? (insightBreaksProcessor ??= assistantTextProcessor(true, true))

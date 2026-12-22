@@ -404,3 +404,10 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
 });
+
+it("excludes the delimiters of a Codex question block", () => {
+  const text = ":::question_for_user{recommend=1}\n\n### How often?\n\n:::";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "How often?",
+  ]);
+});

@@ -106,6 +106,9 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe("See app.ts line 12, then run the tests.");
+  expect(
+    readAloudText(":::question_for_user{recommend=1}\n\nHow often?\n\n:::\n\nPick one.", true),
+  ).toBe(readAloudText("How often?\n\nPick one.", true));
 });
 
 it("reads shortcut symbols as key names, leaving arrows in prose to the voice", () => {

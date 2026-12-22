@@ -9,6 +9,7 @@ import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
+import { blankCodexQuestionDelimiters } from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
@@ -1677,6 +1678,7 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
 
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
+  text = blankCodexQuestionDelimiters(text);
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {

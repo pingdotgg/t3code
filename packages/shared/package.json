@@ -167,6 +167,7 @@
     "./oauthCallback": "./src/oauthCallback.ts",
     "./codexArtifactTemplates": "./src/codexArtifactTemplates.ts",
     "./codexFileCitations": "./src/codexFileCitations.ts",
+    "./codexQuestionBlocks": "./src/codexQuestionBlocks.ts",
     "./codexMarkdownDirectives": "./src/codexMarkdownDirectives.ts",
     "./markdownGithubAlerts": "./src/markdownGithubAlerts.ts",
     "./markdownChunks": "./src/markdownChunks.ts",

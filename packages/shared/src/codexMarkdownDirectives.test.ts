@@ -184,3 +184,38 @@ describe("directive copy adapter", () => {
     );
   });
 });
+
+describe("Codex question blocks", () => {
+  const question = "### How often?\n\n1. **Weekly**\n   _Every Friday._";
+  const blank = (line: string) => " ".repeat(line.length);
+  const opener = ":::question_for_user{recommend=1}";
+
+  it("blanks the delimiters for native renderers, keeping every other offset", () => {
+    expect(renderCodexInlineDirectivesAsMarkdown(`Hi\n\n${opener}\n${question}\n:::\n\nBye`)).toBe(
+      `Hi\n\n${blank(opener)}\n${question}\n   \n\nBye`,
+    );
+    // The closing line has not streamed in yet.
+    expect(renderCodexInlineDirectivesAsMarkdown(`${opener}\r\n${question}`)).toBe(
+      `${blank(opener)}\r\n${question}`,
+    );
+  });
+
+  it("keeps delimiters in code, and those of other containers", () => {
+    for (const markdown of [
+      `\`\`\`md\n${opener}\n:::\n\`\`\``,
+      `- ~~~\n  ${opener}\n  :::\n  ~~~`,
+      `Codex writes \`${opener}\` first.\n\n:::`,
+      ":::question_for_users\n\n:::",
+    ]) {
+      expect(renderCodexInlineDirectivesAsMarkdown(markdown)).toBe(markdown);
+    }
+    const nested = `${opener}\n\`\`\`\n:::\n\`\`\`\n:::\n\n:::`;
+    expect(renderCodexInlineDirectivesAsMarkdown(nested)).toBe(
+      `${blank(opener)}\n\`\`\`\n:::\n\`\`\`\n   \n\n:::`,
+    );
+  });
+
+  it("copies the question without them", () => {
+    expect(renderCodexDirectivesForCopy(`${opener}\n${question}\n:::`)).toBe(`\n${question}\n`);
+  });
+});
