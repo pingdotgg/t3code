@@ -15,9 +15,11 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URI
 import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
@@ -50,6 +52,8 @@ class T3NativeControlsModule : Module() {
     AsyncFunction("dpopKeyMatches", T3DpopKeys::matches)
 
     AsyncFunction("signDpop") { key: ByteArray, input: ByteArray -> T3DpopKeys.sign(key, input) }
+
+    AsyncFunction("compressText", ::compressText)
 
     AsyncFunction("decompressText", ::decompressText)
 
@@ -151,6 +155,12 @@ class T3NativeControlsModule : Module() {
       val context = appContext.reactContext ?: error("The app is not active.")
       T3ApkUpdater.installApk(context, filePath)
     }.runOnQueue(Queues.MAIN)
+  }
+
+  private fun compressText(text: String): ByteArray {
+    val data = ByteArrayOutputStream()
+    GZIPOutputStream(data).use { it.write(text.toByteArray()) }
+    return data.toByteArray()
   }
 
   private fun decompressText(data: ByteArray): String =
