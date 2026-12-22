@@ -165,8 +165,7 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
  * Whether uploads reach the server with no relay, tunnel, or forward between. Only then may a
  * file pass the usual size cap, and the server checks the same from its side.
  *
- * `tailscalePeer` is the server's word that this socket's peer has a Tailscale address. A name
- * alone cannot show that: a short MagicDNS name such as `desk` can also resolve on the LAN.
+ * The server can confirm a Tailscale peer even when the client dials a custom domain.
  */
 export function isDirectUploadConnection(
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
@@ -176,10 +175,21 @@ export function isDirectUploadConnection(
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
   try {
     const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
-    return kind === "loopback" || kind === "tailnet" || kind === "vpn";
+    return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
   } catch {
     return false;
   }
+}
+
+/** The kind of route that holds uploads to the usual size cap; null when direct or not connected. */
+export type IndirectUploadRoute = "t3-connect" | "other";
+
+export function indirectUploadRoute(
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  tailscalePeer = false,
+): IndirectUploadRoute | null {
+  if (connection === null || isDirectUploadConnection(connection, tailscalePeer)) return null;
+  return connection.target._tag === "RelayConnectionTarget" ? "t3-connect" : "other";
 }
 
 /** A loopback or LAN host answers within a few seconds or is not there. */

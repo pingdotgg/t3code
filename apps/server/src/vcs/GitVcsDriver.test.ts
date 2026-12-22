@@ -752,6 +752,23 @@ it.effect.each([
       fs.remove(path.join(cwd, "nested/.git"), { recursive: true }),
   },
   {
+    name: "an unpopulated submodule was bumped in HEAD",
+    reuses: true,
+    setup: ({ fs, path, cwd, git }: CaptureIndexChange) =>
+      fs
+        .makeDirectory(path.join(cwd, "sub"))
+        .pipe(
+          Effect.andThen(
+            git(["update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},sub`]),
+          ),
+          Effect.andThen(git(["commit", "--quiet", "-m", "add unpopulated submodule"])),
+        ),
+    change: ({ git }: CaptureIndexChange) =>
+      git(["update-index", "--cacheinfo", `160000,${"2".repeat(40)},sub`]).pipe(
+        Effect.andThen(git(["commit", "--quiet", "-m", "bump unpopulated submodule"])),
+      ),
+  },
+  {
     name: "an untracked repository switched to an unborn branch",
     reuses: false,
     setup: makeNestedRepository,
@@ -1798,6 +1815,48 @@ it.effect.each(["committed", "prepared", "configured hook", "unborn"] as const)(
         parents,
         head !== "unborn" ? [(yield* git(["rev-parse", "HEAD"])).stdout.trim()] : [],
       );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each(["ignored", "ordinary", "ignored beside a large import"])(
+  "restores a staged %s addition present before the turn",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, root);
+      yield* git(["worktree", "add", "-b", "task", cwd]);
+      const file = path.join(cwd, "fixture.json");
+      if (kind === "ignored beside a large import") {
+        // Quoted as octal, each set of paths lists more than the 16 MiB output cap: one is
+        // committed and later ignored, the other a staged import.
+        const deep = path.join(...Array.from({ length: 12 }, () => "記事資料集目録".repeat(12)));
+        for (const folder of ["committed", "imported"]) {
+          yield* fs.makeDirectory(path.join(cwd, folder, deep), { recursive: true });
+          for (let index = 0; index < 1500; index++) {
+            yield* fs.writeFileString(path.join(cwd, folder, deep, `${index}.txt`), "x\n");
+          }
+          yield* git(["-C", cwd, "add", "--", folder]);
+          if (folder === "committed") yield* git(["-C", cwd, "commit", "-qm", "committed"]);
+        }
+      }
+      if (kind !== "ordinary") {
+        yield* fs.writeFileString(
+          path.join(root, ".git", "info", "exclude"),
+          "fixture.json\ncommitted/\n",
+        );
+      }
+      yield* fs.writeFileString(file, "[]\n");
+      yield* git(["-C", cwd, "add", "-f", "fixture.json"]);
+      assert.equal((yield* git(["-C", cwd, "show", ":fixture.json"])).stdout, "[]\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "turn edit\n");
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      assert.isTrue(yield* fs.exists(file));
+      assert.equal(yield* fs.readFileString(file), "[]\n");
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

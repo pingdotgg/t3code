@@ -1,7 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   ContextTransferId,
   EnvironmentId,
+  GitRefName,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -135,6 +137,17 @@ const planFork = (
 it.effect("resets a fork's pin, snooze, settle and delegation state but keeps its origin", () =>
   Effect.gen(function* () {
     const linkOrigin = { sessionId: "mcp-session:fork-source", label: "Linked laptop" };
+    const watch = {
+      startedAt: "2026-06-10T12:00:00.000Z",
+      headSha: "abc123",
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: "2026-06-10T12:00:00.000Z",
+      remarkIds: [],
+      conflicting: false,
+      wakes: 0,
+    };
     const sourceThread: OrchestrationV2AppThread = {
       ...makeSourceThread(),
       lastSnoozeWakeAt: snoozedAt,
@@ -165,6 +178,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
           linkedAt: "2026-06-10T12:00:00.000Z",
           snapshot: null,
           stack: null,
+          watch,
+          endedWatch: watch,
         },
       ],
       historyOrigin: "v1_import",
@@ -186,6 +201,8 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.equal(result.targetThread.pullRequests?.[0]?.number, 42);
     assert.isUndefined(result.targetThread.pullRequests?.[0]?.reviewTarget);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.watch);
+    assert.isUndefined(result.targetThread.pullRequests?.[0]?.endedWatch);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.isUndefined(result.targetThread.handoff);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
@@ -209,6 +226,54 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
       threadId: sourceThreadId,
       runId: sourceRunId,
     });
+  }),
+);
+
+it.effect("does not carry the source's rollback, limit recovery, move or title job state", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceThread: OrchestrationV2AppThread = {
+      ...makeSourceThread(),
+      rollbackRequestId: CommandId.make("command:source-rollback"),
+      rollbackFailure: {
+        requestId: CommandId.make("command:source-rollback-failed"),
+        message: "Rollback failed",
+      },
+      rollbackUnrestored: {
+        requestId: CommandId.make("command:source-rollback-unrestored"),
+        repositories: ["repo-a"],
+      },
+      limitRecovery: {
+        runId: sourceRunId,
+        resetAt: "2026-07-25T09:00:00.000Z",
+        autoResume: true,
+      },
+      movedSubagentBranches: [GitRefName.make("subagent/source-branch")],
+      unsettledAt: sourceCreatedAt,
+      lastTitleRegeneration: {
+        requestId: CommandId.make("command:source-title"),
+        completedAt: snoozedAt,
+        status: "renamed",
+      },
+    };
+    const result = yield* planFork(sourceRun, {
+      ...makeSourceProjection(sourceRun),
+      thread: sourceThread,
+    });
+
+    const sourceOnlyFields = [
+      "rollbackRequestId",
+      "rollbackFailure",
+      "rollbackUnrestored",
+      "limitRecovery",
+      "movedSubagentBranches",
+      "unsettledAt",
+      "lastTitleRegeneration",
+    ] as const;
+    assert.deepEqual(
+      sourceOnlyFields.filter((field) => result.targetThread[field] != null),
+      [],
+    );
   }),
 );
 
