@@ -188,6 +188,7 @@ import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
+  readPasteAsText,
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
@@ -270,7 +271,7 @@ export interface ComposerPromptEditorProps {
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
-    readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
+    readClipboard: (pasteAsText: boolean) => PastedComposerClipboard,
   ) => void;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
 }
@@ -2219,11 +2220,13 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const onClipboardPasteCapture = (event: React.ClipboardEvent<HTMLElement>) => {
-    onPaste(event, (plainTextOnly) => {
-      const paste = readPastedComposerClipboard(
-        event.clipboardData,
-        plainTextOnly || literalText || (editor !== null && pastesIntoCode(editor.view)),
-      );
+    onPaste(event, (pasteAsText) => {
+      const paste = pasteAsText
+        ? readPasteAsText(event.clipboardData)
+        : readPastedComposerClipboard(
+            event.clipboardData,
+            literalText || (editor !== null && pastesIntoCode(editor.view)),
+          );
       capturedPastes.current.set(event.nativeEvent, paste);
       return paste;
     });
