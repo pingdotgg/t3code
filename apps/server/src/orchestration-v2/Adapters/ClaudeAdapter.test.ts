@@ -12036,19 +12036,17 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* denied(h, { agentID: "member-d" });
         yield* denied(h, { agentID: WORKFLOW.taskId });
 
-        // An update that names no state, or only counts, keeps both starts. A state Claude is not
-        // known to send ends A's start alone, until A reports its start again.
-        yield* progress(
-          { ...memberA, state: undefined, tokens: 5 },
-          { ...memberB, state: undefined },
-        );
+        // `progress`, an update that names no state, or one that only counts keeps both starts. A
+        // state Claude is not known to send ends A's start alone, until A reports its start again.
+        yield* progress({ ...memberA, state: "progress" }, { ...memberB, state: undefined });
+        yield* progress({ ...memberA, state: undefined, tokens: 5 }, memberB);
         yield* h.claude.emitAndWait(
           F.taskProgress({ ...WORKFLOW, description: "Look", usage: { total_tokens: 9 } }),
         );
         yield* accepted(
           h,
           yield* ask(h, { agentID: "member-a", toolUseID: "toolu-child-kept" }),
-          "an update that names no state ended the start",
+          "an update of a member that still runs ended its start",
         );
         yield* progress({ ...memberA, state: "other" }, memberB);
         yield* withdrawn(h, a);
@@ -12063,13 +12061,14 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         yield* withdrawn(h, startedAgain);
         yield* accepted(h, b);
 
-        // B's start does not carry over to a new attempt; that one needs its own `start`.
+        // B's start does not carry over to a new attempt; that one needs its own, which a throttled
+        // snapshot can report as `progress`.
         const retriedB = { ...memberB, attempt: 2, agentId: "member-b2", startedAt: 9 };
         const settledA = { ...memberA, state: "done" };
         yield* progress(settledA, { ...retriedB, state: undefined });
         yield* denied(h, { agentID: "member-b" });
         yield* denied(h, { agentID: "member-b2" });
-        yield* progress(settledA, retriedB);
+        yield* progress(settledA, { ...retriedB, state: "progress" });
         const b2 = yield* ask(h, { agentID: "member-b2" });
         assert.isDefined(b2.pending);
         // A frame of the attempt before it says nothing about this one.

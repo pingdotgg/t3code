@@ -19,6 +19,8 @@ export function hasClaudeWorkflowSnapshot(
 const AGENT_STATES: Record<string, OrchestrationV2WorkflowAgent["state"] | undefined> = {
   queued: "queued",
   start: "running",
+  // From the member's first tool call on.
+  progress: "running",
   done: "completed",
   error: "failed",
 };
@@ -227,10 +229,10 @@ export const claudeWorkflowMemberRun = (member: {
 }) => `${member.attempt ?? 1}:${member.agentId}:${member.startedAt}`;
 
 /**
- * The attempt of each member, by index, that a frame reported as `start` with a start time and an
- * agent id; a missing or unfamiliar state only displays as running. A member keeps its entry while
- * the merged workflow shows that same attempt running and no frame of that attempt names a state
- * Claude is not known to send, so a start never passes to its replacement.
+ * The attempt of each member, by index, that a frame reported as `start` or `progress` with a start
+ * time and an agent id; a missing or unfamiliar state only displays as running. A member keeps its
+ * entry while the merged workflow shows that same attempt running and no frame of that attempt
+ * names a state Claude is not known to send, so a start never passes to its replacement.
  */
 export function startedClaudeWorkflowRuns(input: {
   readonly previous: ReadonlyMap<number, string> | undefined;
@@ -247,18 +249,20 @@ export function startedClaudeWorkflowRuns(input: {
   for (const entry of hasClaudeWorkflowSnapshot(message) ? message.workflow_progress : []) {
     const agent = text(field(entry, "type")) === "workflow_agent" ? parseAgent(entry) : null;
     if (agent === null) continue;
-    const state = field(entry, "state");
-    if (state === "start") {
+    const reportedState = field(entry, "state");
+    const state =
+      typeof reportedState === "string" && Object.hasOwn(AGENT_STATES, reportedState)
+        ? AGENT_STATES[reportedState]
+        : undefined;
+    // Claude throttles snapshots, so the first one that names a member can already say `progress`.
+    if (state === "running") {
       // An answer reused from an earlier run is reported as a member, but nothing runs for it.
       if (agent.cached === true || agent.agentId === undefined || agent.startedAt === undefined) {
         continue;
       }
       // A start that names no attempt is the first one, never the attempt the member is on now.
       reported.set(agent.index, { run: claudeWorkflowMemberRun(agent) });
-    } else if (
-      state !== undefined &&
-      !(typeof state === "string" && Object.hasOwn(AGENT_STATES, state))
-    ) {
+    } else if (state === undefined && reportedState !== undefined) {
       reported.set(agent.index, { attempt: agent.attempt });
     }
   }
