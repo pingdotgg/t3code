@@ -3,7 +3,6 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
-  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -61,17 +60,6 @@ export class AnalyticsDevice extends Context.Reference<{
 export class TimelineHistoryGaps extends Context.Reference<boolean>(
   "@t3tools/client-runtime/platform/capabilities/TimelineHistoryGaps",
   { defaultValue: () => false },
-) {}
-
-/**
- * Whether the client will reopen this thread at a remembered row above its end. Such an open
- * must start from the saved page, which can hold that row.
- */
-export class ThreadOpensAwayFromEnd extends Context.Reference<(ref: ScopedThreadRef) => boolean>(
-  "@t3tools/client-runtime/platform/capabilities/ThreadOpensAwayFromEnd",
-  {
-    defaultValue: () => () => false,
-  },
 ) {}
 
 export class ClientPresentation extends Context.Service<

@@ -641,7 +641,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
   }),
 );
 
-it.effect("answers the end of each named thread in one response", () =>
+it.effect("answers the latest page of each named thread in one response", () =>
   Effect.gen(function* () {
     let allowed = true;
     const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
@@ -724,29 +724,28 @@ it.effect("answers the end of each named thread in one response", () =>
     };
     yield* eventSink.write({ events: [...seed("long", 9), ...seed("short", 1)] });
 
-    const request = Effect.promise(() =>
-      handler(
-        new Request(
-          "http://localhost/api/orchestration/first-looks?threadIds=long&threadIds=missing&threadIds=short",
-          { headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT } },
+    const options =
+      "deferWork=1&deferTurns=1&compactTurnItems=1&dedupeBodies=1&compactIds=1&compactItemBodies=1&pruneOffWindowMessages=1";
+    const get = (path: string) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/${path}`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
         ),
-      ),
-    );
+      );
+    const request = get(`latest-pages?threadIds=long&threadIds=missing&threadIds=short&${options}`);
     const response = yield* request;
     expect(response.status).toBe(200);
-    const body = (yield* Effect.promise(() => response.json())) as { looks: Array<unknown> };
-    const [long, short] = body.looks.map((look) => decodeBoundedThreadSnapshot(look));
-    expect(body.looks).toHaveLength(2);
-    expect(short!.projection.thread.id).toBe("short");
-    expect(short!.hasMoreHistory).toBe(false);
-
-    // Whole turns from the end, and a cursor for the rest.
-    const rows = long!.projection.visibleTurnItems.map((row) => row.item);
-    expect(rows.at(-1)).toMatchObject({ type: "assistant_message", text: "Reply 8" });
-    expect(rows[0]!.type).toBe("user_message");
-    expect(rows.length).toBeLessThanOrEqual(12);
-    expect(long!.hasMoreHistory).toBe(true);
-    expect(long!.historyCursor).not.toBeNull();
+    const body = (yield* Effect.promise(() => response.json())) as { pages: Array<unknown> };
+    // Each is the page the thread's own request answers, so saving one is saving the other.
+    for (const [index, id] of ["long", "short"].entries()) {
+      const single = yield* get(`threads/${id}/bounded?${options}`);
+      expect(body.pages[index]).toEqual(yield* Effect.promise(() => single.json()));
+    }
+    expect(body.pages).toHaveLength(2);
+    const long = decodeBoundedThreadSnapshot(body.pages[0]);
+    expect(long.projection.visibleTurnItems.at(-1)?.item).toMatchObject({ text: "Reply 8" });
 
     allowed = false;
     expect((yield* request).status).toBe(403);

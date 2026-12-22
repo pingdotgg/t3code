@@ -3,7 +3,6 @@ import type { M } from "gt-i18n";
 import {
   EnvironmentAuthorizationError,
   isOrchestrationV2WorkActive,
-  MAX_THREAD_FIRST_LOOKS,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetThreadProjectionError,
   type OrchestrationV2ThreadDetailSnapshot,
@@ -345,12 +344,22 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     threadId,
     services.historyGap ? { historyGap: true } : undefined,
   );
-  if (result._tag !== "present" || result.history === undefined) return;
-  const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
-  if (!shouldPersistThread(result.snapshot.projection, history)) return;
-  yield* services.cache.saveThreadIfNewer(
-    supervisor.target.environmentId,
-    snapshotToPersist(result.snapshot.snapshotSequence, result.snapshot.projection, history, true),
+  if (result._tag !== "present") return;
+  yield* saveThreadPage(supervisor.target.environmentId, result, unheld, services.cache);
+});
+
+const saveThreadPage = Effect.fnUntraced(function* (
+  environmentId: EnvironmentIdType,
+  page: ThreadSnapshotLoader.ThreadSnapshotPage,
+  unheld: () => boolean,
+  cache: Persistence.EnvironmentCacheStore["Service"],
+) {
+  if (page.history === undefined) return;
+  const history = historyMetaFromSnapshot({ ...page.snapshot, ...page.history });
+  if (!shouldPersistThread(page.snapshot.projection, history)) return;
+  yield* cache.saveThreadIfNewer(
+    environmentId,
+    snapshotToPersist(page.snapshot.snapshotSequence, page.snapshot.projection, history, true),
     unheld,
   );
 });
@@ -358,8 +367,6 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
-  /** Hands over the thread's first look, if one is held: this open is its only use. */
-  takeFirstLook?: () => OrchestrationV2ThreadDetailSnapshot | undefined,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
@@ -408,29 +415,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         )
       : Option.none<OrchestrationV2ThreadDetailSnapshot>();
   // Old bounded caches can omit a pending question's card; replay alone cannot restore it.
-  const saved = Option.filter(
+  const cached = Option.filter(
     loaded,
     (snapshot) => !hasMissingPendingQuestionCard(snapshot.projection),
   );
-  // A first look shows less history than the saved copy and only a snapshot can replace it, so
-  // it is left alone offline, where the saved copy is all the history there is.
-  const firstLook =
-    retained === undefined && Option.isSome(yield* SubscriptionRef.get(supervisor.session))
-      ? Option.fromUndefinedOr(takeFirstLook?.()).pipe(
-          Option.filter(
-            (look) =>
-              !hasMissingPendingQuestionCard(look.projection) &&
-              Option.match(saved, {
-                onNone: () => true,
-                onSome: (snapshot) => snapshot.snapshotSequence < look.snapshotSequence,
-              }),
-          ),
-        )
-      : Option.none<OrchestrationV2ThreadDetailSnapshot>();
-  // Until a snapshot replaces the first look, this state is neither saved nor kept for a resume:
-  // its window is smaller than a page, and it would replace the longer copy an offline open reads.
-  let showsFirstLook = Option.isSome(firstLook);
-  const cached = Option.orElse(firstLook, () => saved);
   const cachedThread = Option.map(cached, (snapshot) =>
     restoreCachedProjectionVisibility(snapshot.projection),
   );
@@ -461,7 +449,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     persisted: retained?.persisted ?? Option.isSome(cached),
     acceptsBoundedSnapshots: canLoadHistory,
   };
-  if (resumeCache?.owner === owner && !showsFirstLook) resumeCache.snapshot = committed;
+  if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
   // Save only completed data/cursor updates. A canceled scope must not cache
@@ -491,12 +479,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot =
-        (yield* isEnvironmentRegistered) && !showsFirstLook ? committed : undefined;
+      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
-  let queuedSnapshot = Option.getOrUndefined(saved);
+  let queuedSnapshot = Option.getOrUndefined(cached);
   let savedSnapshot = queuedSnapshot;
   const queuePersist = (snapshot: OrchestrationV2ThreadDetailSnapshot) =>
     Effect.suspend(() => {
@@ -508,7 +495,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     snapshot: OrchestrationV2ThreadDetailSnapshot,
   ) {
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
-    if (showsFirstLook) return;
     if (!(yield* isEnvironmentRegistered)) return;
     if (committed.state.status === "deleted") return;
     if (
@@ -670,8 +656,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
-    // A first look that an event or a repair changed is still a first look: never queue it.
-    if (!showsFirstLook && shouldPersistThread(thread, next.history)) {
+    if (shouldPersistThread(thread, next.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -1108,11 +1093,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setDeleted();
       return false;
     }
-    if (
-      result._tag === "applied" &&
-      !showsFirstLook &&
-      shouldPersistThread(result.projection, result.history)
-    ) {
+    if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
       yield* queuePersist(
         snapshotToPersist(
@@ -1144,7 +1125,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
-      showsFirstLook = false;
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
       const hasProgressiveHistory =
         item.historyCursor !== undefined ||
@@ -1754,10 +1734,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    showsFirstLook ||
-      Option.exists(cachedThread, (thread) =>
-        thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
-      ),
+    Option.exists(cachedThread, (thread) =>
+      thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
+    ),
   );
   const deltaResyncs = yield* Ref.make(0);
   const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
@@ -2005,14 +1984,14 @@ export class EnvironmentThreads extends Context.Service<
      */
     readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
     /**
-     * Loads the end of each thread this client holds no state for, all in one request, and holds
-     * them in memory until the thread opens, so it paints its new text before its page arrives.
-     * Nothing is saved: the saved copy stays the longer page. A server without `threadFirstLooks`
-     * is not asked.
+     * `saveLatestPage` for several threads of one environment with one request, so the last of
+     * them is saved as soon as the first. The first `singly` threads the answer leaves out load
+     * by themselves, as do all of them on a server without `threadLatestPages`.
      */
-    readonly loadFirstLooks: (
+    readonly saveLatestPages: (
       environmentId: EnvironmentIdType,
       threadIds: ReadonlyArray<ThreadIdType>,
+      singly: number,
     ) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
@@ -2027,23 +2006,6 @@ const make = Effect.gen(function* () {
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
-  // A resume entry outlives its readers by the idle TTL, so it covers both.
-  const isUnheld = (ref: ScopedThreadRef) =>
-    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
-    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
-  const opensAwayFromEnd = yield* ClientCapabilities.ThreadOpensAwayFromEnd;
-  // One update's worth per environment, oldest out first, so threads nobody opens cannot pile up.
-  const firstLooks = new Map<
-    EnvironmentIdType,
-    Map<ThreadIdType, OrchestrationV2ThreadDetailSnapshot>
-  >();
-  const takeFirstLook = (ref: ScopedThreadRef) => {
-    const looks = firstLooks.get(ref.environmentId);
-    const look = looks?.get(ref.threadId);
-    looks?.delete(ref.threadId);
-    // A first look holds only the thread's end, so the remembered row would not be in it.
-    return opensAwayFromEnd(ref) ? undefined : look;
-  };
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
   const resumes = yield* RcMap.make({
     lookup: (key: string) =>
@@ -2080,7 +2042,6 @@ const make = Effect.gen(function* () {
           cache.snapshot = undefined;
           cache.owner = undefined;
         }
-        firstLooks.delete(environmentId);
       }),
     ),
     Effect.forkScoped,
@@ -2103,9 +2064,7 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume, () =>
-            takeFirstLook({ environmentId, threadId }),
-          ).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume).pipe(Effect.map(SubscriptionRef.changes)),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2124,6 +2083,29 @@ const make = Effect.gen(function* () {
     }),
     // A thread's subscription and its large projection go when its last reader leaves.
     idleTimeToLive: 0,
+  });
+  // A resume entry outlives its readers by the idle TTL, so it covers both.
+  const isUnheld = (ref: ScopedThreadRef) =>
+    activeResumes.get(ref.environmentId)?.has(threadKey(ref)) !== true &&
+    SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
+  const saveLatestPage = Effect.fn("EnvironmentThreads.saveLatestPage")(function* (
+    ref: ScopedThreadRef,
+  ) {
+    const unheld = () => isUnheld(ref);
+    // Without the history controller a client cannot page past a saved bounded window.
+    if (Option.isNone(historyController) || !unheld()) return;
+    yield* registry
+      .run(
+        ref.environmentId,
+        saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+      )
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not save the thread's latest page.").pipe(
+            Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
+          ),
+        ),
+      );
   });
   return EnvironmentThreads.of({
     changes: (ref) =>
@@ -2154,57 +2136,45 @@ const make = Effect.gen(function* () {
       if (Option.isNone(historyController)) return;
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
-    saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
-      const unheld = () => isUnheld(ref);
-      // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
-      yield* registry
-        .run(
-          ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
-        )
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Could not save the thread's latest page.").pipe(
-              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
-            ),
-          ),
-        );
-    }),
-    loadFirstLooks: Effect.fn("EnvironmentThreads.loadFirstLooks")(
-      function* (environmentId, threadIds) {
-        // Without the history controller a client cannot page past a bounded window.
+    saveLatestPage,
+    saveLatestPages: Effect.fn("EnvironmentThreads.saveLatestPages")(
+      function* (environmentId, threadIds, singly) {
         if (Option.isNone(historyController)) return;
         const wanted = threadIds.filter((threadId) => isUnheld({ environmentId, threadId }));
-        if (wanted.length === 0) return;
-        yield* registry
-          .run(
+        const pages =
+          wanted.length === 0
+            ? []
+            : yield* registry
+                .run(
+                  environmentId,
+                  Effect.gen(function* () {
+                    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+                    const prepared = yield* SubscriptionRef.get(supervisor.prepared);
+                    return Option.isSome(prepared) &&
+                      prepared.value.descriptor?.capabilities.threadLatestPages === true
+                      ? yield* snapshotLoader.loadLatestPages(
+                          prepared.value,
+                          wanted,
+                          historyGap ? { historyGap: true } : undefined,
+                        )
+                      : [];
+                  }),
+                )
+                .pipe(Effect.orElseSucceed(() => []));
+        const answered = new Set<ThreadIdType>();
+        for (const page of pages) {
+          const threadId = page.snapshot.projection.thread.id;
+          answered.add(threadId);
+          yield* saveThreadPage(
             environmentId,
-            Effect.gen(function* () {
-              const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-              const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-              if (
-                Option.isNone(prepared) ||
-                prepared.value.descriptor?.capabilities.threadFirstLooks !== true
-              ) {
-                return;
-              }
-              const looks = yield* snapshotLoader.loadFirstLooks(prepared.value, wanted);
-              const held = firstLooks.get(environmentId) ?? new Map();
-              firstLooks.set(environmentId, held);
-              for (const look of looks) {
-                const threadId = look.projection.thread.id;
-                if (!isUnheld({ environmentId, threadId })) continue;
-                held.delete(threadId);
-                held.set(threadId, look);
-              }
-              for (const threadId of held.keys()) {
-                if (held.size <= MAX_THREAD_FIRST_LOOKS) break;
-                held.delete(threadId);
-              }
-            }),
-          )
-          .pipe(Effect.ignore);
+            page,
+            () => isUnheld({ environmentId, threadId }),
+            cache,
+          ).pipe(Effect.ignore({ log: true }));
+        }
+        for (const threadId of threadIds.slice(0, singly)) {
+          if (!answered.has(threadId)) yield* saveLatestPage({ environmentId, threadId });
+        }
       },
     ),
   });

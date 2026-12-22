@@ -799,11 +799,12 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   historyGap: Schema.optionalKey(Schema.String),
 });
 
-export const MAX_THREAD_FIRST_LOOKS = 12;
+export const MAX_THREAD_LATEST_PAGES = 12;
 
-export const EnvironmentOrchestrationThreadFirstLooksQuery = Schema.Struct({
+export const EnvironmentOrchestrationThreadLatestPagesQuery = Schema.Struct({
+  ...EnvironmentOrchestrationThreadBoundedSnapshotQuery.fields,
   /** Repeated once per thread. */
-  threadIds: Schema.ArrayEnsure(ThreadId).check(Schema.isMaxLength(MAX_THREAD_FIRST_LOOKS)),
+  threadIds: Schema.ArrayEnsure(ThreadId).check(Schema.isMaxLength(MAX_THREAD_LATEST_PAGES)),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
@@ -869,15 +870,14 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   )
   .add(
     /**
-     * A small bounded snapshot of the end of each named thread in one answer, in the order asked,
-     * so a client can draw several finished threads before their full pages load. A thread that
-     * is missing, or does not fit the answer, is left out. Ask only servers whose descriptor has
-     * `threadFirstLooks`.
+     * `threadBoundedSnapshot` for several threads in one answer, in the order asked, each built
+     * with this request's options. A thread that is missing, or no longer fits the answer, is
+     * left out. Ask only servers whose descriptor has `threadLatestPages`.
      */
-    HttpApiEndpoint.get("threadFirstLooks", "/api/orchestration/first-looks", {
+    HttpApiEndpoint.get("threadLatestPages", "/api/orchestration/latest-pages", {
       headers: OrchestrationProtocolHeaders,
-      query: EnvironmentOrchestrationThreadFirstLooksQuery,
-      success: Schema.Struct({ looks: Schema.Array(OrchestrationV2ThreadBoundedSnapshot) }),
+      query: EnvironmentOrchestrationThreadLatestPagesQuery,
+      success: Schema.Struct({ pages: Schema.Array(OrchestrationV2ThreadBoundedSnapshot) }),
       error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

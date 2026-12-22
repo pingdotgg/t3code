@@ -1,10 +1,13 @@
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  type EnvironmentOrchestrationThreadBoundedSnapshotQuery,
+  type EnvironmentOrchestrationThreadLatestPagesQuery,
   OrchestrationV2ThreadBoundedSnapshot,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -36,6 +39,7 @@ import {
   OLDER_THREAD_USER_TURN_LIMIT,
   type DeferredWorkMode,
 } from "./threadHistoryPaging.ts";
+import { estimateSerializedBytes } from "./LiveStreamBudget.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
@@ -43,7 +47,6 @@ import {
   loadSubscriberShellSnapshot,
   projectIdentitiesDigest,
 } from "./ShellStream.ts";
-import { loadThreadFirstLooks } from "./ThreadFirstLook.ts";
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
 import { compactHistoryPageForWire, projectThreadProjectionForWire } from "./WireProjection.ts";
@@ -53,6 +56,10 @@ const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorEr
 const isThreadTranscriptTooLargeError = Schema.is(
   ThreadManagementService.ThreadTranscriptTooLargeError,
 );
+
+const LATEST_PAGES_BUILD_MS = 1_500;
+/** One page's own limit: several short threads fit, and a long one is left to load by itself. */
+const MAX_LATEST_PAGES_BYTES = THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes;
 
 const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
@@ -211,6 +218,64 @@ export const layer = HttpApiBuilder.group(
       },
     );
 
+    const loadBoundedThreadSnapshot = Effect.fn("http.orchestration.loadBoundedThreadSnapshot")(
+      function* (
+        threadId: Parameters<typeof threadManagement.getThreadSnapshot>[0],
+        query: typeof EnvironmentOrchestrationThreadBoundedSnapshotQuery.Type,
+      ) {
+        const deferWork = query.deferWork === "1";
+        const pruneOffWindowMessages = query.pruneOffWindowMessages === "1";
+        const snapshot = yield* loadThreadSnapshotWindow(
+          threadId,
+          undefined,
+          undefined,
+          deferWork ? (query.deferTurns === "1" ? "turn" : true) : false,
+          pruneOffWindowMessages,
+          query.historyGap === "1",
+        );
+        const bounded = buildBoundedThreadProjection({
+          projection: snapshot.projection,
+          snapshotSequence: snapshot.snapshotSequence,
+          pruneOffWindowMessages,
+          detachedPrompt: snapshot.detachedPrompt,
+        });
+        return {
+          snapshotSequence: snapshot.snapshotSequence,
+          ...boundedSnapshotResponseFields({
+            bounded,
+            compactTurnItems: query.compactTurnItems === "1",
+            dedupeBodies: query.dedupeBodies === "1",
+            compactIds: query.compactIds === "1",
+            compactItemBodies: query.compactItemBodies === "1",
+          }),
+        };
+      },
+    );
+
+    const loadLatestThreadPages = Effect.fn("http.orchestration.loadLatestThreadPages")(function* (
+      input: typeof EnvironmentOrchestrationThreadLatestPagesQuery.Type,
+    ) {
+      const { threadIds, ...query } = input;
+      // One at a time, so building them never holds the event loop for more than one thread.
+      // A busy server answers with the pages it built in time; the client loads the rest singly.
+      const pages: Array<Effect.Success<ReturnType<typeof loadBoundedThreadSnapshot>>> = [];
+      let bytes = 0;
+      const startedAt = yield* Clock.currentTimeMillis;
+      for (const threadId of threadIds) {
+        if ((yield* Clock.currentTimeMillis) - startedAt > LATEST_PAGES_BUILD_MS) break;
+        // A missing or unreadable thread costs its own page only.
+        const page = yield* loadBoundedThreadSnapshot(threadId, query).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (page === null) continue;
+        const size = estimateSerializedBytes(page);
+        if (bytes + size > MAX_LATEST_PAGES_BYTES) continue;
+        bytes += size;
+        pages.push(page);
+      }
+      return { pages };
+    });
+
     return handlers
       .handle(
         "shellSnapshot",
@@ -280,36 +345,9 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const deferWork = args.query.deferWork === "1";
-          const compactTurnItems = args.query.compactTurnItems === "1";
-          const dedupeBodies = args.query.dedupeBodies === "1";
-          const compactIds = args.query.compactIds === "1";
-          const compactItemBodies = args.query.compactItemBodies === "1";
-          const pruneOffWindowMessages = args.query.pruneOffWindowMessages === "1";
-          const snapshot = yield* loadThreadSnapshotWindow(
-            args.params.threadId,
-            undefined,
-            undefined,
-            deferWork ? (args.query.deferTurns === "1" ? "turn" : true) : false,
-            pruneOffWindowMessages,
-            args.query.historyGap === "1",
-          ).pipe(traceLocalHandlerWork);
-          const bounded = buildBoundedThreadProjection({
-            projection: snapshot.projection,
-            snapshotSequence: snapshot.snapshotSequence,
-            pruneOffWindowMessages,
-            detachedPrompt: snapshot.detachedPrompt,
-          });
-          const payload = {
-            snapshotSequence: snapshot.snapshotSequence,
-            ...boundedSnapshotResponseFields({
-              bounded,
-              compactTurnItems,
-              dedupeBodies,
-              compactIds,
-              compactItemBodies,
-            }),
-          };
+          const payload = yield* loadBoundedThreadSnapshot(args.params.threadId, args.query).pipe(
+            traceLocalHandlerWork,
+          );
           const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
             Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
           );
@@ -335,14 +373,11 @@ export const layer = HttpApiBuilder.group(
         }),
       )
       .handle(
-        "threadFirstLooks",
-        Effect.fn("environment.orchestration.threadFirstLooks")(function* (args) {
+        "threadLatestPages",
+        Effect.fn("environment.orchestration.threadLatestPages")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const looks = yield* loadThreadFirstLooks(threadManagement, args.query.threadIds).pipe(
-            traceLocalHandlerWork,
-          );
-          return { looks };
+          return yield* loadLatestThreadPages(args.query).pipe(traceLocalHandlerWork);
         }),
       )
       .handle(

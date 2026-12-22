@@ -89,14 +89,11 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
-- When one row update shows several stopped threads, as after a wake, the end of each loads in
-  one request beside the first full page (`loadFirstLooks`). The rows trigger it, not the
-  connection: most connections find nothing finished and must not pay for asking. A first look
-  is held in memory only and is never saved or resumed from: its window is smaller than a page,
-  so writing it would replace the longer copy an offline open reads. Opening one loads a
-  snapshot, and an offline open reads the saved copy. So does a thread the client will reopen
-  at a remembered row above its end (`ThreadOpensAwayFromEnd`): the row is not in a first look,
-  and the web timeline restores its place once, on the first rows it gets.
+- When one row update shows several stopped threads, as after a wake, the pages behind each
+  environment's first load in one request (`saveLatestPages`). They are the same pages, saved
+  the same way: a smaller window would replace a longer saved copy and could lack the row an
+  open positions on. The rows trigger the request, not the connection, because most connections
+  find nothing finished.
 - Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
   on a link that drops often, an upload that starts over each time never finishes. Only its start
   needs the connection.

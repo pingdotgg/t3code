@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadBoundedSnapshot, ThreadId } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -17,6 +17,44 @@ import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 
 const DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS = 6_000;
 
+const boundedSnapshotQuery = (options: ThreadSnapshotLoader.ThreadSnapshotLoadOptions) => ({
+  compactTurnItems: "1",
+  dedupeBodies: "1",
+  compactIds: "1",
+  compactItemBodies: "1",
+  pruneOffWindowMessages: "1",
+  deferWork: "1",
+  ...(options.deferTurns === false ? {} : { deferTurns: "1" }),
+  ...(options.historyGap === true ? { historyGap: "1" } : {}),
+});
+
+const restoreBoundedSnapshot = ({
+  turnItemsOmitLocalVisible,
+  ...snapshot
+}: Omit<OrchestrationV2ThreadBoundedSnapshot, "idTable">) => ({
+  ...snapshot,
+  projection: boundedSnapshotProjection({ ...snapshot, turnItemsOmitLocalVisible }),
+});
+
+const snapshotPage = (
+  bounded: ReturnType<typeof restoreBoundedSnapshot>,
+): ThreadSnapshotLoader.ThreadSnapshotPage => ({
+  _tag: "present",
+  snapshot: {
+    snapshotSequence: bounded.snapshotSequence,
+    projection: bounded.projection,
+    latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+  },
+  history: {
+    historyCursor: bounded.historyCursor,
+    hasMoreHistory: bounded.hasMoreHistory,
+    latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
+    ...(bounded.historyGapCursor === undefined
+      ? {}
+      : { historyGapCursor: bounded.historyGapCursor }),
+  },
+});
+
 export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   "clientRuntime.state.fetchEnvironmentBoundedThreadSnapshot",
 )(function* (input: {
@@ -30,19 +68,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
   readonly historyGap?: boolean;
   readonly timeoutMs?: number;
 }) {
-  const endpoint = {
-    params: { threadId: input.threadId },
-    query: {
-      compactTurnItems: "1",
-      dedupeBodies: "1",
-      compactIds: "1",
-      compactItemBodies: "1",
-      pruneOffWindowMessages: "1",
-      deferWork: "1",
-      ...(input.deferTurns === false ? {} : { deferTurns: "1" }),
-      ...(input.historyGap === true ? { historyGap: "1" } : {}),
-    },
-  };
+  const endpoint = { params: { threadId: input.threadId }, query: boundedSnapshotQuery(input) };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -54,38 +80,33 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
         ...endpoint,
         headers: withOrchestrationProtocolHeader(headers),
       }),
-  }).pipe(
-    Effect.map(({ turnItemsOmitLocalVisible, ...snapshot }) => ({
-      ...snapshot,
-      projection: boundedSnapshotProjection({ ...snapshot, turnItemsOmitLocalVisible }),
-    })),
-  );
+  }).pipe(Effect.map(restoreBoundedSnapshot));
 });
 
-const fetchEnvironmentThreadFirstLooks = Effect.fn(
-  "clientRuntime.state.fetchEnvironmentThreadFirstLooks",
+const fetchEnvironmentThreadLatestPages = Effect.fn(
+  "clientRuntime.state.fetchEnvironmentThreadLatestPages",
 )(function* (input: {
   readonly prepared: PreparedConnection;
   readonly threadIds: ReadonlyArray<ThreadId>;
+  readonly options: ThreadSnapshotLoader.ThreadSnapshotLoadOptions;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization: Option.Option<
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
 }) {
-  const endpoint = { query: { threadIds: input.threadIds } };
-  const { looks } = yield* executeAuthenticatedEnvironmentHttpRequest({
+  const endpoint = {
+    query: { ...boundedSnapshotQuery(input.options), threadIds: input.threadIds },
+  };
+  const { pages } = yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
     method: "GET",
-    url: (urls) => urls.threadFirstLooks(endpoint),
+    url: (urls) => urls.threadLatestPages(endpoint),
     timeoutMs: DEFAULT_BOUNDED_THREAD_SNAPSHOT_TIMEOUT_MS,
     request: ({ client, headers }) =>
-      client.threadFirstLooks({ ...endpoint, headers: withOrchestrationProtocolHeader(headers) }),
+      client.threadLatestPages({ ...endpoint, headers: withOrchestrationProtocolHeader(headers) }),
   });
-  return looks.map(({ turnItemsOmitLocalVisible, idTable: _idTable, ...look }) => ({
-    ...look,
-    projection: boundedSnapshotProjection({ ...look, turnItemsOmitLocalVisible }),
-  }));
+  return pages.map((page) => snapshotPage(restoreBoundedSnapshot(page)));
 });
 
 /**
@@ -105,21 +126,22 @@ export const layer: Layer.Layer<
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-      loadFirstLooks: Effect.fn("ThreadSnapshotLoader.loadFirstLooks")((prepared, threadIds) =>
-        fetchEnvironmentThreadFirstLooks({
-          prepared,
-          threadIds,
-          signer,
-          remoteAuthorization,
-        }).pipe(
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.catchCause((cause) =>
-            Effect.logDebug("Could not load first looks; full pages load as usual.").pipe(
-              Effect.annotateLogs({ cause: Cause.pretty(cause) }),
-              Effect.as([]),
+      loadLatestPages: Effect.fn("ThreadSnapshotLoader.loadLatestPages")(
+        (prepared, threadIds, options) =>
+          fetchEnvironmentThreadLatestPages({
+            prepared,
+            threadIds,
+            options: options ?? {},
+            signer,
+            remoteAuthorization,
+          }).pipe(
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.catchCause((cause) =>
+              Effect.logDebug(
+                "Could not load the latest pages together; loading them singly.",
+              ).pipe(Effect.annotateLogs({ cause: Cause.pretty(cause) }), Effect.as([])),
             ),
           ),
-        ),
       ),
       load: Effect.fn("ThreadSnapshotLoader.load")(function (
         prepared: PreparedConnection,
@@ -134,22 +156,9 @@ export const layer: Layer.Layer<
           ...(options?.deferTurns === undefined ? {} : { deferTurns: options.deferTurns }),
           ...(options?.historyGap === undefined ? {} : { historyGap: options.historyGap }),
         }).pipe(
-          Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult => ({
-            _tag: "present",
-            snapshot: {
-              snapshotSequence: bounded.snapshotSequence,
-              projection: bounded.projection,
-              latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-            },
-            history: {
-              historyCursor: bounded.historyCursor,
-              hasMoreHistory: bounded.hasMoreHistory,
-              latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
-              ...(bounded.historyGapCursor === undefined
-                ? {}
-                : { historyGapCursor: bounded.historyGapCursor }),
-            },
-          })),
+          Effect.map((bounded): ThreadSnapshotLoader.ThreadSnapshotLoadResult =>
+            snapshotPage(bounded),
+          ),
           Effect.provideService(HttpClient.HttpClient, httpClient),
           Effect.catchTags({
             EnvironmentResourceNotFoundError: () =>

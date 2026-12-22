@@ -11,12 +11,14 @@ export type ThreadSnapshotHistoryMeta = {
   readonly historyGapCursor?: string;
 };
 
+export type ThreadSnapshotPage = {
+  readonly _tag: "present";
+  readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
+  readonly history?: ThreadSnapshotHistoryMeta;
+};
+
 export type ThreadSnapshotLoadResult =
-  | {
-      readonly _tag: "present";
-      readonly snapshot: OrchestrationV2ThreadDetailSnapshot;
-      readonly history?: ThreadSnapshotHistoryMeta;
-    }
+  | ThreadSnapshotPage
   | { readonly _tag: "missing" }
   | { readonly _tag: "unavailable" };
 
@@ -34,10 +36,11 @@ export class ThreadSnapshotLoader extends Context.Service<
       threadId: ThreadId,
       options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
-    /** A small bounded snapshot of each thread the server could fit; none when the request fails. */
-    readonly loadFirstLooks: (
+    /** The latest page of each thread the server could fit; none when the request fails. */
+    readonly loadLatestPages: (
       prepared: PreparedConnection,
       threadIds: ReadonlyArray<ThreadId>,
-    ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>;
+      options?: ThreadSnapshotLoadOptions,
+    ) => Effect.Effect<ReadonlyArray<ThreadSnapshotPage>>;
   }
 >()("@t3tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}

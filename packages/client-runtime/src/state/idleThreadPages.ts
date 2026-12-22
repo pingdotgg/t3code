@@ -1,6 +1,6 @@
 import {
   type EnvironmentId,
-  MAX_THREAD_FIRST_LOOKS,
+  MAX_THREAD_LATEST_PAGES,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -26,10 +26,9 @@ interface SeenThread {
 }
 
 /**
- * The listed threads that stopped working since `seen`, newest first, and the next `seen`.
- * `firstLooks` are the ones whose page is not the first their environment loads.
- * An environment's first rows are never returned: at launch that is every row. A finished row that
- * joins them later started and finished since, and one that leaves the list keeps its last state.
+ * The listed threads that stopped working since `seen`, newest first, and the next `seen`. An
+ * environment's first rows are never returned (at launch that is every row); a finished row that
+ * joins later is. `together` holds each environment's threads behind its first.
  */
 export function threadsThatWentIdle(
   seen: ReadonlyMap<string, SeenThread>,
@@ -38,7 +37,10 @@ export function threadsThatWentIdle(
 ): {
   readonly seen: ReadonlyMap<string, SeenThread>;
   readonly idle: ReadonlyArray<ScopedThreadRef>;
-  readonly firstLooks: ReadonlyMap<EnvironmentId, ReadonlyArray<ThreadId>>;
+  readonly together: ReadonlyMap<
+    EnvironmentId,
+    { readonly threadIds: ReadonlyArray<ThreadId>; readonly singly: number }
+  >;
 } {
   const next = new Map(seen);
   const listed = new Set(Array.from(seen.values(), (thread) => thread.environmentId));
@@ -65,41 +67,42 @@ export function threadsThatWentIdle(
   idle.sort((left, right) => finishedAt(right).localeCompare(finishedAt(left)));
   // Pages load one at a time, so every thread behind an environment's first waits its turn, and
   // those past the page limit get no page at all.
-  const firstLooks = new Map<EnvironmentId, ThreadId[]>();
-  if (idle.length > 1) {
-    const leading = new Set<EnvironmentId>();
-    for (const [index, thread] of idle.entries()) {
-      if (index < MAX_IDLE_PAGES_PER_UPDATE && !leading.has(thread.environmentId)) {
-        leading.add(thread.environmentId);
-        continue;
-      }
-      const threadIds = firstLooks.get(thread.environmentId) ?? [];
-      firstLooks.set(thread.environmentId, threadIds);
-      if (threadIds.length < MAX_THREAD_FIRST_LOOKS) threadIds.push(thread.id);
+  const first = new Set<EnvironmentId>();
+  const together = new Map<EnvironmentId, { threadIds: ThreadId[]; singly: number }>();
+  for (const [index, thread] of idle.entries()) {
+    const paged = index < MAX_IDLE_PAGES_PER_UPDATE;
+    if (paged && !first.has(thread.environmentId)) {
+      first.add(thread.environmentId);
+      continue;
     }
+    const rest = together.get(thread.environmentId) ?? { threadIds: [], singly: 0 };
+    together.set(thread.environmentId, rest);
+    if (rest.threadIds.length === MAX_THREAD_LATEST_PAGES) continue;
+    rest.threadIds.push(thread.id);
+    if (paged) rest.singly += 1;
   }
   return {
     seen: next,
     idle: idle
       .slice(0, MAX_IDLE_PAGES_PER_UPDATE)
       .map((thread) => ({ environmentId: thread.environmentId, threadId: thread.id })),
-    firstLooks,
+    together,
   };
 }
 
 /**
- * Calls `save` for each listed thread as it stops working, whatever screen shows, so its latest
- * page is on the device before the user opens it. Returns the stop.
+ * Saves the latest page of each listed thread as it stops working, whatever screen shows, so it
+ * is on the device before the user opens it. An environment's first thread goes to `save` and
+ * the ones behind it to `saveTogether`, in that order. Returns the stop.
  */
 export function startIdleThreadPageSaver(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   /** The rows a thread list can show: no archived rows and no subagents shown under a parent. */
   readonly threadsAtom: Atom.Atom<ReadonlyArray<EnvironmentThreadShell>>;
   readonly save: (ref: ScopedThreadRef) => void;
-  /** Several threads of one environment stopped in the same update, as after a wake. */
-  readonly loadFirstLooks: (
+  readonly saveTogether: (
     environmentId: EnvironmentId,
-    threadIds: ReadonlyArray<ThreadId>,
+    input: { readonly threadIds: ReadonlyArray<ThreadId>; readonly singly: number },
   ) => void;
 }): () => void {
   let seen: ReadonlyMap<string, SeenThread> = new Map();
@@ -107,10 +110,21 @@ export function startIdleThreadPageSaver(input: {
     // oxlint-disable-next-line effecttsgo/global-date -- Atom subscriptions run outside an Effect runtime
     const result = threadsThatWentIdle(seen, threads, new Date().toISOString());
     seen = result.seen;
-    for (const [environmentId, threadIds] of result.firstLooks) {
-      input.loadFirstLooks(environmentId, threadIds);
+    const behind = new Set(
+      Array.from(result.together, ([environmentId, rest]) =>
+        rest.threadIds.map((threadId) => threadKey({ environmentId, threadId })),
+      ).flat(),
+    );
+    const pending = new Map(result.together);
+    for (const ref of result.idle) {
+      if (behind.has(threadKey(ref))) continue;
+      input.save(ref);
+      const rest = pending.get(ref.environmentId);
+      if (rest === undefined) continue;
+      pending.delete(ref.environmentId);
+      input.saveTogether(ref.environmentId, rest);
     }
-    for (const ref of result.idle) input.save(ref);
+    for (const [environmentId, rest] of pending) input.saveTogether(environmentId, rest);
   };
   return input.registry.subscribe(input.threadsAtom, update, { immediate: true });
 }

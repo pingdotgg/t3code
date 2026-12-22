@@ -177,12 +177,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     });
   });
 
-  const loadFirstLooks = Effect.fn("ThreadCommands.loadFirstLooks")(function* (input: {
+  const saveLatestPages = Effect.fn("ThreadCommands.saveLatestPages")(function* (input: {
     readonly threadIds: ReadonlyArray<ThreadId>;
+    readonly singly: number;
   }) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
-    yield* threads.loadFirstLooks(supervisor.target.environmentId, input.threadIds);
+    yield* threads.saveLatestPages(supervisor.target.environmentId, input.threadIds, input.singly);
   });
 
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
@@ -340,14 +341,14 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => `latest-page:${environmentId}`,
       },
     }),
-    // Beside the pages, not in their queue: no page waits for the first looks.
-    loadFirstLooks: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:load-first-looks",
-      execute: loadFirstLooks,
+    // In the page queue, behind the environment's first page.
+    saveLatestPages: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-latest-pages",
+      execute: saveLatestPages,
       scheduler,
       concurrency: {
         mode: "serial",
-        key: ({ environmentId }) => `first-looks:${environmentId}`,
+        key: ({ environmentId }) => `latest-page:${environmentId}`,
       },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
