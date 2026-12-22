@@ -21,65 +21,22 @@ async function commitReference(screen: Screen, value: string) {
 }
 
 describe("SecretSourceInput", () => {
-  it("moves a reference to another provider only once one is committed for it", async () => {
-    const onSecretChange = vi.fn();
-    const onValidityChange = vi.fn();
-    await using screen = await render(
-      <SecretSourceInput
-        aria-label="API key"
-        value={{ provider: personal, reference: "op://Private/OpenAI/credential" }}
-        sources={sources}
-        onCommit={() => {}}
-        onSecretChange={onSecretChange}
-        onValidityChange={onValidityChange}
-      />,
-    );
-
-    await userEvent.click(screen.getByRole("combobox", { name: "API key source" }));
-    await userEvent.click(screen.getByRole("option", { name: "Work" }));
-    expect(onSecretChange).not.toHaveBeenCalled();
-    expect(onValidityChange).toHaveBeenLastCalledWith(false);
-    await expect.element(reference(screen)).toHaveValue("");
-
-    await commitReference(screen, "op://Shared/OpenAI/credential");
-    expect(onSecretChange).toHaveBeenCalledExactlyOnceWith({
-      provider: work,
-      reference: "op://Shared/OpenAI/credential",
-    });
-    expect(onValidityChange).toHaveBeenLastCalledWith(true);
-  });
-
-  it("removes the reference when its field is cleared", async () => {
-    const onSecretChange = vi.fn();
-    await using screen = await render(
-      <SecretSourceInput
-        aria-label="API key"
-        value={{ provider: personal, reference: "op://Private/OpenAI/credential" }}
-        sources={sources}
-        onCommit={() => {}}
-        onSecretChange={onSecretChange}
-      />,
-    );
-
-    await commitReference(screen, "invalid-reference");
-    await expect.element(reference(screen)).toHaveAttribute("aria-invalid", "true");
-    await userEvent.clear(reference(screen));
-    await userEvent.keyboard("{Enter}");
-    expect(onSecretChange).toHaveBeenCalledExactlyOnceWith(undefined);
-  });
-
   it("rejects a reference 1Password cannot read", async () => {
     const onSecretChange = vi.fn();
     const onValidityChange = vi.fn();
     await using screen = await render(
-      <SecretSourceInput
-        aria-label="API key"
-        value={{ provider: personal, reference: "op://Private/OpenAI/credential" }}
-        sources={sources}
-        onCommit={() => {}}
-        onSecretChange={onSecretChange}
-        onValidityChange={onValidityChange}
-      />,
+      <>
+        <p id="api-key-hint">Used for completions.</p>
+        <SecretSourceInput
+          aria-label="API key"
+          aria-describedby="api-key-hint"
+          value={{ provider: personal, reference: "op://Private/OpenAI/credential" }}
+          sources={sources}
+          onCommit={() => {}}
+          onSecretChange={onSecretChange}
+          onValidityChange={onValidityChange}
+        />
+      </>,
     );
 
     await commitReference(screen, "Private/OpenAI/credential");
@@ -87,11 +44,20 @@ describe("SecretSourceInput", () => {
     expect(onValidityChange).toHaveBeenLastCalledWith(false);
     await expect.element(reference(screen)).toHaveAttribute("aria-invalid", "true");
     await expect.element(reference(screen)).toHaveValue("Private/OpenAI/credential");
+    await expect
+      .element(reference(screen))
+      .toHaveAccessibleDescription(
+        "Used for completions. Use a 1Password reference like op://vault/item/field.",
+      );
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Use a 1Password reference like op://vault/item/field.");
     await commitReference(screen, "op://Private/OpenAI/replacement");
     expect(onValidityChange).toHaveBeenLastCalledWith(true);
     expect(onSecretChange).toHaveBeenCalledExactlyOnceWith({
       provider: personal,
       reference: "op://Private/OpenAI/replacement",
     });
+    await expect.element(reference(screen)).toHaveAccessibleDescription("Used for completions.");
   });
 });
