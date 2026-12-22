@@ -2110,6 +2110,9 @@ const make = Effect.gen(function* () {
           ? saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap })
           : Effect.void,
       );
+      const removed = SubscriptionRef.changes(registry.entries).pipe(
+        Stream.filter((entries) => !entries.has(ref.environmentId)),
+      );
       // Waits for a connection and for opening threads, and starts over if either interrupts it.
       const saveWhenClear = Effect.map(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
         Stream.zipLatestWith(
@@ -2121,18 +2124,15 @@ const make = Effect.gen(function* () {
           Stream.switchMap((clear) => (clear ? Stream.fromEffect(save) : Stream.empty)),
         ),
       );
-      yield* registry
-        .followStream(ref.environmentId, Stream.unwrap(saveWhenClear), {
-          onRemoved: Stream.succeed(undefined),
-        })
-        .pipe(
-          Stream.runHead,
-          Effect.catch((error) =>
-            Effect.logWarning("Could not save the thread's latest page.").pipe(
-              Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
-            ),
+      yield* registry.followStream(ref.environmentId, Stream.unwrap(saveWhenClear)).pipe(
+        Stream.merge(removed),
+        Stream.runHead,
+        Effect.catch((error) =>
+          Effect.logWarning("Could not save the thread's latest page.").pipe(
+            Effect.annotateLogs({ ...ref, ...safeErrorLogAttributes(error) }),
           ),
-        );
+        ),
+      );
     }),
   });
 });
