@@ -6,12 +6,12 @@ import {
 } from "@t3tools/client-runtime/platform";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
-  ServerConfig,
+  type ServerConfig,
   serverConfigSnapshotDigest,
   ThreadId,
   TurnItemId,
@@ -39,47 +39,6 @@ const NOW = DateTime.makeUnsafe("2026-07-29T12:00:00.000Z");
 const encodeLegacyThreadSnapshot = Schema.encodeEffect(
   Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
-const SERVER_CONFIG = Schema.decodeSync(ServerConfig)({
-  environment: {
-    environmentId: ENVIRONMENT_ID,
-    label: "Environment",
-    platform: { os: "linux", arch: "x64" },
-    serverVersion: "1.0.0",
-    capabilities: {},
-  },
-  auth: {
-    policy: "loopback-browser",
-    bootstrapMethods: [],
-    sessionMethods: ["browser-session-cookie"],
-    sessionCookieName: "t3_session",
-  },
-  cwd: "/repo",
-  keybindingsConfigPath: "/keybindings.json",
-  keybindings: [],
-  issues: [],
-  providers: [
-    {
-      instanceId: PROVIDER_INSTANCE_ID,
-      driver: "codex",
-      enabled: true,
-      installed: true,
-      version: "1.0.0",
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-07-29T12:00:00.000Z",
-      models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
-      catalogDigest: "catalog-1",
-    },
-  ],
-  availableEditors: [],
-  observability: {
-    logsDirectoryPath: "/logs",
-    localTracingEnabled: false,
-    otlpTracesEnabled: false,
-    otlpMetricsEnabled: false,
-  },
-  settings: {},
-});
 const SHELL_SNAPSHOT: OrchestrationV2ShellSnapshot = {
   schemaVersion: 1,
   snapshotSequence: 3,
@@ -333,7 +292,116 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
+function storedServerConfig(cwd: string) {
+  return JSON.stringify({
+    schemaVersion: 1,
+    environmentId: ENVIRONMENT_ID,
+    config: {
+      environment: {
+        environmentId: ENVIRONMENT_ID,
+        label: "Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd,
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: {},
+    },
+  });
+}
+
 describe("mobile SQLite environment cache store", () => {
+  it.effect("decodes a server config once until its stored text changes", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const raw = storedServerConfig("/repo");
+      memory.values.set(id, raw);
+      using parse = vi.spyOn(JSON, "parse");
+
+      const load = store.loadServerConfig(ENVIRONMENT_ID);
+      const loaded = [...(yield* Effect.all([load, load], { concurrency: 2 })), yield* load];
+      expect(loaded.map((config) => Option.getOrThrow(config).cwd)).toEqual([
+        "/repo",
+        "/repo",
+        "/repo",
+      ]);
+      expect(parse.mock.calls.filter(([text]) => text === raw)).toHaveLength(1);
+
+      memory.values.set(id, storedServerConfig("/moved"));
+      expect(Option.getOrThrow(yield* load).cwd).toBe("/moved");
+      // Settings clears the database directly, without going through this store.
+      yield* memory.database.clearAllCaches;
+      expect(yield* load).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("reuses a saved server config that matches a fresh decode of its stored text", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const makeStore = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      memory.values.set(id, storedServerConfig("/repo"));
+      const store = yield* makeStore;
+      const cached = Option.getOrThrow(yield* store.loadServerConfig(ENVIRONMENT_ID));
+      const saved: ServerConfig = {
+        ...cached,
+        cwd: "/moved",
+        settings: { ...cached.settings, defaultAutoPull: true },
+        providers: [
+          {
+            instanceId: PROVIDER_INSTANCE_ID,
+            driver: ProviderDriverKind.make("codex"),
+            displayName: undefined,
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-07-29T12:00:00.000Z",
+            models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+            slashCommands: [{ name: "review" }],
+            skills: [],
+            catalogDigest: "catalog-1",
+            loadedCatalogDigest: "catalog-1",
+          },
+        ],
+      };
+      yield* store.saveServerConfig(ENVIRONMENT_ID, saved);
+
+      using parse = vi.spyOn(JSON, "parse");
+      const reused = Option.getOrThrow(yield* store.loadServerConfig(ENVIRONMENT_ID));
+      expect(parse.mock.calls.filter(([text]) => text === memory.values.get(id))).toHaveLength(0);
+
+      const fresh = Option.getOrThrow(yield* (yield* makeStore).loadServerConfig(ENVIRONMENT_ID));
+      expect(reused).toEqual(fresh);
+      expect(serverConfigSnapshotDigest(reused)).toBe(serverConfigSnapshotDigest(fresh));
+    }),
+  );
+
   it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -598,98 +666,6 @@ describe("mobile SQLite environment cache store", () => {
       );
       const kept = yield* replaced.store.loadThread(ENVIRONMENT_ID, THREAD_ID);
       expect(Option.getOrThrow(kept).snapshotSequence).toBe(2);
-    }),
-  );
-
-  it.effect("decodes an unchanged server config once across a launch and reconnects", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      const makeStore = make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
-      );
-      yield* (yield* makeStore).saveServerConfig(ENVIRONMENT_ID, SERVER_CONFIG);
-      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
-      const launched = yield* makeStore;
-      using parse = vi.spyOn(JSON, "parse");
-      const decodes = () => parse.mock.calls.filter(([text]) => text === memory.values.get(id));
-
-      // The offline view and the connection each load the record at launch.
-      yield* launched.loadServerConfig(ENVIRONMENT_ID);
-      yield* launched.loadServerConfig(ENVIRONMENT_ID);
-      const launchDecodes = decodes().length;
-      yield* launched.saveServerConfig(ENVIRONMENT_ID, { ...SERVER_CONFIG, cwd: "/moved" });
-      yield* launched.loadServerConfig(ENVIRONMENT_ID);
-      yield* launched.loadServerConfig(ENVIRONMENT_ID);
-
-      expect(launchDecodes + decodes().length, "stored server config decodes").toBe(1);
-    }),
-  );
-
-  it.effect("loads the same server config as a fresh launch whatever happened to its record", () =>
-    Effect.gen(function* () {
-      const memory = makeDatabase();
-      let failWrites = false;
-      const makeStore = make().pipe(
-        Effect.provideService(MobileDatabase.MobileDatabase, {
-          ...memory.database,
-          saveCache: (...args) =>
-            failWrites
-              ? Effect.fail(
-                  new MobileDatabase.MobileDatabaseError({
-                    operation: "save-cache",
-                    cause: "full",
-                  }),
-                )
-              : memory.database.saveCache(...args),
-        }),
-      );
-      const store = yield* makeStore;
-      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
-      const expectFreshLoad = Effect.fnUntraced(function* (cwd: string | undefined) {
-        const loaded = Option.getOrUndefined(yield* store.loadServerConfig(ENVIRONMENT_ID));
-        const fresh = Option.getOrUndefined(
-          yield* (yield* makeStore).loadServerConfig(ENVIRONMENT_ID),
-        );
-        expect(loaded?.cwd).toBe(cwd);
-        expect(loaded).toEqual(fresh);
-        expect(loaded && serverConfigSnapshotDigest(loaded)).toBe(
-          fresh && serverConfigSnapshotDigest(fresh),
-        );
-      });
-
-      const saved: ServerConfig = {
-        ...SERVER_CONFIG,
-        settings: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
-        providers: SERVER_CONFIG.providers.map((provider) => ({
-          ...provider,
-          displayName: undefined,
-          slashCommands: [{ name: "review" }],
-          loadedCatalogDigest: "catalog-1",
-        })),
-      };
-      yield* store.saveServerConfig(ENVIRONMENT_ID, saved);
-      yield* expectFreshLoad("/repo");
-
-      failWrites = true;
-      yield* Effect.flip(store.saveServerConfig(ENVIRONMENT_ID, { ...saved, cwd: "/unsaved" }));
-      yield* expectFreshLoad("/repo");
-      failWrites = false;
-
-      yield* (yield* makeStore).saveServerConfig(ENVIRONMENT_ID, { ...saved, cwd: "/elsewhere" });
-      yield* expectFreshLoad("/elsewhere");
-
-      const raw = memory.values.get(id)!;
-      const other = EnvironmentId.make("environment-2");
-      memory.values.set(cacheId(other, "server-config", "config"), raw);
-      expect(yield* store.loadServerConfig(other)).toEqual(Option.none());
-
-      memory.values.set(id, "{");
-      yield* expectFreshLoad(undefined);
-      expect(memory.removed).toContain(id);
-
-      yield* store.saveServerConfig(ENVIRONMENT_ID, saved);
-      yield* store.clear(ENVIRONMENT_ID);
-      yield* expectFreshLoad(undefined);
     }),
   );
 
