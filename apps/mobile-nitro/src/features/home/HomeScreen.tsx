@@ -1038,15 +1038,16 @@ function ChatsContent() {
     threadJumpHints.getSnapshot,
     threadJumpHints.getSnapshot,
   );
+  // Chats and Settings each keep a list mounted; only the one on screen may fix the numbering.
   const jumpHintByKey = useMemo(
     () =>
-      jumpHintsVisible
+      jumpHintsVisible && focused
         ? threadJumpHintLabels(
             threadJumpHints.order(jumpRows.map((entry) => entry.key)),
             Platform.OS === "ios" ? "ios" : "android",
           )
         : null,
-    [jumpHintsVisible, jumpRows],
+    [jumpHintsVisible, focused, jumpRows],
   );
 
   const visibleThreads = useMemo(
