@@ -1465,6 +1465,39 @@ const make = Effect.gen(function* () {
           pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) => kept(task.runId)),
         })),
       };
+      const isWake = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        // A named wait already read the messages of every run that can be a wake.
+        const own =
+          input.runId === undefined
+            ? (yield* getProjectThreadRecords(input, ["messages"], {
+                messageIds: [run.userMessageId],
+              })).messages
+            : (messagesByRun.get(run.id) ?? []);
+        return own.some(
+          (message) => message.id === run.userMessageId && message.notification !== undefined,
+        );
+      });
+      const hasReport = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+        if (run.output !== undefined) return true;
+        const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+          turnItemTypes: ["assistant_message"],
+          turnItemRunIds: [run.id],
+        });
+        return turnItems.some(
+          (item) => item.type === "assistant_message" && item.text.trim().length > 0,
+        );
+      });
+      // Callers read only the named run, so a wake that ended without a reply names the run that
+      // reported before it. Looking back stops at a turn that was asked something and said nothing.
+      const reportingRun = Effect.fnUntraced(function* (last: OrchestrationV2Run) {
+        if (last.status !== "completed" || !(yield* isWake(last)) || (yield* hasReport(last)))
+          return last;
+        for (const earlier of delegatedTaskReportRuns(records, last)) {
+          if (yield* hasReport(earlier)) return earlier;
+          if (!(yield* isWake(earlier))) break;
+        }
+        return last;
+      });
       const progress = delegatedTaskProgress(records);
       // A thread rolled back past all its work, with nothing left running, has no answer to wait for.
       if (
@@ -1477,43 +1510,15 @@ const make = Effect.gen(function* () {
         return { resultRun: undefined, runs: records.runs };
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
-      let resultRun = progress.resultRun;
-      // Claude may queue a silent notification for the stopped shell during recovery.
-      // Linked callers read only the named run, so keep the continuation's report.
-      if (
-        resultRun.output === undefined &&
-        records.runs.some((candidate) => candidate.restartContinuationOfRunId !== undefined)
-      ) {
-        const previous = delegatedTaskReportRuns(records, resultRun)[0];
-        if (previous?.restartContinuationOfRunId !== undefined) {
-          // Unscoped waits have no laterMessages. Read just the wake and both runs' replies.
-          const { messages, turnItems } = yield* getProjectThreadRecords(
-            input,
-            ["messages", "turnItems"],
-            {
-              messageIds: [resultRun.userMessageId],
-              turnItemTypes: ["assistant_message"],
-              turnItemRunIds: [previous.id, resultRun.id],
-            },
-          );
-          const notice = messages[0]?.notification;
-          const replies = turnItems.filter(
-            (item) => item.type === "assistant_message" && item.text.trim().length > 0,
-          );
-          if (
-            notice?.source.kind === "background_task" &&
-            notice.sourceRunId === undefined &&
-            replies.length > 0 &&
-            replies.every((item) => item.runId === previous.id)
-          )
-            resultRun = previous;
-        }
-      }
+      const resultRun = progress.resultRun;
       if (dropped.size === 0) {
         const pending = yield* orchestrator
           .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
           .pipe(Effect.mapError(loadError));
-        return { resultRun: pending ? undefined : resultRun, runs: records.runs };
+        return {
+          resultRun: pending ? undefined : yield* reportingRun(resultRun),
+          runs: records.runs,
+        };
       }
       const pending = yield* Effect.findFirst(
         all.runs.filter((run) =>
@@ -1524,7 +1529,10 @@ const make = Effect.gen(function* () {
         orchestrator.restartContinuationPending,
       );
       if (Option.isSome(pending)) watchContinuation(pending.value);
-      return { resultRun: Option.isSome(pending) ? undefined : resultRun, runs: records.runs };
+      return {
+        resultRun: Option.isSome(pending) ? undefined : yield* reportingRun(resultRun),
+        runs: records.runs,
+      };
     });
     const blockingQuestions = Effect.fnUntraced(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,

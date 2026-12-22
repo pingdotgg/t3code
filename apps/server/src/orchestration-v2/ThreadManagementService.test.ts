@@ -791,9 +791,11 @@ it.effect(
       });
       expect((yield* wait).resultRun?.id).toBe(continuation.id);
 
-      // Claude reports the stopped shell after resuming. Its wake has no report of its own.
-      const wake = makeRun(thread.id, RunId.make("wake"), now, { ordinal: 4, providerThreadId });
-      const reply = (run: typeof wake, text: string) =>
+      // Claude reports each stopped shell after resuming. Those wakes have no report of their own.
+      const wakes = ["wake-1", "wake-2"].map((id, index) =>
+        makeRun(thread.id, RunId.make(id), now, { ordinal: 4 + index, providerThreadId }),
+      );
+      const reply = (run: typeof continuation, text: string) =>
         turnItemUpdatedEvent(
           `reply:${run.id}`,
           makeTurnItem(thread.id, TurnItemId.make(`reply:${run.id}`), now, {
@@ -807,23 +809,25 @@ it.effect(
       yield* sink.write({
         events: [
           reply(continuation, "FINAL"),
-          runEvent("run:wake", "run.created", wake),
-          messageUpdatedEvent(
-            "wake",
-            makeMessage(thread.id, wake.userMessageId, now, {
-              role: "user",
-              runId: wake.id,
-              notification: {
-                source: { kind: "background_task" },
-                outcome: "updated",
-                summary: "Background activity updated",
-              },
-            }),
-          ),
+          ...wakes.flatMap((wake) => [
+            runEvent(`run:${wake.id}`, "run.created", wake),
+            messageUpdatedEvent(
+              `message:${wake.id}`,
+              makeMessage(thread.id, wake.userMessageId, now, {
+                role: "user",
+                runId: wake.id,
+                notification: {
+                  source: { kind: "background_task" },
+                  outcome: "updated",
+                  summary: "Background activity updated",
+                },
+              }),
+            ),
+          ]),
         ],
       });
       const named = yield* wait;
-      yield* sink.write({ events: [reply(wake, "  ")] });
+      yield* sink.write({ events: wakes.map((wake) => reply(wake, "  ")) });
       const unscoped = yield* threads.waitForThread({
         threadId: thread.id,
         projectId: thread.projectId,
