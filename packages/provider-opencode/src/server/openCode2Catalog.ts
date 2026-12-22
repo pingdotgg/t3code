@@ -2,7 +2,7 @@ import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { openCodePrice, type OpenCode2Model } from "./status.ts";
+import { openCodePrice, type OpenCode2Agent, type OpenCode2Catalog } from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
@@ -27,36 +27,52 @@ const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
   providers: Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string }>, E>,
-): Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError> =>
+): Effect.Effect<OpenCode2Catalog, OpenCodeRuntime.OpenCodeRuntimeError> =>
   Effect.all(
     {
       // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
       models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
       providers,
       defaultModel: readDefaultModel(client, directory),
+      // Agents are decoration for the model list; a failed read must not stall it.
+      agents: client.agent.list(locationOf(directory)).pipe(
+        Effect.map((list) =>
+          list.data.map((agent): OpenCode2Agent => ({
+            id: agent.id,
+            name: agent.name,
+            mode: agent.mode,
+            hidden: agent.hidden,
+          })),
+        ),
+        Effect.timeout("3 seconds"),
+        Effect.orElseSucceed((): ReadonlyArray<OpenCode2Agent> => []),
+      ),
     },
     { concurrency: "unbounded" },
   ).pipe(
-    Effect.map(({ models, providers, defaultModel }) => {
+    Effect.map(({ models, providers, defaultModel, agents }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
-      return models.map((model) => {
-        const providerName = providerNames.get(model.providerID);
-        const baseCost = model.cost.find((cost) => cost.tier === undefined);
-        return {
-          providerID: model.providerID,
-          id: model.id,
-          name: model.name,
-          ...(providerName ? { providerName } : {}),
-          variants: model.variants.map((variant) => ({ id: variant.id })),
-          family: model.family,
-          released: model.time.released,
-          deprecated: model.status === "deprecated",
-          ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
-          ...(model.providerID === defaultModel?.providerID && model.id === defaultModel.id
-            ? { isDefault: true }
-            : {}),
-        };
-      });
+      return {
+        agents,
+        models: models.map((model) => {
+          const providerName = providerNames.get(model.providerID);
+          const baseCost = model.cost.find((cost) => cost.tier === undefined);
+          return {
+            providerID: model.providerID,
+            id: model.id,
+            name: model.name,
+            ...(providerName ? { providerName } : {}),
+            variants: model.variants.map((variant) => ({ id: variant.id })),
+            family: model.family,
+            released: model.time.released,
+            deprecated: model.status === "deprecated",
+            ...(baseCost ? { price: openCodePrice(baseCost) } : {}),
+            ...(model.providerID === defaultModel?.providerID && model.id === defaultModel.id
+              ? { isDefault: true }
+              : {}),
+          };
+        }),
+      };
     }),
     Effect.mapError(
       (cause) =>

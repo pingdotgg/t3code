@@ -49,7 +49,7 @@ import {
   followOpenCode2Scans,
   loadOpenCode2Workspace,
   makeOpenCode2CatalogWatch,
-  makeOpenCode2ModelLoader,
+  makeOpenCode2CatalogLoader,
   makePendingOpenCodeProvider,
   openCode2CommandsToServerProviderSlashCommands,
   openCode2ProviderModels,
@@ -59,7 +59,7 @@ import {
   openCodeProviderModels,
   readSettledOpenCode2Catalog,
   withOpenCode2Catalog,
-  type OpenCode2Model,
+  type OpenCode2Catalog,
 } from "./status.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
@@ -516,7 +516,7 @@ export const OpenCodeDriver: ProviderDriver<
     yield* Stream.runForEach(openCode2Server.connections, (connection) =>
       followScans(connection).pipe(Effect.andThen(followMachineCatalog(connection))),
     ).pipe(Effect.forkScoped);
-    const loadOpenCode2Models = yield* makeOpenCode2ModelLoader(
+    const loadOpenCode2Models = yield* makeOpenCode2CatalogLoader(
       openCode2Server.withConnection((connection) =>
         followMachineCatalog(connection).pipe(
           Effect.andThen(loadOpenCode2Catalog(connection.client, machineDirectory(connection))),
@@ -835,7 +835,7 @@ export const OpenCodeDriver: ProviderDriver<
         signalEnriched,
       }) {
         let enriched = snapshot;
-        let catalog: ReadonlyArray<OpenCode2Model> | undefined;
+        let catalog: OpenCode2Catalog | undefined;
         let advisoryReady = false;
         // Each publication replaces the whole snapshot, so both sources publish their combination.
         const publishing = Semaphore.makeUnsafe(1);
@@ -940,10 +940,14 @@ export const OpenCodeDriver: ProviderDriver<
                           );
                         })
                         .pipe(
-                          Effect.orElseSucceed(() => Option.none<ReadonlyArray<OpenCode2Model>>()),
+                          Effect.orElseSucceed(() => Option.none<OpenCode2Catalog>()),
                           Effect.map(
                             Option.map((catalog) =>
-                              openCode2ProviderModels(effectiveConfig, catalog),
+                              openCode2ProviderModels(
+                                effectiveConfig,
+                                catalog.models,
+                                catalog.agents,
+                              ),
                             ),
                           ),
                         ),
