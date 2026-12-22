@@ -376,9 +376,10 @@ const withHarness = <A, E>(
       },
     });
     if (options.othersWorking) {
-      yield* seedThread({ id: otherThreadId, runningRun: true });
+      const workingThreadId = ThreadId.make("working");
+      yield* seedThread({ id: workingThreadId, runningRun: true });
       yield* providerSessions.open({
-        threadId: otherThreadId,
+        threadId: workingThreadId,
         providerSessionId,
         modelSelection,
         runtimePolicy: {
@@ -576,14 +577,26 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
   }),
 );
 
-it.effect("keeps a provider session another thread still works on", () =>
-  withHarness({ enabled: true, othersWorking: true }, ({ service, calls }) =>
-    Effect.gen(function* () {
-      yield* service.start(input);
-      yield* service.complete({ ...input, callbackUrl });
-      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
-      assert.strictEqual(calls.released(), 0);
-    }),
+it.effect("keeps a busy provider session and the waiting thread's sign-in action", () =>
+  withHarness(
+    { enabled: true, othersWorking: true, secondServerUrl: "https://logs.example/mcp" },
+    ({ service, calls, sessions }) =>
+      Effect.gen(function* () {
+        const signIn = {
+          threadId: otherThreadId,
+          providerThreadId: ProviderThreadId.make("provider-thread-b"),
+        };
+        yield* sessions.reportStartup(otherThreadId, claude, input.server, {
+          canDisable: false,
+          signIn,
+        });
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+        assert.strictEqual(calls.released(), 0);
+        assert.deepStrictEqual(calls.reconnected, []);
+        assert.deepStrictEqual(yield* sessions.pendingStartupSignIns(input.server), [signIn]);
+      }),
   ),
 );
 

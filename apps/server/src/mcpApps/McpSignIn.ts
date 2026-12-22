@@ -238,7 +238,9 @@ const make = Effect.gen(function* () {
       const providerSessionId = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       )?.providerSessionId;
-      if (providerSessionId == null || !(yield* providerSessions.isLive(providerSessionId))) return;
+      if (providerSessionId == null) return false;
+      // Signing in the first thread may already have released this shared session.
+      if (!(yield* providerSessions.isLive(providerSessionId))) return true;
       // Background tasks, live requests and other threads' work outlive a turn; closing the
       // process would kill them, so any of those, or a failed check, keeps the session.
       const unfinished = Effect.gen(function* () {
@@ -280,6 +282,7 @@ const make = Effect.gen(function* () {
           reason: "busy",
         });
       }
+      return released;
     },
     (effect, input) =>
       effect.pipe(
@@ -288,7 +291,7 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             server: input.server,
             cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
-          }),
+          }).pipe(Effect.as(false)),
         ),
       ),
   );
@@ -402,10 +405,11 @@ const make = Effect.gen(function* () {
     // A route recorded for the server as it was configured then would reach the old address.
     if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
     const live = yield* resolve(input).pipe(Effect.option);
-    if (Option.isNone(live)) return;
+    if (Option.isNone(live)) return false;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
     yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
+    return true;
   });
 
   // A single gateway grant can serve several waiting threads. Do not start a
@@ -434,7 +438,7 @@ const make = Effect.gen(function* () {
             !(yield* target.oauth.holdsToken(target.server))
           )
             return;
-          yield* connectSignedIn(input);
+          if (!(yield* connectSignedIn(input))) return;
           yield* mcpSessions.clearStartupFailures(
             (entry) => entry.name === server.name && entry.signIn === signIn,
           );
