@@ -95,7 +95,11 @@ export function resolveChangeRequestLinkTarget<Project extends ChangeRequestProj
       ? (findProjectOnChangeRequestHost(candidates, link) ??
         // A folder of several repositories has no remote of its own; the server reads its
         // pull requests through its tracked folders.
-        candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity))
+        candidates.find(
+          (candidate) =>
+            (projectId === undefined || candidate.id === projectId) &&
+            !candidate.repositoryIdentity,
+        ))
       : undefined);
   if (project === undefined || !configLoaded(project.environmentId)) return null;
   return {
@@ -112,20 +116,34 @@ export function resolvePullRequestPreviewTarget({
   pullRequestsEnabled,
   url,
   projectId,
+  lendHostProject = false,
 }: {
   environmentId: EnvironmentId | null;
   projects: ReadonlyArray<ChangeRequestProject>;
   pullRequestsEnabled: boolean;
   url: string;
   projectId?: ProjectId | undefined;
+  lendHostProject?: boolean | undefined;
 }): { environmentId: EnvironmentId; input: PullRequestRef } | null {
   if (!pullRequestsEnabled || environmentId === null) return null;
   const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
   if (parsed === undefined) return null;
-  const candidates = projects.filter((candidate) => candidate.environmentId === environmentId);
+  const candidates = projects
+    .filter((candidate) => candidate.environmentId === environmentId)
+    .sort((left, right) => Number(right.id === projectId) - Number(left.id === projectId));
+  const ownProject = findProjectForChangeRequest(candidates, parsed);
   const project =
-    findProjectForChangeRequest(candidates, parsed) ??
-    candidates.find((candidate) => candidate.id === projectId && !candidate.repositoryIdentity);
+    ownProject ??
+    (lendHostProject
+      ? (findProjectOnChangeRequestHost(candidates, parsed) ??
+        candidates.find(
+          (candidate) =>
+            (projectId === undefined || candidate.id === projectId) &&
+            !candidate.repositoryIdentity,
+        ))
+      : candidates.find(
+          (candidate) => candidate.id === projectId && !candidate.repositoryIdentity,
+        ));
   if (project === undefined) return null;
   return {
     environmentId,
@@ -133,7 +151,10 @@ export function resolvePullRequestPreviewTarget({
       projectId: project.id,
       host: parsed.authority ?? parsed.host,
       repository:
-        sourceControlClients.repositorySelector(project.repositoryIdentity) ?? parsed.repository,
+        (ownProject === undefined
+          ? null
+          : sourceControlClients.repositorySelector(ownProject.repositoryIdentity)) ??
+        parsed.repository,
       number: parsed.number,
     },
   };
