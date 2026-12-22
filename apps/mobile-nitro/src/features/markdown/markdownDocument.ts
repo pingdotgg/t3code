@@ -1307,6 +1307,7 @@ const HTML_LINE_BLOCK_BREAK =
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
 const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
 const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+const HTML_CHAR_REF = /&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/y;
 const LINK_LABEL_BREAK = /[ \t]*(?:\r\n|[\r\n])/g;
 const COMMENT_BLOCK_SYNTAX = /[`~>|:#=*+\t]| {4}|(?:^|\n)[ \t]*\d+[.)]/;
 const isTableDelimiterLine = (line: string): boolean =>
@@ -1340,8 +1341,16 @@ function escapeLinkLabel(
   text: string,
   definitions: ReadonlyMap<string, string>,
   preserveAnchorImages: boolean,
+  inTableCell = false,
 ): string {
-  if (!text.includes("[") && !text.includes("]") && !text.endsWith("\\")) return text;
+  if (
+    !text.includes("[") &&
+    !text.includes("]") &&
+    !text.endsWith("\\") &&
+    (preserveAnchorImages || (!text.includes("`") && !text.includes("&")))
+  ) {
+    return text;
+  }
   let out = "";
   let cursor = 0;
   let pos = 0;
@@ -1404,6 +1413,23 @@ function escapeLinkLabel(
           cursor = image.end;
         }
         pos = image.end;
+        continue;
+      }
+    }
+    if (!preserveAnchorImages && ch === "&") {
+      HTML_CHAR_REF.lastIndex = pos;
+      if (HTML_CHAR_REF.test(text)) {
+        const refEnd = HTML_CHAR_REF.lastIndex;
+        const ref = text.slice(pos, refEnd);
+        const decoded = decodeMarkdownString(ref);
+        if (decoded !== ref) {
+          const safe = decoded
+            .replace(/\r\n|[\r\n]/g, " ")
+            .replace(inTableCell ? /[\\[\]|`]/g : /[\\[\]]/g, "\\$&");
+          out += text.slice(cursor, pos) + safe;
+          cursor = refEnd;
+        }
+        pos = refEnd;
         continue;
       }
     }
@@ -1692,6 +1718,7 @@ function appendRewrittenHtmlGroup(
               normalizeLinkLabelText(text, Math.max(openQuoteDepths.at(-1) ?? 0, quoteDepth)),
               definitions,
               preserveAnchorImages,
+              inTableCell,
             )
           : text,
       );

@@ -546,6 +546,27 @@ describe("a streaming reply", () => {
     expect(markdownWithHtml('<a href="https://example.com">`x\\]y`</a>')).toBe(
       "[`x\\\\\\]y`](<https://example.com>)",
     );
+    expect(markdownWithHtml('<a href="https://example.com">`x\\*y`</a>')).toBe(
+      "[`x\\\\*y`](<https://example.com>)",
+    );
+    expect(markdownWithHtml('<a href="https://example.com">`x\\*y`</a>', true)).toBe(
+      "[`x\\*y`](<https://example.com>)",
+    );
+    expect(markdownWithHtml('<a href="https://example.com">Tom &amp; Jerry</a>')).toBe(
+      "[Tom & Jerry](<https://example.com>)",
+    );
+    expect(markdownWithHtml('<a href="https://example.com">Tom &amp; Jerry</a>', true)).toBe(
+      "[Tom &amp; Jerry](<https://example.com>)",
+    );
+    expect(
+      markdownWithHtml('<a href="https://example.com">&#91;note&#93; &#x26; `a&amp;b`</a>'),
+    ).toBe("[\\[note\\] & `a&amp;b`](<https://example.com>)");
+    expect(
+      markdownWithHtml('<a href="https://example.com">&#92;* \\&amp; \\\\&amp; a&#10;b</a>'),
+    ).toBe("[\\\\* \\&amp; \\\\& a b](<https://example.com>)");
+    expect(markdownWithHtml('| h |\n| - |\n| <a href="https://example.com">a&#124;b</a> |')).toBe(
+      "| h |\n| - |\n| [a\\|b](<https://example.com>) |",
+    );
     expect(
       markdownWithHtml(
         "> ![\n![ok](https://example.com/a.png)\n> ![ok2](https://example.com/b.png)\n<kbd>end</kbd>",
