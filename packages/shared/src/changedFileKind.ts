@@ -70,7 +70,7 @@ const MOCK_DIRS = new Set([
 ]);
 
 const TEST_NAME =
-  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.py$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i;
+  /(\.(test|spec|e2e|eval|stories)\.[^.]+$|\.(test|spec)-d\.[cm]?[jt]sx?$|\.cy\.[cm]?[jt]sx?$|_(tests?|spec)\.[^.]+$|^test_.+\.py$|^tests\.(py|rs)$|^conftest\.py$|^(vitest|jest)\.setup\.[^.]+$)/i;
 // Case-sensitive: `FooTest.java` is a test class, `Latest.java` is not.
 const CLASS_TEST_NAME = /(Tests?|Spec)\.(java|kt|kts|scala|groovy|cs|php|swift|m)$/;
 const STANDALONE_JS_TEST = /^(test|spec)\.([cm]?[jt]s|[jt]sx)$/i;
@@ -88,6 +88,8 @@ const TEST_DIRS = new Set([
 
 const DOCS_NAME =
   /^(?:readme|changelog|contributing|authors|contributors|license|licence|copying|notice)$|\.(md|mdx|markdown|rst|adoc|txt)$/i;
+// `LICENSE-MIT`, `LICENSE-APACHE-2.0`. Case-sensitive: `license-check` is a script.
+const LICENSE_VARIANT_NAME = /^(?:LICEN[SC]E|Licen[sc]e|COPYING)[-_][\w-]+(?:\.\d+)*$/;
 // Plain-text files that tools read as config or input, not prose.
 const NOT_DOCS_NAME =
   /^(requirements.*|(dev|test)-requirements|constraints.*|CMakeLists|robots|llms)\.txt$/i;
@@ -119,7 +121,11 @@ export function classifyChangedFile(path: string): ChangedFileKind {
     inDir(TEST_DIRS)
   )
     return "tests";
-  if (DOCS_NAME.test(name) && !NOT_DOCS_NAME.test(name) && !REQUIREMENTS_PATH.test(path))
+  if (
+    (DOCS_NAME.test(name) || LICENSE_VARIANT_NAME.test(name)) &&
+    !NOT_DOCS_NAME.test(name) &&
+    !REQUIREMENTS_PATH.test(path)
+  )
     return "docs";
   return "code";
 }
