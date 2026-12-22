@@ -180,4 +180,21 @@ describe("findForMessageMatch", () => {
       },
     });
   });
+
+  it("opens on findQuery at messageId when a match came from a Markdown link destination", () => {
+    const messageId = MessageId.make("message-link");
+    expect(
+      findForMessageMatch(
+        {
+          snippet: "Os endereços Agácezão (https://somemcena.mvneves.dev/agacezao)",
+          messageId,
+          findQuery: "Agácezão",
+        },
+        "https://somemcena.mvneves.dev/agacezao",
+      ),
+    ).toEqual({
+      query: "Agácezão",
+      start: { entryId: messageId, occurrence: 0 },
+    });
+  });
 });

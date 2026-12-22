@@ -40,7 +40,10 @@ import {
   providerInstanceNameLabel,
   type ThreadRowProviderInstance,
 } from "@t3tools/client-runtime/state/thread-provider-instance";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchThread,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -647,7 +650,8 @@ function SearchMatchExcerpt(props: {
   const theme = useTheme();
   const m = useMessages();
   const { tone } = props;
-  const isUser = props.match.source === "user";
+  const isSubagent = props.match.subagentThreadId !== undefined;
+  const isUser = props.match.source === "user" && !isSubagent;
   const parts = splitSearchText(
     props.match.snippet,
     findSearchTokenRanges(props.match.snippet, props.query),
@@ -664,9 +668,11 @@ function SearchMatchExcerpt(props: {
         layout={{ flexShrink: 0 }}
         style={props.style}
       >
-        {isUser
-          ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
-          : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)}{" "}
+        {isSubagent
+          ? m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)
+          : isUser
+            ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
+            : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)}{" "}
       </Text>
       {parts.map((part) => (
         <Text
@@ -1571,11 +1577,14 @@ function ThreadListRowView(props: ThreadRowData) {
   const projectTitle = project?.title ?? "";
   const openThread = () => {
     rememberActiveThreadSearch();
-    const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
+    const { searchMatch } = context;
+    const target = searchMatch
+      ? threadSearchMatchThread(searchMatch)
+      : { environmentId: thread.environmentId, threadId: thread.id };
+    const release = warmThread(target);
     selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
-      environmentId: thread.environmentId,
-      threadId: thread.id,
-      title: thread.title,
+      ...target,
+      title: target.threadId === thread.id ? thread.title : m(msg("Subagent")),
       subtitle: projectTitle,
     });
     // The thread screen's readers hold the subscription by then.

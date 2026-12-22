@@ -17,7 +17,10 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchKey,
+  threadSearchMatchThread,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { ThreadSelectionState } from "@t3tools/client-runtime/state/thread-selection";
 import { type EnvironmentId, type SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -91,6 +94,7 @@ import {
   ThreadListPendingRow,
   ThreadListRow,
   ThreadListSettledShelfHeader,
+  ThreadListSearchRemainderRow,
   ThreadListShowMoreRow,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
@@ -168,7 +172,6 @@ interface HomeScreenProps {
   readonly onAddConnection: () => void;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
-  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -445,6 +448,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const {
     search: threadSearch,
     searchMatches: threadSearchMatchByKey,
+    remainder: searchRemainder,
     archivedThreads: archivedSearchThreads,
     archivedMatchedThreadKeys,
     projectTitleByKey: searchProjectTitleByKey,
@@ -564,20 +568,24 @@ export function HomeScreen(props: HomeScreenProps) {
     selectedThreadKey,
     toggledGroupKeys,
   });
-  // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
+  // Called as `props.onOpenThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
-  const { onSelectThread, onNewThreadInProject } = props;
+  const { onOpenThread, onNewThreadInProject } = props;
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
-    const messageId = contentOnlyThreadKeys.has(key)
-      ? threadSearchMatchByKey.get(key)?.messageId
-      : undefined;
-    if (messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), messageId);
+    const match = contentOnlyThreadKeys.has(key) ? threadSearchMatchByKey.get(key) : undefined;
+    const target = match
+      ? threadSearchMatchThread(match)
+      : { environmentId: thread.environmentId, threadId: thread.id };
+    if (match?.messageId) {
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
     }
-    onSelectThread(thread);
+    onOpenThread(target);
   };
   const visibleThreads = threadListItems.flatMap((item) =>
     item.type === "list-thread" ? [item.item.thread] : [],
@@ -1142,7 +1150,15 @@ export function HomeScreen(props: HomeScreenProps) {
                 // Lifted above the rows so an iOS filter menu's dismissal morph is not covered.
                 ListHeaderComponentStyle={{ zIndex: 1 }}
                 ListFooterComponent={
-                  settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
+                  hasSearchQuery ? (
+                    searchRemainder !== null && threadListItems.length > 0 ? (
+                      <ThreadListSearchRemainderRow
+                        pane={sidebarSurface ? "sidebar" : "screen"}
+                        remainder={searchRemainder}
+                        onShowMore={threadSearch.showMore}
+                      />
+                    ) : null
+                  ) : settledShelfExpanded && threadListLayout.hiddenSettledCount > 0 ? (
                     <ThreadListShowMoreRow
                       pane={sidebarSurface ? "sidebar" : "screen"}
                       hiddenCount={threadListLayout.hiddenSettledCount}

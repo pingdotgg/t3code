@@ -37,6 +37,7 @@ import {
   type KeybindingCommand,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
+  type ThreadId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
@@ -218,6 +219,7 @@ export interface CommandPaletteThreadContentMatch {
   readonly snippet: string;
   readonly query: string;
   readonly quality?: number | undefined;
+  readonly subagentThreadId?: ThreadId | undefined;
 }
 
 export interface CommandPaletteItem {
@@ -622,6 +624,13 @@ export function filterCommandPaletteGroups(
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
     /** Archived threads matching the query by title or message content. */
     archivedThreadItems?: ReadonlyArray<CommandPaletteActionItem>;
+    threadLimit?: number;
+    /** Closes the results when matching threads were left out of them. */
+    remainder?: {
+      readonly item: CommandPaletteActionItem;
+      /** Threads were left out already, whatever `threadLimit` cuts here. */
+      readonly threadsCut: boolean;
+    };
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -702,6 +711,8 @@ export function filterCommandPaletteGroups(
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));
   const now = input.now ?? Date.now();
+  const threadLimit = input.threadLimit ?? PALETTE_THREAD_LIMIT;
+  let threadsCut = input.remainder?.threadsCut ?? false;
   const ranked = rankSearchGroups(
     searchableGroups.map((group) => {
       if (group.value !== "threads-search") return { group, items: group.items };
@@ -712,7 +723,8 @@ export function filterCommandPaletteGroups(
       return {
         group,
         items: group.items,
-        limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
+        // One past what can show tells whether any were left out.
+        limit: threadLimit + secondaryCount + phraseValues.size + 1,
       };
     }),
     (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
@@ -724,7 +736,7 @@ export function filterCommandPaletteGroups(
     // Secondary items stay below the rest; the sort is stable, so score order holds.
     const limit =
       group.value === "threads-search"
-        ? PALETTE_THREAD_LIMIT
+        ? threadLimit
         : group.value === "nested-search" || (searchesEverything && threadsMatch)
           ? PALETTE_SECONDARY_LIMIT
           : entries.length;
@@ -734,9 +746,12 @@ export function filterCommandPaletteGroups(
     for (const { item, match } of entries.toSorted(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
-      if (exactItems.length + items.length >= limit) break;
       const wholeName = !item.secondary && phraseValues.size > 0 && isWholeNameMatch(match.quality);
       if (!wholeName && phraseValues.has(item.value)) continue;
+      if (exactItems.length + items.length >= limit) {
+        threadsCut ||= group.value === "threads-search";
+        break;
+      }
       const matchHint = match.ranges.length === 0 ? match.explain?.() : undefined;
       const result = matchHint ? { ...item, matchHint } : item;
       (wholeName ? exactItems : items).push(result);
@@ -747,8 +762,14 @@ export function filterCommandPaletteGroups(
     if (items.length > 0) groups.push({ ...group, items });
   }
 
+  const remainderGroups: CommandPaletteGroup[] =
+    searchesEverything && threadsCut && input.remainder
+      ? [{ value: "threads-remainder", label: "", items: [input.remainder.item] }]
+      : [];
   const archivedItems = searchesEverything ? (input.archivedThreadItems ?? []) : [];
-  if (messageItems.length === 0 && archivedItems.length === 0) return groups;
+  if (messageItems.length === 0 && archivedItems.length === 0) {
+    return [...groups, ...remainderGroups];
+  }
   const listed = new Set(
     [...wholeNames, ...groups].flatMap((group) => group.items.map((item) => item.value)),
   );
@@ -773,6 +794,7 @@ export function filterCommandPaletteGroups(
     ...(visibleArchived.length > 0
       ? [{ value: "threads-archived", label: resolve(msg("Archived")), items: visibleArchived }]
       : []),
+    ...remainderGroups,
   ];
 }
 

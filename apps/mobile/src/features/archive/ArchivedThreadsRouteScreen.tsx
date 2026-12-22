@@ -4,7 +4,10 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchThread,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadSearch } from "../../state/queries";
@@ -70,6 +73,7 @@ export function ArchivedThreadsRouteScreen() {
   const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
   const archivedMessageSearch = useThreadSearch(environmentIds, searchQuery, {
     archivedOnly: true,
+    expanded: true,
   });
   const messageMatchByKey = useMemo(
     () =>
@@ -104,16 +108,16 @@ export function ArchivedThreadsRouteScreen() {
     thread: EnvironmentThreadShell,
     match: EnvironmentThreadSearchMatch | undefined,
   ) => {
+    const target = match
+      ? threadSearchMatchThread(match)
+      : { environmentId: thread.environmentId, threadId: thread.id };
     if (match?.messageId) {
-      requestThreadMessageJump(scopedThreadKey(thread.environmentId, thread.id), match.messageId);
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
     }
-    selectDetail({
-      name: "Thread",
-      params: {
-        environmentId: thread.environmentId,
-        threadId: thread.id,
-      },
-    });
+    selectDetail({ name: "Thread", params: target });
   };
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {
     refreshArchivedThreadsForEnvironment(thread.environmentId);
@@ -134,6 +138,7 @@ export function ArchivedThreadsRouteScreen() {
       groups={groups}
       isLoading={isLoading}
       isSearchingMessages={archivedMessageSearch.isPending}
+      hasMoreMessageMatches={archivedMessageSearch.hasMore}
       messageMatchByKey={messageMatchByKey}
       onOpenThread={handleOpenThread}
       onDeleteThread={confirmDeleteThread}

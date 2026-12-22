@@ -4718,6 +4718,16 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
   includeArchived: Schema.optionalKey(Schema.Boolean),
   /** Search archived threads' messages only, skipping active and older settled results. */
   archivedOnly: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Reads on past where a search stopped, up to `THREAD_SEARCH_EXPANDED_LIMIT` threads a list.
+   * Send it only after a result with `hasMore` or `hasMoreArchived`, which older servers omit.
+   */
+  expanded: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Also lists threads whose subagents wrote the match. Only clients that read `subagentThreadId`
+   * may ask: the match's message is not in the listed thread. Older servers ignore it.
+   */
+  includeSubagents: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 
@@ -4727,6 +4737,8 @@ export const OrchestrationV2SearchThreadsResult = Schema.Struct({
   threads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
   archivedMatches: Schema.optionalKey(Schema.Array(OrchestrationThreadSearchMatch)),
   archivedThreads: Schema.optionalKey(Schema.Array(OrchestrationV2ThreadShell)),
+  /** `hasMore`, for the archived matches of an `includeArchived` search. */
+  hasMoreArchived: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsResult = typeof OrchestrationV2SearchThreadsResult.Type;
 

@@ -231,6 +231,9 @@ function ArchivedThreadRow(props: {
         </View>
         {props.messageMatch ? (
           <Text className="min-w-0 text-xs text-foreground-muted" numberOfLines={2}>
+            {props.messageMatch.subagentThreadId === undefined
+              ? null
+              : `${gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`} `}
             {props.messageMatch.snippet}
           </Text>
         ) : null}
@@ -307,6 +310,8 @@ export function ArchivedThreadsScreen(props: {
   readonly groups: ReadonlyArray<ArchivedThreadGroup>;
   readonly isLoading: boolean;
   readonly isSearchingMessages?: boolean;
+  /** Message matches past the most a search returns. */
+  readonly hasMoreMessageMatches?: boolean;
   readonly messageMatchByKey?: ReadonlyMap<string, EnvironmentThreadSearchMatch>;
   readonly searchQuery: string;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -469,6 +474,13 @@ export function ArchivedThreadsScreen(props: {
             keyboardShouldPersistTaps="handled"
             keyExtractor={(item) => item.key}
             ListEmptyComponent={listEmptyComponent}
+            ListFooterComponent={
+              props.hasMoreMessageMatches && listItems.length > 0 ? (
+                <Text className="px-2 pt-3 text-sm text-foreground-muted">
+                  <T>Too many results to show them all. Add a word to narrow the search.</T>
+                </Text>
+              ) : null
+            }
             ListHeaderComponent={
               props.error ? <ArchiveError message={props.error} onRetry={props.onRefresh} /> : null
             }

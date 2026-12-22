@@ -22,7 +22,7 @@ import WorkflowOpenedRunReceiptsMigration from "../../apps/server/src/persistenc
 import WorkflowRunTagIndexMigration from "../../apps/server/src/persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunReferenceLookupMigration from "../../apps/server/src/persistence/Migrations/125_WorkflowRunReferenceLookup.ts";
 import WorkflowRunResultPreviewsMigration from "../../apps/server/src/persistence/Migrations/131_WorkflowRunResultPreviews.ts";
-import WebhookSigningMigration from "../../apps/server/src/persistence/Migrations/Mncode013_WebhookSigning.ts";
+import WebhookSigningMigration from "../../apps/server/src/persistence/Migrations/Mncode015_WebhookSigning.ts";
 import type { WorkflowDefinition } from "../../apps/server/src/workflows/workflow.ts";
 import {
   type AgentResult,

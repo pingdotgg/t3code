@@ -3,6 +3,7 @@ import {
   groupProjectIdsByEnvironment,
   nextShownOrder,
   threadSearchMatchKey,
+  threadSearchRemainder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -119,6 +120,7 @@ export function useThreadListSearchMatches(input: {
   return {
     search,
     searchMatches,
+    remainder: threadSearchRemainder(search),
     archivedThreads: search.archivedThreads,
     archivedMatchedThreadKeys,
     projectTitleByKey,

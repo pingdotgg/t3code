@@ -6,6 +6,7 @@ import {
   type SearchMatchHint,
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
+import type { ThreadId } from "@t3tools/contracts";
 import { textDirection } from "~/textDirection";
 
 /** `text` with each range in semibold foreground. */
@@ -44,13 +45,15 @@ export function ThreadSearchMatchExcerpt(props: {
     readonly source: "user" | "assistant";
     readonly snippet: string;
     readonly query: string;
+    readonly subagentThreadId?: ThreadId | undefined;
   };
 }) {
-  const isUser = props.match.source === "user";
+  const isSubagent = props.match.subagentThreadId !== undefined;
+  const isUser = props.match.source === "user" && !isSubagent;
   return (
     <span className="truncate text-xs text-muted-foreground/85">
       <span className={isUser ? "text-info-foreground" : "text-success-foreground"}>
-        {isUser ? <T>You:</T> : <T>Agent:</T>}
+        {isSubagent ? <T>Subagent:</T> : isUser ? <T>You:</T> : <T>Agent:</T>}
       </span>{" "}
       <HighlightedSearchText
         text={props.match.snippet}

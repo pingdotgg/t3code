@@ -162,6 +162,9 @@ vi.mock("../state/queries", async (original) => ({
     isPending: false,
     isSettled: true,
     failed: false,
+    hasMore: false,
+    isExpanded: false,
+    showMore: () => {},
   }),
 }));
 vi.mock("../state/session", async (original) => ({

@@ -2,7 +2,7 @@
 
 All notable changes to **mncode** are documented in this file.
 
-## [0.1.17-pr.16076.79] - 2026-12-22
+## [0.1.17-pr.16076.80] - 2026-12-22
 
 - **Control Plane:** pending decisions come first in a simpler page split into Inbox, Audit log, Usage, Agents and Memory. Each tab loads its data when you first open it.
 - **Delegation budget:** your own message now starts a fresh budget, including a message you send into a running turn. Messages from agents, schedules, automations and MCP apps do not.
@@ -18,6 +18,13 @@ All notable changes to **mncode** are documented in this file.
 - **Markdown:** unfinished HTML comments and stray surrogate characters no longer crash a message.
 - **Dependencies:** updated within their current major versions. TypeScript 7, Electron 45, Babel 8 and React Native 0.89 are left for their own releases.
 - **CI:** the slowest server tests start first, shared tests skip isolation, and the TLA+ models are now really checked (the step used to skip itself because the checker was never installed). Two new models cover thread continuity and account failover.
+
+## [0.1.17-pr.16076.79] - 2026-12-22
+
+- Restored searches that include archived threads, added **Show more results** pagination when results are truncated, indexed subagent messages (`Mncode013_SubagentMessageSearch`), matched query words spread across different messages of a thread, and exposed subagent hits and truncation metadata in `mn_thread_search`.
+- Normalized pasted `http(s)://` web URLs (and trailing slashes) across message, title, archived, subagent, words-apart, and MCP search so full URLs match bare domains/paths without a scheme.
+- Matched HTTP(S) Markdown link destinations (`[label](https://...)`) with partial index `Mncode014_SearchTextLinkIndex` (keeping webhook URL tokens redacted) and jumped in-thread Find to the link's visible label (`findQuery`).
+- Labeled subagent matches in web, mobile, and mobile-nitro archive search rows, fixed the mobile **Show more results** screen-reader label, and kept command palette thread rows compiled by React.
 
 ## [0.1.17-pr.16076.78] - 2026-12-22
 

@@ -5,13 +5,16 @@ import { useNavigation } from "@react-navigation/native";
 import {
   filterSearchableThreads,
   nextShownOrder,
+  threadSearchMatchThread,
+  threadSearchRemainder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
+import { THREAD_JUMP_KEYBINDING_COMMANDS, THREAD_SEARCH_EXPANDED_LIMIT } from "@t3tools/contracts";
 import {
   foldSearchQuery,
   PALETTE_MESSAGE_LIMIT,
+  PALETTE_THREAD_LIMIT,
   projectSearchPathTerm,
   rankMessageMatches,
   splitSearchText,
@@ -98,7 +101,10 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
 ];
 const ROW_MIN_HEIGHT = 50;
 
+const SHOW_MORE_KEY = "showMoreResults";
+
 const ACTION_ICONS: Record<string, AppSymbolName> = {
+  [SHOW_MORE_KEY]: "chevron.down",
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
@@ -625,13 +631,10 @@ export function CommandPalette(props: {
   }, [items, now, query, search.matches]);
   // Rows already shown keep their places when a slower environment answers.
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
-  const messageOrder = nextShownOrder(
-    shownOrder,
-    search.query,
-    rankedMessageKeys,
-    PALETTE_MESSAGE_LIMIT,
-    { locked: selection !== null || search.isSettled },
-  );
+  const messageLimit = search.isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_MESSAGE_LIMIT;
+  const messageOrder = nextShownOrder(shownOrder, search.query, rankedMessageKeys, messageLimit, {
+    locked: selection !== null || search.isSettled,
+  });
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
@@ -652,41 +655,39 @@ export function CommandPalette(props: {
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
     const seen = new Set<string>();
-    return search.archivedThreads
-      .flatMap((thread): CommandPaletteResult[] => {
-        const key = scopedThreadKey(thread.environmentId, thread.id);
-        if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
-        seen.add(key);
-        const project = archivedProjectByKey.get(
-          scopedProjectKey(thread.environmentId, thread.projectId),
-        );
-        const environment =
-          savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
-        const match = archivedMatchByKey.get(key);
-        return [
-          {
-            key,
-            kind: "thread",
-            title: thread.title || gt`Untitled thread`,
-            detail: [gt`Archived`, project?.title, environment]
-              .filter(Boolean)
-              .map((label) => `\u2068${label}\u2069`)
-              .join(" · "),
-            searchTerms: [],
-            archived: true,
-            ...(match ? { fromMessages: true } : {}),
-            run: () =>
-              selectDetail({
-                name: "Thread",
-                params: {
-                  environmentId: String(thread.environmentId),
-                  threadId: String(thread.id),
-                },
-              }),
-          },
-        ];
-      })
-      .slice(0, PALETTE_MESSAGE_LIMIT);
+    return search.archivedThreads.flatMap((thread): CommandPaletteResult[] => {
+      const key = scopedThreadKey(thread.environmentId, thread.id);
+      if (thread.archivedAt === null || activeKeys.has(key) || seen.has(key)) return [];
+      seen.add(key);
+      const project = archivedProjectByKey.get(
+        scopedProjectKey(thread.environmentId, thread.projectId),
+      );
+      const environment =
+        savedConnectionsById[thread.environmentId]?.environmentLabel ?? thread.environmentId;
+      const match = archivedMatchByKey.get(key);
+      return [
+        {
+          key,
+          kind: "thread",
+          title: thread.title || gt`Untitled thread`,
+          detail: [gt`Archived`, project?.title, environment]
+            .filter(Boolean)
+            .map((label) => `\u2068${label}\u2069`)
+            .join(" · "),
+          searchTerms: [],
+          archived: true,
+          ...(match ? { fromMessages: true } : {}),
+          run: () =>
+            selectDetail({
+              name: "Thread",
+              params: {
+                environmentId: String(thread.environmentId),
+                threadId: String(thread.id),
+              },
+            }),
+        },
+      ];
+    });
   }, [
     gt,
     items,
@@ -697,6 +698,11 @@ export function CommandPalette(props: {
     search.archivedThreads,
     selectDetail,
   ]);
+  const remainder = threadSearchRemainder(
+    search,
+    messageOrder.keys.length > messageOrder.shown || archivedItems.length > messageLimit,
+  );
+  const { isExpanded, showMore } = search;
   const results = useMemo(() => {
     const ranked = filterCommandPaletteItems(
       items,
@@ -704,7 +710,21 @@ export function CommandPalette(props: {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
-      archivedItems,
+      archivedItems.slice(0, messageLimit),
+      isExpanded ? THREAD_SEARCH_EXPANDED_LIMIT : PALETTE_THREAD_LIMIT,
+      isExpanded
+        ? undefined
+        : {
+            item: {
+              key: SHOW_MORE_KEY,
+              kind: "action",
+              title: gt`Show more results`,
+              searchTerms: [],
+              keepOpen: true,
+              run: showMore,
+            },
+            threadsCut: remainder === "more",
+          },
     );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
@@ -715,11 +735,16 @@ export function CommandPalette(props: {
     activeThread,
     archivedItems,
     contentMatchByKey,
+    gt,
+    isExpanded,
     items,
+    messageLimit,
     messageMatchKeys,
     now,
     query,
+    remainder,
     search.query,
+    showMore,
   ]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
@@ -729,8 +754,14 @@ export function CommandPalette(props: {
           )
         : undefined;
     // A message result opens the thread at that message.
-    const messageId = item.fromMessages ? contentMatchByKey.get(item.key)?.messageId : undefined;
-    if (messageId) requestThreadMessageJump(item.key, messageId);
+    const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
+    const target = match ? threadSearchMatchThread(match) : undefined;
+    if (match?.messageId && target) {
+      requestThreadMessageJump(
+        scopedThreadKey(target.environmentId, target.threadId),
+        match.messageId,
+      );
+    }
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());
@@ -748,7 +779,8 @@ export function CommandPalette(props: {
         },
       });
     }
-    item.run();
+    if (target) selectDetail({ name: "Thread", params: target });
+    else item.run();
   };
   const selectedIndex = Math.max(
     0,
@@ -796,6 +828,16 @@ export function CommandPalette(props: {
     dismissFallback.current = setTimeout(handleDismissed, 400);
   }
 
+  function choose(item: CommandPaletteResult) {
+    if (!item.keepOpen) {
+      close(() => runResult(item));
+      return;
+    }
+    // The rows that arrive go below the last message row, so a keyboard selection waits there.
+    if (selection !== null) setSelection(messageMatchKeys.at(-1) ?? null);
+    item.run();
+  }
+
   function onCommand(command: HardwareKeyboardCommand) {
     if (command === "commandPalette" || command === "paletteDismiss") {
       close();
@@ -806,7 +848,7 @@ export function CommandPalette(props: {
       );
     } else {
       const item = results[threadJumpIndex(command)];
-      if (item) close(() => runResult(item));
+      if (item) choose(item);
     }
   }
 
@@ -876,7 +918,7 @@ export function CommandPalette(props: {
                     submitBehavior="submit"
                     onSubmitEditing={() => {
                       const item = results[selectedIndex];
-                      if (item) close(() => runResult(item));
+                      if (item) choose(item);
                     }}
                   />
                 </View>
@@ -906,10 +948,16 @@ export function CommandPalette(props: {
                 }
                 // Message results from slower environments may still arrive below.
                 ListFooterComponent={
-                  results.length > 0 && search.isPending && !query.startsWith(">") ? (
-                    <Text className="px-5 pt-2 text-xs text-foreground-muted">
-                      <T>Searching messages…</T>
-                    </Text>
+                  results.length > 0 && !query.startsWith(">") ? (
+                    search.isPending ? (
+                      <Text className="px-5 pt-2 text-xs text-foreground-muted">
+                        <T>Searching messages…</T>
+                      </Text>
+                    ) : remainder === "narrow" ? (
+                      <Text className="px-5 pt-2 text-xs text-foreground-muted">
+                        <T>Too many results to show them all. Add a word to narrow the search.</T>
+                      </Text>
+                    ) : undefined
                   ) : undefined
                 }
                 renderItem={({ item, index }) => (
@@ -928,7 +976,7 @@ export function CommandPalette(props: {
                       selected={item.key === selectedKey}
                       searchMatch={item.fromMessages ? contentMatchByKey.get(item.key) : undefined}
                       searchQuery={search.query}
-                      onSelect={() => close(() => runResult(item))}
+                      onSelect={() => choose(item)}
                     />
                   </>
                 )}

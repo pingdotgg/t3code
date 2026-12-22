@@ -431,9 +431,16 @@ export function searchThreadList<
   // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
   now = Date.now(),
   searchOptions?: ThreadListSearchOptions<T>,
-): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
+): {
+  readonly titleMatches: T[];
+  readonly contentMatches: T[];
+  /** `titleLimit` left title matches out. */
+  readonly titlesCut: boolean;
+} {
   const normalizedQuery = foldSearchQuery(query);
-  if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
+  if (normalizedQuery.length === 0) {
+    return { titleMatches: [], contentMatches: [], titlesCut: false };
+  }
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
     scoreThreadSearch(
       normalizedQuery,
@@ -466,7 +473,7 @@ export function searchThreadList<
     const thread = threadByKey.get(key);
     return thread && !listed.has(thread) ? [thread] : [];
   });
-  return { titleMatches, contentMatches };
+  return { titleMatches, contentMatches, titlesCut: titleMatches.length < rankedTitles.length };
 }
 
 /** The thread list's older-settled scope per environment: its scoped projects, or every project. */
