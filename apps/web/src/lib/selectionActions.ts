@@ -1,5 +1,6 @@
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
+const SELECTION_TOUCH_SETTLE_MS = 300;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
 // Where the cursor lands inside the toolbar: on its first action, past the border and padding.
@@ -134,6 +135,7 @@ export function observeSelectionActions({
     cancelPending();
     timer = view.setTimeout(() => {
       timer = null;
+      pointerDown = gestureActive = false;
       frame = view.requestAnimationFrame(() => {
         frame = null;
         onSelection(point);
@@ -202,7 +204,7 @@ export function observeSelectionActions({
   const onScroll = () => {
     cancelPending();
     // Autoscroll during a drag must not cancel that gesture's eventual release.
-    if (!pointerDown) {
+    if (!pointerDown || (touch && restorable)) {
       if (restoreAfterScroll && !dismissed && restorable) schedule(SELECTION_SCROLL_SETTLE_MS);
       else dismissed = true;
     }
@@ -231,6 +233,8 @@ export function observeSelectionActions({
       if (isActionTarget(document.activeElement)) return;
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
+        // iOS Safari sends no mouseup after a long press, and no pointerup after a handle drag.
+        if (touch && gestureActive) schedule(SELECTION_TOUCH_SETTLE_MS);
       } else if (!dismissed && timer === null && frame === null) {
         schedule(0);
       }

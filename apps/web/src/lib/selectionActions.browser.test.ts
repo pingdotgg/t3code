@@ -56,7 +56,7 @@ describe("observeSelectionActions", () => {
     const element = stack.adopt(document.body.appendChild(document.createElement("div")), (e) =>
       e.remove(),
     );
-    const shown = Promise.withResolvers<void>();
+    let shown = Promise.withResolvers<void>();
     const onSelection = vi.fn(() => shown.resolve());
     const actions = observeSelectionActions({ element, onSelection, onDismiss: () => {} });
     stack.defer(() => actions.dispose());
@@ -73,5 +73,12 @@ describe("observeSelectionActions", () => {
     expect(actions.pending).toBe(true);
     await shown.promise;
     expect(onSelection).toHaveBeenCalledWith(null);
+
+    // Dragging a selection handle sends no pointerup either.
+    shown = Promise.withResolvers<void>();
+    pointer("pointerdown");
+    actions.selectionChanged();
+    await shown.promise;
+    expect(onSelection).toHaveBeenCalledTimes(2);
   });
 });
