@@ -86,7 +86,6 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/evals",
   "@t3tools/mobile",
   "@t3tools/shared",
-  "@t3tools/ssh",
   "t3code-relay",
 ]);
 
