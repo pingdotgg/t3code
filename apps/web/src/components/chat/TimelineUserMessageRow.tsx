@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
@@ -68,6 +69,8 @@ import {
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { modelMentionsToSlugs } from "./composerModelMentions";
+import { modelMentionKeysAtom } from "./ModelMentionChip";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -815,12 +818,16 @@ function UserTimelineRow({
     (reference) => reference.label,
   );
   const promptLink = promptLinkFor(plainText);
+  const modelKeys = useAtomValue(modelMentionKeysAtom(folded ? ctx.activeThreadEnvironmentId : ""));
   const foldSummary = folded
-    ? composerFileLinksToPlainText(
-        plainText
-          .split(/\r?\n/)
-          .find((line) => line.trim().length > 0)
-          ?.trim() ?? "",
+    ? modelMentionsToSlugs(
+        composerFileLinksToPlainText(
+          plainText
+            .split(/\r?\n/)
+            .find((line) => line.trim().length > 0)
+            ?.trim() ?? "",
+        ),
+        modelKeys,
       ).trim()
     : "";
   const mediaCopyRecords = mediaOnly

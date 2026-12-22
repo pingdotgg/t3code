@@ -1,4 +1,6 @@
 import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   useImperativeHandle,
   useRef,
@@ -11,6 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { modelMentionKeysAtom } from "./ModelMentionChip";
 import { Button } from "../ui/button";
 import {
   resolveTimelineMinimapHeightStyle,
@@ -47,6 +50,7 @@ type MinimapControl = "rail" | "previous" | "next";
 
 export function TimelineMinimap({
   ref,
+  environmentId,
   scrollNode,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
@@ -54,6 +58,7 @@ export function TimelineMinimap({
   stripMap,
   onSelect,
 }: {
+  environmentId: EnvironmentId;
   scrollNode: HTMLElement;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
@@ -104,8 +109,10 @@ export function TimelineMinimap({
 
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
+  const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId));
   const activeItem = resolveTimelineMinimapPreview(
     resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
+    modelKeys,
   );
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;

@@ -161,7 +161,8 @@ import {
   saveComposerDraftEditorState,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
 import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
-import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
+import { modelMentionKey } from "./chat/composerModelMentions";
+import { ModelMentionChip, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
   isTimelineScrollKey,

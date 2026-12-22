@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -63,7 +64,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
-import { ModelMentionChip } from "./ModelMentionChip";
+import { modelMentionsToSlugs } from "./composerModelMentions";
+import { ModelMentionChip, modelMentionKeysAtom } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -638,9 +640,10 @@ function QueuedMessage(props: {
   const hasLinkedSenderEnvironment =
     useEnvironmentLabel(props.message?.linkedSender?.environmentId ?? null) !== null;
   const senderTitle = senderShellTitle || props.message?.linkedSender?.title.trim();
+  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
   const summaryText =
     attribution === "automation" || attribution === "agent"
-      ? assistantCitationsToPlainText(props.previewText).trim()
+      ? assistantCitationsToPlainText(modelMentionsToSlugs(props.previewText, modelKeys)).trim()
       : "";
   const fold =
     attribution === "automation"

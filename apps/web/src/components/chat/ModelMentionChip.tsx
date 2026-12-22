@@ -8,6 +8,7 @@ import { brandProviderInstanceEntries, deriveProviderInstanceEntries } from "~/p
 import { serverEnvironment } from "~/state/server";
 import { contextChipAccentWithHueOf } from "~/themePalette";
 import { ContextChipPopover } from "../contextChipParts";
+import { modelMentionKey } from "./composerModelMentions";
 import { ProviderInstanceIcon, providerLogoColor } from "./ProviderInstanceIcon";
 import { getDisplayModelName } from "./providerIconUtils";
 
@@ -57,10 +58,6 @@ const modelMentionPresentationAtom = Atom.family((key: string) =>
     return previous && presentationsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("model-mention-presentation")),
 );
-
-export function modelMentionKey(instanceId: string, model: string): string {
-  return `${instanceId}\u0000${model}`;
-}
 
 // Keeps its identity until the environment's models change, so status pushes don't reconcile the composer.
 export const modelMentionKeysAtom = Atom.family((environmentId: string) =>

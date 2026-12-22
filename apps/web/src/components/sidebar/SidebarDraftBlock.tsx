@@ -4,6 +4,7 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { SquarePenIcon, XIcon } from "lucide-react";
 import {
@@ -21,6 +22,8 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility, setFileDragActive } from "../Sidebar.logic";
+import { modelMentionsToSlugs } from "../chat/composerModelMentions";
+import { modelMentionKeysAtom } from "../chat/ModelMentionChip";
 import { usePendingKeyOwners } from "../chat/pendingKeys";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -126,6 +129,7 @@ export function draftTerminalLabel(
 
 const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   draftId: DraftId;
+  environmentId: EnvironmentId;
   composer: ComposerThreadDraftState | null;
   fallbackLabel: string | null;
   project: ProjectFaviconProject | null;
@@ -148,16 +152,20 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   const gt = useGT();
   const resolve = useMessages();
   const terminalLabels = terminalContextDisplayLabels(composer.terminalContexts, resolve);
+  const modelKeys = useAtomValue(modelMentionKeysAtom(props.environmentId));
   const promptPreview =
     assistantCitationsToPlainText(
-      composerFileLinksToPlainText(
-        replaceComposerContextReferences(
-          composer.prompt,
-          (occurrence) =>
-            (occurrence.kind === "terminal"
-              ? terminalLabels.get(occurrence.contextId)
-              : undefined) ?? occurrence.label,
+      modelMentionsToSlugs(
+        composerFileLinksToPlainText(
+          replaceComposerContextReferences(
+            composer.prompt,
+            (occurrence) =>
+              (occurrence.kind === "terminal"
+                ? terminalLabels.get(occurrence.contextId)
+                : undefined) ?? occurrence.label,
+          ),
         ),
+        modelKeys,
       ),
     )
       .trim()
@@ -407,6 +415,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
           <SidebarDraftRow
             key={draftId}
             draftId={draftId}
+            environmentId={session.environmentId}
             composer={composer}
             fallbackLabel={
               draftTerminalLabel(session, props.terminalLabels) ??

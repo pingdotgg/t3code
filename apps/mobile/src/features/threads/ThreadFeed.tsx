@@ -376,6 +376,7 @@ import { useThreadSelection } from "../../state/use-thread-selection";
 import { useEnvironmentQuery } from "../../state/query";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import { useModelMentions } from "../../state/model-mentions";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { composerDocumentAttachmentRecord } from "../../lib/composerContext";
@@ -1802,6 +1803,8 @@ const selectShellTitle = (shell: { readonly title: string } | null) =>
 
 /** Messages from other agents fold to one line so the user's own messages stay easy to find. */
 function AgentMessageFoldHeader(props: {
+  /** Where the message is, whose models it names; `environmentId` is the sender's. */
+  readonly messageEnvironmentId: EnvironmentId;
   readonly environmentId: EnvironmentId;
   readonly senderThreadId?: ThreadId;
   /** A linked environment's sender title, for when this client cannot reach it. */
@@ -1817,10 +1820,14 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
+  const models = useModelMentions(props.messageEnvironmentId, props.summary);
+  const summary = composerModelMentionsToPlainText(props.summary, (source, { model }) =>
+    models.some((listed) => listed.source === source) ? model : undefined,
+  );
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt`${{ label }}: ${{ summary: props.summary }}`}
+      accessibilityLabel={gt`${{ label }}: ${{ summary }}`}
       accessibilityHint={
         props.expanded ? gt`Double tap to hide the message.` : gt`Double tap to show the message.`
       }
@@ -1846,7 +1853,7 @@ function AgentMessageFoldHeader(props: {
         {label}
       </Text>
       <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
+        {summary}
       </Text>
       <ThreadDisclosureChevron
         expanded={props.expanded}
@@ -2906,6 +2913,7 @@ function renderFeedEntry(
               {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
               {foldRowId !== null ? (
                 <AgentMessageFoldHeader
+                  messageEnvironmentId={props.environmentId}
                   environmentId={senderRef?.environmentId ?? props.environmentId}
                   senderThreadId={senderRef?.threadId}
                   {...(message.linkedSender ? { senderTitle: message.linkedSender.title } : {})}

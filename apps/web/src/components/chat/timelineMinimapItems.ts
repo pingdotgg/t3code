@@ -1,3 +1,4 @@
+import { modelMentionsToSlugs } from "./composerModelMentions";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -231,7 +232,7 @@ function markdownMinimapPreview(
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string) {
+function userMessagePreview(text: string, modelKeys: ReadonlySet<string>) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {
@@ -239,7 +240,11 @@ function userMessagePreview(text: string) {
     hidden.set(String.fromCharCode(code), literal.replace(/\s+/g, " ").trim());
     return String.fromCharCode(code++);
   };
-  let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
+  let markdown = modelMentionsToSlugs(
+    replaceComposerContextReferences(text, (reference) => hide(reference.label)),
+    modelKeys,
+    hide,
+  );
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
   const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
@@ -249,12 +254,13 @@ function userMessagePreview(text: string) {
 
 export function resolveTimelineMinimapPreview(
   item: TimelineMinimapItem | null,
+  modelKeys: ReadonlySet<string> = new Set(),
 ): TimelineMinimapItem | null {
   return item === null
     ? null
     : {
         ...item,
-        userText: item.userText === null ? null : userMessagePreview(item.userText),
+        userText: item.userText === null ? null : userMessagePreview(item.userText, modelKeys),
         assistantText: markdownMinimapPreview(item.assistantText),
       };
 }

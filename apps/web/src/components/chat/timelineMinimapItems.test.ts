@@ -6,10 +6,11 @@ import {
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
+import { modelMentionKey } from "./composerModelMentions";
 import { markdownPlainText, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
 
 describe("resolveTimelineMinimapPreview", () => {
-  it("previews a quote, a context chip and a file link in the user's message as their text", () => {
+  it("previews a quote, a context chip, a file link and a listed model in the user's message as their text", () => {
     const quote = serializeAssistantCitation({
       version: 1,
       environmentId: EnvironmentId.make("env-1"),
@@ -27,14 +28,17 @@ describe("resolveTimelineMinimapPreview", () => {
       contextId: toComposerContextId("init"),
       label: "__init__.py",
     });
-    const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
-      userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**?`,
-      assistantText: null,
-    });
+    const preview = resolveTimelineMinimapPreview(
+      {
+        id: "turn-1",
+        rowIndex: 0,
+        userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**? Ask model:codex/gpt_6_astra, not data model:a/b.`,
+        assistantText: null,
+      },
+      new Set([modelMentionKey("codex", "gpt_6_astra")]),
+    );
     expect(preview?.userText).toBe(
-      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now?",
+      "Array[int](0) misses on a cold start. Comment: why *twice*? Where do __init__.py and math.ts cover this now? Ask gpt_6_astra, not data model:a/b.",
     );
   });
   it("keeps single tildes as the user message bubble shows them", () => {

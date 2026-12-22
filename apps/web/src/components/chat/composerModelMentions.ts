@@ -1,4 +1,7 @@
-import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  composerModelMentionsToPlainText,
+  rankComposerModelMentions,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import type { ProviderInstanceId } from "@t3tools/contracts";
 
 import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
@@ -6,6 +9,21 @@ import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { getDisplayModelName, type ModelEsque } from "./providerIconUtils";
 
 type ComposerModelItem = Extract<ComposerCommandItem, { type: "model" }>;
+
+export function modelMentionKey(instanceId: string, model: string): string {
+  return `${instanceId}\u0000${model}`;
+}
+
+/** Writes each listed model as its slug, as thread titles do; other `model:a/b` text stays. */
+export function modelMentionsToSlugs(
+  text: string,
+  modelKeys: ReadonlySet<string>,
+  format: (slug: string) => string = (slug) => slug,
+): string {
+  return composerModelMentionsToPlainText(text, (_source, { instanceId, model }) =>
+    modelKeys.has(modelMentionKey(instanceId, model)) ? format(model) : undefined,
+  );
+}
 
 export function matchComposerModelItems(input: {
   readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
