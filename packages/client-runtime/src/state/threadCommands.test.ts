@@ -315,6 +315,43 @@ describe("history loading", () => {
   );
 });
 
+describe("link pull request", () => {
+  it.effect("stops a turn while the server asks the host for a merge request's address", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const link = yield* Effect.forkChild(
+        h.commands.linkPullRequest.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: {
+            threadId: THREAD_ID,
+            host: "git.example.test",
+            repository: "group/project",
+            number: 183,
+            url: "http://git.example.test/group/project/-/merge_requests/183",
+            source: "manual",
+            urlIsBuilt: true,
+          },
+        }),
+        { startImmediately: true },
+      );
+      const linking = yield* Queue.take(h.requests);
+      const stop = yield* Effect.forkChild(
+        h.commands.interruptTurn.run(h.registry, {
+          environmentId: ENVIRONMENT_ID,
+          input: { threadId: THREAD_ID, runId: RunId.make("run") },
+        }),
+        { startImmediately: true },
+      );
+      const stopping = yield* Queue.take(h.requests);
+      expect(linking.command).toMatchObject({ type: "thread.pull-request.link", urlIsBuilt: true });
+      expect(stopping.command).toMatchObject({ type: "run.interrupt", threadId: THREAD_ID });
+      yield* Deferred.succeed(stopping.reply, { sequence: 1 });
+      yield* Deferred.succeed(linking.reply, { sequence: 2 });
+      yield* Fiber.joinAll([link, stop]);
+    }),
+  );
+});
+
 describe("interrupt turn", () => {
   // A stale cached item has nothing left to interrupt, so the server can reject Stop.
   it.effect("reconciles pending work when the server rejects the interrupt", () =>

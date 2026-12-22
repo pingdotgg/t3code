@@ -257,6 +257,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     input: { readonly threadId: ThreadId; readonly server: string; readonly noticeAt: number },
   ) =>
     mcpNoticeSignedInFamily(JSON.stringify([mcpSignInKey(environmentId, input), input.noticeAt]));
+  const linkInThreadOrder = threadCommand("link-pull-request", linkThreadPullRequest);
+  const linkAtHostUrl = createEnvironmentCommand(runtime, {
+    label: "environment-data:commands:thread:link-pull-request-at-host-url",
+    execute: linkThreadPullRequest,
+  });
   const sent = {
     armTitleRegeneration: threadCommand("regenerate-title", armTitleRegeneration),
 
@@ -277,7 +282,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     visit: threadCommand("visit", visitThread),
     markUnread: threadCommand("mark-unread", markThreadUnread),
     updateMetadata: threadCommand("update-metadata", updateThreadMetadata),
-    linkPullRequest: threadCommand("link-pull-request", linkThreadPullRequest),
+    linkPullRequest: {
+      label: linkInThreadOrder.label,
+      // Outside the thread's queue for a built URL: the server asks the host first, and messages
+      // must not wait for that.
+      run: (registry, target) =>
+        (target.input.urlIsBuilt === true ? linkAtHostUrl : linkInThreadOrder).run(
+          registry,
+          target,
+        ),
+    } satisfies typeof linkInThreadOrder,
     unlinkPullRequest: threadCommand("unlink-pull-request", unlinkThreadPullRequest),
     watchPullRequest: threadCommand("watch-pull-request", watchThreadPullRequest),
     setModelSelection: threadCommand(
