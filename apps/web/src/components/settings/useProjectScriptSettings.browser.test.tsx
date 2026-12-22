@@ -8,6 +8,7 @@ import {
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
+import { parseKeybindingWhenExpression } from "@t3tools/shared/keybindings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -225,6 +226,26 @@ describe("useProjectScriptSettings", () => {
       { command: "script.lint.run", key: "mod+shift+l" },
       { command: "script.lint.run", key: "mod+shift+j", when: "!terminalFocus" },
     ]);
+  });
+
+  it("keeps a long condition within the removal limit and groups it as stored", async () => {
+    setup();
+    // Both fit the 256-character limit as stored; spacing them out would not for the first.
+    const conditions = [
+      Array(15).fill("!terminalFocus").join("&&"),
+      "a&&(b&&c)||!(d||e)&&!!f||(g||h)",
+    ].map((source) => parseKeybindingWhenExpression(source)!);
+    await using screen = await renderSettings(
+      conditions.map((whenAst) => ({ ...lintBinding[0]!, whenAst })),
+    );
+    await act(async () => {
+      expect((await screen.settings.persist(() => []))._tag).toBe("Success");
+    });
+    const sent: string[] = commands.removeKeybinding.mock.calls.map(
+      ([request]) => request.input.when,
+    );
+    expect(sent.every((when) => when.length <= 256)).toBe(true);
+    expect(sent.map((when) => parseKeybindingWhenExpression(when))).toEqual(conditions);
   });
 
   it.each(["project", "environment"] as const)(

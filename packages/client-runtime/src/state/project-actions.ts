@@ -122,6 +122,21 @@ function wrapWhenExpression(node: KeybindingWhenNode): string {
   return `(${whenAstToExpression(node)})`;
 }
 
+const WHEN_PRECEDENCE = { or: 1, and: 2, not: 3, identifier: 3 } as const;
+
+/**
+ * The shortest text that parses back to the same tree. Never longer than the stored condition,
+ * so a removal stays within the contract's length limit, which the spaced form can exceed.
+ */
+function compactWhenExpression(node: KeybindingWhenNode, minPrecedence = 1): string {
+  if (node.type === "identifier") return node.name;
+  if (node.type === "not") return `!${compactWhenExpression(node.node, WHEN_PRECEDENCE.not)}`;
+  const precedence = WHEN_PRECEDENCE[node.type];
+  // Both operators group to the left, so an equal one on the right keeps its parentheses.
+  const text = `${compactWhenExpression(node.left, precedence)}${node.type === "and" ? "&&" : "||"}${compactWhenExpression(node.right, precedence + 1)}`;
+  return precedence < minPrecedence ? `(${text})` : text;
+}
+
 /** The command's last unconditional shortcut, which is the one action editors show. */
 export function keybindingValueForCommand(
   keybindings: ResolvedKeybindingsConfig,
@@ -269,7 +284,7 @@ export async function writeProjectScripts<E>(input: {
               .map((binding) => ({
                 command: binding.command,
                 key: shortcutToKeybindingInput(binding.shortcut),
-                ...(binding.whenAst ? { when: whenAstToExpression(binding.whenAst) } : {}),
+                ...(binding.whenAst ? { when: compactWhenExpression(binding.whenAst) } : {}),
               }));
         for (const rule of stale) {
           const result = await commands.removeKeybinding({ environmentId, input: rule });
