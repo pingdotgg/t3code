@@ -972,6 +972,66 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect.each(["health check", "session start"] as const)(
+    "keeps tokenless limits when a %s returns an old email",
+    (source) =>
+      Effect.gen(function* () {
+        const captured = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        let hold = false;
+        let email: string | undefined = "first@example.com";
+        const harness = yield* makeHarness({
+          readAccountEmail: Effect.gen(function* () {
+            const address = email;
+            if (hold) {
+              hold = false;
+              yield* Deferred.succeed(captured, undefined);
+              yield* Deferred.await(resume);
+            }
+            return address;
+          }),
+          probeUsage: Effect.sync(() => ({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            ...(email ? { cliEmail: email } : {}),
+            windows: [
+              { id: "5h", kind: "session", label: "Session", usedPercent: email ? 75 : 20 },
+            ],
+          })),
+        });
+        const initial = yield* harness.nextPublish((s) => !!s.usageLimits);
+        yield* harness.initialize;
+        expect((yield* initial)?.auth.email).toBe(email);
+
+        const updated = {
+          ...initializeResult,
+          agentInfo: { ...initializeResult.agentInfo, version: "1.5.13" },
+        };
+        yield* Ref.set(
+          harness.probe,
+          Effect.succeed(source === "health check" ? updated : initializeResult),
+        );
+        hold = true;
+        const pending = yield* (
+          source === "health check"
+            ? harness.provider.snapshot.refresh.pipe(Effect.asVoid)
+            : harness.provider.onSessionStarted({ ...started, initializeResult: updated })
+        ).pipe(Effect.forkChild);
+        yield* Deferred.await(captured);
+        email = undefined;
+        yield* harness.provider.snapshot.refreshUsage!({ fresh: true });
+        yield* TestClock.adjust(0);
+        expect(
+          (yield* harness.provider.snapshot.getSnapshot).usageLimits?.windows[0]?.usedPercent,
+        ).toBe(20);
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(pending);
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        expect(snapshot.auth.email).toBeUndefined();
+        expect(snapshot.usageLimits?.windows[0]?.usedPercent).toBe(20);
+        expect(snapshot.version).toBe("1.5.13");
+      }),
+  );
+
   it.effect("keeps the CLI sign-in message and allows a manual refresh after signing back in", () =>
     Effect.gen(function* () {
       let email: string | undefined = "first@example.com";

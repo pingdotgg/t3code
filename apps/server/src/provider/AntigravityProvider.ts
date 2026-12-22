@@ -234,6 +234,7 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  readonly emailRevision: number;
   readonly supportsAudioInput: boolean;
 }
 
@@ -332,6 +333,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    emailRevision: 0,
     supportsAudioInput: false,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
@@ -381,11 +383,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const usageAccess = usesCredentials
     ? Effect.succeed(true)
     : (options.usageAccess ?? Effect.succeed(false));
-  const readAccountEmail = usageAccess.pipe(
-    Effect.flatMap((allowed) =>
-      allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
-    ),
-  );
+  const readAccount = Effect.fn("AntigravityProvider.readAccount")(function* (
+    authRevision: number,
+  ) {
+    const { emailRevision } = yield* SubscriptionRef.get(metadata);
+    const address =
+      (yield* usageAccess) && options.readAccountEmail
+        ? yield* options.readAccountEmail
+        : undefined;
+    // A tokenless probe invalidates an older address, but not the check or session itself.
+    const emailFor = (state: AntigravityProviderState) =>
+      state.authRevision === authRevision && state.emailRevision === emailRevision
+        ? address
+        : state.draft.auth.email;
+    const current = yield* SubscriptionRef.get(metadata);
+    return { emailFor, accountChanged: isOtherAccount(current.draft, emailFor(current)) };
+  });
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
@@ -418,6 +431,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ...state,
               // An older health check or session must not relabel these windows.
               authRevision: cliRead ? state.authRevision + 1 : state.authRevision,
+              emailRevision: clearEmail ? state.emailRevision + 1 : state.emailRevision,
               draft: {
                 ...draft,
                 auth: cliRead || clearEmail ? { ...draft.auth, email: cliEmail } : draft.auth,
@@ -493,14 +507,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
-    const email = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, email);
+    const { emailFor, accountChanged } = yield* readAccount(before.authRevision);
     // A read already running belongs to the previous account; stop it before the address changes.
     if (accountChanged) yield* resetUsage;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
       const { message: _previousMessage, ...draft } = state.draft;
+      const email = emailFor(state);
       const { email: _previousEmail, ...auth } = draft.auth;
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
@@ -626,8 +640,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
-    const sessionEmail = yield* readAccountEmail;
-    const accountChanged = isOtherAccount(before.draft, sessionEmail);
+    const { emailFor, accountChanged } = yield* readAccount(before.authRevision);
     if (accountChanged) yield* resetUsage;
     const storeSession = SubscriptionRef.modify(metadata, (state) => {
       if (
@@ -637,7 +650,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         return [supportedRuntimeModes, state] as const;
       }
       const { message: _previousMessage, ...draft } = state.draft;
-      const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
+      const email = emailFor(state);
       const workspaces = draft.workspaceSnapshots ?? [];
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
@@ -645,6 +658,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
       const next = {
+        ...state,
         authRevision: state.authRevision + 1,
         supportsAudioInput,
         draft: {
@@ -781,6 +795,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
       state.draft.supportedRuntimeModes,
       {
+        ...state,
         authRevision: state.authRevision + 1,
         supportsAudioInput: false,
         draft: {
