@@ -4323,29 +4323,32 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, [composerDraftTarget, insertContextReferencesAtCaretStable, setContextInsertionHandler]);
 
   // Capture drops before the editor; mention handlers own native propagation and moves.
-  const composerMentionDragHandlers = makeComposerMentionDragHandlers({
-    insertMentionAtEnd: (text) =>
-      insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
-    insertPullRequestAtEnd: (pullRequest) => {
-      const comment = buildPullRequestReferenceContext(pullRequest);
-      const inserted = insertComposerTextAtEndStable(
-        `${formatInlineContextReference(reviewCommentContextReference(comment))} `,
-        { ensureLeadingBoundary: true },
-      );
-      if (inserted) {
-        addComposerDraftReviewComment(composerDraftTarget, comment, { appendReference: false });
-      }
-      return inserted;
+  const composerMentionDragHandlers = makeComposerMentionDragHandlers(
+    {
+      insertMentionAtEnd: (text) =>
+        insertComposerTextAtEndStable(text, { ensureLeadingBoundary: true }),
+      insertPullRequestAtEnd: (pullRequest) => {
+        const comment = buildPullRequestReferenceContext(pullRequest);
+        const inserted = insertComposerTextAtEndStable(
+          `${formatInlineContextReference(reviewCommentContextReference(comment))} `,
+          { ensureLeadingBoundary: true },
+        );
+        if (inserted) {
+          addComposerDraftReviewComment(composerDraftTarget, comment, { appendReference: false });
+        }
+        return inserted;
+      },
+      setDragActive: setIsDragOverComposer,
+      onInsertRejected: () => {
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to add to chat`,
+          description: gt`The composer is busy; try again once it is ready.`,
+        });
+      },
     },
-    setDragActive: setIsDragOverComposer,
-    onInsertRejected: () => {
-      toastManager.add({
-        type: "error",
-        title: gt`Unable to add to chat`,
-        description: gt`The composer is busy; try again once it is ready.`,
-      });
-    },
-  });
+    window.desktopBridge?.getPathForFile,
+  );
 
   const attachDroppedThreadFile = useEffectEvent(
     async (file: File) => (await stageComposerAttachments([file])).staged > 0,

@@ -25,17 +25,25 @@ it.effect("only drags existing absolute paths from the host environment and app 
     const filePath = path.join(stateDir, "file with spaces.txt");
     yield* fs.writeFileString(filePath, "file");
     yield* fs.writeFileString(path.join(stateDir, "environment-id"), "host\n");
-    const run = (environmentId: string, target: string, platform = "darwin", sender = 1) =>
-      startFileDrag.handler({ environmentId, path: target }, { sender: { id: sender } }).pipe(
-        Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
-          path,
-          stateDir,
-          platform,
-        } as DesktopEnvironment.DesktopEnvironment["Service"]),
-        Effect.provideService(ElectronWindow.ElectronWindow, {
-          main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
-        } as unknown as ElectronWindow.ElectronWindow["Service"]),
-      );
+    const run = (
+      environmentId: string,
+      target: string,
+      platform = "darwin",
+      sender = 1,
+      more: ReadonlyArray<string> = [],
+    ) =>
+      startFileDrag
+        .handler({ environmentId, paths: [target, ...more] }, { sender: { id: sender } })
+        .pipe(
+          Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
+            path,
+            stateDir,
+            platform,
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+          Effect.provideService(ElectronWindow.ElectronWindow, {
+            main: Effect.succeedSome({ webContents: { id: 1, startDrag } }),
+          } as unknown as ElectronWindow.ElectronWindow["Service"]),
+        );
     assert.isFalse(yield* run("remote", filePath));
     assert.isFalse(yield* run("host", "relative.txt"));
     assert.isFalse(yield* run("host", `${filePath}:12`));
@@ -45,11 +53,16 @@ it.effect("only drags existing absolute paths from the host environment and app 
     assert.isTrue(yield* run("host", filePath));
     assert.isTrue(yield* run("host", filePath, "win32"));
     assert.deepEqual(startDrag.mock.calls, [
-      [{ file: filePath, icon: "file-icon" }],
-      [{ file: filePath, icon: "file-icon" }],
+      [{ file: filePath, files: [filePath], icon: "file-icon" }],
+      [{ file: filePath, files: [filePath], icon: "file-icon" }],
+    ]);
+    assert.isFalse(yield* run("host", filePath, "darwin", 1, [path.join(stateDir, "missing.txt")]));
+    assert.isTrue(yield* run("host", filePath, "darwin", 1, [stateDir]));
+    assert.deepEqual(startDrag.mock.calls[2], [
+      { file: filePath, files: [filePath, stateDir], icon: "file-icon" },
     ]);
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));
-    assert.strictEqual(startDrag.mock.calls.length, 2);
+    assert.strictEqual(startDrag.mock.calls.length, 3);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

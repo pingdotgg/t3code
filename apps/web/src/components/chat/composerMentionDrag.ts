@@ -25,8 +25,70 @@ export function dataTransferHasComposerMention(types: ReadonlyArray<string>): bo
   );
 }
 
+interface NativeMentionDrag {
+  readonly paths: ReadonlySet<string>;
+  readonly mention: string;
+  /** The drop that ended the drag; only that event may still read the mention. */
+  drop?: unknown;
+}
+
+let nativeMentionDrag: NativeMentionDrag | null = null;
+
+const comparablePath = (path: string) => path.replaceAll("\\", "/");
+
+interface NativeMentionDragWindow {
+  addEventListener(
+    type: string,
+    listener: (event: { readonly relatedTarget?: unknown; readonly buttons?: number }) => void,
+    options: { capture: boolean; signal: AbortSignal },
+  ): void;
+}
+
+/**
+ * An OS file drag carries only files, so the mention for rows dragged out of the Files tree waits
+ * here. It ends at the first drop, when the drag leaves the window, or once the pointer is free.
+ */
+export function beginNativeMentionDrag(
+  paths: ReadonlyArray<string>,
+  mention: string,
+  target: NativeMentionDragWindow = window,
+): void {
+  const drag: NativeMentionDrag = { paths: new Set(paths.map(comparablePath)), mention };
+  nativeMentionDrag = drag;
+  const listeners = new AbortController();
+  const end = (drop?: unknown) => {
+    listeners.abort();
+    if (nativeMentionDrag !== drag) return;
+    if (drop === undefined) nativeMentionDrag = null;
+    else drag.drop = drop;
+  };
+  const options = { capture: true, signal: listeners.signal };
+  target.addEventListener("drop", (event) => end(event), options);
+  target.addEventListener("dragend", () => end(), options);
+  target.addEventListener("dragleave", (event) => event.relatedTarget === null && end(), options);
+  target.addEventListener("pointerdown", () => end(), options);
+  target.addEventListener("pointermove", (event) => event.buttons === 0 && end(), options);
+}
+
+/** The mention to insert when `drop` delivers exactly the files of the pending tree drag. */
+function takeNativeMentionDrop(
+  drop: unknown,
+  droppedPaths: () => ReadonlyArray<string | null>,
+): string | null {
+  const drag = nativeMentionDrag;
+  if (drag === null) return null;
+  nativeMentionDrag = null;
+  if (drag.drop !== undefined && drag.drop !== drop) return null;
+  const paths = droppedPaths();
+  return paths.length === drag.paths.size &&
+    paths.every((path) => path !== null && drag.paths.has(comparablePath(path)))
+    ? drag.mention
+    : null;
+}
+
 interface ComposerMentionDragTransfer {
   readonly types: ReadonlyArray<string>;
+  readonly files?: ArrayLike<File>;
   getData(format: string): string;
   dropEffect: string;
 }
@@ -54,16 +116,25 @@ interface ComposerMentionDragHandlers {
 
 export function makeComposerMentionDragHandlers(
   host: ComposerMentionDropHost,
+  getPathForFile?: (file: File) => string,
 ): ComposerMentionDragHandlers {
   // Stop native propagation so the editor cannot process claimed drags.
+  const stop = (event: ComposerMentionDragEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.nativeEvent.stopPropagation();
+  };
   const claim = (event: ComposerMentionDragEvent): boolean => {
     if (!dataTransferHasComposerMention(event.dataTransfer.types)) {
       return false;
     }
-    event.preventDefault();
-    event.stopPropagation();
-    event.nativeEvent.stopPropagation();
+    stop(event);
     return true;
+  };
+  const insertMention = (mention: string) => {
+    if (!host.insertMentionAtEnd(`${mention} `)) {
+      host.onInsertRejected();
+    }
   };
   return {
     onDragEnter(event) {
@@ -80,6 +151,15 @@ export function makeComposerMentionDragHandlers(
       host.setDragActive(true);
     },
     onDrop(event) {
+      const nativeMention = takeNativeMentionDrop(event.nativeEvent, () =>
+        Array.from(event.dataTransfer.files ?? [], (file) => getPathForFile?.(file) || null),
+      );
+      if (nativeMention !== null) {
+        stop(event);
+        host.setDragActive(false);
+        insertMention(nativeMention);
+        return;
+      }
       if (!claim(event)) {
         return;
       }
@@ -97,9 +177,7 @@ export function makeComposerMentionDragHandlers(
       if (mention.length === 0) {
         return;
       }
-      if (!host.insertMentionAtEnd(`${mention} `)) {
-        host.onInsertRejected();
-      }
+      insertMention(mention);
     },
   };
 }

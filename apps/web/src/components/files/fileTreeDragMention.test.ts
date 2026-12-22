@@ -27,4 +27,20 @@ describe("createFileTreeDragMentionController", () => {
     expect(transfer.getData(COMPOSER_MENTION_DRAG_TYPE)).toBe("[index.md](docs/index.md)");
     expect(controller.isDragInProgress()).toBe(true);
   });
+
+  it("reports the dragged rows for an OS file drag without touching the HTML drag", () => {
+    const controller = createFileTreeDragMentionController({});
+    const transfer = makeTransfer("docs/");
+    controller.handleSelectionChange(["docs/", "README.md"]);
+    const drag = controller.handleDragStart(
+      { dataTransfer: transfer, composedPath: () => [rowNode("docs/")] },
+      true,
+    );
+    expect(drag).toEqual({
+      treePaths: ["docs", "README.md"],
+      mention: "[docs](./docs) [README.md](README.md)",
+    });
+    expect(transfer.data.has(COMPOSER_MENTION_DRAG_TYPE)).toBe(false);
+    expect(controller.isDragInProgress()).toBe(false);
+  });
 });

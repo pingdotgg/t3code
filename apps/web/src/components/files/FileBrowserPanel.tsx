@@ -52,7 +52,10 @@ import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
-import { isMacPlatform } from "~/lib/utils";
+import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { beginNativeMentionDrag } from "~/components/chat/composerMentionDrag";
+import { useNativeFileDragStart } from "~/useNativeFileDrag";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -341,6 +344,12 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
+  const nativeDragStart = useNativeFileDragStart(environmentId);
+  // The OS drag reads this computer's disk: not a WSL project's Linux paths or a `~` folder.
+  const cwdIsOnDisk = isWindowsPlatform(navigator.platform)
+    ? isWindowsAbsolutePath(cwd)
+    : cwd.startsWith("/");
+  const startNativeDrag = cwdIsOnDisk ? nativeDragStart : null;
   const dragMention = createFileTreeDragMentionController(
     hostFolder ? { mentionPath: hostEntryPath } : {},
   );
@@ -668,7 +677,13 @@ export default function FileBrowserPanel({
         };
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
-      onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
+      onDragStartCapture={(event) => {
+        const drag = dragMention.handleDragStart(event.nativeEvent, startNativeDrag !== null);
+        if (drag === null || startNativeDrag === null) return;
+        const paths = drag.treePaths.map(hostEntryPath);
+        beginNativeMentionDrag(paths, drag.mention);
+        startNativeDrag(event, () => paths);
+      }}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}

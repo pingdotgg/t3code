@@ -17,10 +17,20 @@ export interface FileTreeDragMentionHost {
   mentionPath?(treePath: string): string;
 }
 
+export interface FileTreeRowDrag {
+  /** Tree paths without the trailing slash directories carry. */
+  readonly treePaths: ReadonlyArray<string>;
+  readonly mention: string;
+}
+
 export interface FileTreeDragMentionController {
   isDragInProgress(): boolean;
   handleSelectionChange(selectedPaths: ReadonlyArray<string>): void;
-  handleDragStart(event: FileTreeDragStartEvent): void;
+  /**
+   * Returns the dragged rows and their mention. With `native`, the caller replaces the HTML drag
+   * with an OS file drag, so nothing is written to it and no dragend will follow.
+   */
+  handleDragStart(event: FileTreeDragStartEvent, native?: boolean): FileTreeRowDrag | null;
   handleDragEnd(deselect: (treePath: string) => void): void;
 }
 
@@ -42,9 +52,9 @@ export function createFileTreeDragMentionController(
     handleSelectionChange(selectedPaths) {
       selection = selectedPaths;
     },
-    handleDragStart(event) {
+    handleDragStart(event, native = false) {
       if (event.dataTransfer === null) {
-        return;
+        return null;
       }
       // Require a tree-row origin; text/plain fallback would misclassify selected panel text as a mention.
       let itemPath: string | null = null;
@@ -55,22 +65,30 @@ export function createFileTreeDragMentionController(
         }
       }
       if (itemPath === null) {
-        return;
+        return null;
       }
       const dragged = selection.includes(itemPath) ? selection : [itemPath];
-      const mentions = dragged
-        .map((path) => {
-          const treePath = path.replace(/\/+$/, "");
-          return composerMentionFromTreePath(
-            treePath && host.mentionPath ? host.mentionPath(treePath) : path,
-          );
-        })
-        .filter((mention): mention is string => mention !== null);
-      if (mentions.length === 0) {
-        return;
+      const treePaths: Array<string> = [];
+      const mentions: Array<string> = [];
+      for (const path of dragged) {
+        const treePath = path.replace(/\/+$/, "");
+        const mention = composerMentionFromTreePath(
+          treePath && host.mentionPath ? host.mentionPath(treePath) : path,
+        );
+        if (mention !== null) {
+          treePaths.push(treePath);
+          mentions.push(mention);
+        }
       }
-      draggedPaths = dragged;
-      event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mentions.join(" "));
+      if (mentions.length === 0) {
+        return null;
+      }
+      const mention = mentions.join(" ");
+      if (!native) {
+        draggedPaths = dragged;
+        event.dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, mention);
+      }
+      return { treePaths, mention };
     },
     handleDragEnd(deselect) {
       if (draggedPaths.length === 0) {
