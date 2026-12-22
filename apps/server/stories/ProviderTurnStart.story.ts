@@ -476,7 +476,7 @@ describe("Regressions: Provider turn startup", () => {
       ),
       Story.turnStarts(
         thread,
-        /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:/,
+        /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:scheduled-receiver%3Asend%3A2"/,
       ),
     );
   });
