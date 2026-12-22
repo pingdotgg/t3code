@@ -565,6 +565,7 @@ export function PullRequestDetailPanel({
   const selectedCodeCommitOid =
     codeCommitScope.pullRequestKey === pullRequestKey ? codeCommitScope.oid : null;
   const selectCodeCommit = (oid: string | null) => {
+    if (revealUrl !== undefined) settleReveal(revealUrl);
     setCodeCommitScope({ pullRequestKey, oid });
   };
   const openCommit = (oid: string) => {
@@ -595,7 +596,7 @@ export function PullRequestDetailPanel({
     const next = linkedTab(revealAnchor);
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
-      selectCodeCommit(pullRequestLinkCommit(revealUrl));
+      setCodeCommitScope({ pullRequestKey, oid: pullRequestLinkCommit(revealUrl) });
       void loadCodeTab();
     }
     selectTab(next);

@@ -523,13 +523,12 @@ function PullRequestCodeTab({
   }>({ key: "", cursor: null, slices: NO_SLICES });
 
   const referenceKey = pullRequestReviewKey(reference);
-  // A link arrives before the panel updates its selection. Keep a draft on All commits
-  // until the user submits or cancels it.
   const linkCommit = pullRequestLinkCommit(revealUrl);
-  const requestedCommit = draft === null ? (linkCommit ?? selectedCommitOid) : null;
-  const selectedCommit = detail.commits.find((entry) => entry.oid === requestedCommit);
-  // Only fall back to All commits for a missing commit once the activity read settles.
-  const waitingForCommit = commitsPending && requestedCommit !== null && !selectedCommit;
+  // A draft stays on All commits until submitted, cancelled, or the user changes scope.
+  const deferLink = draft !== null && linkCommit !== null;
+  const oid = deferLink ? null : selectedCommitOid;
+  const selectedCommit = detail.commits.find((entry) => entry.oid === oid);
+  const waitingForCommit = !deferLink && linkCommit !== null && !selectedCommit && commitsPending;
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
@@ -1167,6 +1166,8 @@ function PullRequestCodeTab({
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
+    // A retry must not move a draft started on the fallback diff to a recovered commit.
+    if (selectedCommitOid !== null) onSelectedCommitChange(null);
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),
@@ -1543,7 +1544,7 @@ function PullRequestCodeTab({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="max-w-[min(28rem,calc(100vw-2rem))]">
               <DropdownMenuRadioGroup
-                value={commit ?? "all"}
+                value={waitingForCommit ? linkCommit : (commit ?? "all")}
                 onValueChange={(value) => onSelectedCommitChange(value === "all" ? null : value)}
               >
                 <DropdownMenuRadioItem value="all" closeOnClick>
@@ -1910,11 +1911,10 @@ function PullRequestCodeTab({
   }, [canLoadNextSlice, items, revealRequest]);
   // The store clears a settled link after this render, so one link must not reveal twice.
   const answeredLink = useRef<string | null>(null);
+  const linkReady = !waitingForCommit && !deferLink && linkCommit === selectedCommitOid;
   const revealLink = useEffectEvent(() => {
     if (revealUrl === undefined) answeredLink.current = null;
-    if (revealUrl === undefined || linkAnchor?.kind !== "diff") return;
-    if (waitingForCommit || (draft !== null && linkCommit !== null)) return;
-    if (linkCommit === null && commit !== null) return;
+    if (revealUrl === undefined || linkAnchor?.kind !== "diff" || !linkReady) return;
     const key = `${scopeKey}:${revealUrl}`;
     if (answeredLink.current === key) return;
     if (
@@ -1955,7 +1955,7 @@ function PullRequestCodeTab({
     // oxlint-disable-next-line react/set-state-in-effect -- revealing unfolds the target and may request the next diff page
     revealLink();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- retries the reveal as diff pages and viewer items arrive
-  }, [revealUrl, waitingForCommit, draft, pendingLinkPath, canLoadNextSlice, items]);
+  }, [revealUrl, linkReady, pendingLinkPath, canLoadNextSlice, items]);
   const withToolbar = (body: ReactNode) => (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
