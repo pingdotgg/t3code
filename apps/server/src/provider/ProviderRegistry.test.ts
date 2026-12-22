@@ -51,6 +51,7 @@ import {
 } from "./CodexProvider.ts";
 import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
+import { isFailedCheck } from "@t3tools/provider-core/server/usageLimits";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -3498,6 +3499,42 @@ it.layer(
         const status = yield* Fiber.join(check);
         assert.strictEqual(status.version, "2.1.0");
         assert.strictEqual(status.status, "ready");
+      }),
+    );
+
+    it.effect("a version timeout keeps the last limits, and names a login already read", () =>
+      Effect.gen(function* () {
+        const check = (capabilities: ReturnType<ReturnType<typeof claudeCapabilities>>) =>
+          Effect.gen(function* () {
+            const fiber = yield* checkClaudeProviderStatus(
+              defaultClaudeSettings,
+              () => capabilities,
+              {
+                ANTHROPIC_BASE_URL: "",
+              },
+            ).pipe(
+              Effect.provideService(
+                ChildProcessSpawner.ChildProcessSpawner,
+                ChildProcessSpawner.make(() => Effect.never),
+              ),
+              Effect.forkChild,
+            );
+            yield* TestClock.adjust("10 minutes");
+            return yield* Fiber.join(fiber);
+          });
+
+        const unanswered = yield* check(Effect.never);
+        assert.strictEqual(unanswered.status, "error");
+        assert.deepStrictEqual(unanswered.auth, { status: "unknown" });
+        assert.isTrue(isFailedCheck(unanswered.usageLimits));
+
+        // The managed provider drops limits kept for another email.
+        const switched = yield* check(claudeCapabilities({ email: "b@example.com" })());
+        assert.deepStrictEqual(switched.auth, { status: "unknown", email: "b@example.com" });
+        assert.isTrue(isFailedCheck(switched.usageLimits));
+
+        const signedOut = yield* check(claudeCapabilities({ tokenSource: "none" })());
+        assert.strictEqual(signedOut.usageLimits, undefined);
       }),
     );
 

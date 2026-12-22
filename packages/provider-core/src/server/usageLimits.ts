@@ -51,6 +51,30 @@ export function makeUnavailableUsageLimits(input: {
   };
 }
 
+const failedChecks = new WeakSet<ServerProviderUsageLimits>();
+
+/**
+ * What a status check reports when it failed before reaching the provider, so the last known
+ * limits and login stay. Leave it out when the check has reason to think the login changed.
+ */
+export function failedCheckUsageLimits(checkedAt: string): ServerProviderUsageLimits {
+  const limits = makeUnavailableUsageLimits({ checkedAt, reason: "probeFailed" });
+  failedChecks.add(limits);
+  return limits;
+}
+
+export const isFailedCheck = (limits: ServerProviderUsageLimits | undefined): boolean =>
+  limits !== undefined && failedChecks.has(limits);
+
+/** Removes the failed-check mark, for a driver that knows the login changed since the last reading. */
+export function withoutFailedCheck<
+  P extends { readonly usageLimits?: ServerProviderUsageLimits | undefined },
+>(provider: P): P {
+  if (!isFailedCheck(provider.usageLimits)) return provider;
+  const { usageLimits: _failed, ...rest } = provider;
+  return rest as P;
+}
+
 // A token tick advances the display timestamp for the whole snapshot. Keep
 // the actual probe and window times server-side, including across metadata refreshes.
 const probes = new WeakMap<

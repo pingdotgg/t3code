@@ -14,7 +14,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  makeUnavailableUsageLimits,
+  withoutFailedCheck,
+} from "@t3tools/provider-core/server/usageLimits";
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
@@ -240,6 +243,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<ClaudeCapabilitiesProbe | undefined>(undefined);
+    // True from a sign-in here, or a failed probe that found another organization signed in, until
+    // a probe answers: failed checks in between drop the limits instead of keeping them.
+    let loginChanged = false;
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
@@ -251,6 +257,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
+              Effect.andThen(Effect.sync(() => (loginChanged = false))),
             ),
           ),
           Effect.ensuring(modelRoutes.settle),
@@ -260,14 +267,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
                 capabilities === undefined
                   ? Effect.fail(error)
                   : readOrganizationId.pipe(
-                      Effect.flatMap((workspaceId) =>
-                        workspaceId === capabilities.workspaceId
-                          ? Effect.succeed({
+                      Effect.flatMap((workspaceId) => {
+                        loginChanged ||= workspaceId !== capabilities.workspaceId;
+                        return loginChanged
+                          ? Effect.fail(error)
+                          : Effect.succeed({
                               _tag: "fallback" as const,
                               capabilities: withoutUsage(capabilities),
-                            })
-                          : Effect.fail(error),
-                      ),
+                            });
+                      }),
                     ),
               ),
             ),
@@ -329,7 +337,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               ? Cache.invalidateAll(capabilitiesProbeCache)
               : Effect.void,
           ),
-          Effect.map(stampIdentity),
+          Effect.map((provider) =>
+            stampIdentity(loginChanged ? withoutFailedCheck(provider) : provider),
+          ),
         ),
       ),
       // Disabled checks never reach the probe; failed version checks and interruption stop it early.
@@ -451,7 +461,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       credentialKey: continuationGroupKey,
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+      onChanged: Effect.sync(() => (loginChanged = true)).pipe(
+        Effect.andThen(Cache.invalidateAll(capabilitiesProbeCache)),
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),

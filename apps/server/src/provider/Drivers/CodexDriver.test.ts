@@ -777,6 +777,73 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
+  it.effect("keeps limits through a failed check until auth.json changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      // No auth.json, as with a keyring login: a failed check has no file that tells logins apart.
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-failed-check-" });
+      const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const exited = ChildProcessSpawner.ExitCode(1);
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-failed-check"),
+        displayName: "Codex failed check",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          watch: () => Stream.fromQueue(homeEvents),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          // Codex starts and exits before it answers anything.
+          ChildProcessSpawner.make(() =>
+            Effect.succeed(
+              ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(1),
+                exitCode: Effect.succeed(exited),
+                exitStatus: Effect.succeed({ _tag: "Exited", code: exited } as const),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              }),
+            ),
+          ),
+        ),
+      );
+      const windows = [
+        { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+      ] as const;
+      yield* instance.snapshot.applyUsageLimits({
+        checkedAt: "2026-04-10T00:00:00.000Z",
+        windows,
+        complete: true,
+      });
+
+      const unchanged = yield* instance.snapshot.refresh;
+      expect(unchanged.status).toBe("error");
+      expect(unchanged.usageLimits?.windows).toEqual(windows);
+
+      const changes = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.usageLimits === undefined),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Effect.yieldNow;
+      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
+      yield* TestClock.adjust("251 millis");
+      expect(Option.isSome(yield* Fiber.join(changes))).toBe(true);
+    }),
+  );
+
   it.effect("does not rewatch the Codex home when files inside it change", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
 import { makeManagedServerProvider } from "./managedProvider.ts";
+import { failedCheckUsageLimits } from "./usageLimits.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -385,6 +386,59 @@ describe("makeManagedServerProvider", () => {
         );
       }),
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
+  it.effect("keeps limits under their login through a failed check, until the login changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const limits = {
+          checkedAt: "2026-04-10T00:00:01.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 42 }],
+        } as const;
+        const failed = (auth: ServerProvider["auth"]): ServerProvider => ({
+          ...refreshedSnapshot,
+          status: "error",
+          auth,
+          usageLimits: failedCheckUsageLimits("2026-04-10T00:05:00.000Z"),
+        });
+        const checks = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+          {
+            ...refreshedSnapshot,
+            auth: { status: "authenticated", email: "a@example.com", workspaceId: "org-a" },
+            usageLimits: limits,
+          },
+          failed({ status: "unknown" }),
+          failed({ status: "unknown" }),
+          failed({ status: "unknown", email: "b@example.com" }),
+        ]);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: () => false,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.modify(checks, ([head, ...rest]) => [head!, rest] as const),
+          refreshOnInterval: false,
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+
+        // Twice: the kept login is what lets the second failure still see the same account.
+        for (const _ of [1, 2]) {
+          const kept = yield* provider.refresh;
+          assert.strictEqual(kept.status, "error");
+          assert.deepStrictEqual(kept.usageLimits, limits);
+          assert.deepStrictEqual(kept.auth, {
+            status: "unknown",
+            email: "a@example.com",
+            workspaceId: "org-a",
+          });
+        }
+
+        const switched = yield* provider.refresh;
+        assert.strictEqual(switched.usageLimits, undefined);
+        assert.deepStrictEqual(switched.auth, { status: "unknown", email: "b@example.com" });
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
   it.effect("reruns the provider check when streamed settings change", () =>

@@ -11,6 +11,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -61,7 +62,10 @@ import {
 } from "./Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
 import type { ProviderWorkspaceSnapshot } from "@t3tools/provider-core/server/driver";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  failedCheckUsageLimits,
+  makeUnavailableUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import {
   type ClaudeScopedLimitNames,
   claudeUsageResponseToLimits,
@@ -811,6 +815,24 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
     : undefined;
 
+  // A failed check keeps the last limits unless initialization has already answered with another
+  // login or none; the answer is taken only if it is there, never waited for.
+  const failedCheckProbe = () => {
+    const exit = probeFiber?.pollUnsafe();
+    const known =
+      exit && Exit.isSuccess(exit) && Result.isSuccess(exit.value) ? exit.value.success : undefined;
+    return {
+      auth: {
+        status: "unknown" as const,
+        ...(known?.email ? { email: known.email } : {}),
+        ...(known?.workspaceId ? { workspaceId: known.workspaceId } : {}),
+      },
+      ...(known && claudeAuthStatus(known) === "unauthenticated"
+        ? {}
+        : { usageLimits: failedCheckUsageLimits(checkedAt) }),
+    };
+  };
+
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
     ["--version"],
@@ -837,7 +859,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         installed: !isCommandMissingCause(error),
         version: null,
         status: "error",
-        auth: { status: "unknown" },
+        ...(isCommandMissingCause(error) ? { auth: { status: "unknown" } } : failedCheckProbe()),
         message: isCommandMissingCause(error)
           ? "Claude Agent CLI (`claude`) was not found on PATH."
           : "Failed to execute Claude Agent CLI health check.",
@@ -855,7 +877,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         installed: true,
         version: null,
         status: "error",
-        auth: { status: "unknown" },
+        ...failedCheckProbe(),
         message:
           "Claude Agent CLI is installed but failed to run. Timed out while running command.",
       },
@@ -879,7 +901,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         installed: true,
         version: parsedVersion,
         status: "error",
-        auth: { status: "unknown" },
+        ...failedCheckProbe(),
         message: "Claude Agent CLI is installed but failed to run.",
       },
     });
@@ -930,6 +952,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
             ? `Timed out after ${resolveProviderProbeTimeoutMs("claude", CAPABILITIES_PROBE_TIMEOUT_MS, resolvedEnvironment) / 1_000}s while checking Claude account status.`
             : "Claude Agent CLI failed while checking account status."
           : "Could not verify Claude authentication status from initialization result.",
+        usageLimits: failedCheckUsageLimits(checkedAt),
       },
     });
   }

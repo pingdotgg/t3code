@@ -23,6 +23,7 @@ import * as Tracer from "effect/Tracer";
 import * as ProviderHost from "./ProviderHost.ts";
 import {
   applyUsageLimitsUpdate,
+  isFailedCheck,
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
   usageProbeTime,
@@ -323,9 +324,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
-    const probedSnapshot = yield* input.checkProvider.pipe(
+    const checkedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
+    const failedCheck = isFailedCheck(checkedSnapshot.usageLimits);
+    const probedSnapshot = failedCheck
+      ? withUsageLimits(checkedSnapshot, undefined)
+      : checkedSnapshot;
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&
@@ -355,10 +360,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const switchedAccount =
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
+          // A check that never reached the provider learned nothing about the limits or the login.
+          const keepsReading =
+            failedCheck && !switchedAccount && state.snapshot.usageLimits !== undefined;
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
+            : keepsReading ||
+                (probedSnapshot.usageLimits === undefined &&
+                  state.snapshot.usageLimits !== usageBeforeProbe)
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,
@@ -376,12 +385,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
               ? state.usageAuthLabel
               : undefined;
+          // The kept reading stays under its login, so a later check still sees a switch.
+          const attributedProbe = keepsReading
+            ? { ...probedSnapshot, auth: { ...previous, ...probedSnapshot.auth } }
+            : probedSnapshot;
           const labeledProbe =
             usageAuthLabel === undefined
-              ? probedSnapshot
+              ? attributedProbe
               : {
-                  ...probedSnapshot,
-                  auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
+                  ...attributedProbe,
+                  auth: { ...attributedProbe.auth, label: usageAuthLabel ?? undefined },
                 };
           const usageSnapshot = withUsageLimits(
             workspaceId && !probedSnapshot.auth.workspaceId

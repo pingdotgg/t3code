@@ -1,4 +1,5 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+import { failedCheckUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import type { SDKModel, SDKUser } from "@cursor/sdk";
 import type {
   ModelCapabilities,
@@ -288,6 +289,9 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         status: "error",
         auth: { status: failure.authenticationFailure ? "unauthenticated" : "unknown" },
         message,
+        ...(failure.authenticationFailure
+          ? {}
+          : { usageLimits: failedCheckUsageLimits(checkedAt) }),
       },
     });
   }
@@ -304,6 +308,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         status: "error",
         auth: { status: "unknown" },
         message: `Cursor SDK catalog request timed out after ${timeoutMs}ms.`,
+        usageLimits: failedCheckUsageLimits(checkedAt),
       },
     });
   }

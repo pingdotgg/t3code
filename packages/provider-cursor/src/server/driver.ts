@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
+import { withoutFailedCheck } from "@t3tools/provider-core/server/usageLimits";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
 import {
@@ -233,6 +234,8 @@ export const CursorDriver: ProviderDriver<
       ),
     });
 
+    // The key the shown limits were read with; a failed check under another key must not keep them.
+    let usageKey: string | undefined;
     const checkProvider = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
       Effect.flatMap((apiKey) =>
@@ -255,8 +258,14 @@ export const CursorDriver: ProviderDriver<
               readCursorUsageLimits(effectiveConfig, {
                 ...processEnv,
                 CURSOR_API_KEY: apiKey,
-              }).pipe(Effect.map((usageLimits) => ({ ...snapshot, usageLimits }))),
+              }).pipe(
+                Effect.map((usageLimits) => {
+                  usageKey = apiKey;
+                  return { ...snapshot, usageLimits };
+                }),
+              ),
           ),
+          Effect.map((snapshot) => (apiKey === usageKey ? snapshot : withoutFailedCheck(snapshot))),
         ),
       ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -54,7 +54,10 @@ import {
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
+import {
+  failedCheckUsageLimits,
+  makeUnavailableUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
 import {
   codexRateLimitsFailureMessage,
   codexRateLimitsToLimits,
@@ -1316,6 +1319,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
             (codexSettings.binaryPath === "codex"
               ? " Installing ChatGPT or Codex desktop may not add codex to PATH."
               : " Make sure the configured executable exists and can be run."),
+        ...(installed && !managedAuth ? { usageLimits: failedCheckUsageLimits(checkedAt) } : {}),
       },
     });
   }
@@ -1334,6 +1338,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
         status: "error",
         auth: { status: "unknown" },
         message: "Timed out while checking Codex app-server provider status.",
+        ...(managedAuth ? {} : { usageLimits: failedCheckUsageLimits(checkedAt) }),
       },
     });
   }

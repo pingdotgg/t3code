@@ -50,6 +50,7 @@ import {
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import { isFailedCheck, withoutFailedCheck } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -242,6 +243,10 @@ export const CodexDriver: ProviderDriver<
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
     let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    // Counts sign-ins and auth.json rewrites. A failed check keeps the limits only while the
+    // last answered check saw the same count.
+    let loginChanges = 0;
+    let checkedLoginChanges = 0;
     const continuationIdentity = codexContinuationIdentity(homeLayout);
     const stampInstance = withInstanceIdentity({
       instanceId,
@@ -365,12 +370,19 @@ export const CodexDriver: ProviderDriver<
         ),
       checkProvider: Effect.gen(function* () {
         const checked = login;
+        const changes = loginChanges;
         const provider = yield* checkProvider;
         const { email, workspaceId } = provider.auth;
         // An auth.json rewrite can renew the same login. Only trust a probe from this generation.
         if (checked === login && email && workspaceId) {
           login.account = `${email}\0${workspaceId}`;
         }
+        if (isFailedCheck(provider.usageLimits)) {
+          return changes === checkedLoginChanges && changes === loginChanges
+            ? provider
+            : withoutFailedCheck(provider);
+        }
+        checkedLoginChanges = changes;
         return provider;
       }),
       checkUsageLimits,
@@ -409,7 +421,8 @@ export const CodexDriver: ProviderDriver<
         launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
         environment: processEnv,
       },
-      onChanged: codexHelper.invalidateAll.pipe(
+      onChanged: Effect.sync(() => loginChanges++).pipe(
+        Effect.andThen(codexHelper.invalidateAll),
         Effect.andThen(snapshot.refresh),
         Effect.ignoreCause({ log: true }),
       ),
@@ -538,6 +551,7 @@ export const CodexDriver: ProviderDriver<
         // A running app-server can keep using the previous login after auth.json changes.
         Stream.tap(() =>
           Effect.sync(() => {
+            loginChanges++;
             const previous = login.changed;
             login = { changed: Deferred.makeUnsafe<void>(), account: "" };
             Deferred.doneUnsafe(previous, Exit.void);
