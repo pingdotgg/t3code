@@ -1144,6 +1144,10 @@ export interface ProjectionStoreV2Shape {
     >,
     ProjectionStoreV2Error
   >;
+  /** Active subagents and their owning runs, read together from one snapshot. */
+  readonly getPendingWakeRecords: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ProjectionRecords<"runs" | "subagents">, ProjectionStoreV2Error>;
   readonly isNodeStored: (
     node: OrchestrationV2ExecutionNode,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -6032,6 +6036,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_subagents AS subagent
+            ${
+              filter?.subagentStatuses !== undefined &&
+              filter.subagentIds === undefined &&
+              filter.subagentChildThreadIds === undefined &&
+              filter.subagentRemoteResult === undefined &&
+              filter.omitSettledSubagents === undefined
+                ? sql`INDEXED BY orchestration_v2_projection_subagents_settled_idx`
+                : sql``
+            }
             WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds ?? (filter?.omitSettledSubagents && []))} = ${threadId}
               ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
@@ -9926,6 +9939,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           turnItemTypes: [cardType],
         });
         return { ...records, turnItems };
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const getPendingWakeRecords: ProjectionStoreV2Shape["getPendingWakeRecords"] = Effect.fn(
+      "ProjectionStore.getPendingWakeRecords",
+    )(
+      function* (threadId) {
+        const { thread, subagents } = yield* getThreadRecords(threadId, ["subagents"], {
+          subagentStatuses: ["pending", "running", "waiting"],
+        });
+        if (thread.archivedAt !== null || thread.deletedAt !== null || subagents.length === 0) {
+          return { thread, subagents, runs: [] };
+        }
+        const runIds = [
+          ...new Set(subagents.flatMap((task) => (task.runId === null ? [] : [task.runId]))),
+        ];
+        if (runIds.length === 0) return { thread, subagents, runs: [] };
+        const { runs } = yield* getThreadRecords(threadId, ["runs"], { runIds });
+        return { thread, subagents, runs };
       },
       (effect, threadId) =>
         sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
@@ -14257,6 +14291,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
       getRunProviderRecords: readOnReader(getRunProviderRecords),
       getRunCardRecords: readOnReader(getRunCardRecords),
+      getPendingWakeRecords: readOnReader(getPendingWakeRecords),
       isNodeStored: readOnReader(isNodeStored),
       getMessageCount: readOnReader(getMessageCount),
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),

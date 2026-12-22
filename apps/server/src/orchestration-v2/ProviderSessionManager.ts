@@ -968,12 +968,10 @@ export const layerWithOptions = (
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
-              hasPendingWake: projectionStore
-                .getThreadRecords(threadId, ["runs", "subagents"])
-                .pipe(
-                  Effect.map(delegatedTaskWillWake),
-                  Effect.orElseSucceed(() => false),
-                ),
+              hasPendingWake: projectionStore.getPendingWakeRecords(threadId).pipe(
+                Effect.map(delegatedTaskWillWake),
+                Effect.orElseSucceed(() => false),
+              ),
             });
             reserveMcpCredential(threadId, credential.config.providerSessionId);
             return { mcpCredentialId: credential.config.providerSessionId, issued: true };
