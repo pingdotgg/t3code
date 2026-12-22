@@ -127,7 +127,7 @@ function stripMeridiem(
   if (leading) {
     for (const [token, period] of entries) {
       // Single-letter English tokens ("a"/"p") only make sense as suffixes, not prefixes.
-      if (token.length === 1 && (token === "a" || token === "p")) continue;
+      if (token === "a" || token === "p") continue;
       if (leading === token) {
         return { core, meridiem: period };
       }

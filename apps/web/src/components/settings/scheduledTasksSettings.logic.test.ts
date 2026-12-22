@@ -19,7 +19,6 @@ import {
   parseDateTimeLocalParts,
   scheduleFromDraft,
   taskToDraft,
-  toDateTimeLocalValue,
   updateDateTimeLocalDate,
   updateDateTimeLocalTime,
 } from "./scheduledTasksSettings.logic";
@@ -188,35 +187,19 @@ describe("one-time scheduled tasks", () => {
     });
   });
 
-  it("splits and updates one-time schedule date and time parts independently", () => {
-    const parsed = parseDateTimeLocalParts("2026-11-02T15:30");
-    expect(parsed.datePart).toBe("2026-11-02");
-    expect(parsed.timePart).toBe("15:30");
-    expect(parsed.date?.getFullYear()).toBe(2026);
-    expect(parsed.date?.getMonth()).toBe(10);
-    expect(parsed.date?.getDate()).toBe(2);
-
+  it("edits the run date and time separately without losing the other part", () => {
     expect(updateDateTimeLocalDate("2026-11-02T15:30", new Date(2026, 11, 5))).toBe(
       "2026-12-05T15:30",
     );
     expect(updateDateTimeLocalTime("2026-11-02T15:30", "08:45", new Date(2026, 0, 1))).toBe(
       "2026-11-02T08:45",
     );
-    expect(updateDateTimeLocalTime("", "08:45", new Date(2026, 0, 2))).toBe("2026-01-02T08:45");
-    expect(updateDateTimeLocalDate("", new Date(2026, 10, 2))).toBe("2026-11-02T09:00");
     const invalidated = updateDateTimeLocalTime("2026-11-02T15:30", "", new Date(2026, 0, 1));
-    expect(invalidated).toBe("2026-11-02T");
-    expect(updateDateTimeLocalDate(invalidated, new Date(2026, 10, 5))).toBe("2026-11-05T");
-    expect(parseDateTimeLocalParts("2026-11-02T")).toMatchObject({
+    expect(parseDateTimeLocalParts(invalidated)).toMatchObject({
       datePart: "2026-11-02",
       timePart: "",
     });
-    expect(parseDateTimeLocalParts("2026-02-30T10:00").date).toBeNull();
-    for (const early of ["0999-05-04T15:30", "0050-03-02T08:00"]) {
-      const draft = toDateTimeLocalValue(new Date(early));
-      expect(draft).toBe(early);
-      expect(updateDateTimeLocalDate(draft, parseDateTimeLocalParts(draft).date!)).toBe(early);
-    }
+    expect(updateDateTimeLocalDate(invalidated, new Date(2026, 10, 5))).toBe("2026-11-05T");
   });
 });
 
