@@ -807,6 +807,19 @@ function UsageOverview({
                         : formatTokens(totals?.totalTokens ?? 0, locale)}
                   </dd>
                 </dl>
+                {totals?.instances?.map((instance) => (
+                  <div
+                    key={instance.id}
+                    className="flex items-baseline justify-between gap-2 pl-5 text-xs text-muted-foreground"
+                  >
+                    <span className="truncate">{instance.id}</span>
+                    <span className="shrink-0 tabular-nums">
+                      {metric === "cost"
+                        ? formatUsd(instance.costUsd, locale)
+                        : formatTokens(instance.totalTokens, locale)}
+                    </span>
+                  </div>
+                ))}
                 <p
                   className={cn(
                     "text-xs text-muted-foreground",

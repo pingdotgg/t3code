@@ -16,6 +16,7 @@ export interface EnvironmentUsage {
 }
 
 export interface ProviderTotals {
+  readonly instances?: readonly { id: string; costUsd: number; totalTokens: number }[];
   readonly provider: UsageProviderKind;
   readonly costUsd: number;
   readonly totalTokens: number;
@@ -421,6 +422,7 @@ export function mergeUsage(
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   const speedCost = { fast: 0, ultrafast: 0, premium: 0 };
 
+  const acpInstances = new Map<string, { id: string; costUsd: number; totalTokens: number }>();
   const providerAccumulator = new Map<
     UsageProviderKind,
     { costUsd: number; totalTokens: number; records: number; sessions: number }
@@ -513,6 +515,13 @@ export function mergeUsage(
       provider.totalTokens += tokens;
       provider.records += bucket.records;
       providerAccumulator.set(bucket.provider, provider);
+      if (bucket.provider === "acpRegistry" && bucket.sourcePath) {
+        const id = bucket.sourcePath;
+        const instance = acpInstances.get(id) ?? { id, costUsd: 0, totalTokens: 0 };
+        instance.costUsd += bucket.costUsd;
+        instance.totalTokens += tokens;
+        acpInstances.set(id, instance);
+      }
 
       const modelKey = `${bucket.provider} ${bucket.model}`;
       const model = modelAccumulator.get(modelKey) ?? {
@@ -588,6 +597,7 @@ export function mergeUsage(
   const providers: ProviderTotals[] = [...providerAccumulator.entries()]
     .map(([provider, totals]) => ({
       provider,
+      ...(provider === "acpRegistry" ? { instances: [...acpInstances.values()] } : {}),
       costUsd: totals.costUsd,
       totalTokens: totals.totalTokens,
       records: totals.records,

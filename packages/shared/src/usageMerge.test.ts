@@ -82,6 +82,26 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("keeps ACP instances separate when they share a model", () => {
+    const provider = "acpRegistry";
+    const ids = ["alpha", "beta"];
+    const result = mergeUsage(
+      [
+        environment(
+          "local",
+          summary(
+            ids.map((sourcePath) => bucket({ provider, sourcePath })),
+            ids.map((homePath) => ({ provider, homePath, hostId: "local" })),
+          ),
+        ),
+      ],
+      USAGE_CONTRACT_VERSION,
+    );
+    expect(result.providers[0]?.instances).toEqual(
+      ids.map((id) => ({ id, totalTokens: 1160, costUsd: 10 })),
+    );
+    expect(result.models).toHaveLength(1);
+  });
   it("distinguishes missing rates from zero savings across servers", () => {
     const reported = bucket({ costSource: "providerReported", cacheSavingsUsd: 0 });
     const costs = (...buckets: UsageBucket[]) =>
