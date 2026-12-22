@@ -309,6 +309,8 @@ export function markdownHtmlContent(
     readonly inTableCell?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
+    /** One blank line per generated paragraph break: in a quoted list, two end the list. */
+    readonly compactBlockBreaks?: boolean;
   } = {},
 ): string {
   const tags = options.tags ?? markdownHtmlTags(content);
@@ -323,10 +325,28 @@ export function markdownHtmlContent(
     if (part) result.push(part);
   };
   let end = 0;
-  for (const match of tags) {
-    const text = content.slice(end, match.index);
+  let afterBlockBreak = false;
+  const appendText = (until: number) => {
+    let text = content.slice(end, until);
+    if (afterBlockBreak) text = text.replace(LEADING_BLANK_LINES, "");
+    if (/[^ \t\r\n]/.test(text)) afterBlockBreak = false;
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+  };
+  for (const match of tags) {
+    appendText(match.index);
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
+    if (options.compactBlockBreaks && replacement.startsWith("\n\n")) {
+      while (result.length > 0) {
+        const part = result.at(-1)!;
+        let boundary = part.length;
+        while (boundary > 0 && " \t\r\n".includes(part[boundary - 1]!)) boundary -= 1;
+        if (boundary > 0) {
+          result[result.length - 1] = part.slice(0, boundary);
+          break;
+        }
+        result.pop();
+      }
+    }
     if (replacement === ")" && RUBY_TAG.test(match[0]))
       replacement = readingEnd(content, match.index + match[0].length, options.following);
     if (replacement === "[" && partsEndInBang(result))
@@ -343,11 +363,13 @@ export function markdownHtmlContent(
         : replacement,
     );
     end = match.index + match[0].length;
+    if (replacement) afterBlockBreak = !!options.compactBlockBreaks && replacement.endsWith("\n\n");
   }
-  const text = content.slice(end);
-  append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+  appendText(content.length);
   return result.join("");
 }
+
+const LEADING_BLANK_LINES = /^(?:[ \t]*(?:\r\n|\r|\n))+/;
 
 /** `bangBefore` at the end of the joined parts, without joining them. */
 function partsEndInBang(parts: readonly string[]): boolean {
@@ -437,7 +459,7 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
-    for (const child of children) {
+    for (const [index, child] of children.entries()) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
@@ -454,18 +476,43 @@ export function markdownWithHtml(markdown: string): string {
         visit(child, inTableCell, linkLabel);
         continue;
       }
+      const position = child.position;
+      // Remark strips the container's "> " markers from the node's value, but the edit replaces
+      // the source span, so every line the replacement keeps must restore that prefix.
+      const sourcePrefix =
+        phrasing || !position || start === undefined
+          ? ""
+          : source.slice(start - position.start.column + 1, start);
+      const quoted = sourcePrefix.includes(">");
       const following = end === undefined ? undefined : { text: source, index: end };
-      const content = markdownHtmlContent(child.value, {
+      let content = markdownHtmlContent(child.value, {
         anchors,
         ruby,
         inTableCell,
         following,
         tags: childTags.get(child),
+        compactBlockBreaks: quoted && node.type === "listItem",
       });
-      if (start === undefined || end === undefined) continue;
+      if (!position || start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
+      if (quoted) {
+        let prefix = sourcePrefix.replace(/[^> \t]/g, " ");
+        if (node.type === "blockquote") prefix = prefix.replace(/>\t$/, "> ");
+        else {
+          // A list item may open with only one blank line, and needs one between paragraphs.
+          const previous = children[index - 1];
+          const next = children[index + 1];
+          const leading =
+            previous?.position?.end.line === position.start.line - 1 &&
+            (previous.type !== "html" || edits.at(-1)?.content);
+          content = content.replace(LEADING_BLANK_LINES, leading ? "\n" : "").trimEnd();
+          if (next?.position?.start.line === position.end.line + 1 && next.type !== "html")
+            content = content && `${content}\n`;
+        }
+        content = content.replace(/\r\n?|\n/g, (ending) => ending + prefix);
+      }
       edits.push({ start, end, content });
     }
   };
