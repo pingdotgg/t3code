@@ -13,6 +13,29 @@ import { isTerminalSubagentStatus } from "./subagentRuntime.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+// The preview is chosen across the turn, but each launch group needs its own visible anchor.
+export function subagentGroupPreview<T>(
+  id: string,
+  members: ReadonlyArray<T>,
+  inPreview: (member: T) => boolean,
+  isLive: (member: T) => boolean,
+  expandedGroups: ReadonlySet<string> | undefined,
+) {
+  if (members.length <= 1) return { members, disclosure: undefined };
+  const visible = members.filter(inPreview);
+  if (visible.length === 0) {
+    visible.push(members.find(isLive) ?? members[0]!);
+  }
+  const count = members.length - visible.length;
+  if (count === 0) return { members, disclosure: undefined };
+  const groupId = `agents:${id}`;
+  const expanded = expandedGroups?.has(groupId) ?? false;
+  return {
+    members: expanded ? members : visible,
+    disclosure: { groupId, count, expanded },
+  };
+}
+
 export function subagentGroupSummary(
   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
   resolve: M = mSource,

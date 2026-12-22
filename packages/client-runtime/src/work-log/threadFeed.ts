@@ -11,7 +11,11 @@ import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
-import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
+import {
+  formatSubagentDisplayTitle,
+  subagentGroupPreview,
+  subagentGroupSummary,
+} from "../state/subagentDisplay.ts";
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
@@ -2322,9 +2326,6 @@ function mobileAgentRows(
   agents: ThreadFeedActivity[],
   expanded: boolean,
   display: ThreadFeedDisplay,
-  groupId: string,
-  expandedGroups: ReadonlySet<string>,
-  resolve: M,
 ) {
   const visible = new Set<ThreadFeedActivity>();
   const running: ThreadFeedActivity[] = [];
@@ -2348,24 +2349,8 @@ function mobileAgentRows(
       (live ? running : settled).push(activity);
     }
   }
-  // Select across the fold, then render at the original launch positions.
-  const routine = [...running, ...settled];
-  const showAll = expandedGroups.has(groupId);
-  for (const activity of showAll ? routine : routine.slice(0, 2)) visible.add(activity);
-  const toggle =
-    routine.length > 2
-      ? {
-          groupId,
-          count: routine.length - 2,
-          expanded: showAll,
-          summary: subagentGroupSummary(
-            agents.map(({ projectedItem }) => projectedItem.item),
-            resolve,
-          ).label,
-        }
-      : undefined;
-  const last = toggle && agents.findLast((activity) => visible.has(activity));
-  return { counts: { active, total: agents.length }, visible, toggle, last };
+  for (const activity of [...running, ...settled].slice(0, 2)) visible.add(activity);
+  return { counts: { active, total: agents.length }, visible, expanded };
 }
 
 export function deriveThreadFeedPresentation(
@@ -2589,9 +2574,6 @@ export function deriveThreadFeedPresentation(
           agents,
           !zen && (!foldIds.has(runId) || expandedRunIds.has(runId)),
           display,
-          `agents:${runId}`,
-          expandedWorkGroupIds,
-          resolve,
         ),
       );
     }
@@ -2684,16 +2666,33 @@ export function deriveThreadFeedPresentation(
     const agentRun = agentRunByEntry.get(entry.id);
     if (agentRun !== undefined && entry.type === "activity-group") {
       const agents = agentsByRun.get(agentRun)!;
-      const activities = entry.activities.filter((activity) => agents.visible.has(activity));
-      if (activities.length) {
-        if (agents.toggle && activities.at(-1) === agents.last) {
-          result.push({ ...entry, activities, agentToggle: agents.toggle });
-        } else {
-          result.push(
-            activities.length === entry.activities.length ? entry : { ...entry, activities },
-          );
-        }
+      if (!agents.expanded) {
+        const activities = entry.activities.filter((activity) => agents.visible.has(activity));
+        if (activities.length) result.push({ ...entry, activities });
+        continue;
       }
+      const { members, disclosure } = subagentGroupPreview(
+        entry.id,
+        entry.activities,
+        (activity) => agents.visible.has(activity),
+        (activity) => isLiveSubagentTurnItem(activity.projectedItem.item),
+        expandedWorkGroupIds,
+      );
+      result.push(
+        disclosure
+          ? {
+              ...entry,
+              activities: members,
+              agentToggle: {
+                ...disclosure,
+                summary: subagentGroupSummary(
+                  entry.activities.map(({ projectedItem }) => projectedItem.item),
+                  resolve,
+                ).label,
+              },
+            }
+          : entry,
+      );
       continue;
     }
     if (
