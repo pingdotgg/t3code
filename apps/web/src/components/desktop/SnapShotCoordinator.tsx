@@ -31,6 +31,7 @@ import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachment
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
+import { readNewThreadProjectRef } from "../../lib/newThreadProject";
 import {
   beginSnapShotAnimation,
   dismissAllSnapShotAnimations,
@@ -330,7 +331,7 @@ function Active({
       handleNewThread,
     });
     if (!projectRef) return null;
-    const created = await handleNewThread(projectRef);
+    const created = await handleNewThread(readNewThreadProjectRef(projectRef));
     if (!created) return null;
     settleTarget(routeTarget, created.draftId);
     return created.draftId;

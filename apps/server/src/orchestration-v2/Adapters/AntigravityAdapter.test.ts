@@ -1864,7 +1864,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       });
       const turn = yield* agy.thread.startTurn("continue");
       const { failure } = yield* turn.awaitTerminal();
-      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      // An exit with no other cause keeps the plain process code, which the crash count reads.
+      assert.equal(
+        failure?.code,
+        full ? "provider_storage_full" : "process_exited",
+        failure?.message,
+      );
       assert.notInclude(failure!.message, "/private/sess");
       if (full) {
         assert.equal(failure?.retryable, false);
@@ -2438,6 +2443,59 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
           [],
         );
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
+      Effect.gen(function* () {
+        const encode = {
+          toolCallId: "call_encode",
+          kind: "execute",
+          title: "node encode.mjs",
+          rawInput: { CommandLine: "node encode.mjs" },
+        } as const;
+        const check = (id: string, command: string) =>
+          u.tc(
+            id,
+            command,
+            "execute",
+            "completed",
+            { CommandLine: command },
+            { output: "ok", exit_code: 0 },
+          );
+        const narration = `The log has the encode's result. ${"Reading it and its size tells whether every frame was written. ".repeat(3)}`;
+        const analysis = `## Codec tradeoffs\n\n${"AV1 keeps screen text sharp at the lowest bitrate. ".repeat(12)}`;
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            skipInitialReply: true,
+            skipInitialUsage: true,
+            initialToolCalls: [
+              { sessionUpdate: "tool_call", ...encode, status: "in_progress" },
+              u.msg(analysis),
+              AGY_USAGE,
+              // agy reports a model step's usage before that step's tool calls.
+              AGY_USAGE,
+              check("call_ls", "ls -la"),
+              check("call_ps", "ps -ef"),
+              u.msg("The encode is still running."),
+              AGY_USAGE,
+              u.cmdDone(encode, "done"),
+              u.msg(narration),
+              AGY_USAGE,
+              check("call_cat", "cat encode.log"),
+              check("call_stat", "stat encode.log"),
+              u.msg("The encode finished with no errors."),
+              AGY_USAGE,
+            ],
+          },
+        );
+        const turn = yield* agy.thread.startTurn("Encode in the background and compare codecs");
+        yield* turn.awaitTerminal();
+
+        const finals = finalAssistantTexts(agy.harness.events());
+        assert.include(finals, analysis);
+        assert.notInclude(finals, narration);
       }).pipe(Effect.provide(layerSession)),
     );
 
