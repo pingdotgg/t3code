@@ -201,7 +201,10 @@ it("stays quiet when its own cleanup closes the audio context", async () => {
   expect(microphone.onError).not.toHaveBeenCalled();
 });
 
-it("keeps the last word when recording stops while it is still in the microphone's input buffer", async () => {
+it.each([
+  { recording: "dictation keeps", transcribes: true, heardSeconds: 0.1 },
+  { recording: "an attached recording leaves out", transcribes: false, heardSeconds: 0 },
+])("$recording sound the microphone delivers after stop", async ({ transcribes, heardSeconds }) => {
   await using room = new AsyncDisposableStack();
   // Chromium keeps an AudioContext suspended until the page has had a user gesture.
   await userEvent.click(document.body);
@@ -220,7 +223,7 @@ it("keeps the last word when recording stops while it is still in the microphone
   );
   room.defer(cancelRecording);
   const { signal } = new AbortController();
-  await transcriber.prepare({ signal });
+  if (transcribes) await transcriber.prepare({ signal });
   await recorder.prepareToRecordAsync(signal);
   recorder.record();
 
@@ -237,5 +240,5 @@ it("keeps the last word when recording stops while it is still in the microphone
 
   const saved = await fetch(recorder.uri!).then((response) => response.arrayBuffer());
   const heard = new Float32Array(saved).filter((sample) => sample > 0.25).length;
-  expect(heard / 16_000).toBeCloseTo(0.1, 1);
+  expect(heard / 16_000).toBeCloseTo(heardSeconds, 1);
 });

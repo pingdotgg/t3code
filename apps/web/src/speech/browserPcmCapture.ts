@@ -80,6 +80,8 @@ export function createBrowserPcmCapture(
     },
     prepareToRecordAsync: async (captureSignal = signal) => {
       if (!captureSignal) throw translatableError(msg("Voice transcription is not prepared."));
+      // An attached recording prepares no transcription; it ends exactly where the user stopped it.
+      const transcribing = signal === captureSignal;
       signal = captureSignal;
       captureSignal.throwIfAborted();
       if (recordingUri) URL.revokeObjectURL(recordingUri);
@@ -139,7 +141,7 @@ export function createBrowserPcmCapture(
         captureSignal.throwIfAborted();
         const node = new AudioWorkletNode(context, "t3-pcm-capture", {
           channelCount: 1,
-          processorOptions: { inputTailSeconds: VOICE_INPUT_TAIL_MS / 1_000 },
+          processorOptions: { inputTailSeconds: transcribing ? VOICE_INPUT_TAIL_MS / 1_000 : 0 },
         });
         worklet = node;
         node.port.onmessage = ({

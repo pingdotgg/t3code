@@ -87,7 +87,7 @@ function createHarness(
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
 
-  it("keeps recording after stop until late microphone audio arrives, and stops at once on cancel", async () => {
+  it("keeps recording after stop until late microphone audio arrives, unless cancelled or backgrounded", async () => {
     vi.useFakeTimers();
     try {
       const recorder = Object.assign(new TestRecorder(), { finishInput: waitForVoiceInputTail });
@@ -108,6 +108,14 @@ describe("environment voice input", () => {
       await cancelled;
       expect(recorder.stop).toHaveBeenCalled();
       expect(commits).toHaveLength(1);
+
+      recorder.stop.mockClear();
+      await controller.start();
+      const backgrounded = controller.stop();
+      controller.appMovedToBackground();
+      await backgrounded;
+      expect(recorder.stop).toHaveBeenCalled();
+      expect(commits).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }
@@ -117,7 +125,9 @@ describe("environment voice input", () => {
     const attach = vi.fn(async () => undefined);
     const getTranscriber = vi.fn(() => null);
     const postProcess = vi.fn(() => null);
+    const finishInput = vi.fn(async () => undefined);
     const harness = createHarness({
+      recorder: Object.assign(new TestRecorder(), { finishInput }),
       getRecordingHandler: () => attach,
       recordingDurationMillis: () => 1234,
       getTranscriber,
@@ -126,6 +136,7 @@ describe("environment voice input", () => {
     await harness.controller.start();
     expect(harness.controller.currentState.phase).toBe("recording");
     await harness.controller.stop();
+    expect(finishInput).not.toHaveBeenCalled();
     expect(attach).toHaveBeenCalledWith("file:///voice.m4a", {
       durationMillis: 1234,
       signal: expect.any(AbortSignal),

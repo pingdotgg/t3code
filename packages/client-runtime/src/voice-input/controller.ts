@@ -113,7 +113,7 @@ export interface VoiceRecorder {
 /** Bluetooth and system audio can deliver sound a few hundred milliseconds after it was spoken. */
 export const VOICE_INPUT_TAIL_MS = 400;
 
-/** Resolves once late sound has arrived, or as soon as the recording is cancelled. */
+/** Resolves once late sound has arrived, or as soon as `signal` ends the wait. */
 export function waitForVoiceInputTail(signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -416,6 +416,7 @@ export class VoiceInputController {
   private liveTranscription: Promise<{ text: string | null } | { error: unknown }> | null = null;
   private transcriptionAbortController: AbortController | null = null;
   private postProcessingAbortController: AbortController | null = null;
+  private inputTailAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
   private recordingUri: string | null = null;
@@ -622,6 +623,8 @@ export class VoiceInputController {
   }
 
   appMovedToBackground(): Promise<void> | void {
+    // Android pauses JS timers in the background, which would leave the microphone recording.
+    this.inputTailAbortController?.abort();
     return this.interruptRecording(
       this.state.phase === "preparing"
         ? translatableMessage(msg("Voice input stopped when the app moved to the background."))
@@ -679,8 +682,12 @@ export class VoiceInputController {
 
     let pendingRelease: Promise<void> | undefined;
     try {
-      if (!alreadyStopped && this.transcriptionAbortController)
-        await this.dependencies.recorder.finishInput?.(this.transcriptionAbortController.signal);
+      // An attached recording is heard as is, so it ends exactly where the user stopped it.
+      if (!alreadyStopped && !this.recordingHandler && this.dependencies.recorder.finishInput) {
+        this.inputTailAbortController = new AbortController();
+        await this.dependencies.recorder.finishInput(this.inputTailAbortController.signal);
+        this.inputTailAbortController = null;
+      }
       let durationMillis: number | undefined;
       if (this.recordingHandler && !alreadyStopped) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
@@ -895,6 +902,7 @@ export class VoiceInputController {
     this.operationToken += 1;
     if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
+    this.inputTailAbortController?.abort();
     this.postProcessingAbortController?.abort();
   }
 
