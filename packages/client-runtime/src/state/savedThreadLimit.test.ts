@@ -116,7 +116,7 @@ describe("makeSavedThreadLimit", () => {
       expect(pages.get(busy)!.size).toBeGreaterThan(250);
       yield* useInOtherTab({ environmentId: busy, threadId: opened }, "open");
       yield* TestClock.adjust("5 minutes");
-      expect(pages.get(busy)!.size).toBeLessThanOrEqual(201);
+      expect(pages.get(busy)!.size).toBe(200);
       expect(pages.get(busy)!.has(opened)).toBe(true);
       expect([...uses.values()].join()).toMatch(/"t1090":18000000\d+/);
     }).pipe(Effect.scoped, provide);

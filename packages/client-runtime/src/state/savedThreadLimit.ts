@@ -37,7 +37,9 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
   const passes = yield* FiberMap.make<EnvironmentId>();
   const records = yield* FiberMap.make<EnvironmentId>();
   const lock = yield* Semaphore.make(1);
-  const recent = new Map<EnvironmentId, Map<string, number>>();
+  // Kept for the session, because a write of the stored uses can fail unseen.
+  const ownUses = new Map<EnvironmentId, Map<string, number>>();
+  const unrecorded = new Set<EnvironmentId>();
   const saved = new Set<EnvironmentId>();
 
   const load = (environmentId: EnvironmentId) =>
@@ -51,13 +53,18 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
     environmentId: EnvironmentId,
     change?: (uses: Map<string, number>) => void,
   ) {
+    unrecorded.delete(environmentId);
     const stored = yield* load(environmentId);
     const now = yield* Clock.currentTimeMillis;
     const kept = held(environmentId);
     const uses = new Map(Object.entries(stored.uses));
-    for (const [threadId, usedAt] of recent.get(environmentId) ?? []) uses.set(threadId, usedAt);
-    recent.delete(environmentId);
-    if (kept === null) return { uses, complete: true, now };
+    if (kept === null) {
+      ownUses.delete(environmentId);
+      return { uses, complete: true, now };
+    }
+    for (const [id, at] of ownUses.get(environmentId) ?? []) {
+      uses.set(id, Math.max(at, uses.get(id) ?? 0));
+    }
     for (const threadId of kept) uses.set(threadId, now);
     change?.(uses);
     const complete = stored.complete || change !== undefined;
@@ -81,20 +88,25 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
     }
     const usedAt = (id: string) => uses.get(id) ?? 0;
     const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
-    for (const id of oldestFirst.slice(0, Math.max(0, pages.size - MAX_SAVED_THREADS))) {
+    for (const id of oldestFirst) {
+      if (pages.size <= MAX_SAVED_THREADS || !(yield* isConnected(environmentId))) break;
+      const stored = (yield* load(environmentId)).uses[id] ?? 0;
+      const latest = Math.max(stored, ownUses.get(environmentId)?.get(id) ?? 0);
       const threadId = ThreadId.make(id);
-      const latest = (yield* load(environmentId)).uses[id] ?? 0;
       const kept = held(environmentId);
       if (kept === null) return;
-      if (!(yield* isConnected(environmentId))) break;
       // Used since the pass began, here or in another tab.
-      if (latest > usedAt(id) || kept.has(threadId) || recent.get(environmentId)?.has(id)) continue;
+      if (latest > usedAt(id) || kept.has(threadId)) continue;
       yield* cache.removeThread(environmentId, threadId);
       pages.delete(id);
       yield* Effect.sleep("100 millis");
     }
     yield* update(environmentId, (current) => {
-      for (const [id, at] of current) if (!pages.has(id) && at < startedAt) current.delete(id);
+      for (const [id, at] of current) {
+        if (pages.has(id) || at >= startedAt) continue;
+        current.delete(id);
+        ownUses.get(environmentId)?.delete(id);
+      }
       for (const id of pages) if (!current.has(id)) current.set(id, 0);
     });
   });
@@ -118,15 +130,16 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       ),
   );
 
-  /** Call when a thread is opened, and when its page is about to be saved or was. */
+  /** Call when a thread is opened, and once its page was saved. */
   return Effect.fnUntraced(function* (
     { environmentId, threadId }: ScopedThreadRef,
     use: "save" | "open",
   ) {
-    const uses = recent.get(environmentId) ?? new Map<string, number>();
-    recent.set(environmentId, uses.set(threadId, yield* Clock.currentTimeMillis));
+    const uses = ownUses.get(environmentId) ?? new Map<string, number>();
+    ownUses.set(environmentId, uses.set(threadId, yield* Clock.currentTimeMillis));
+    unrecorded.add(environmentId);
     const record = update(environmentId).pipe(
-      Effect.repeat({ while: () => recent.has(environmentId) }),
+      Effect.repeat({ while: () => unrecorded.has(environmentId) }),
     );
     yield* FiberMap.run(records, environmentId, record, { onlyIfMissing: true });
     if (use === "open") return;

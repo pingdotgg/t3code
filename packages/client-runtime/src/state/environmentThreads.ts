@@ -1973,7 +1973,7 @@ const make = Effect.gen(function* () {
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
   );
-  const cache = yield* Persistence.EnvironmentCacheStore;
+  const store = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyGap = yield* ClientCapabilities.TimelineHistoryGaps;
   // Made before `resumes`, whose release uses it, so that it closes after them.
@@ -2000,6 +2000,18 @@ const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => false),
         ),
   });
+  // Counts only pages that arrived. A client that cannot list its files relies on that.
+  const cache: typeof store = {
+    ...store,
+    saveThreadIfNewer: (environmentId, snapshot, wanted) =>
+      store
+        .saveThreadIfNewer(environmentId, snapshot, wanted)
+        .pipe(
+          Effect.tap(() =>
+            useSavedThread({ environmentId, threadId: snapshot.projection.thread.id }, "save"),
+          ),
+        ),
+  };
   const activeResumes = new Map<EnvironmentIdType, Map<string, ThreadResumeCache>>();
   const activeStateKeys = new Set<string>();
   // Keyed like the live syncs, and held by each one, so it lives the idle TTL past the last.
@@ -2114,7 +2126,6 @@ const make = Effect.gen(function* () {
     }),
     saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
       const key = threadKey(ref);
-      yield* useSavedThread(ref, "save");
       // A resume entry outlives its readers by the idle TTL, so it covers both.
       const unheld = () =>
         activeResumes.get(ref.environmentId)?.has(key) !== true &&
