@@ -586,6 +586,11 @@ describe("ProviderAuthService", () => {
         yield* auth.withAccess!(Effect.succeed("session opened")),
         "session opened",
       );
+
+      // Already signed in, so this attempt changes the account and must keep sessions out.
+      yield* service.start({ instanceId }, owner);
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(yield* auth.isChangingCredentials!);
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
