@@ -15,8 +15,10 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { expect, vi } from "vite-plus/test";
 import { FetchHttpClient } from "effect/http";
+import * as FfiRs from "ffi-rs";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as MacProcessEnvironment from "../process/macProcessEnvironment.ts";
 import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as WindowsProcessNames from "../process/windowsProcessNames.ts";
 import * as WindowsTcpListeners from "../process/windowsTcpListeners.ts";
@@ -1446,7 +1448,51 @@ effectIt.effect("finds an agent's macOS server whose process.title hides its env
     const scanner = yield* PortScanner.PortDiscovery;
     // Without this the idle release closes the session and kills the server with it.
     expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
-  }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(layer), Effect.provideService(MacProcessEnvironment.NativeBinding, null));
+});
+
+effectIt.effect("finds a renamed macOS server that was reparented to launchd", () => {
+  const thread = ThreadId.make("thread-agent");
+  // What the kernel returns once `process.title` has padded the arguments with NULs.
+  const kernelArguments = Buffer.from(
+    `\x03\0\0\0/usr/local/bin/node\0\0next-server\0\0\0\0\0PATH=/usr/bin\0${PortScanner.AGENT_THREAD_ENV}=${thread}\0`,
+  );
+  const layer = layerScanner.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoProc,
+        Layer.succeed(ProcessRunner.ProcessRunner, {
+          run: (input) =>
+            Effect.succeed(
+              processOutput(
+                isLsofProbe(input)
+                  ? "p4600\ncnode\nn127.0.0.1:47101\n"
+                  : "4600 1 4400 next-server  \n",
+              ),
+            ),
+        }),
+        Layer.succeed(HostProcess.Platform, "darwin"),
+        Layer.succeed(HostProcess.Environment, {}),
+        FetchHttpClient.layer,
+      ),
+    ),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+  }).pipe(
+    Effect.provide(layer),
+    Effect.provideService(MacProcessEnvironment.NativeBinding, {
+      DataType: FfiRs.DataType,
+      load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+        const [mib, , output, size] = call.paramsValue;
+        if (mib.readInt32LE(8) !== 4600) return -1;
+        size.writeBigUInt64LE(BigInt(kernelArguments.copy(output)));
+        return 0;
+      }) as unknown as typeof FfiRs.load,
+    }),
+  );
 });
 
 effectIt.effect("an lsof that survives SIGKILL does not hold agent server checks", () => {
