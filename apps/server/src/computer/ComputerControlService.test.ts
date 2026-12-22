@@ -840,12 +840,27 @@ describe("ComputerControlService helpers", () => {
         { name: "kworker/0:1", pid: 12 },
         { name: "chrome_crashpad_handler", pid: 99 },
         { name: "Calculator", launchPath: "/usr/share/applications/org.gnome.Calculator.desktop" },
+        {
+          name: "Text Editor",
+          bundleId: "org.gnome.TextEditor",
+          launchPath: "gnome-text-editor",
+          running: false,
+        },
         { name: "Figma", pid: 404 },
       ],
-      [{ windowId: "100", title: "Design", appName: "Figma", pid: 404 }],
+      [
+        { windowId: "100", title: "Design", appName: "Figma", pid: 404 },
+        {
+          windowId: "101",
+          title: "",
+          appName: "textunderstandin",
+          pid: 405,
+          bounds: { x: 0, y: 0, width: 0, height: 0 },
+        },
+      ],
       "linux",
     );
-    expect(filtered.map((app) => app.name)).toEqual(["Figma", "Calculator"]);
+    expect(filtered.map((app) => app.name)).toEqual(["Figma", "Calculator", "Text Editor"]);
     expect(filtered[0]?.windowCount).toBe(1);
   });
 

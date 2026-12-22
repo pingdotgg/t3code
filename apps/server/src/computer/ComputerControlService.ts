@@ -328,9 +328,13 @@ const isHardDeniedApp = (app: CuaApplication): boolean =>
 /** Filters Linux `/proc` noise so `@App` and `computer_status` only surface real user-facing GUI apps. */
 export const filterUserFacingApps = (
   apps: ReadonlyArray<CuaApplication>,
-  windows: ReadonlyArray<ComputerWindow>,
+  allWindows: ReadonlyArray<ComputerWindow>,
   platform: NodeJS.Platform,
 ): ReadonlyArray<CuaApplication> => {
+  // macOS helper processes own 0x0 windows nobody can see.
+  const windows = allWindows.filter(
+    (win) => win.bounds === undefined || (win.bounds.width > 0 && win.bounds.height > 0),
+  );
   const windowCounts = new Map<string, number>();
   const windowedPids = new Set<number>();
   for (const win of windows) {
@@ -353,7 +357,9 @@ export const filterUserFacingApps = (
       if (LINUX_DAEMON_RE.test(trimmed)) continue;
       const hasDesktopLauncher =
         app.launchPath !== undefined &&
-        (app.launchPath.endsWith(".desktop") ||
+        // The ID is the app's .desktop file name; its command is often bare, like gnome-text-editor.
+        (app.bundleId !== undefined ||
+          app.launchPath.endsWith(".desktop") ||
           app.launchPath.includes("/applications/") ||
           app.launchPath.includes("/bin/"));
       if (!hasDesktopLauncher) continue;
@@ -3112,13 +3118,19 @@ const make = Effect.fn("ComputerControlService.make")(function* (
       ) {
         const snap = windowSnapshotDims.get(drop.windowId);
         yield* verifyLiveTargetSafety(drop, [], { checkForegroundStack: true });
-        yield* withDriverClient(
+        const raised = yield* withDriverClient(
           (client) =>
             client.callTool("bring_to_front", {
               target: { kind: "window", pid: drop.pid!, window_id: Number(drop.windowId) },
             }),
           () => checkAgentMayOperateSync(caller, startGen),
         );
+        if (extractToolResultError(raised) !== null) {
+          return yield* new ComputerControlError({
+            code: "unavailable",
+            detail: `${drop.appName} did not come to the front, so nothing was dragged. Try again, or use a route without a drag, such as the app's attach or import command.`,
+          });
+        }
         const live = yield* listLiveWindowsOrFail();
         const liveDrop = live.find((candidate) => candidate.windowId === drop.windowId);
         const liveSource = live.find((candidate) => candidate.windowId === source.windowId);
