@@ -175,6 +175,110 @@ describe("Cursor skills", () => {
       ),
   );
 
+  it("discovers ancestor skills up to the Git root with closer directories taking precedence", async () =>
+    await runNode(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const outer = yield* fileSystem
+          .makeTempDirectoryScoped({
+            directory: NodeOS.tmpdir(),
+            prefix: "cursor-skills-monorepo-",
+          })
+          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const userHome = path.join(outer, "home");
+        const repoRoot = path.join(outer, "repo");
+        const groupDir = path.join(repoRoot, "packages", "group");
+        const workspace = path.join(groupDir, "app");
+        const worktreeRoot = path.join(outer, "worktree");
+        const worktreeWorkspace = path.join(worktreeRoot, "services", "app");
+        const writeSkill = Effect.fn("writeCursorSkill")(function* (
+          root: string,
+          name: string,
+          contents: string,
+        ) {
+          const skillDirectory = path.join(root, name);
+          yield* fileSystem.makeDirectory(skillDirectory, { recursive: true });
+          yield* fileSystem.writeFileString(path.join(skillDirectory, "SKILL.md"), contents);
+        });
+
+        yield* fileSystem.makeDirectory(path.join(repoRoot, ".git"), { recursive: true });
+        yield* fileSystem.makeDirectory(workspace, { recursive: true });
+        yield* fileSystem.makeDirectory(worktreeWorkspace, { recursive: true });
+        yield* fileSystem.writeFileString(
+          path.join(worktreeRoot, ".git"),
+          "gitdir: ../repo/.git/worktrees/wt\n",
+        );
+
+        yield* writeSkill(
+          path.join(outer, ".agents", "skills"),
+          "outside-repo",
+          "---\ndescription: outside\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, ".agents", "skills"),
+          "repo-skill",
+          "---\ndescription: repo root skill\n---\n",
+        );
+        yield* writeSkill(
+          path.join(repoRoot, ".cursor", "skills"),
+          "shared",
+          "---\ndescription: repo root shared\n---\n",
+        );
+        yield* writeSkill(
+          path.join(groupDir, ".agents", "skills"),
+          "group-only",
+          "---\ndescription: group skill\n---\n",
+        );
+        yield* writeSkill(
+          path.join(workspace, ".agents", "skills"),
+          "shared",
+          "---\ndescription: workspace shared\n---\n",
+        );
+        yield* writeSkill(
+          path.join(worktreeRoot, ".agents", "skills"),
+          "worktree-root",
+          "---\ndescription: worktree root skill\n---\n",
+        );
+
+        const skills = yield* discoverCursorSkills(workspace, { HOME: userHome });
+        expect(skills).toEqual([
+          {
+            name: "group-only",
+            description: "group skill",
+            path: path.join(groupDir, ".agents", "skills", "group-only", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "repo-skill",
+            description: "repo root skill",
+            path: path.join(repoRoot, ".agents", "skills", "repo-skill", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+          {
+            name: "shared",
+            description: "workspace shared",
+            path: path.join(workspace, ".agents", "skills", "shared", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+        ]);
+
+        const worktreeSkills = yield* discoverCursorSkills(worktreeWorkspace, { HOME: userHome });
+        expect(worktreeSkills).toEqual([
+          {
+            name: "worktree-root",
+            description: "worktree root skill",
+            path: path.join(worktreeRoot, ".agents", "skills", "worktree-root", "SKILL.md"),
+            scope: "project",
+            enabled: true,
+          },
+        ]);
+      }),
+    ));
+
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
     expect(hasCursorSkillMention("use $Review_Pr:V2 here")).toBe(true);
     expect(hasCursorSkillMention("please $review this")).toBe(true);
