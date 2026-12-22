@@ -2,6 +2,7 @@ import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { turnChanges, turnHasChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import type { ReviewGitSectionState } from "@t3tools/client-runtime/state/review";
 import type { ReviewDiffPreviewSource } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
@@ -587,37 +588,42 @@ export function reviewTurnDiffsBySectionId(
   );
 }
 
-export function buildReviewSectionItems(input: {
+/** Each ready turn's section, newest first. */
+export function buildReviewTurnSectionItems(input: {
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
-  readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
-  readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, "loading" | "failed" | null>>;
   /** Names the thread folder's own files beside its repositories. */
   readonly rootName?: string;
   readonly resolve?: MessageResolver;
 }): ReadonlyArray<ReviewSectionItem> {
   const resolve = input.resolve ?? m;
-  const turnItems = getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>(
-    (checkpoint) => {
-      const id = getReviewSectionIdForCheckpoint(checkpoint);
-      const repositoryGroups = checkpointRepositoryGroups(checkpoint, input.rootName ?? "Project");
-      const unlistedRepositories = (checkpoint.repositories ?? []).flatMap((repository) =>
-        repository.baselineMissing ? [repository.name] : [],
-      );
-      return {
-        id,
-        kind: "turn",
-        title: checkpointTitle(checkpoint, resolve),
-        subtitle: checkpointSubtitle(checkpoint, resolve),
-        diff: input.turnDiffById[id] ?? null,
-        isLoading: false,
-        ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
-        ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
-      };
-    },
-  );
+  return getReadyReviewCheckpoints(input.checkpoints).map<ReviewSectionItem>((checkpoint) => {
+    const id = getReviewSectionIdForCheckpoint(checkpoint);
+    const repositoryGroups = checkpointRepositoryGroups(checkpoint, input.rootName ?? "Project");
+    const unlistedRepositories = (checkpoint.repositories ?? []).flatMap((repository) =>
+      repository.baselineMissing ? [repository.name] : [],
+    );
+    return {
+      id,
+      kind: "turn",
+      title: checkpointTitle(checkpoint, resolve),
+      subtitle: checkpointSubtitle(checkpoint, resolve),
+      diff: input.turnDiffById[id] ?? null,
+      isLoading: false,
+      ...(repositoryGroups.length === 0 ? {} : { repositoryGroups }),
+      ...(unlistedRepositories.length === 0 ? {} : { unlistedRepositories }),
+    };
+  });
+}
 
-  const gitItems = GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
+/** The Changes and Uncommitted sections, from their sources or their states. */
+export function buildReviewGitSectionItems(input: {
+  readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
+  readonly gitSectionStates: Readonly<Record<ReviewGitSectionKind, ReviewGitSectionState>>;
+  readonly resolve?: MessageResolver;
+}): ReadonlyArray<ReviewSectionItem> {
+  const resolve = input.resolve ?? m;
+  return GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
     const section = input.gitSections.find(
       (candidate): candidate is ReviewGitSource => candidate.kind === kind,
     );
@@ -644,14 +650,13 @@ export function buildReviewSectionItems(input: {
             id: `git:${kind}`,
             kind,
             title: resolve(GIT_PLACEHOLDER_TITLES[kind]),
-            subtitle: null,
+            subtitle:
+              state === "idle" && kind === "working-tree" ? resolve(UNCOMMITTED_SUBTITLE) : null,
             diff: null,
             isLoading: state === "loading",
           },
         ];
   });
-
-  return [...turnItems, ...gitItems];
 }
 
 /** The section kind picked last; a thread without its own pick opens on it. */
