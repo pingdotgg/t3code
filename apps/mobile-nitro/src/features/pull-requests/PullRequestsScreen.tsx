@@ -1,4 +1,3 @@
-import type { PullRequestAction } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   distinctIgnoringCase,
@@ -17,6 +16,7 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import type { PullRequestAction } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import {
   createContext,

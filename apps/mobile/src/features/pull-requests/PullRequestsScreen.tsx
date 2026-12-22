@@ -1,4 +1,3 @@
-import { pullRequestListHostActionsKey } from "@t3tools/client-runtime/pull-request-list";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -7,6 +6,7 @@ import {
   pullRequestMenuFilters,
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestListHostActionsKey } from "@t3tools/client-runtime/pull-request-list";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -299,16 +299,12 @@ export function PullRequestsScreen(
     />
   );
   const hostActionsKey = pullRequestListHostActionsKey(result.data.hostActions);
-  const listExtraData = useMemo(
-    () => ({ selectedKey, busyKey, hostActionsKey }),
-    [selectedKey, busyKey, hostActionsKey],
-  );
   const list = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
       <LegendList
         ref={listRef}
         data={entries}
-        extraData={listExtraData}
+        extraData={`${selectedKey}:${busyKey}:${hostActionsKey}`}
         keyExtractor={pullRequestKey}
         itemsAreEqual={pullRequestListRowsAreEqual}
         estimatedItemSize={88}
