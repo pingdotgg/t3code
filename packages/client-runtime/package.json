@@ -71,6 +71,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./keybinding-when": {
+      "types": "./src/keybindingWhen.ts",
+      "default": "./src/keybindingWhen.ts"
+    },
     "./composer-model-mentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
