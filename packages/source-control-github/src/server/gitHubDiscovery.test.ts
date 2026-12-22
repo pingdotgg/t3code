@@ -184,3 +184,45 @@ it.effect.each([
     assert.include(Option.getOrThrow(item.auth.detail), scenario.detail);
   }),
 );
+
+it.effect("checks a token saved for an Enterprise host when gh is signed out", () =>
+  Effect.gen(function* () {
+    const requests: Array<string> = [];
+    const discovery = yield* GitHubSourceControlProvider.makeDiscovery.pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.mock(GitHubRest.GitHubRest)({
+            rest: (input) => {
+              requests.push(`${input.host} ${input.path}`);
+              return Effect.succeed({
+                status: 200,
+                headers: {},
+                body: JSON.stringify({ login: "octocat" }),
+                truncated: false,
+                invalidUtf8: false,
+              });
+            },
+          }),
+          Layer.mock(GitHubAppSignIn.GitHubAppSignIn)({ enabled: false }),
+          FileSystem.layerNoop({}),
+          TestSourceControlHost.layer({
+            settings: decodeSettings({
+              sourceControlHosts: {
+                github: { tokens: { "github.acme.example": "enterprise-token" } },
+              },
+            }),
+            process: {
+              run: () => Effect.succeed(TestSourceControlHost.processOutput('{"hosts":{}}')),
+            },
+          }),
+        ),
+      ),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+    const item = yield* discovery.probe("/repo");
+    assert.deepStrictEqual(requests, ["github.acme.example user"]);
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.host, Option.some("github.acme.example"));
+  }),
+);
