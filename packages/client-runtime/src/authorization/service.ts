@@ -49,6 +49,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -142,6 +143,8 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     readonly renewDpopBeforeExpiry: (input: {
       readonly expectedEnvironmentId: EnvironmentId;
       readonly expiresAtEpochMs: number;
+      /** A learned route still needs cloud bootstrap, unlike a directly paired connection. */
+      readonly directEndpoint?: { readonly httpBaseUrl: string };
       readonly directConnection?: DirectDpopConnection;
       readonly httpClient?: HttpClient.HttpClient;
     }) => Effect.Effect<void, ConnectionAttemptError>;
@@ -168,6 +171,9 @@ interface AuthorizationUnavailable {
 }
 
 type TokenExchangeError = ConnectionAttemptError | AuthorizationUnavailable;
+
+const pendingTokenKey = (environmentId: EnvironmentId, directHttpBaseUrl: string | undefined) =>
+  JSON.stringify([environmentId, directHttpBaseUrl ?? null]);
 
 function isGatewayError(error: RemoteEnvironmentAuthError | ConnectionAttemptError) {
   return (
@@ -254,7 +260,12 @@ function canWaitForPendingTicket(error: ConnectionAttemptError) {
   );
 }
 
-function approvalPendingError(hostLabel: string, thumbprint: string, traceId: string) {
+function approvalPendingError(
+  hostLabel: string,
+  thumbprint: string,
+  traceId: string,
+  via: "relay" | "direct",
+) {
   const verificationCode = connectDeviceVerificationCode(thumbprint);
   return new ConnectionTransientError({
     reason: "approval-pending",
@@ -264,7 +275,7 @@ function approvalPendingError(hostLabel: string, thumbprint: string, traceId: st
     verificationCode,
     traceId,
     hop: "server",
-    via: "relay",
+    via,
     failureCause: "approval_pending",
   });
 }
@@ -294,6 +305,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const httpClient = yield* HttpClient.HttpClient;
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
+  let tokenCacheVersion = 0;
+  const tokenCacheVersions = new Map<EnvironmentId, number>();
   const connectedSessions = new WeakMap<
     PreparedHttpAuthorization,
     {
@@ -305,8 +318,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     EnvironmentId,
     { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
   >();
+  // An unreachable relay must not hold up a mint on a learned direct route.
   const pendingTokens = new Map<
-    EnvironmentId,
+    string,
     {
       readonly id: object;
       readonly identity: ClientCapabilities.CloudSessionIdentity;
@@ -473,6 +487,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     yield* tokenStore.remove(environmentId, accessToken);
     if (tokenOwners.get(environmentId)?.accessToken === accessToken)
       tokenOwners.delete(environmentId);
+    tokenCacheVersions.set(environmentId, ++tokenCacheVersion);
   });
 
   const obtainBootstrap = Effect.fn("relay.connection.bootstrap.obtain")(function* (
@@ -511,6 +526,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       thumbprint: string,
       identity: ClientCapabilities.CloudSessionIdentity,
       discovery: ReturnType<typeof obtainBootstrap>,
+      directHttpBaseUrl?: string,
     ) {
       const bootstrap = yield* discovery.pipe(
         Effect.mapError((cause): TokenExchangeError =>
@@ -526,8 +542,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         endpoint: bootstrap.endpoint,
         ...(descriptor ? { descriptor } : {}),
       });
-      const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
+      // A LAN address can change hosts during the cloud call. Check it again before signing.
+      const httpBaseUrl = directHttpBaseUrl ?? bootstrap.endpoint.httpBaseUrl;
+      const connectionMethod = directHttpBaseUrl === undefined ? "relay" : "direct";
+      const descriptor = yield* fetchDescriptor(httpBaseUrl, connectionMethod).pipe(
+        Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
         Effect.mapError((cause) =>
+          directHttpBaseUrl === undefined &&
           cause._tag === "ConnectionTransientError" &&
           (cause.reason === "network" ||
             cause.reason === "timeout" ||
@@ -547,7 +568,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       const bootstrapProof = yield* signer
         .createProof({
           method: "POST",
-          url: environmentDpopTargetUrl(bootstrap.endpoint.httpBaseUrl, "/oauth/token"),
+          url: environmentDpopTargetUrl(httpBaseUrl, "/oauth/token"),
         })
         .pipe(
           Effect.mapError(
@@ -560,18 +581,24 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         );
       yield* assertSession(identity);
       const access = yield* exchangeRemoteDpopAccessToken({
-        httpBaseUrl: bootstrap.endpoint.httpBaseUrl,
+        httpBaseUrl,
         credential: bootstrap.credential,
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
       }).pipe(
         Effect.mapError((error) => {
           if (error._tag === "EnvironmentConnectApprovalPendingError")
-            return approvalPendingError(descriptor.label, thumbprint, error.traceId);
-          const cause = mapRemoteDpopEnvironmentError(error);
-          return isEndpointUnavailable(error) ||
-            (error._tag === "EnvironmentInternalError" &&
-              error.reason === "access_token_issuance_failed")
+            return approvalPendingError(
+              descriptor.label,
+              thumbprint,
+              error.traceId,
+              connectionMethod,
+            );
+          const cause = mapRemoteDpopEnvironmentError(error, connectionMethod);
+          return directHttpBaseUrl === undefined &&
+            (isEndpointUnavailable(error) ||
+              (error._tag === "EnvironmentInternalError" &&
+                error.reason === "access_token_issuance_failed"))
             ? unavailableAtEndpoint(cause, descriptor)
             : cause;
         }),
@@ -678,6 +705,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       ),
       Effect.withSpan("environment.authorization.dpopKey.resolve"),
     );
+    const isUsableToken = (token: TokenStore.RemoteDpopAccessToken, now: number) => {
+      const owner = tokenOwners.get(input.expectedEnvironmentId);
+      return (
+        token.environmentId === input.expectedEnvironmentId &&
+        token.accountId === identity.accountId &&
+        token.dpopThumbprint === thumbprint &&
+        token.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
+        token.accessToken !== input.rejectedAccessToken &&
+        token.accessToken !== refreshToken?.accessToken &&
+        (owner?.accessToken !== token.accessToken || owner.identity === identity)
+      );
+    };
     let staleEndpoint: TokenStore.RemoteDpopAccessToken | undefined;
     const selected = yield* tokenLock.withPermits(1)(
       Effect.gen(function* () {
@@ -686,19 +725,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const cached = yield* tokenStore
           .get(input.expectedEnvironmentId)
           .pipe(Effect.withSpan("environment.authorization.accessToken.cache"));
-        const owner = tokenOwners.get(input.expectedEnvironmentId);
         if (refreshToken && (Option.isNone(cached) || refreshToken.dpopThumbprint !== thumbprint))
           return yield* credentialMissingError(input.expectedEnvironmentId);
-        if (
-          Option.isSome(cached) &&
-          cached.value.environmentId === input.expectedEnvironmentId &&
-          cached.value.accountId === identity.accountId &&
-          cached.value.dpopThumbprint === thumbprint &&
-          cached.value.expiresAtEpochMs > now + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS &&
-          cached.value.accessToken !== input.rejectedAccessToken &&
-          cached.value.accessToken !== refreshToken?.accessToken &&
-          (owner?.accessToken !== cached.value.accessToken || owner.identity === identity)
-        ) {
+        if (Option.isSome(cached) && isUsableToken(cached.value, now)) {
           const prepared = input.preparedEndpoint;
           const connected = prepared && connectedSessions.get(prepared.httpAuthorization);
           const sameSession =
@@ -721,7 +750,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           if (expectedIdentity === undefined) staleEndpoint = cached.value;
         }
         const rejected = input.rejectedAccessToken;
-        const pending = pendingTokens.get(input.expectedEnvironmentId);
+        const key = pendingTokenKey(input.expectedEnvironmentId, input.directEndpoint?.httpBaseUrl);
+        const pending = pendingTokens.get(key);
         if (pending?.identity === identity && pending.thumbprint === thumbprint) {
           return rejected === undefined
             ? pending.issued
@@ -739,18 +769,36 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const observed = Option.getOrNull(cached)?.accessToken ?? null;
         const expectedToken =
           refreshToken?.accessToken ?? (observed === rejected ? null : observed);
+        const startVersion = tokenCacheVersions.get(input.expectedEnvironmentId) ?? 0;
         const id = {};
         const renewing = exchangeDpopToken(
           input.expectedEnvironmentId,
           thumbprint,
           identity,
           discovery ?? obtainBootstrap(input.expectedEnvironmentId, identity),
+          input.directEndpoint?.httpBaseUrl,
         ).pipe(
           Effect.flatMap((issued) =>
             tokenLock.withPermits(1)(
               Effect.gen(function* () {
                 const { token } = issued;
                 yield* assertSession(identity);
+                if (pendingTokens.get(key)?.id === id) {
+                  pendingTokens.delete(key);
+                }
+                // Only a relay mint verifies the tunnel. A LAN mint must not undo a rotation or eviction.
+                if (input.directEndpoint !== undefined) {
+                  const latestCached = yield* tokenStore.get(token.environmentId);
+                  const latestNow = yield* Clock.currentTimeMillis;
+                  if (
+                    (tokenCacheVersions.get(token.environmentId) ?? 0) !== startVersion ||
+                    Option.isSome(
+                      Option.filter(latestCached, (current) => isUsableToken(current, latestNow)),
+                    )
+                  ) {
+                    return issued;
+                  }
+                }
                 yield* tokenStore
                   .put(token, expectedToken)
                   .pipe(Effect.withSpan("environment.authorization.accessToken.persist"));
@@ -773,13 +821,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
                   yield* removeRejectedToken(input.expectedEnvironmentId, token.accessToken);
                   return yield* sessionChanged();
                 }
+                tokenCacheVersions.set(token.environmentId, ++tokenCacheVersion);
                 tokenOwners.set(input.expectedEnvironmentId, {
                   accessToken: token.accessToken,
                   identity,
                 });
-                if (pendingTokens.get(input.expectedEnvironmentId)?.id === id) {
-                  pendingTokens.delete(input.expectedEnvironmentId);
-                }
                 return issued;
               }),
             ),
@@ -797,8 +843,8 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           Effect.ensuring(
             tokenLock.withPermits(1)(
               Effect.sync(() => {
-                if (pendingTokens.get(input.expectedEnvironmentId)?.id === id) {
-                  pendingTokens.delete(input.expectedEnvironmentId);
+                if (pendingTokens.get(key)?.id === id) {
+                  pendingTokens.delete(key);
                 }
               }),
             ),
@@ -808,7 +854,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         const issued = refreshToken
           ? yield* Effect.cached(renewing)
           : Fiber.join(yield* Effect.forkIn(renewing, serviceScope));
-        pendingTokens.set(input.expectedEnvironmentId, { id, identity, thumbprint, issued });
+        pendingTokens.set(key, { id, identity, thumbprint, issued });
         return issued;
       }),
     );
@@ -997,7 +1043,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       issued: typeof first,
       initial: boolean,
     ): Effect.fn.Return<OpenSocketOutcome, never> {
-      const known = directDescriptor ?? issued.descriptor;
+      const known = issued.descriptor ?? directDescriptor;
       if (known !== undefined && known.environmentId !== input.expectedEnvironmentId) {
         return {
           result: Result.fail(
@@ -1293,9 +1339,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         );
         const renewed = yield* (
           direct === undefined
-            ? getDpopToken({ expectedEnvironmentId: input.expectedEnvironmentId }).pipe(
-                Effect.map(({ token }) => token.expiresAtEpochMs),
-              )
+            ? getDpopToken(input).pipe(Effect.map(({ token }) => token.expiresAtEpochMs))
             : directDpopToken(direct, undefined, input.httpClient).pipe(
                 Effect.map((credential) => credential.expiresAtEpochMs),
               )

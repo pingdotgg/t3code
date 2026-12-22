@@ -5,12 +5,14 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import {
+  indirectUploadRoute,
+  type IndirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
 import {
   directFileAttachmentUploadBytes,
-  fileAttachmentTooLargeMessage,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { msg, mSource } from "gt-react";
 
@@ -27,22 +29,31 @@ type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
 interface FileAttachmentCapabilityState {
   readonly attachmentUploadsCapabilityKnown: boolean;
   readonly supportsAttachmentUploads: boolean;
-  /** From `environmentFileAttachmentBytes`, so it already reflects the route. */
+  /** From `environmentFileUploadLimit`, so it already reflects the route. */
   readonly maxFileAttachmentBytes: number | null;
 }
 
-/** The largest file this client may upload to the environment now; null when its server takes none. */
-export function environmentFileAttachmentBytes(
+interface FileUploadLimit {
+  /** The largest file this client may upload now; null when the server takes none. */
+  readonly maxFileAttachmentBytes: number | null;
+  readonly indirectRoute: IndirectUploadRoute | null;
+}
+
+export function environmentFileUploadLimit(
   config: Pick<ServerConfig, "environment"> | null,
   connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
-): number | null {
+): FileUploadLimit {
   const advertised = config?.environment.capabilities.fileAttachments;
-  return advertised === undefined
-    ? null
-    : directFileAttachmentUploadBytes(
-        advertised.maxUploadBytes,
-        isDirectUploadConnection(connection, advertised.tailscalePeer),
-      );
+  return {
+    maxFileAttachmentBytes:
+      advertised === undefined
+        ? null
+        : directFileAttachmentUploadBytes(
+            advertised.maxUploadBytes,
+            isDirectUploadConnection(connection, advertised.tailscalePeer),
+          ),
+    indirectRoute: indirectUploadRoute(connection, advertised?.tailscalePeer),
+  };
 }
 
 /**
@@ -245,6 +256,7 @@ export function fileAttachmentCapabilityBlockReason(
       >
     >;
     readonly environmentId: EnvironmentId;
+    readonly indirectRoute: IndirectUploadRoute | null;
   },
   resolve: MessageResolver = mSource,
 ): string | null {
@@ -264,7 +276,12 @@ export function fileAttachmentCapabilityBlockReason(
     (file) => !fileFitsUploadLimit(file, maxFileAttachmentBytes, input.environmentId),
   );
   if (oversizedFile) {
-    return fileAttachmentTooLargeMessage(oversizedFile.name, maxFileAttachmentBytes, resolve);
+    return uploadTooLargeMessage(
+      oversizedFile,
+      maxFileAttachmentBytes,
+      input.indirectRoute,
+      resolve,
+    );
   }
   return null;
 }
