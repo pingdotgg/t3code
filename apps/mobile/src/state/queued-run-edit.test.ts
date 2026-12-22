@@ -9,6 +9,7 @@ import {
   type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import {
   beginQueuedRunEdit,
@@ -114,6 +115,21 @@ describe("resolveQueuedEditPayload", () => {
 
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
+  });
+
+  it("sends an empty context when the user removed the message's only record", () => {
+    const notes: ChatAttachment = { ...image("notes"), type: "file", mimeType: "text/plain" };
+    const chip = record(notes, 0);
+    const originalText = `Summarize ${formatComposerContextReference(chip)}`;
+    const payload = resolveQueuedEditPayload({
+      edit: { ...edit([notes]), originalText, context: { version: 1, records: [chip] } },
+      draftContext: undefined,
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload.attachments).toEqual([]);
+    expect(payload.context).toEqual({ version: 1, records: [] });
   });
 });
 

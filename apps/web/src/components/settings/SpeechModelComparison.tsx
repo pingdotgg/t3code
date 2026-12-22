@@ -1,7 +1,15 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import type { EnvironmentSpeechModel, SpeechBenchmarkTier } from "@t3tools/contracts";
 import { T, useLocale, Var } from "gt-react";
 
-import { compareLanguageLabels, languageLabel } from "./SpeechLanguageSelect";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { compareLanguageLabels } from "./SpeechLanguageSelect";
+
+export function useSpeechModelSizeFormatter() {
+  const locale = useFormattingLocale();
+  return (bytes: number) =>
+    `${Math.round(bytes / 1024 / 1024).toLocaleString(locale, { useGrouping: false })} MB`;
+}
 
 const commonLanguages = [
   "en",
@@ -61,6 +69,7 @@ export function ModelBenchmarks({
   facts: readonly string[];
 }) {
   const locale = useLocale();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2 });
   const data = model.benchmark;
   const seconds = tier === undefined ? undefined : data?.secondsPer30s[tier];
   const visible = !data
@@ -78,15 +87,15 @@ export function ModelBenchmarks({
           <span key={code}>
             {score ? (
               <T>
-                <Var>{languageLabel(code, locale)}</Var>:{" "}
+                <Var>{speechLanguageLabel(code, locale)}</Var>:{" "}
                 <strong className="font-medium text-foreground">
                   <Var>{score.grade}</Var>
                 </strong>{" "}
-                (<Var>{score.errorPercent}</Var>% error)
+                (<Var>{decimal.format(score.errorPercent)}</Var>% error)
               </T>
             ) : (
               <T>
-                <Var>{languageLabel(code, locale)}</Var>: not benchmarked
+                <Var>{speechLanguageLabel(code, locale)}</Var>: not benchmarked
               </T>
             )}
           </span>
@@ -102,7 +111,7 @@ export function ModelBenchmarks({
             <T>
               Speed:{" "}
               <strong className="font-medium text-foreground">
-                <Var>{Number(seconds.toFixed(2))}</Var> s
+                <Var>{decimal.format(seconds)}</Var> s
               </strong>{" "}
               / 30 s
             </T>

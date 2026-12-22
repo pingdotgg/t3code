@@ -4,13 +4,19 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
+import {
+  answeredAgo,
+  answeredByAgo,
+  answeredByYouAgo,
+  formatRelativeTimeSentence,
+} from "@t3tools/client-runtime/relative-time";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
+  workflowRunChildren,
   isOwnWorkflowAnswer,
   workflowAgentSummary,
   workflowAnswer,
@@ -24,7 +30,7 @@ import {
   EnvironmentId,
   ThreadId,
   type ScopedThreadRef,
-  type WorkflowStep,
+  type WorkflowRunDetail,
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import * as Cause from "effect/Cause";
@@ -33,7 +39,7 @@ import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { environmentSession } from "../../state/server.ts";
@@ -44,7 +50,7 @@ import { showAlert } from "../../ui/uikit.ts";
 /** apps/mobile's reportFailure: a failed command's error in an alert; interruptions stay quiet. */
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  void showAlert(title, String(squashAtomCommandFailure(result)));
+  void showAlert(title, atomCommandFailureMessage(result, mNow));
 }
 
 /** apps/mobile's formatEnvironmentQueryError: what a failed read says. */
@@ -97,11 +103,6 @@ export function WorkflowChip(props: { readonly name: string }) {
       </Text>
     </View>
   );
-}
-
-/** apps/mobile's RelativeTime as text; the screens re-render with every change to their run. */
-export function timeAgo(timestamp: string, resolve: MessageResolver): string {
-  return relativeTime(timestamp, Date.now(), resolve);
 }
 
 export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
@@ -256,11 +257,15 @@ export function BeatCard(props: {
       )}
       {answer === null || answeredAt === null ? null : (
         <Text fontSize={12} color={theme.muted}>
-          {isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg`by you, ${{ time: timeAgo(answeredAt, m) }}`)
-            : answer.answeredBy === null
-              ? m(msg`answered ${{ time: timeAgo(answeredAt, m) }}`)
-              : m(msg`by ${{ who: answer.answeredBy }}, ${{ time: timeAgo(answeredAt, m) }}`)}
+          {formatRelativeTimeSentence(
+            answeredAt,
+            isOwnWorkflowAnswer(answer, props.sessionId)
+              ? answeredByYouAgo
+              : answer.answeredBy === null
+                ? answeredAgo
+                : answeredByAgo(answer.answeredBy),
+            m,
+          )}
         </Text>
       )}
       {withdrawal === null ? null : (
@@ -316,12 +321,15 @@ export function BeatCard(props: {
  * A run's steps in the order they are read. The clock is the run's own: a finished step's times
  * are fixed, and one under way ends at the run's last change, which is exact enough for an order.
  */
-export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<WorkflowStep>) =>
+export const workflowRunFeedOf = (
+  node: WorkflowRunNode,
+  detail: Pick<WorkflowRunDetail, "steps" | "children">,
+) =>
   buildWorkflowFeed(
     buildWorkflowTimeline({
       run: node.run,
-      steps,
-      children: node.children.map((child) => child.run),
+      steps: detail.steps,
+      children: workflowRunChildren(node, detail),
       nowMs: Date.parse(node.run.updatedAt),
     }),
   );

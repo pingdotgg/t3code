@@ -4,11 +4,16 @@ import {
   isQueuedProviderThreadPlaceholder,
 } from "@t3tools/contracts";
 import type {
+  MessageId,
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadTextDelta,
   OrchestrationV2TurnItem,
+  PlanId,
+  TurnItemId,
 } from "@t3tools/contracts";
+import type * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
   restoreTurnItemBodies,
@@ -17,6 +22,7 @@ import {
 import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
+  withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
@@ -38,31 +44,129 @@ export function getProjectionArrayReplacementIndex(
   return arrayReplacements.get(previous)?.get(next);
 }
 
-function replaceProjectionArrayItem<T>(
+export function recordProjectionArrayReplacement(
+  previous: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+  index: number,
+): void {
+  if (previous === next) return;
+  let replacements = arrayReplacements.get(previous);
+  if (replacements === undefined) {
+    replacements = new WeakMap();
+    arrayReplacements.set(previous, replacements);
+  }
+  replacements.set(next, index);
+}
+
+export function replaceProjectionArrayItem<T>(
   items: ReadonlyArray<T>,
   index: number,
   item: T,
 ): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
-  let replacements = arrayReplacements.get(items);
-  if (replacements === undefined) {
-    replacements = new WeakMap();
-    arrayReplacements.set(items, replacements);
-  }
-  replacements.set(next, index);
+  recordProjectionArrayReplacement(items, next, index);
   return next;
 }
 
-function upsertEntity<T extends { readonly id: unknown }>(
+type Identified = { readonly id: unknown };
+// Ids of an array prefix mapped to their first or last index. Arrays derived by
+// append or same-id replacement share their source's prefix, so a long thread
+// finds a new id without rereading its history. Shared maps are never mutated.
+type IdPrefix = { readonly indexes: ReadonlyMap<unknown, number>; readonly length: number };
+
+const MIN_INDEXED_LENGTH = 256;
+const MAX_UNINDEXED_SUFFIX = 128;
+const STREAMED_TAIL = 16;
+const firstIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
+const lastIdPrefixes = new WeakMap<ReadonlyArray<Identified>, IdPrefix>();
+
+function idPrefix(
+  prefixes: WeakMap<ReadonlyArray<Identified>, IdPrefix>,
+  items: ReadonlyArray<Identified>,
+  keepLast: boolean,
+): IdPrefix | undefined {
+  if (items.length < MIN_INDEXED_LENGTH) return undefined;
+  const cached = prefixes.get(items);
+  if (cached !== undefined && items.length - cached.length <= MAX_UNINDEXED_SUFFIX) return cached;
+  const indexes = new Map<unknown, number>();
+  for (let index = 0; index < items.length; index += 1) {
+    const id = items[index]!.id;
+    if (keepLast || !indexes.has(id)) indexes.set(id, index);
+  }
+  const prefix = { indexes, length: items.length };
+  prefixes.set(items, prefix);
+  return prefix;
+}
+
+function findEntityIndex(items: ReadonlyArray<Identified>, id: unknown): number {
+  const prefix = idPrefix(firstIdPrefixes, items, false);
+  if (prefix === undefined) return items.findIndex((candidate) => candidate.id === id);
+  const index = prefix.indexes.get(id);
+  if (index !== undefined) return index;
+  for (let candidate = prefix.length; candidate < items.length; candidate += 1) {
+    if (items[candidate]!.id === id) return candidate;
+  }
+  return -1;
+}
+
+function findLastIdIndex(items: ReadonlyArray<Identified>, id: unknown): number {
+  // Streamed updates land on the newest items, so check those before any index.
+  let index = items.length - 1;
+  const tailEnd = Math.max(0, items.length - STREAMED_TAIL);
+  for (; index >= tailEnd; index -= 1) {
+    if (items[index]!.id === id) return index;
+  }
+  const prefix = idPrefix(lastIdPrefixes, items, true);
+  const end = prefix?.length ?? 0;
+  for (; index >= end; index -= 1) {
+    if (items[index]!.id === id) return index;
+  }
+  return prefix?.indexes.get(id) ?? -1;
+}
+
+// Every id of `items` keeps its index in `next`.
+function shareIdPrefixes(items: ReadonlyArray<Identified>, next: ReadonlyArray<Identified>): void {
+  const first = firstIdPrefixes.get(items);
+  if (first !== undefined) firstIdPrefixes.set(next, first);
+  const last = lastIdPrefixes.get(items);
+  if (last !== undefined) lastIdPrefixes.set(next, last);
+}
+
+function appendById<T extends Identified>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
+  const next = [...items, item];
+  shareIdPrefixes(items, next);
+  return next;
+}
+
+function replaceById<T extends Identified>(
   items: ReadonlyArray<T>,
+  index: number,
   item: T,
 ): ReadonlyArray<T> {
-  const index = items.findIndex((candidate) => candidate.id === item.id);
-  if (index === -1) return [...items, item];
-  const next = [...items];
-  next[index] = item;
+  const next = replaceProjectionArrayItem(items, index, item);
+  shareIdPrefixes(items, next);
   return next;
+}
+
+function findEntity<T extends Identified>(items: ReadonlyArray<T>, id: unknown): T | undefined {
+  const index = findEntityIndex(items, id);
+  return index === -1 ? undefined : items[index];
+}
+
+function upsertEntity<T extends Identified>(items: ReadonlyArray<T>, item: T): ReadonlyArray<T> {
+  const index = findEntityIndex(items, item.id);
+  if (index === -1) return appendById(items, item);
+  return replaceById(items, index, item);
+}
+
+// The server's reasoning preview is the settled text with whitespace collapsed, cut with `…`.
+// A mismatch means the provider corrected the text, so prior streamed text is stale.
+function reasoningPreviewMatches(preview: string, text: string): boolean {
+  const collapse = (value: string) => value.replace(/\s+/gu, " ").trim();
+  return collapse(text).startsWith(
+    collapse(preview.endsWith("…") ? preview.slice(0, -1) : preview),
+  );
 }
 
 // A deduped item repeats a record the stream just sent, so search newest first.
@@ -150,20 +254,21 @@ function shouldDropMissingPartialTurnItem(
   item: OrchestrationV2TurnItem,
   latestLocalTurnOrdinal: number | null | undefined,
 ): boolean {
-  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
-    return false;
-  }
-  if (item.runId === null) {
-    return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
-  }
   // A queued run keeps the ordinal it got when queued, so a steer sent later
   // can raise the watermark past it. Items of a run that has not finished are
   // new, not unloaded history: the first lands while the run is still queued,
   // and a bounded window can start after the ones before it.
   if (
+    item.runId !== null &&
     projection.runs.some((run) => run.id === item.runId && UNFINISHED_RUN_STATUSES.has(run.status))
   ) {
     return false;
+  }
+  if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
+    return false;
+  }
+  if (item.runId === null) {
+    return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
   }
   if (
     projection.visibleTurnItems.some(
@@ -204,7 +309,20 @@ function upsertVisibleTurnItem(
   // Streamed updates land on the newest rows. Item ids are unique, so the
   // search can start there.
   let index = rows.length - 1;
-  while (index >= 0 && rows[index]!.sourceItemId !== item.id) index -= 1;
+  // The same scan checks whether a new item can append without the ordering
+  // pass: it is later than every local row and no position needs renumbering.
+  let canAppend = true;
+  while (index >= 0) {
+    const row = rows[index]!;
+    if (row.sourceItemId === item.id) break;
+    if (
+      row.position !== index ||
+      (row.visibility === "local" && row.item.ordinal >= item.ordinal)
+    ) {
+      canAppend = false;
+    }
+    index -= 1;
+  }
   const next = {
     position: 0,
     visibility: "local" as const,
@@ -230,6 +348,7 @@ function upsertVisibleTurnItem(
   ) {
     return rows;
   }
+  if (index === -1 && canAppend) return [...rows, { ...next, position: rows.length }];
   // The item goes before the first later local row, as if its old row were
   // removed first. Inserts, reorders, and inherited-to-local changes need
   // this ordering pass; replacements above preserve every other row.
@@ -310,7 +429,7 @@ export function applyOrchestrationV2ProjectionEvent(
 
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
-  const base = { ...projection, updatedAt: event.occurredAt };
+  const base = event.cleanup === true ? projection : { ...projection, updatedAt: event.occurredAt };
   switch (event.type) {
     case "thread.pull-request-link-updated":
       return {
@@ -356,7 +475,7 @@ export function applyOrchestrationV2ProjectionEvent(
     case "run.updated": {
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
-      const known = base.runs.find((run) => run.id === event.payload.id);
+      const known = findEntity(base.runs, event.payload.id);
       const run =
         event.payload.output === undefined && known?.output !== undefined
           ? { ...event.payload, output: known.output }
@@ -399,22 +518,20 @@ export function applyOrchestrationV2ProjectionEvent(
         ...base,
         subagents: upsertEntity(
           base.subagents,
-          restoreSubagentBodies(
-            event.payload,
-            base.subagents.find((subagent) => subagent.id === event.payload.id),
-          ),
+          restoreSubagentBodies(event.payload, findEntity(base.subagents, event.payload.id)),
         ),
       };
+    // Session lifecycle is not activity, as on the server.
     case "provider-session.attached":
     case "provider-session.updated":
       return {
-        ...base,
-        providerSessions: upsertEntity(base.providerSessions, event.payload),
+        ...projection,
+        providerSessions: upsertEntity(projection.providerSessions, event.payload),
       };
     case "provider-session.detached":
       return {
-        ...base,
-        providerSessions: base.providerSessions.filter(
+        ...projection,
+        providerSessions: projection.providerSessions.filter(
           (session) => session.id !== event.payload.providerSessionId,
         ),
       };
@@ -431,18 +548,10 @@ export function applyOrchestrationV2ProjectionEvent(
     case "provider-turn.updated":
       return {
         ...base,
-        providerTurns: upsertEntity(base.providerTurns, {
-          ...event.payload,
-          ...((event.payload.tokenUsage ??
-            base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage) ===
-          undefined
-            ? {}
-            : {
-                tokenUsage:
-                  event.payload.tokenUsage ??
-                  base.providerTurns.find((turn) => turn.id === event.payload.id)?.tokenUsage,
-              }),
-        }),
+        providerTurns: upsertEntity(
+          base.providerTurns,
+          withPreviousProviderTurnUsage(base.providerTurns, event.payload),
+        ),
       };
     case "runtime-request.updated":
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
@@ -452,14 +561,21 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
       let payload = restoreTurnItemBodies(event.payload, latestBodies(projection));
-      // Streamed updates land on the newest items, so search from the end.
-      let itemIndex = projection.turnItems.length - 1;
-      while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== payload.id) {
-        itemIndex -= 1;
-      }
-      const deferredWork =
-        itemIndex === -1 ? undefined : projection.turnItems[itemIndex]?.deferredWork;
+      const itemIndex = findLastIdIndex(projection.turnItems, payload.id);
+      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
+      const deferredWork = previous?.deferredWork;
       if (deferredWork !== undefined) payload = { ...payload, deferredWork };
+      if (
+        payload.type === "reasoning" &&
+        payload.textOmitted === true &&
+        previous?.type === "reasoning" &&
+        previous.textOmitted !== true &&
+        previous.text.length > payload.text.length &&
+        reasoningPreviewMatches(payload.text, previous.text)
+      ) {
+        // Keep already-streamed text on screen while `textOmitted` triggers the final detail fetch.
+        payload = { ...payload, text: previous.text };
+      }
       if (
         partialTimeline &&
         itemIndex === -1 &&
@@ -469,12 +585,11 @@ export function applyOrchestrationV2ProjectionEvent(
       }
       const turnItems =
         itemIndex === -1
-          ? [...projection.turnItems, payload]
-          : replaceProjectionArrayItem(projection.turnItems, itemIndex, payload);
+          ? appendById(projection.turnItems, payload)
+          : replaceById(projection.turnItems, itemIndex, payload);
       const next = { ...base, turnItems };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
-      const previous = itemIndex === -1 ? undefined : projection.turnItems[itemIndex];
       const visible =
         payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }
@@ -497,5 +612,210 @@ export function applyOrchestrationV2ProjectionEvent(
     case "context-transfer.created":
     case "context-transfer.updated":
       return { ...base, contextTransfers: upsertEntity(base.contextTransfers, event.payload) };
+  }
+}
+
+function applyTurnItemTextDelta(
+  projection: OrchestrationV2ThreadProjection,
+  input: {
+    readonly id: TurnItemId;
+    readonly expectedType: "any" | "assistant_message" | "proposed_plan";
+    readonly expectedRecordId?: MessageId | PlanId;
+    readonly offset: number;
+    readonly chunk: string;
+    readonly occurredAt: DateTime.Utc;
+    readonly updatedAt: DateTime.Utc;
+    readonly done?: true;
+  },
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  let itemIndex = projection.turnItems.length - 1;
+  while (itemIndex >= 0 && projection.turnItems[itemIndex]!.id !== input.id) {
+    itemIndex -= 1;
+  }
+  if (itemIndex === -1) return null;
+  const existing = projection.turnItems[itemIndex]!;
+  if (
+    existing.type !== "assistant_message" &&
+    existing.type !== "reasoning" &&
+    existing.type !== "proposed_plan"
+  ) {
+    return null;
+  }
+  if (input.expectedType !== "any" && existing.type !== input.expectedType) {
+    return null;
+  }
+  if (
+    input.expectedType === "assistant_message" &&
+    existing.type === "assistant_message" &&
+    existing.messageId !== input.expectedRecordId
+  ) {
+    return null;
+  }
+  if (
+    input.expectedType === "proposed_plan" &&
+    existing.type === "proposed_plan" &&
+    existing.planId !== input.expectedRecordId
+  ) {
+    return null;
+  }
+  if (!existing.streaming || existing.status !== "running") return null;
+
+  const previousText = existing.type === "proposed_plan" ? existing.markdown : existing.text;
+  if (previousText.length !== input.offset) return null;
+
+  const nextText = `${previousText}${input.chunk}`;
+  const nextStatus = input.done === true ? ("completed" as const) : existing.status;
+  const nextStreaming = input.done === true ? false : existing.streaming;
+  const nextCompletedAt = input.done === true ? input.updatedAt : existing.completedAt;
+  const nextItem: OrchestrationV2TurnItem =
+    existing.type === "proposed_plan"
+      ? {
+          ...existing,
+          status: nextStatus,
+          streaming: nextStreaming,
+          completedAt: nextCompletedAt,
+          markdown: nextText,
+          updatedAt: input.updatedAt,
+        }
+      : {
+          ...existing,
+          status: nextStatus,
+          streaming: nextStreaming,
+          completedAt: nextCompletedAt,
+          text: nextText,
+          updatedAt: input.updatedAt,
+        };
+
+  const partialTimeline = options?.partialTimeline === true;
+  const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
+  const turnItems = replaceById(projection.turnItems, itemIndex, nextItem);
+  const next = { ...projection, updatedAt: input.occurredAt, turnItems };
+  const rows = projection.visibleTurnItems;
+  for (let visibleIndex = rows.length - 1; visibleIndex >= 0; visibleIndex -= 1) {
+    const row = rows[visibleIndex]!;
+    if (row.sourceItemId === nextItem.id) {
+      if (
+        row.visibility === "local" &&
+        row.sourceThreadId === nextItem.threadId &&
+        row.item.ordinal === nextItem.ordinal
+      ) {
+        return {
+          ...next,
+          visibleTurnItems: replaceProjectionArrayItem(rows, visibleIndex, {
+            ...row,
+            item: nextItem,
+          }),
+        };
+      }
+      break;
+    }
+  }
+  return {
+    ...next,
+    visibleTurnItems: shouldShowLocalTurnItem(next, nextItem)
+      ? upsertVisibleTurnItem(next, nextItem, partialTimeline, latestLocalTurnOrdinal)
+      : removeVisibleItem(next.visibleTurnItems, nextItem.id),
+  };
+}
+
+/** Returns null when the delta's base record or offset does not match so callers can resync. */
+export function applyOrchestrationV2ThreadTextDelta(
+  projection: OrchestrationV2ThreadProjection | null,
+  delta: OrchestrationV2ThreadTextDelta,
+  options?: ApplyOrchestrationV2ProjectionEventOptions,
+): OrchestrationV2ThreadProjection | null {
+  if (projection === null) return null;
+  switch (delta.target) {
+    case "message": {
+      let messageIndex = projection.messages.length - 1;
+      while (messageIndex >= 0 && projection.messages[messageIndex]!.id !== delta.id) {
+        messageIndex -= 1;
+      }
+      if (messageIndex === -1) return null;
+      const existing = projection.messages[messageIndex]!;
+      if (!existing.streaming || existing.text.length !== delta.offset) return null;
+      const messageUpdatedAt = delta.updatedAt ?? delta.occurredAt;
+      const nextMessage = {
+        ...existing,
+        text: `${existing.text}${delta.chunk}`,
+        updatedAt: messageUpdatedAt,
+        streaming: delta.done === true ? false : existing.streaming,
+      };
+      const messages = replaceById(projection.messages, messageIndex, nextMessage);
+      const nextProjection: OrchestrationV2ThreadProjection = {
+        ...projection,
+        updatedAt: delta.occurredAt,
+        messages,
+      };
+      if (delta.mirrorItemId === undefined) return nextProjection;
+      return applyTurnItemTextDelta(
+        nextProjection,
+        {
+          id: delta.mirrorItemId,
+          expectedType: "assistant_message",
+          expectedRecordId: delta.id,
+          offset: delta.offset,
+          chunk: delta.chunk,
+          occurredAt: delta.occurredAt,
+          updatedAt: delta.mirrorUpdatedAt ?? messageUpdatedAt,
+          ...(delta.done === true ? { done: true as const } : {}),
+        },
+        options,
+      );
+    }
+    case "turn-item":
+      return applyTurnItemTextDelta(
+        projection,
+        {
+          id: delta.id,
+          expectedType: "any",
+          offset: delta.offset,
+          chunk: delta.chunk,
+          occurredAt: delta.occurredAt,
+          updatedAt: delta.updatedAt ?? delta.occurredAt,
+          ...(delta.done === true ? { done: true as const } : {}),
+        },
+        options,
+      );
+    case "plan": {
+      let planIndex = projection.plans.length - 1;
+      while (planIndex >= 0 && projection.plans[planIndex]!.id !== delta.id) {
+        planIndex -= 1;
+      }
+      if (planIndex === -1) return null;
+      const existing = projection.plans[planIndex]!;
+      if (
+        existing.kind !== "proposed_plan" ||
+        (existing.status !== "draft" && existing.status !== "active") ||
+        existing.markdown.length !== delta.offset
+      ) {
+        return null;
+      }
+      const nextPlan = {
+        ...existing,
+        markdown: `${existing.markdown}${delta.chunk}`,
+      };
+      const plans = replaceById(projection.plans, planIndex, nextPlan);
+      const nextProjection: OrchestrationV2ThreadProjection = {
+        ...projection,
+        updatedAt: delta.occurredAt,
+        plans,
+      };
+      if (delta.mirrorItemId === undefined) return nextProjection;
+      return applyTurnItemTextDelta(
+        nextProjection,
+        {
+          id: delta.mirrorItemId,
+          expectedType: "proposed_plan",
+          expectedRecordId: delta.id,
+          offset: delta.offset,
+          chunk: delta.chunk,
+          occurredAt: delta.occurredAt,
+          updatedAt: delta.mirrorUpdatedAt ?? delta.occurredAt,
+        },
+        options,
+      );
+    }
   }
 }

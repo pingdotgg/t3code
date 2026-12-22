@@ -5,6 +5,7 @@ import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
+import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
@@ -20,21 +21,19 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
 
+export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom(environmentPresentations);
+
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
 
-/** Renames a paired environment or changes the address shown for it. */
+/** Changes the address of a paired environment; its server sets its name. */
 export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:update-bearer",
   concurrency: {
     mode: "serial",
     key: (input: { readonly environmentId: EnvironmentId }) => input.environmentId,
   },
-  execute: (input: {
-    readonly environmentId: EnvironmentId;
-    readonly label: string;
-    readonly httpBaseUrl: string;
-  }) =>
+  execute: (input: { readonly environmentId: EnvironmentId; readonly httpBaseUrl: string }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.updateBearer(input)),
     ),
@@ -70,5 +69,17 @@ export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
+    ),
+});
+
+export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:pair-route-directly",
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
+  },
+  execute: (input: ConnectionOnboarding.DirectPairingInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
     ),
 });

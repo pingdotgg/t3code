@@ -1,5 +1,6 @@
 import {
   pullRequestListKey,
+  sortByUpdatedAtDesc,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import {
@@ -138,23 +139,20 @@ export function withShownPullRequestStats(
   return changed ? next : entries;
 }
 
-function compareUpdatedAtDesc(left: PullRequestListEntry, right: PullRequestListEntry): number {
-  const rightTime = Date.parse(right.updatedAt);
-  const leftTime = Date.parse(left.updatedAt);
-  return (Number.isNaN(rightTime) ? 0 : rightTime) - (Number.isNaN(leftTime) ? 0 : leftTime);
-}
-
 export function mergePullRequestListEntries(
   previous: ReadonlyArray<PullRequestListEntry>,
   incoming: ReadonlyArray<PullRequestListEntry>,
 ): ReadonlyArray<PullRequestListEntry> {
-  const entries = new Map(previous.map((entry) => [pullRequestListKey(entry), entry]));
+  const entries = new Map<string, PullRequestListEntry>();
+  for (const entry of previous) {
+    entries.set(pullRequestListKey(entry), entry);
+  }
   for (const entry of incoming) {
     const key = pullRequestListKey(entry);
     const held = entries.get(key);
     if (!held || (entry.observedAt ?? 0) >= (held.observedAt ?? 0)) entries.set(key, entry);
   }
-  return [...entries.values()].sort(compareUpdatedAtDesc);
+  return sortByUpdatedAtDesc([...entries.values()]);
 }
 
 export interface PullRequestListPages {
@@ -237,10 +235,19 @@ export function appendPullRequestListPage(
   };
 }
 
+/** Notices above the list, each once: environments sharing a project report the same error. */
+export function pullRequestListNotices(
+  failures: ReadonlyArray<string>,
+  errors: ReadonlyArray<{ readonly message: string }>,
+) {
+  return [...new Set([...failures, ...errors.map((error) => error.message)])];
+}
+
 /**
- * Rows from every environment that answered. Two environments holding the same repository list
- * the same pull request; the first keeps it. Viewers and local-search hosts are keyed
- * `${environmentId} ${host}`, as client-runtime's `filterPullRequestList` reads them.
+ * Rows from every environment that answered. Each environment keeps its copy so client-runtime's
+ * `filterPullRequestList` can deduplicate while preferring connected rows and dropping stale
+ * offline rows for covered repositories. Viewers and local-search hosts are keyed
+ * `${environmentId} ${host}`, as `filterPullRequestList` reads them.
  */
 export function mergeEnvironmentPullRequestPages(
   sources: ReadonlyArray<{
@@ -248,14 +255,13 @@ export function mergeEnvironmentPullRequestPages(
     readonly pages: PullRequestListPages;
   }>,
 ) {
-  const entries = new Map<string, EnvironmentPullRequestListEntry>();
+  const entries: Array<EnvironmentPullRequestListEntry> = [];
   const errors: Array<{ readonly environmentId: EnvironmentId; readonly message: string }> = [];
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
   for (const { environmentId, pages } of sources) {
     for (const entry of pages.entries) {
-      const key = pullRequestListKey(entry);
-      if (!entries.has(key)) entries.set(key, { ...entry, environmentId });
+      entries.push({ ...entry, environmentId });
     }
     for (const [host, viewer] of Object.entries(pages.head.viewers)) {
       viewers[`${environmentId} ${host}`] = viewer;
@@ -268,7 +274,7 @@ export function mergeEnvironmentPullRequestPages(
     }
   }
   return {
-    entries: [...entries.values()].sort(compareUpdatedAtDesc),
+    entries: sortByUpdatedAtDesc(entries),
     viewers,
     localSearchHosts,
     errors,

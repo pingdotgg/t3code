@@ -13,8 +13,9 @@ import {
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
-import { androidSymbolIcons } from "./icons/androidSymbols.ts";
 import { fileIcons, glyphIcons } from "./icons/index.ts";
+import { PIERRE_ICON_PAD, pierreSymbolIcons } from "./icons/pierreSymbols.ts";
+import { preloadSymbols } from "./uikit.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
   name?: string;
@@ -57,6 +58,37 @@ function iconLayout(size: number, marginLeft?: number) {
         ? { width: size, height: size }
         : { width: size, height: size, marginLeft };
     layoutByKey.set(key, layout);
+  }
+  return layout;
+}
+
+type PierreLayout = {
+  readonly width: number;
+  readonly height: number;
+  readonly marginTop: number;
+  readonly marginBottom: number;
+  readonly marginLeft: number;
+  readonly marginRight: number;
+};
+
+const pierreLayoutByKey = new Map<string, PierreLayout>();
+
+// Pierre icons keep a margin around their 24 grid for badges drawn past it, so the image is that
+// much larger and negative margins take it back: the glyph lands where a `size` box would.
+function pierreLayout(size: number, marginLeft?: number) {
+  const key = `${size}:${marginLeft ?? 0}`;
+  let layout = pierreLayoutByKey.get(key);
+  if (layout === undefined) {
+    const pad = (size * PIERRE_ICON_PAD) / 24;
+    layout = {
+      width: size + 2 * pad,
+      height: size + 2 * pad,
+      marginTop: -pad,
+      marginBottom: -pad,
+      marginLeft: (marginLeft ?? 0) - pad,
+      marginRight: -pad,
+    };
+    pierreLayoutByKey.set(key, layout);
   }
   return layout;
 }
@@ -139,10 +171,19 @@ function IconView(props: {
     );
   }
   const name = ALIASES[props.name] ?? props.name;
-  const customImage: ImageLoader | undefined =
-    mark?.image ??
-    glyphIcons[name] ??
-    (Platform.OS === "android" ? androidSymbolIcons[name] : undefined);
+  const pierre =
+    Platform.OS === "android" && mark === undefined ? pierreSymbolIcons[name] : undefined;
+  if (pierre !== undefined) {
+    return (
+      <Image
+        image={pierre}
+        resizeMode="contain"
+        layout={pierreLayout(size, props.marginLeft)}
+        style={tintedImageStyle(props.color, props.opacity)}
+      />
+    );
+  }
+  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon
@@ -165,3 +206,25 @@ function IconView(props: {
 }
 
 export const Icon = memo(IconView);
+
+/**
+ * Draws the SF Symbols among `icons` ahead of the rows that show them, off the main thread: the
+ * first draw of a symbol in a size and color takes milliseconds, which would land in a row's bind.
+ */
+export function preloadIcons(
+  icons: ReadonlyArray<{
+    readonly name: string;
+    readonly size: number;
+    readonly color: ColorValue;
+  }>,
+): void {
+  if (Platform.OS !== "ios") return;
+  const symbols = icons.flatMap((icon) => {
+    if (icon.name.startsWith(FILE_ICON_PREFIX) || icon.name.startsWith(MARK_PREFIX)) return [];
+    const name = ALIASES[icon.name] ?? icon.name;
+    return glyphIcons[name] === undefined
+      ? [{ name, size: icon.size, color: toCssColor(icon.color) }]
+      : [];
+  });
+  if (symbols.length > 0) preloadSymbols(symbols);
+}

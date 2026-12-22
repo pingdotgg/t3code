@@ -145,13 +145,20 @@ function BranchRow(props: {
           fontWeight="medium"
           color={props.disabled ? theme.tertiary : theme.foreground}
           numberOfLines={1}
+          iosRenderer="label"
           ellipsizeMode="tail"
           layout={{ height: 24 }}
         >
           {props.branch.name}
         </Text>
         {props.subtitle === undefined ? null : (
-          <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ height: 16 }}>
+          <Text
+            fontSize={12}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ height: 16 }}
+          >
             {props.subtitle}
           </Text>
         )}
@@ -236,7 +243,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
         title={{ text: worktree ? m(msg("Base branch")) : m(msg("Branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
-      <ScrollPage paddingTop={16} paddingBottom={24}>
+      <ScrollPage lazy paddingTop={16} paddingBottom={24}>
         {worktree && context.isGitRepo ? (
           <View key="origin" layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
             <GroupedSection>
@@ -256,6 +263,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="label"
                   layout={{ flex: 1 }}
                 >
                   {m(msg("Start from remote"))}

@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect's Crypto has no generateKeyPairSync or verify.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync or verify.
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -41,6 +41,7 @@ const config = {
   clerkPublishableKey: "unused",
   clerkJwtAudience: "unused",
   apnsDeliveryJobSigningSecret: Redacted.make("unused"),
+  managedEndpointConnectorTokenKey: Redacted.make("unused"),
   cloudMintPrivateKey: Redacted.make("unused"),
   cloudMintPublicKey: "unused",
   managedEndpointBaseDomain: undefined,

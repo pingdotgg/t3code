@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as BackgroundPolicy from "./BackgroundPolicy.ts";
@@ -137,6 +138,45 @@ describe("BackgroundPolicy", () => {
       assert.deepStrictEqual(snapshot.activeScopeKeys, ["vcs-status:/repo"]);
       assert.equal(yield* policy.shouldRunScopeWork({ type: "vcs-status", cwd: "/repo" }), false);
     }).pipe(Effect.provide(layerFor(nominalHostPower))),
+  );
+
+  it.effect(
+    "performance profile keeps scoped work active for renewed hidden leases until expiry",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const scope = { type: "vcs-status", cwd: "/repo" } as const;
+        const hiddenReport = makeReport({
+          visible: false,
+          focused: false,
+          recentlyInteracted: false,
+          appState: "background",
+          ttlMs: 120_000,
+        });
+
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          hiddenReport,
+        );
+        assert.equal(yield* policy.shouldRunScopeWork(scope), true);
+
+        yield* TestClock.adjust("75 seconds");
+        assert.equal(yield* policy.shouldRunScopeWork(scope), true);
+
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          hiddenReport,
+        );
+        yield* TestClock.adjust("75 seconds");
+        assert.equal(yield* policy.shouldRunScopeWork(scope), true);
+
+        yield* TestClock.adjust("50 seconds");
+        assert.equal(yield* policy.shouldRunScopeWork(scope), false);
+      }).pipe(
+        Effect.provide(layerFor(nominalHostPower, { backgroundActivityProfile: "performance" })),
+      ),
   );
 
   it.effect("keeps scoped work active after a recently used visible window loses focus", () =>
