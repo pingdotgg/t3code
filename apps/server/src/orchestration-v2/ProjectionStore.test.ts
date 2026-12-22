@@ -3011,6 +3011,35 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     (yield* store.getThreadRecords(threadId, ["providerThreads"])).providerThreads,
     subagents.length,
   );
+  // A dispatch narrows to recent runs and still drops their settled tasks' nodes.
+  const dispatchTrace = traceSqlStatements();
+  const dispatchRecords = yield* store
+    .getThreadRecords(threadId, ["nodes", "subagents", "providerThreads"], {
+      omitSettledLeafNodes: true,
+      omitSettledSubagents: true,
+      omitSettledSubagentRecords: true,
+      recentCommandRuns: { keepRunIds: [settledRun.id] },
+    })
+    .pipe(Effect.withTracer(dispatchTrace.tracer));
+  assert.deepEqual(
+    dispatchRecords.nodes
+      .flatMap((node) => (node.kind === "subagent" ? [node.id.split(":").at(-1)] : []))
+      .toSorted(),
+    [...kept, "settled-subagent"],
+  );
+  // No read of a dispatch walks every task of the thread.
+  for (const table of ["nodes", "subagents", "provider_threads"]) {
+    const query = dispatchTrace.statements.find((statement) =>
+      statement.includes(`FROM orchestration_v2_projection_${table}`),
+    );
+    assert.isDefined(query);
+    const walks = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+    )).filter((row) =>
+      /subagents_\w+ \(thread_id=\?\)|SCAN \w*(subagent|task|settled)/.test(row.detail),
+    );
+    assert.deepEqual(walks, [], table);
+  }
   // Both reads stay inside their indexes: no scan of the thread's nodes or provider threads.
   // A dispatcher's statistics: the mostly NULL owner and session indexes match every row.
   yield* sql`ANALYZE orchestration_v2_projection_provider_threads`;
@@ -3024,6 +3053,11 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
   yield* sql`ANALYZE sqlite_schema`;
+  const unsettledTaskSeeks = [
+    "subagents_settled_idx (thread_id=? AND status=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=? AND run_id=?)",
+  ];
   for (const [table, seeks] of [
     [
       "nodes",
@@ -3031,8 +3065,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         "SEARCH node USING INTEGER PRIMARY KEY",
         "SEARCH settled USING COVERING INDEX",
         "SEARCH settled_node USING COVERING INDEX",
-        "subagents_settled_idx (thread_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
     [
@@ -3040,7 +3073,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
         "provider_threads_session_idx (provider_session_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
   ] as const) {
@@ -3053,6 +3086,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       .join("\n");
     for (const seek of seeks) assert.include(plan, seek);
     assert.notInclude(plan, `SCAN orchestration_v2_projection_${table}`);
+    assert.notInclude(plan, "subagents_settled_idx (thread_id=?)");
   }
   const subagentNames = (records: {
     readonly subagents: ReadonlyArray<{ readonly title: string | null }>;
