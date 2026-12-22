@@ -308,6 +308,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             challenge,
             environmentId: "env_123",
             scopes: ["agent_activity_notifications"],
+            mintKeyAlgorithms: ["EdDSA", "ML-DSA-65"],
           });
         }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
       });

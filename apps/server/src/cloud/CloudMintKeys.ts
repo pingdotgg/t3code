@@ -8,6 +8,7 @@ import {
   RelayMintKey,
   readRelayJwtKeyId,
   relayMintKeyFromPem,
+  supportedRelayMintKeyAlgorithms,
   verifyRelayJwt,
   verifyRelayKeyManifest,
 } from "@t3tools/shared/relayJwt";
@@ -155,6 +156,8 @@ export class CloudMintKeys extends Context.Service<
      * undone by an in-flight refresh.
      */
     readonly replaceLink: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+    /** The algorithms of the mint keys this environment can pin when it links. */
+    readonly pinnableAlgorithms: Effect.Effect<ReadonlyArray<string>>;
   }
 >()("t3/cloud/CloudMintKeys") {}
 
@@ -553,7 +556,11 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return CloudMintKeys.of({ verify, replaceLink });
+  const pinnableAlgorithms = supportedRelayMintKeyAlgorithms.pipe(
+    Effect.provideService(Signature.Signature, signature),
+  );
+
+  return CloudMintKeys.of({ verify, replaceLink, pinnableAlgorithms });
 });
 
 export const layer = Layer.effect(CloudMintKeys, make);

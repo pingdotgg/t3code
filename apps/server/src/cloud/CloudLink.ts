@@ -28,6 +28,7 @@ import {
 import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import {
   decodeRelayJwt,
+  importRelayMintPublicKey,
   normalizeRelayIssuer,
   RELAY_HEALTH_REQUEST_TYP,
   RELAY_HEALTH_RESPONSE_TYP,
@@ -41,7 +42,6 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
-import * as Jwk from "effect/jose/Jwk";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -134,7 +134,7 @@ const RELAY_CONFIG_FIELD_MESSAGES = {
   relayIssuer: "Relay issuer must be a secure absolute HTTPS URL.",
   environmentCredential: "Relay environment credential is required.",
   cloudUserId: "Cloud user id is required.",
-  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 public key.",
+  cloudMintPublicKey: "Cloud mint public key must be a valid Ed25519 or ML-DSA-65 public key.",
 } as const;
 
 export class CloudLinkRelayConfigInvalidError extends Schema.TaggedError<CloudLinkRelayConfigInvalidError>()(
@@ -348,7 +348,7 @@ export function consumeCloudReplayGuards(input: {
 function validateCloudMintPublicKey(
   publicKey: string,
 ): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
-  return Jwk.importSpki(publicKey.replace(/\\n/g, "\n"), "EdDSA").pipe(
+  return importRelayMintPublicKey(publicKey).pipe(
     Effect.asVoid,
     Effect.mapError(
       (cause) => new CloudLinkRelayConfigInvalidError({ field: "cloudMintPublicKey", cause }),
@@ -669,6 +669,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       endpoint: request.endpoint,
       origin,
       scopes: linkProofScopes(request),
+      mintKeyAlgorithms: yield* mintKeys.pinnableAlgorithms,
     } satisfies RelayEnvironmentLinkProofPayload;
     return yield* signingKey
       .sign({

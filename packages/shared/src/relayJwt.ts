@@ -200,12 +200,35 @@ const decodeRelayKeyManifestClaims = Schema.decodeUnknownEffect(
 );
 const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
 
-/** Describes an Ed25519 SPKI PEM key the way manifests list it. */
-export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (pem: string) {
-  const key = yield* importRelayPublicKey(pem);
+/** Parses the SPKI PEM mint key a relay hands out when linking. The PEM names its own algorithm. */
+export const importRelayMintPublicKey = (pem: string) =>
+  importRelayPublicKey(pem).pipe(
+    Effect.catch(() => Jwk.importSpki(normalizePem(pem), "ML-DSA-65")),
+  );
+
+/** Describes an SPKI PEM mint key the way manifests list it. */
+export const relayMintKeyFromPem = Effect.fn("relayJwt.mintKeyFromPem")(function* (
+  pem: string,
+): Effect.fn.Return<RelayMintKey, JoseError.JoseError, Digest.Digest> {
+  const key = yield* importRelayMintPublicKey(pem);
+  const kid = yield* Jwk.thumbprint(key);
+  if (key.jwk.kty === "AKP") {
+    const { kty, alg, pub } = key.jwk;
+    return { kid, alg, jwk: { kty, alg, pub } };
+  }
   const { kty, crv, x } = key.jwk as { kty: string; crv: string; x: string };
-  return { kid: yield* Jwk.thumbprint(key), alg: "EdDSA", jwk: { kty, crv, x } } as const;
+  return { kid, alg: "EdDSA", jwk: { kty, crv, x } };
 });
+
+/** The mint key algorithms this runtime can verify, for a relay choosing which key to hand out. */
+export const supportedRelayMintKeyAlgorithms = Jwk.generateKeyPair({
+  algorithm: "ML-DSA-65",
+}).pipe(
+  Effect.match({
+    onFailure: (): ReadonlyArray<string> => ["EdDSA"],
+    onSuccess: () => ["EdDSA", "ML-DSA-65"],
+  }),
+);
 
 /**
  * The token algorithm of each listed key algorithm. Ed25519 keys may be listed under the
