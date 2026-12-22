@@ -16,6 +16,7 @@ import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
 import type { ShellCacheOrigin } from "./orchestrationCache.ts";
+import type { CatalogAdoption } from "./storageDocument.ts";
 
 export type { ShellCacheOrigin };
 
@@ -75,13 +76,13 @@ export class ConnectionRegistrationStore extends Context.Service<
   {
     /**
      * Records of routes missing from `routes` are dropped.
-     * Succeeds with `false` and saves nothing when `unlessKnown` and `listKnown` has it.
+     * Succeeds with `false` and saves nothing for a `linked` adoption that `listKnown` has.
      */
     readonly register: (
       registration: ConnectionRegistration,
       routes: ReadonlyArray<PersistedConnectionTarget>,
       sshTunnelClaim?: string,
-      unlessKnown?: boolean,
+      adoption?: CatalogAdoption,
     ) => Effect.Effect<boolean, ConnectionPersistenceError>;
     /**
      * `routes` must not be empty.
