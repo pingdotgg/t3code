@@ -20,14 +20,19 @@ const CHANGE_REQUEST_WORD = /#\d+(?=[\s;&|()<>]|$)/uy;
 const MAX_SUBSTITUTION_DEPTH = 32;
 
 /**
- * The words of each simple command in a script, unquoted. Read in one pass the way a shell does,
- * because a separator ends a command only outside quotes, quotes nest inside `$(...)`, and a
- * heredoc body is text, not words. Redirections are left out: `2>&1` and `> 42` name no change
- * request. An unclosed quote, as a wrapper cut off mid-script leaves, runs to the end.
+ * Gives `visit` each simple command's unquoted words, read the way a shell does, until it
+ * returns true. Redirections are left out, and a heredoc body or here-string holding a close
+ * command joins `scripts`, since `bash <<'EOF'` runs it. An unclosed quote runs to the end.
  */
-function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
-  const commands: Array<ReadonlyArray<string>> = [];
+function readShellCommands(
+  script: string,
+  scripts: Array<string>,
+  visit: (words: ReadonlyArray<string>) => boolean,
+) {
   let at = 0;
+  const addScript = (text: string) => {
+    if (isChangeRequestCloseCommand(text)) scripts.push(text);
+  };
   const readUntil = (pattern: RegExp) => {
     pattern.lastIndex = at;
     const text = pattern.exec(script)?.[0] ?? "";
@@ -37,12 +42,13 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
   const read = (substitutions: number) => {
     let words: Array<string> = [];
     let word: string | undefined;
-    let redirection: "file" | "heredoc" | undefined;
+    let redirection: "file" | "heredoc" | "here-string" | undefined;
     let heredocs: Array<string> = [];
     let depth = 0;
     const endWord = () => {
       if (word === undefined) return;
       if (redirection === "heredoc") heredocs.push(word);
+      else if (redirection === "here-string") addScript(word);
       else if (redirection === undefined) words.push(word);
       redirection = undefined;
       word = undefined;
@@ -50,7 +56,7 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
     const endCommand = () => {
       endWord();
       redirection = undefined;
-      if (words.length > 0) commands.push(words);
+      if (words.length > 0 && visit(words)) at = script.length;
       words = [];
     };
     while (at < script.length) {
@@ -58,12 +64,16 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
       if (char === "\n") {
         endCommand();
         for (const delimiter of heredocs) {
+          const start = at;
+          let bodyEnd = script.length;
           while (at < script.length) {
             const end = script.indexOf("\n", at);
             const line = script.slice(at, end === -1 ? script.length : end);
+            if (line.replace(/^\t+/u, "") === delimiter) bodyEnd = at;
             at = end === -1 ? script.length : end + 1;
-            if (line.replace(/^\t+/u, "") === delimiter) break;
+            if (bodyEnd !== script.length) break;
           }
+          addScript(script.slice(start, bodyEnd));
         }
         heredocs = [];
       } else if (/\s/u.test(char)) {
@@ -82,7 +92,12 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
         if (word !== undefined && /^\d+$/u.test(word)) word = undefined;
         endWord();
         const operator = char + readUntil(/(?:<<|<-?|[>&|])?/uy);
-        redirection = operator === "<<" || operator === "<<-" ? "heredoc" : "file";
+        redirection =
+          operator === "<<<"
+            ? "here-string"
+            : operator === "<<" || operator === "<<-"
+              ? "heredoc"
+              : "file";
       } else if (char === "#" && word === undefined && readUntil(CHANGE_REQUEST_WORD) === "") {
         const end = script.indexOf("\n", at);
         at = end === -1 ? script.length : end;
@@ -132,7 +147,6 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
     endCommand();
   };
   read(0);
-  return commands;
 }
 
 /**
@@ -141,11 +155,13 @@ function shellCommands(script: string): ReadonlyArray<ReadonlyArray<string>> {
  */
 export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "any" {
   const named = new Set<number>();
+  let unnamed = false;
   // A quoted word holding a close command is a script of its own, as in Codex's
   // `<shell> -lc "gh pr merge 19"`, and is read after the script that holds it.
   const scripts = [input];
   for (const script of scripts) {
-    for (const command of shellCommands(script)) {
+    if (unnamed) break;
+    readShellCommands(script, scripts, (command) => {
       const words = command.map((word) => {
         if (!/\s/u.test(word) || !isChangeRequestCloseCommand(word)) return word;
         scripts.push(word);
@@ -164,10 +180,11 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           const [, number, url] = NAMED_CHANGE_REQUEST.exec(words[index] ?? "") ?? [];
           target = number ?? url;
         }
-        if (target === undefined) return "any";
-        named.add(Number(target));
+        if (target === undefined) unnamed = true;
+        else named.add(Number(target));
       }
-    }
+      return unnamed;
+    });
   }
-  return named.size === 0 ? "any" : named;
+  return unnamed || named.size === 0 ? "any" : named;
 }

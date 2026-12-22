@@ -37,6 +37,8 @@ it.each([
   [`cat > b.md <<'EOF'\nit's 42\nEOF\ngh pr merge --body-file b.md 19`, [19]],
   [`gh pr merge --squash --body "$(cat <<'EOF'\nReverts "fix 42" now\nEOF\n)"`, "any"],
   [`gh pr merge --body "$(cat <<'EOF'\nIt's "fix 42" now\nEOF\n)" 19`, [19]],
+  [`bash -s <<'EOF'\ngh pr merge 19 --squash\nEOF`, [19]],
+  ['bash <<< "gh pr merge 19"', [19]],
   ['out="$(gh pr merge --squash)" 2>merge.log && echo "Step 42 complete"', "any"],
   ["gh pr merge --squash > 42 2>&1", "any"],
   ['cd repo && /bin/zsh -lc "gh pr merge 19', [19]],
