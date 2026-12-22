@@ -21,7 +21,7 @@ import * as VoiceBridge from "./VoiceBridge.ts";
 import type { VoiceFrontendAdapter } from "./VoiceFrontend.ts";
 
 const OPENAI_LIVE_SESSIONS_URL = "https://api.openai.com/v1/live/sessions";
-const DEFAULT_LIVE_MODEL = "gpt-live-1";
+const DEFAULT_LIVE_MODEL = "gpt-live-1.2";
 const DEFAULT_BACKEND_MODEL = "gpt-5.4-mini";
 const DEFAULT_VOICE = "marin";
 const UPSTREAM_REQUEST_TIMEOUT = "30 seconds";

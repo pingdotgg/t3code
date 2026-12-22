@@ -198,7 +198,7 @@ describe("GptLiveBroker", () => {
         model: string;
         delegation: { type: string; responses: { tools: Array<{ name: string }> } };
       };
-      assert.equal(session.model, "gpt-live-1");
+      assert.equal(session.model, "gpt-live-1.2");
       assert.equal(session.delegation.type, "responses");
       assert.equal(session.delegation.responses.tools.length, 7);
     }),
