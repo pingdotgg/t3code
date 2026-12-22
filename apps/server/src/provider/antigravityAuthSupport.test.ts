@@ -9,6 +9,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -633,6 +634,29 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }
       expect(yield* fs.exists(profileDirectory)).toBe(false);
     }).pipe(Effect.provideService(HostProcess.IsExecutable, true)),
+  );
+
+  it.effect("keeps the OS error code when the browser helper cannot be launched", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const spawnError = PlatformError.systemError({
+        _tag: "Unknown",
+        module: "ChildProcess",
+        method: "spawn",
+        cause: Object.assign(new Error("spawn node EAGAIN"), { code: "EAGAIN", syscall: "spawn" }),
+      });
+      const error = yield* prepareAntigravityProfile({
+        profileDirectory: yield* fs.makeTempDirectoryScoped(),
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() => Effect.fail(spawnError)),
+        ),
+        Effect.flip,
+      );
+      // The trace renders failures this way.
+      expect(Cause.pretty(Cause.fail(error))).toContain("EAGAIN");
+    }),
   );
 
   it.effect("preflights the no-browser helper and creates private directories only", () =>
