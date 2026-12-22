@@ -226,7 +226,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
       seedDraftModelSelection(draftId, targetRef);
       return;
     }
-    void handleNewThread(targetRef);
+    void handleNewThread(targetRef, { preserveCheckout: true });
   };
 
   const submit = async () => {

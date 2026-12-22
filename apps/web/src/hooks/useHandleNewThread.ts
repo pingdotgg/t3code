@@ -4,6 +4,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   type ScopedProjectRef,
@@ -53,6 +54,7 @@ import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaul
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentServerConfigsAtom } from "../state/server";
+import { readEnvironmentScope, readEnvironmentScopeDenied } from "../state/session";
 import { resolveThreadRouteTarget } from "../threadRoutes";
 import { legacyProjectCwdPreferenceKey, useUiStateStore } from "../uiStateStore";
 import { getClientSettings, useClientSettings } from "./useSettings";
@@ -106,16 +108,19 @@ function resolveCheckoutWithUsableProvider<T extends EnvironmentProject>(
   projects: ReadonlyArray<T>,
   grouping: ProjectGroupingSettings,
   configs: ReadonlyMap<EnvironmentId, ServerConfig>,
+  requireThreadGroups: boolean,
 ): T {
   if (project.isScratch) return project;
   const connected = new Set(appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom));
+  const isConnected = (environmentId: EnvironmentId) =>
+    connected.size === 0 || connected.has(environmentId);
   const groupKey = deriveLogicalProjectKeyFromSettings(project, grouping);
   const siblings = projects.filter(
     (c) =>
       c.archivedAt == null &&
       !c.isScratch &&
       (c.environmentId !== project.environmentId || c.id !== project.id) &&
-      (connected.size === 0 || connected.has(c.environmentId)) &&
+      isConnected(c.environmentId) &&
       deriveLogicalProjectKeyFromSettings(c, grouping) === groupKey,
   );
   if (siblings.length === 0) return project;
@@ -129,10 +134,27 @@ function resolveCheckoutWithUsableProvider<T extends EnvironmentProject>(
         ).some(isProviderInstancePickerReady)
       : null;
   };
+  const supportsGroup = (c: T) =>
+    !requireThreadGroups || configs.get(c.environmentId)?.settings.threadGroupsEnabled === true;
   const current = usable(project);
-  if (current === true || (current === null && connected.has(project.environmentId)))
+  if (
+    isConnected(project.environmentId) &&
+    (current === true || current === null) &&
+    !readEnvironmentScopeDenied(project.environmentId, AuthOrchestrationOperateScope) &&
+    supportsGroup(project)
+  ) {
     return project;
-  return selectGroupDefaultProject(siblings.filter((c) => usable(c) === true)) ?? project;
+  }
+  return (
+    selectGroupDefaultProject(
+      siblings.filter(
+        (c) =>
+          usable(c) === true &&
+          readEnvironmentScope(c.environmentId, AuthOrchestrationOperateScope) &&
+          supportsGroup(c),
+      ),
+    ) ?? project
+  );
 }
 
 export function useNewThreadHandler() {
@@ -155,6 +177,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      preserveCheckout?: boolean;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
       /**
@@ -172,12 +195,16 @@ export function createNewThreadHandler(router: AnyRouter) {
       (c) => c.id === projectRef.projectId && c.environmentId === projectRef.environmentId,
     );
     const project =
-      requested && options?.branch === undefined && options?.worktreePath === undefined
+      requested &&
+      !options?.preserveCheckout &&
+      options?.branch === undefined &&
+      options?.worktreePath === undefined
         ? resolveCheckoutWithUsableProvider(
             requested,
             projects,
             projectGroupingSettings,
             environmentServerConfigs,
+            options?.group !== undefined,
           )
         : requested;
     if (project) projectRef = scopeProjectRef(project.environmentId, project.id);

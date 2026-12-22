@@ -156,10 +156,13 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
     setState({ status: "opened" });
     const notes: Array<string> = [];
     if (link.kind === "new" && link.provider !== null) {
+      const targetEnvironmentId =
+        useComposerDraftStore.getState().getDraftSession(opened.draftId)?.environmentId ??
+        project.environmentId;
       const providers =
         appAtomRegistry
           .get(environmentPresentations.providersByEnvironmentAtom)
-          .get(project.environmentId) ?? [];
+          .get(targetEnvironmentId) ?? [];
       const resolved = resolvePromptLinkModelSelection(providers, {
         provider: link.provider,
         model: link.model,

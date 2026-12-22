@@ -269,6 +269,10 @@ vi.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
   primaryServerSettingsAtom: "primary-settings",
 }));
+vi.mock("../state/session", () => ({
+  readEnvironmentScope: () => true,
+  readEnvironmentScopeDenied: () => false,
+}));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteTarget: () => testState.openDraftRoute,
 }));

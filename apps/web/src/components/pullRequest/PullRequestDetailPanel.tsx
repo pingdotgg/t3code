@@ -1267,7 +1267,7 @@ export function PullRequestDetailPanel({
       acting?.projectId ?? handoffSummary.projectId,
     );
     // Checkout setup requires the thread to exist first.
-    const opened = await newThread(projectRef).then(
+    const opened = await newThread(projectRef, { preserveCheckout: true }).then(
       (session) => session,
       () => null,
     );
