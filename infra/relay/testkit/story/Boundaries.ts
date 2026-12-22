@@ -888,6 +888,7 @@ export const makeRelayTestContext = Effect.fn("RelayStory.makeContext")(function
     },
     fcmServiceAccount: Redacted.make(keys.fcmServiceAccountJson),
     apnsDeliveryJobSigningSecret: Redacted.make("apns-story-delivery-secret"),
+    managedEndpointConnectorTokenKey: Redacted.make("connector-token-story-key"),
     clerkSecretKey: Redacted.make("sk_test_story"),
     clerkPublishableKey: "pk_test_story",
     clerkJwtAudience: Crypto.TEST_CLERK_AUDIENCE,
