@@ -1,8 +1,23 @@
 import { useState } from "react";
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
 import { expect, it, vi } from "vite-plus/test";
+import { cdp } from "vite-plus/test/browser";
 import { AttachmentImage } from "./AttachmentImage";
 import { decodeImagePreview } from "../files/decodeImagePreview";
+
+// Hold real browser fetches to https://environment.test/* so Chromium's own DNS/network
+// errors never race with the synthetic error events these tests dispatch.
+async function pauseEnvironmentRequests(): Promise<AsyncDisposable> {
+  const session = cdp();
+  await session.send("Fetch.enable", {
+    patterns: [{ urlPattern: "https://environment.test/*" }],
+  });
+  return {
+    async [Symbol.asyncDispose]() {
+      await session.send("Fetch.disable");
+    },
+  };
+}
 
 vi.mock("../files/decodeImagePreview", () => ({
   decodeImagePreview: vi.fn(),
@@ -39,6 +54,7 @@ it.each([
   "converts $name after native decoding fails and releases its preview",
   async ({ name, mimeType, heif }) => {
     setup();
+    await using _network = await pauseEnvironmentRequests();
     using _createUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:jpeg");
     using _revokeUrl = vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeUrl);
     await using screen = await render(
@@ -62,6 +78,7 @@ it.each([
   ["fresh", "fresh/image.png"],
   ["stale", "stale/image.png?_t3r=1"],
 ])("retries transient network image errors with a %s signed URL", async (token, expected) => {
+  await using _network = await pauseEnvironmentRequests();
   using _timers = fakeTimers();
   const onRefreshSrc = vi
     .fn<() => Promise<string | null>>()
@@ -113,6 +130,7 @@ it("does not retry non-network blob URLs on error", async () => {
 });
 
 it("caps retries at three attempts even when onRefreshSrc updates the parent src prop", async () => {
+  await using _network = await pauseEnvironmentRequests();
   using _timers = fakeTimers();
   const onError = vi.fn();
   let mintCount = 0;

@@ -182,36 +182,31 @@ function LocalVersionStatusLabel() {
 
 /** Environments lists the machines this app connects to; access covers who may reach one of them. */
 export function ConnectionsSettings({ view }: { readonly view: "environments" | "access" }) {
-  return view === "access" ? (
-    <AccessSettings />
-  ) : (
-    <ConnectionsSettingsContent view="environments" accessEnvironmentId={null} />
-  );
-}
-
-function AccessSettings() {
   const { search } = useSettingsScope();
   const requestedEnvironmentId = search.machine ? EnvironmentId.make(search.machine) : null;
-  const { environment: accessEnvironment } = useAccessEnvironment(requestedEnvironmentId);
-  const accessEnvironmentId = accessEnvironment?.environmentId ?? null;
+  const { environment: selectedEnvironment } = useAccessEnvironment(requestedEnvironmentId);
+  const selectedEnvironmentId = selectedEnvironment?.environmentId ?? null;
 
-  // Keyed so pairing credentials and pending work never carry over to another environment.
-  return (
+  return view === "access" ? (
+    // Keyed so pairing credentials and pending work never carry over to another environment.
     <ConnectionsSettingsContent
-      key={accessEnvironmentId ?? "none"}
+      key={selectedEnvironmentId ?? "none"}
       view="access"
-      accessEnvironmentId={accessEnvironmentId}
+      selectedEnvironmentId={selectedEnvironmentId}
     />
+  ) : (
+    <ConnectionsSettingsContent view="environments" selectedEnvironmentId={selectedEnvironmentId} />
   );
 }
 
 function ConnectionsSettingsContent({
   view,
-  accessEnvironmentId,
+  selectedEnvironmentId,
 }: {
   readonly view: "environments" | "access";
-  readonly accessEnvironmentId: EnvironmentId | null;
+  readonly selectedEnvironmentId: EnvironmentId | null;
 }) {
+  const accessEnvironmentId = view === "access" ? selectedEnvironmentId : null;
   const t = useUiTranslation();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1424,9 +1419,26 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     );
 
   const hasLocalEnvironmentSetting = Boolean(desktopBridge?.setLocalEnvironmentEnabled);
+  const selectedPeerLinkHost =
+    peerLinkHosts.find((environment) => environment.environmentId === selectedEnvironmentId) ??
+    null;
+  const selectedSshBridgeEnvironment =
+    environments.find(
+      (environment) =>
+        environment.environmentId === selectedEnvironmentId &&
+        environment.connection.phase === "connected" &&
+        environment.serverConfig?.environment.capabilities.sshBridge === true,
+    ) ?? null;
 
   return (
-    <SettingsPageContainer>
+    <SettingsPageContainer
+      searchTargetFallbacks={{
+        "linked-environments":
+          environmentsView === "list" && selectedPeerLinkHost === null
+            ? "remote-environments"
+            : undefined,
+      }}
+    >
       {hasLocalEnvironmentSetting ? (
         <SettingsSection id="this-app" title={t("This app")}>
           <LocalEnvironmentSetting />
@@ -1551,29 +1563,21 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           }}
         />
       ) : null}
-      {environmentsView === "list"
-        ? peerLinkHosts.map((environment, index) => (
-            <LinkedEnvironmentsSettings
-              key={environment.environmentId}
-              environmentId={environment.environmentId}
-              environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
-              isSearchTarget={index === 0}
-            />
-          ))
-        : null}
-      {environments
-        .filter(
-          (environment) =>
-            environment.connection.phase === "connected" &&
-            environment.serverConfig?.environment.capabilities.sshBridge === true,
-        )
-        .map((environment) => (
-          <SshHostedEnvironmentsSection
-            key={`ssh-hosts-${environment.environmentId}`}
-            environmentId={environment.environmentId}
-            environmentLabel={environments.length > 1 ? environment.label : null}
-          />
-        ))}
+      {environmentsView === "list" && selectedPeerLinkHost !== null ? (
+        <LinkedEnvironmentsSettings
+          key={selectedPeerLinkHost.environmentId}
+          environmentId={selectedPeerLinkHost.environmentId}
+          environmentLabel={environments.length > 1 ? selectedPeerLinkHost.label : null}
+          isSearchTarget
+        />
+      ) : null}
+      {selectedSshBridgeEnvironment !== null ? (
+        <SshHostedEnvironmentsSection
+          key={`ssh-hosts-${selectedSshBridgeEnvironment.environmentId}`}
+          environmentId={selectedSshBridgeEnvironment.environmentId}
+          environmentLabel={environments.length > 1 ? selectedSshBridgeEnvironment.label : null}
+        />
+      ) : null}
       <LoadBalancingSettings environments={loadBalancingEnvironments} />
       <PullRequestRoutingSettings environments={loadBalancingEnvironments} />
     </SettingsPageContainer>

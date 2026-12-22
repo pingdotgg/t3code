@@ -97,7 +97,6 @@ const SETTINGS_NO_SCOPE_HEADER_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
   "/settings/diffs",
-  "/settings/connections",
   "/settings/about",
   "/settings/open-source-licenses",
 ]);
@@ -155,7 +154,7 @@ export function SettingsScopeSentence({
     className,
   );
 
-  if (pathname === "/settings/access") {
+  if (pathname === "/settings/access" || pathname === "/settings/connections") {
     return (
       <AccessHeaderEnvironmentScopeMenu
         machine={scope.search.machine}
