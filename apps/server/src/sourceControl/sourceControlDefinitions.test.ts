@@ -31,6 +31,7 @@ it.each(["https://github.com/acme/web/pull/42"])("does not read %s as an issue",
 
 it.each([
   ["gh pr merge 19 --squash", [19]],
+  ['gh pr merge --subject "fix A & B" 42', [42]],
   ['/bin/zsh -lc "gh pr merge 19"', [19]],
   ["gh pr close https://github.com/o/r/pull/19 && gh pr merge 20", [19, 20]],
   ["glab mr merge https://gitlab.com/o/r/-/merge_requests/7", [7]],
