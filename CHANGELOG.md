@@ -2,6 +2,17 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.81] - 2026-12-22
+
+- Search also finds threads by the commands their agents ran (the command itself, not its output), in the command palette, sidebar, mobile, mobile-nitro and `mn_thread_search`. These results come last and are marked **Command**. After the update, older commands become searchable in the background, newest threads first (`Mncode016_CommandSearch`).
+- Choosing a command result opens the thread at that command on web, desktop and mobile: it unfolds the turn, opens the group of commands and scrolls to the command.
+- The words you type can be split between a thread's title and its messages, and between a thread and its subagents.
+- A thread opened from a search result stays at the result while the rest of the thread loads. It could jump to the end before.
+- A result in older history also opens at its place in a thread you already had open on this device. The thread stayed at its end before.
+- Search results withhold webhook tokens in commands however the address is written: slashes escaped for JSON or percent-encoded, or an id with an apostrophe.
+- mobile-nitro shows threads found by their messages or commands. On iOS those rows were blank before.
+- mobile-nitro builds for iOS again, and its last search results scroll clear of the keyboard. The mobile development scripts use mncode's own app id.
+
 ## [0.1.17-pr.16076.79] - 2026-12-22
 
 - Restored searches that include archived threads, added **Show more results** pagination when results are truncated, indexed subagent messages (`Mncode013_SubagentMessageSearch`), matched query words spread across different messages of a thread, and exposed subagent hits and truncation metadata in `mn_thread_search`.
