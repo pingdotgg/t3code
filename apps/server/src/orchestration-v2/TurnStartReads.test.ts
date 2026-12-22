@@ -513,7 +513,21 @@ it.effect.each(["sqlite"] as const)(
           results: [{ url: "https://example.com/docs", snippet: "page body" }],
         },
       });
+      const largeInputId = TurnItemId.make("large-command-input");
+      yield* store.apply({
+        id: EventId.make("large-command-input-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, id: largeInputId, input: "x".repeat(100_000), output: "ok" },
+      });
       const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
+      const largeInput = switchItems.find((entry) => entry.id === largeInputId);
+      assert.ok(
+        largeInput && !("skipped" in largeInput) && largeInput.type === "command_execution",
+      );
+      assert.isBelow(largeInput.input.length, 10_000);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
       assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");

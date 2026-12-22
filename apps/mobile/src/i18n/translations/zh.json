@@ -2148,12 +2148,6 @@
   "db330a304b3c7a17": "未连接",
   "f642a2c310cf519a": "已清除。",
   "cb3de01825167957": "无法清除缓存。",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "此设备会将每个环境的会话列表、已打开的会话和服务器配置缓存在 ",
-    ["path"],
-    " 下，以便会话在加载完成前就能显示。清除缓存会保留你的环境、登录信息和设置；缓存会随着使用重新填充。存储空间不足时，iOS 也可能会清除它。"
-  ],
   "d08ab04f7b784240": "已缓存的环境",
   "544ce45e6b104f54": "没有已缓存的环境。",
   "1ad69e8ba2851141": ["清除 ", ["environment"]],
@@ -2411,7 +2405,6 @@
   "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "后台压缩",
   "889c35cc22f62748": "MCP 网关",
-  "4674823505f89562": "智能体通过 T3 Code 访问 HTTP MCP 服务器，由 T3 Code 登录，并且不把登录信息放进智能体的配置。在别处登录过的服务器需要在这里重新登录。已打开的会话会在其智能体重启后切换。",
   "6bcab932555ed08c": "报告会发送给 T3 团队。你要求的报告会先以卡片形式展示给你，并附上最近几轮的概要。在卡片中打开“包含对话”即可加入报告所涉及轮次的消息正文。",
   "e16a9dad2a2b646f": "连接一个环境以试用其测试版功能。",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -6750,7 +6743,6 @@
   "599789f783e8fee1": "无需登录",
   "c81395b5770debd2": "无需登录。此项目中的每个智能体都会获取它。",
   "9eac33b5dfe37339": "无需登录。每个智能体都会获取它。",
-  "df44fd2648fe2216": "在本机运行，由智能体自行启动。",
   "9707bea3eb79cb1a": "通往其他机器的未加密 HTTP，T3 Code 不会向其发送登录信息。",
   "87f474254f5564fe": "已在设置中关闭。",
   "d6064ab3de2ceb9b": "忘记本次发送尝试吗？",
@@ -13718,5 +13710,67 @@
   "35191466396e93e0": ["现在 +", ["percent"], "%"],
   "eb1790e015a8b351": ["+", ["percent"], "% 即将重置"],
   "8e371011c030c973": [["duration"], " 后 +", ["percent"], "%"],
-  "69b9a667f6add019": [["source"], "中的引用"]
+  "69b9a667f6add019": [["source"], "中的引用"],
+  "9e2624f11f648c4c": "此设备会将每个环境的会话列表、已打开的会话及其图片和服务器配置缓存在应用的缓存目录中，以便会话在加载完成前就能显示。清除缓存会保留你的环境、登录信息和设置；缓存会随着使用重新填充。存储空间不足时，Android 也可能会清除它。",
+  "e82d9cb4f8739fb0": [
+    "此设备会将每个环境的会话列表、已打开的会话及其图片和服务器配置缓存在 ",
+    ["path"],
+    " 下，以便会话在加载完成前就能显示。清除缓存会保留你的环境、登录信息和设置；缓存会随着使用重新填充。存储空间不足时，iOS 也可能会清除它。"
+  ],
+  "26cd67453faa971d": "T3 Code 负责登录 HTTP MCP 服务器。如果已在其他地方登录，请在此重新登录。T3 Code 获取工具列表后，Claude 会在首次使用时启动命令服务器。如需每次会话都启动某个服务器，请在“设置 → 工具”中指定。更改将在智能体重启后生效。",
+  "500ee9f256ddaf2f": "不受信任的证书",
+  "75bda118b81be0be": "T3 Code 在检查登录方式时无法验证 MCP 服务器的 TLS 证书。如果你使用私有证书颁发机构，请将 NODE_EXTRA_CA_CERTS 设为该机构的 PEM 文件路径，然后重启 T3 Code 服务器。",
+  "ad480c858a398334": "在此计算机上运行。",
+  "2aabcddd7a2b2a6b": [
+    "“",
+    ["name"],
+    "”超出了 T3 Connect 连接 ",
+    ["limit"],
+    " MB 的附件大小限制。通过局域网或 Tailscale 连接可附加最大 ",
+    ["directLimit"],
+    " GB 的文件。"
+  ],
+  "41bbc658cf19dbe0": [
+    "“",
+    ["name"],
+    "”超出了此连接 ",
+    ["limit"],
+    " MB 的附件大小限制。通过局域网或 Tailscale 连接可附加最大 ",
+    ["directLimit"],
+    " GB 的文件。"
+  ],
+  "8d7d4c2cb1e435e6": ["正在重试提供方（", ["progress"], "）"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["提供方已恢复（", ["progress"], " 次重试）"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["重试 ", ["progress"], " 次后达到用量限制"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["重试 ", ["progress"], " 次后提供方出错"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["已停止重试提供方（", ["progress"], "）"],
+  "e30ed48a0b98a0ca": [["delay"], " 毫秒后重试。"],
+  "6a566abbb26c0730": [["delay"], " 秒后重试。"],
+  "9e0d01a5e08c6f0a": "此行过长，屏幕阅读器无法读取。关闭自动换行即可阅读。",
+  "01bec54f937f8e44": "正在搜索用户…",
+  "737cf82c622fa96f": "每次 Claude 会话开始时启动"
 }

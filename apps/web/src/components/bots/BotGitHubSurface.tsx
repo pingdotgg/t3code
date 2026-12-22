@@ -9,11 +9,10 @@ import { lazy, Suspense } from "react";
 import type { ShortcutMatchContext } from "~/keybindings";
 import { trackRequiredChunkLoad } from "~/lib/chunkReloadGuard";
 import { useRightPanelStore, type RightPanelSurface } from "~/rightPanelStore";
-import { loadIssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
+import { IssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { PullRequestMarkdownPanelContext } from "../pullRequest/PullRequestMarkdown";
 
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 
 type GitHubSurface = Extract<RightPanelSurface, { kind: "pull-request" | "issue" }>;
 
