@@ -266,6 +266,23 @@ export function parseThreadLinkHref(
   return environmentId === null || threadId === null ? null : { environmentId, threadId };
 }
 
+/** How every link `parseThreadLinkHref` reads without `appOrigins` starts. */
+export const THREAD_LINK_PREFIXES: ReadonlyArray<string> = [V1_PREFIX, V2_PREFIX, HOSTED_PREFIX];
+
+/**
+ * The link when it names a thread of `environmentId`, bound to it so an unqualified v1 link cannot
+ * resolve to a thread elsewhere. Embedded pages open only their own environment's threads.
+ */
+export function threadLinkWithinEnvironment(
+  href: string,
+  environmentId: EnvironmentId,
+): ThreadLink | null {
+  const link = parseThreadLinkHref(href);
+  return link !== null && (link.environmentId ?? environmentId) === environmentId
+    ? { ...link, environmentId }
+    : null;
+}
+
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
   try {
     const decoded = decodeURIComponent(threadId);

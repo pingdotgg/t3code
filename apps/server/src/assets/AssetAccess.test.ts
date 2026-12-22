@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
+import { HTML_RENDER_THREAD_LINKS_SCRIPT, htmlRenderPageUrl } from "@t3tools/shared/htmlRender";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -2030,6 +2031,55 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
       }),
     ),
+  );
+
+  it.effect("adds thread links to a stored HTML render only when its address asks for them", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const shared = yield* Layer.build(
+          Layer.mergeAll(layerTest, Layer.succeed(Orchestrator.OrchestratorV2, orchestrator)),
+        );
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig.pipe(Effect.provide(shared));
+        const attachmentId = "thread-links-00000000-0000-4000-8000-000000000001-html";
+        const page = "<!doctype html><p>☃</p>";
+        yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fs.writeFileString(path.join(attachmentsDir, `${attachmentId}.html`), page);
+        const issued = yield* issueAssetUrl({
+          resource: {
+            _tag: "attachment",
+            attachmentId,
+            fileName: "page.html",
+            mimeType: "text/html",
+            disposition: "inline",
+          },
+        }).pipe(Effect.provide(shared));
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+        const url = `http://localhost${issued.relativeUrl}`;
+        const get = (target: string, headers = {}) =>
+          Effect.promise(() => handler(new Request(target, { headers })));
+
+        const plain = yield* get(url);
+        expect(yield* Effect.promise(() => plain.text())).toBe(page);
+
+        const expected = page + HTML_RENDER_THREAD_LINKS_SCRIPT;
+        const linked = yield* get(htmlRenderPageUrl(url));
+        expect(yield* Effect.promise(() => linked.text())).toBe(expected);
+        expect(linked.headers.get("content-length")).toBe(
+          String(new TextEncoder().encode(expected).byteLength),
+        );
+        const revalidated = yield* get(htmlRenderPageUrl(url), {
+          "if-none-match": linked.headers.get("etag")!,
+        });
+        expect(revalidated.status).toBe(304);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(

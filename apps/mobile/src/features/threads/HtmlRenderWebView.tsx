@@ -5,12 +5,14 @@ import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderPageUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
+import { threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -23,8 +25,11 @@ import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { resolveThreadLink } from "../../state/entities";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
+import { useOpenLinkedThread } from "./useOpenLinkedThread";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -99,11 +104,14 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** The render's environment; only its threads open from the page's thread links. */
+  readonly environmentId: EnvironmentId | null;
   readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
+  const openThread = useOpenLinkedThread();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -112,7 +120,8 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const uri = htmlRenderPageUrl(props.uri);
+  const source = { uri: uri + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -162,11 +171,23 @@ export function HtmlRenderWebView(props: {
         nestedScrollEnabled={props.nested && overflow.y}
         overScrollMode={props.nested ? "never" : "always"}
         onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
+          request.isTopFrame === false || withoutFragment(request.url) === uri
         }
+        // New windows need a tap, which a posted message could not prove.
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
+          const { environmentId } = props;
+          const link =
+            environmentId === null ? null : threadLinkWithinEnvironment(url, environmentId);
+          if (environmentId !== null && link !== null) {
+            const thread = resolveThreadLink(
+              (atom) => appAtomRegistry.get(atom),
+              link,
+              environmentId,
+            );
+            if (thread !== null) openThread(thread);
+            return;
+          }
           if (/^https?:/i.test(url)) void openLink(url);
         }}
         onLoadStart={cutLoad.handleLoadStart}
@@ -300,6 +321,7 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            environmentId={props.environmentId}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (

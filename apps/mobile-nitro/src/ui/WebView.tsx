@@ -6,6 +6,7 @@ interface NativeProps extends SharedViewProps {
   source?: WebViewSource;
   allowedURLs?: string[];
   opensLinksExternally?: boolean;
+  appLinkPrefixes?: ReadonlyArray<string> | undefined;
   javaScriptEnabled?: boolean;
   ephemeral?: boolean;
   nested?: boolean;
@@ -30,6 +31,9 @@ const NativeWebViewHost = registerView("WebView", () => new NativeWebView(), {
   },
   opensLinksExternally: (view, value) => {
     view.opensLinksExternally = value ?? false;
+  },
+  appLinkPrefixes: (view, value) => {
+    view.appLinkPrefixes = [...(value ?? [])];
   },
   javaScriptEnabled: (view, value) => {
     view.javaScriptEnabled = value ?? true;
@@ -63,6 +67,10 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly allowedURLs?: ReadonlyArray<string>;
   /** Links the user taps away from allowed pages, and new windows, open in Safari. */
   readonly opensLinksExternally?: boolean;
+  /** Tapped links that start with one of these go to `onAppLink` instead of Safari. Pass a constant. */
+  readonly appLinkPrefixes?: ReadonlyArray<string>;
+  /** Set it from the first render: the native listener is added only when the view attaches. */
+  readonly onAppLink?: (url: string) => void;
   readonly javaScriptEnabled?: boolean;
   readonly ephemeral?: boolean;
   /** Inside a scrolling list: no bounce, scroll indicators or safe-area inset. */
@@ -93,6 +101,8 @@ export function WebView(props: WebViewProps) {
   const [attach] = useState(() => (view: NativeWebView | null) => {
     if (view === null) return;
     view.setOnMessage((data) => handlers.current.onMessage?.(data));
+    const takesAppLinks = handlers.current.onAppLink !== undefined;
+    if (takesAppLinks) view.setOnAppLink((url) => handlers.current.onAppLink?.(url));
     view.setOnLoadEnd((url) => handlers.current.onLoadEnd?.(url));
     view.setOnLoadError((status, description) =>
       handlers.current.onLoadError?.(status, description),
@@ -105,6 +115,7 @@ export function WebView(props: WebViewProps) {
     return () => {
       detach?.();
       view.setOnMessage(undefined);
+      if (takesAppLinks) view.setOnAppLink(undefined);
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);
       view.setOnTerminate(undefined);
@@ -119,6 +130,7 @@ export function WebView(props: WebViewProps) {
       source={props.source}
       allowedURLs={allowed}
       opensLinksExternally={props.opensLinksExternally ?? false}
+      {...(props.appLinkPrefixes ? { appLinkPrefixes: props.appLinkPrefixes } : {})}
       javaScriptEnabled={props.javaScriptEnabled ?? true}
       ephemeral={props.ephemeral ?? false}
       nested={props.nested ?? false}

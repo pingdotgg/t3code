@@ -19,7 +19,7 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Predicate from "effect/Predicate";
 import { msg } from "gt-i18n";
@@ -374,8 +374,8 @@ export function McpAppFrame(props: {
         }
         requireCurrentDocument();
         const { environmentId, conversationThreadId } = latest.current.props;
-        const link = parseThreadLinkHref(url);
-        if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
+        const link = threadLinkWithinEnvironment(url, environmentId);
+        if (link !== null) {
           openThreadLink(
             latest.current.navigation,
             { environmentId, threadId: conversationThreadId },

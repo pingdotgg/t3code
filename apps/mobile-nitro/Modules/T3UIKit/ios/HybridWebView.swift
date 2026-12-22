@@ -15,6 +15,7 @@ final class HybridWebView: HybridWebViewSpec {
   var source: WebViewSource?
   var allowedURLs: [String] = [] { didSet { view.allowedURLs = allowedURLs } }
   var opensLinksExternally = false { didSet { view.opensLinksExternally = opensLinksExternally } }
+  var appLinkPrefixes: [String] = [] { didSet { view.appLinkPrefixes = appLinkPrefixes } }
   var javaScriptEnabled = true
   var ephemeral = false
   var nested = false { didSet { view.nested = nested } }
@@ -47,6 +48,10 @@ final class HybridWebView: HybridWebViewSpec {
     view.onMessage = listener
   }
 
+  func setOnAppLink(listener: (any Callback<(String), Void>)?) throws {
+    view.onAppLink = listener
+  }
+
   func setOnLoadEnd(listener: (any Callback<(String), Void>)?) throws {
     view.onLoadEnd = listener
   }
@@ -77,9 +82,11 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
 
   var allowedURLs: [String] = [] { didSet { allowedKeys = Set(allowedURLs.compactMap(Self.documentKey)) } }
   var opensLinksExternally = false
+  var appLinkPrefixes: [String] = []
   var nested = false { didSet { applyScrollStyle() } }
   var scrollEnabled = true { didSet { webView?.scrollView.isScrollEnabled = scrollEnabled } }
   var onMessage: (any Callback<(String), Void>)?
+  var onAppLink: (any Callback<(String), Void>)?
   var onLoadEnd: (any Callback<(String), Void>)?
   var onLoadError: (any Callback<(Double, String), Void>)?
   var onTerminate: (any Callback<(), Void>)?
@@ -263,7 +270,13 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    openExternally(action.request.url)
+    if let url = action.request.url?.absoluteString,
+      appLinkPrefixes.contains(where: { url.hasPrefix($0) })
+    {
+      onAppLink?.callAndForget(url)
+    } else {
+      openExternally(action.request.url)
+    }
     return nil
   }
 }

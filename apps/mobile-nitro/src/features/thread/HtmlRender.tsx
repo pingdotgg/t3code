@@ -2,18 +2,21 @@ import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts"
 import {
   htmlRenderFileName,
   htmlRenderFrameHeight,
+  htmlRenderPageUrl,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { THREAD_LINK_PREFIXES, threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -23,6 +26,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
+import { openThreadLink } from "./MessageMarkdown.tsx";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -74,10 +78,14 @@ function htmlRenderResource(attachmentId: string, title: string) {
 function HtmlRenderFrame(props: {
   readonly uri: string;
   readonly nested: boolean;
+  /** Only threads of the render's own environment open from the page's thread links. */
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly onLoad: () => void;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -112,12 +120,19 @@ function HtmlRenderFrame(props: {
     >
       <WebView
         key={generation}
-        source={{ url: props.uri + htmlRenderThemeFragment(initialTheme) }}
+        source={{ url: htmlRenderPageUrl(props.uri) + htmlRenderThemeFragment(initialTheme) }}
         layout={{ flex: 1 }}
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
         {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        appLinkPrefixes={THREAD_LINK_PREFIXES}
+        onAppLink={(url) => {
+          const { environmentId, threadId } = props;
+          const link = threadLinkWithinEnvironment(url, environmentId);
+          if (link !== null) openThreadLink(navigation, { environmentId, threadId }, link);
+          else if (/^https:/i.test(url)) openUrl(url);
+        }}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -285,6 +300,8 @@ export function TimelineHtmlRender(props: {
             key={page.key}
             uri={page.uri}
             nested
+            environmentId={props.environmentId}
+            threadId={props.threadId}
             onLoad={page.handleLoad}
             onLoadError={page.handleLoadError}
           />
@@ -321,6 +338,8 @@ export function HtmlRenderScreen() {
           key={page.key}
           uri={page.uri}
           nested={false}
+          environmentId={params.environmentId}
+          threadId={params.threadId}
           onLoad={page.handleLoad}
           onLoadError={page.handleLoadError}
         />

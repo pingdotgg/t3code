@@ -23,6 +23,7 @@ import {
   bootstrap,
   escape,
   nativeOpenImage,
+  threadLinks,
   filePreviewScroll,
 } from "./htmlRender/assets.generated.ts";
 import { graphemeCutIndex } from "./String.ts";
@@ -298,6 +299,19 @@ export const HTML_RENDER_FULLSCREEN_PARAM = "t3-fullscreen";
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;
 
+export const HTML_RENDER_THREAD_LINKS_PARAM = "t3-thread-links";
+
+// Served rather than published, so thread links work in pages published before they were supported.
+export const HTML_RENDER_THREAD_LINKS_SCRIPT = `<script>${threadLinks}</script>`;
+
+/** The address of a render's page with working thread links. */
+export function htmlRenderPageUrl(assetUrl: string): string {
+  const url = assetUrl.split("#", 1)[0]!;
+  // A blob address takes no query.
+  if (url.startsWith("blob:")) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}${HTML_RENDER_THREAD_LINKS_PARAM}`;
+}
+
 export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   if (typeof data !== "object" || data === null) return undefined;
   const { jsonrpc, method, params } = data as Record<string, unknown>;
@@ -348,7 +362,9 @@ export function readHtmlRenderLinkRequest(data: unknown):
   if (typeof id !== "string" && typeof id !== "number") return undefined;
   if (typeof params !== "object" || params === null) return undefined;
   const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
-  return typeof url === "string" && /^https?:\/\//i.test(url)
+  // Thread links (`t3-thread://v1/` or `t3-thread://v2/`) open the thread in the app.
+  return typeof url === "string" &&
+    (/^https?:\/\//i.test(url) || /^t3-thread:\/\/v[12]\//.test(url))
     ? { id, url, metaKey: metaKey === true, ctrlKey: ctrlKey === true }
     : undefined;
 }
