@@ -306,16 +306,15 @@ const make = Effect.gen(function* () {
     const rootInfo = yield* statFile(source);
     if (rootInfo?.type === "File") return [{ file: source, size: Number(rootInfo.size) }];
     if (rootInfo?.type !== "Directory") return files;
+    // The remaining depth each real folder was searched with; an alias with more depth looks again.
     const seenDirectories = new Map<string, number>();
     const pending = [{ entry: source, depth: LINK_SEARCH_DEPTH }];
     let visited = 1;
     while (pending.length > 0 && visited < LINK_SEARCH_ENTRIES) {
       const { entry, depth } = pending.pop()!;
-      if (depth === 0) continue;
       const canonical = (yield* realPath(entry)) ?? entry;
       if ((seenDirectories.get(canonical) ?? -1) >= depth) continue;
       seenDirectories.set(canonical, depth);
-      const children: Array<{ readonly entry: string; readonly depth: number }> = [];
       for (const name of yield* fs.readDirectory(entry).pipe(Effect.orElseSucceed(() => []))) {
         if (visited >= LINK_SEARCH_ENTRIES) break;
         const child = path.join(entry, name);
@@ -323,9 +322,8 @@ const make = Effect.gen(function* () {
         visited += 1;
         if (info?.type === "File") files.push({ file: child, size: Number(info.size) });
         else if (info?.type === "Directory" && depth > 1)
-          children.push({ entry: child, depth: depth - 1 });
+          pending.push({ entry: child, depth: depth - 1 });
       }
-      for (const child of children) pending.push(child);
     }
     return files;
   });
