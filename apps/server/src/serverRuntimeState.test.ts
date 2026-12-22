@@ -212,6 +212,7 @@ describe("server ownership", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const owner = yield* ServerOwnership.acquireServerOwnership(statePath);
+          assert.isFalse(owner.previousServerDied);
           yield* owner.publish(state);
           const before = yield* fs.readFileString(statePath);
           const refused = yield* ServerOwnership.acquireServerOwnership(statePath).pipe(
@@ -223,7 +224,12 @@ describe("server ownership", () => {
         }),
       );
       assert.isFalse(yield* fs.exists(statePath));
-      yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+      const next = yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+      assert.isFalse(next.previousServerDied);
+      // A killed server never removes its record.
+      yield* fs.writeFileString(statePath, JSON.stringify({ ...state, ownerId: "killed" }));
+      const afterKill = yield* Effect.scoped(ServerOwnership.acquireServerOwnership(statePath));
+      assert.isTrue(afterKill.previousServerDied);
     }).pipe(Effect.provide(layerOwnership)),
   );
 

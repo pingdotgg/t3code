@@ -28,6 +28,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { PreviousServerDied } from "../serverRuntimeState.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   ThreadWorktreeRestore,
@@ -72,8 +73,23 @@ const makeLayer = (options?: {
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
+  /** Attempts the previous server died in, one entry each. */
+  readonly crashedAttempts?: ReadonlyArray<CommandId>;
 }) => {
-  const layerDb = SqlitePersistence.layerMemory;
+  const crashedAttempts = options?.crashedAttempts;
+  const layerDb =
+    crashedAttempts === undefined
+      ? SqlitePersistence.layerMemory
+      : Layer.effectDiscard(
+          Effect.gen(function* () {
+            const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+            yield* Effect.forEach(crashedAttempts, receipts.beginAttempt, { discard: true });
+          }),
+        ).pipe(
+          Layer.provide(CommandReceiptStore.layer),
+          Layer.orDie,
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        );
   const layerSettings = ServerSettings.layerTest(options?.settings);
   const layerCore = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-management-test" },
@@ -102,6 +118,7 @@ const makeLayer = (options?: {
   );
   const base = Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerMgmt).pipe(
     Layer.provideMerge(NodeCrypto.layer),
+    Layer.provide(Layer.succeed(PreviousServerDied, crashedAttempts !== undefined)),
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
 };
@@ -240,9 +257,14 @@ it.effect(
 
 it.effect("rejects a message whose sends keep killing the server, and only that message", () => {
   const threadId = ThreadId.make("thread:crashing-message");
+  const crashing = CommandId.make("command:crashing");
+  const interrupted = CommandId.make("command:interrupted");
   const adapter = makeStubAdapter(codexInstanceId);
   let planning = adapter.getCapabilities();
-  const layer = makeLayer({ adapters: [{ ...adapter, getCapabilities: () => planning }] });
+  const layer = makeLayer({
+    adapters: [{ ...adapter, getCapabilities: () => planning }],
+    crashedAttempts: [crashing, crashing, crashing, interrupted, interrupted],
+  });
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -260,55 +282,52 @@ it.effect("rejects a message whose sends keep killing the server, and only that 
       createdBy: "user",
       creationSource: "mobile",
     });
-    const send = (name: string) =>
+    const send = (commandId: CommandId) =>
       orchestrator.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(`command:${name}`),
+        commandId,
         threadId,
-        messageId: MessageId.make(`message:${name}`),
-        text: name,
+        messageId: MessageId.make(`message:${commandId}`),
+        text: commandId,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "user",
         creationSource: "mobile",
       });
-    // A process that dies leaves its attempt begun and never cleared.
-    const die = (name: string) => receipts.beginAttempt(CommandId.make(`command:${name}`));
 
-    yield* die("crashing");
-    yield* die("crashing");
-    yield* die("crashing");
-    const error = yield* Effect.flip(send("crashing"));
+    const error = yield* Effect.flip(send(crashing));
     expect(error._tag).toBe("OrchestratorCommandPreviouslyRejectedError");
-    expect(yield* Effect.flip(send("crashing"))).toEqual(error);
+    expect(yield* Effect.flip(send(crashing))).toEqual(error);
 
     // An attempt cut off while the server lives, as by a shutdown, starts the count over.
-    yield* die("interrupted");
-    yield* die("interrupted");
     const started = yield* Deferred.make<void>();
     const capabilities = planning;
     planning = Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
-    const cutOff = yield* send("interrupted").pipe(Effect.forkChild);
+    const cutOff = yield* send(interrupted).pipe(Effect.forkChild);
     yield* Deferred.await(started);
     yield* Fiber.interrupt(cutOff);
     planning = capabilities;
-    yield* die("interrupted");
-    yield* send("interrupted");
+    expect(yield* receipts.beginAttempt(interrupted)).toBe(1);
+    yield* send(interrupted);
 
     const { messages } = yield* orchestrator.getThreadProjection(threadId);
-    expect(messages.map((message) => message.text)).toEqual(["interrupted"]);
+    expect(messages.map((message) => message.text)).toEqual([interrupted]);
   }).pipe(Effect.provide(layer));
 });
 
-it.effect("a retry waiting behind another crashed message is not charged for its crash", () => {
+it.effect("a waiting retry is not charged for another message's crash and keeps its place", () => {
+  const commandId = (name: string) => CommandId.make(`command:overlap:${name}`);
+  const threadId = (thread: string) => ThreadId.make(`thread:overlap:${thread}`);
   const adapter = makeStubAdapter(codexInstanceId);
   let planning = adapter.getCapabilities();
-  const layer = makeLayer({ adapters: [{ ...adapter, getCapabilities: () => planning }] });
+  const layer = makeLayer({
+    adapters: [{ ...adapter, getCapabilities: () => planning }],
+    // The crash hit both messages, so either could be its cause.
+    crashedAttempts: [commandId("crashing"), commandId("healthy")],
+  });
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-    const commandId = (name: string) => CommandId.make(`command:overlap:${name}`);
-    const threadId = (thread: string) => ThreadId.make(`thread:overlap:${thread}`);
     const send = (name: string, thread = name) =>
       orchestrator.dispatch({
         type: "message.dispatch",
@@ -321,7 +340,7 @@ it.effect("a retry waiting behind another crashed message is not charged for its
         createdBy: "user",
         creationSource: "mobile",
       });
-    for (const name of ["crashing", "healthy"]) {
+    for (const name of ["crashing", "healthy", "unrelated"]) {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: commandId(`create-${name}`),
@@ -336,8 +355,6 @@ it.effect("a retry waiting behind another crashed message is not charged for its
         createdBy: "user",
         creationSource: "mobile",
       });
-      // The first crash hit both messages, so either could be its cause.
-      yield* receipts.beginAttempt(commandId(name));
     }
 
     const started = yield* Deferred.make<void>();
@@ -351,16 +368,19 @@ it.effect("a retry waiting behind another crashed message is not charged for its
     yield* Deferred.await(started);
     planning = capabilities;
     const healthy = yield* send("healthy").pipe(Effect.forkChild({ startImmediately: true }));
-    // A first send is not held up, and lands after the retry would have if that had not waited.
-    yield* send("first-send", "healthy");
-    // One count from the first crash and one from this probe: the waiting retry added none.
+    const later = yield* send("later", "healthy").pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    // A first send elsewhere is not held up, and gives the two above time to go wrong.
+    yield* send("unrelated");
+    expect(later.pollUnsafe()).toBeUndefined();
+    // One count from the crash and one from this probe: the waiting retry added none.
     expect(yield* receipts.beginAttempt(commandId("healthy"))).toBe(2);
 
     yield* Deferred.succeed(release, undefined);
-    yield* Fiber.join(crashing);
-    yield* Fiber.join(healthy);
+    yield* Effect.forEach([crashing, healthy, later], Fiber.join);
     const { messages } = yield* orchestrator.getThreadProjection(threadId("healthy"));
-    expect(messages.map((message) => message.text)).toEqual(["first-send", "healthy"]);
+    expect(messages.map((message) => message.text)).toEqual(["healthy", "later"]);
   }).pipe(Effect.provide(layer));
 });
 

@@ -31,6 +31,15 @@ export class CommandReceiptStoreReadError extends Schema.TaggedError<CommandRece
   }
 }
 
+export class CommandReceiptStoreListError extends Schema.TaggedError<CommandReceiptStoreListError>()(
+  "CommandReceiptStoreListError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Failed to list unfinished orchestration V2 commands.";
+  }
+}
+
 export const CommandReceiptStoreV2Error = Schema.Union([
   CommandReceiptStoreWriteError,
   CommandReceiptStoreReadError,
@@ -86,10 +95,8 @@ export interface CommandReceiptStoreV2Shape {
   readonly beginAttempt: (
     commandId: CommandId,
   ) => Effect.Effect<number, CommandReceiptStoreV2Error>;
-  /** Whether an attempt is unfinished: cut off with an earlier process, or still running. */
-  readonly hasAttempts: (
-    commandId: CommandId,
-  ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
+  /** Commands with an unfinished attempt; read at startup, those an earlier process cut off. */
+  readonly listAttempted: Effect.Effect<ReadonlyArray<CommandId>, CommandReceiptStoreListError>;
   readonly clearAttempts: (commandId: CommandId) => Effect.Effect<void, CommandReceiptStoreV2Error>;
 }
 
@@ -211,10 +218,9 @@ const layerBase: Layer.Layer<
           .pipe(
             Effect.mapError((cause) => new CommandReceiptStoreWriteError({ commandId, cause })),
           ),
-      hasAttempts: (commandId) =>
-        receipts
-          .hasAttempts({ commandId })
-          .pipe(Effect.mapError((cause) => new CommandReceiptStoreReadError({ commandId, cause }))),
+      listAttempted: receipts.listAttempted.pipe(
+        Effect.mapError((cause) => new CommandReceiptStoreListError({ cause })),
+      ),
       clearAttempts: (commandId) =>
         receipts
           .clearAttempts({ commandId })

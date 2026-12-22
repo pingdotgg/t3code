@@ -133,6 +133,7 @@ import {
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -273,6 +274,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import { PreviousServerDied } from "../serverRuntimeState.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -1028,6 +1030,8 @@ function threadCreateInitialMessage(
 
 /** How often a message may take the server process down before it is rejected. */
 const MAX_CRASHED_MESSAGE_ATTEMPTS = 3;
+/** Clients resend once they reconnect, which they try at least every five minutes. */
+const CRASHED_MESSAGE_RESEND_WINDOW_MS = 10 * 60_000;
 
 // Provider wakes can start follow-up work; monitor updates only report progress.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
@@ -1994,6 +1998,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   >();
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const crashedMessageRetries = yield* Semaphore.make(1);
+  // Only a server that replaces one that died counts attempts, so other sends cost nothing extra.
+  const previousServerDied = yield* PreviousServerDied;
+  const countNewMessagesUntil = previousServerDied
+    ? (yield* Clock.currentTimeMillis) + CRASHED_MESSAGE_RESEND_WINDOW_MS
+    : undefined;
+  const crashedMessages = new Set(
+    previousServerDied
+      ? yield* commandReceipts.listAttempted.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to read the messages a crash cut off", { cause }).pipe(
+              Effect.as([]),
+            ),
+          ),
+        )
+      : [],
+  );
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -19826,7 +19846,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               mapDispatchError(command),
               Effect.flatMap((receipt) => replayCommandReceipt(command, receipt)),
             ),
-      () => commandReceipts.clearAttempts(command.commandId).pipe(Effect.ignore),
+      () =>
+        commandReceipts
+          .clearAttempts(command.commandId)
+          .pipe(
+            Effect.ignore,
+            Effect.andThen(Effect.sync(() => crashedMessages.delete(command.commandId))),
+          ),
     );
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
@@ -19855,32 +19881,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? // An accepted steer's follow-up must keep its command ID usable until it commits.
           command.steerFollowUpOfRunId === undefined
         : command.type === "thread.create" && command.initialMessage !== undefined;
-    if (!limitCrashes || !sendsMessage) return yield* dispatchUnderLocks(command, false);
-    const dispatch = dispatchUnderLocks(command, true);
+    const crashedBefore = limitCrashes && sendsMessage && crashedMessages.has(command.commandId);
+    const countsCrashes =
+      crashedBefore ||
+      (limitCrashes &&
+        sendsMessage &&
+        countNewMessagesUntil !== undefined &&
+        (yield* Clock.currentTimeMillis) < countNewMessagesUntil);
     // A crash counts against every message being handled, whichever caused it. Retrying those one
-    // at a time, queued before any lock or count, charges the next crash only to its cause.
-    const crashedBefore = yield* mapDispatchError(command)(
-      commandReceipts.hasAttempts(command.commandId),
-    );
-    return yield* crashedBefore ? crashedMessageRetries.withPermit(dispatch) : dispatch;
-  });
-
-  const dispatchUnderLocks = Effect.fnUntraced(function* (
-    command: DispatchCommand,
-    limitCrashes: boolean,
-  ) {
+    // at a time, queued before any thread lock or count, charges the next crash only to its cause.
+    const inTurn = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      crashedBefore ? crashedMessageRetries.withPermit(effect) : effect;
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
-      limitCrashes ? dispatchUnlessCrashing(command) : dispatchWithReceiptEffect(command),
+      countsCrashes ? dispatchUnlessCrashing(command) : dispatchWithReceiptEffect(command),
     );
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
-      return yield* nativeImportLocks.withLock(
-        nativeImportProviderThreadId(
-          command.modelSelection.instanceId,
-          command.importedNativeThread.ref,
+      return yield* inTurn(
+        nativeImportLocks.withLock(
+          nativeImportProviderThreadId(
+            command.modelSelection.instanceId,
+            command.importedNativeThread.ref,
+          ),
+          dispatch,
         ),
-        dispatch,
       );
     }
     // A fork holds its source's lock, so a source deletion and its fork never interleave. A
@@ -19929,14 +19954,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
-        mayStartSubagentFollowup(message)
-          ? withSubagentParentLock(message.threadId, dispatch)
-          : dispatch,
+        inTurn(
+          mayStartSubagentFollowup(message)
+            ? withSubagentParentLock(message.threadId, dispatch)
+            : dispatch,
+        ),
       );
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)
-      : dispatch;
+      : inTurn(dispatch);
   });
 
   const interruptRunFollowingRestart: OrchestratorV2Shape["interruptRunFollowingRestart"] =

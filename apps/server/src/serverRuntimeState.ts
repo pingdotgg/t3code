@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -8,6 +9,14 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import packageJson from "../package.json" with { type: "json" };
 import type * as ServerConfig from "./config.ts";
+
+/**
+ * Whether the last server on this state directory left without removing its record: it crashed or
+ * was killed. Stopping a process always kills it on Windows, so a normal quit can look the same.
+ */
+export class PreviousServerDied extends Context.Reference<boolean>("t3/previousServerDied", {
+  defaultValue: () => false,
+}) {}
 
 export const RuntimeConnectTunnel = Schema.Struct({
   pid: Schema.Int,
