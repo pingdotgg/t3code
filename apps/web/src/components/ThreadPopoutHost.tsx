@@ -9,6 +9,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
+import { addAppWindow } from "../lib/documentActivity";
 import { OwnerWindowContext } from "../lib/ownerWindow";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
@@ -102,6 +103,7 @@ function startPopoutWindow(view: Window): () => void {
     moveWorkspaceFocus(direction, undefined, view.document);
   };
   const stops = [
+    addAppWindow(view),
     startWorkspaceFocusIn(view.document),
     registerCommands(commands, { view }),
     // Capture phase, so the key also leaves widgets that swallow keys, such as the terminal.

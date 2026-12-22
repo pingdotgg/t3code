@@ -1,5 +1,7 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { watchAppWindows } from "../lib/documentActivity";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
@@ -45,6 +47,7 @@ const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
 const interactionWatchers = new Set<() => void>();
+let stopWatchingWindows = () => {};
 const INTERACTION_EVENTS = ["pointerdown", "pointermove", "keydown", "wheel"] as const;
 const noteInteraction = () => {
   const now = Date.now();
@@ -56,17 +59,21 @@ const noteInteraction = () => {
 function watchInteraction(resume: () => void): () => void {
   if (interactionWatchers.size === 0) {
     lastInteractedAt = Date.now();
-    for (const event of INTERACTION_EVENTS) {
-      document.addEventListener(event, noteInteraction, { passive: true });
-    }
+    stopWatchingWindows = watchAppWindows((view) => {
+      for (const event of INTERACTION_EVENTS) {
+        view.document.addEventListener(event, noteInteraction, { passive: true });
+      }
+      return () => {
+        for (const event of INTERACTION_EVENTS) {
+          view.document.removeEventListener(event, noteInteraction);
+        }
+      };
+    });
   }
   interactionWatchers.add(resume);
   return () => {
     interactionWatchers.delete(resume);
-    if (interactionWatchers.size > 0) return;
-    for (const event of INTERACTION_EVENTS) {
-      document.removeEventListener(event, noteInteraction);
-    }
+    if (interactionWatchers.size === 0) stopWatchingWindows();
   };
 }
 
@@ -146,11 +153,14 @@ export function useLiveRefresh(
       }
     } else onArrival();
     syncTimer();
-    window.addEventListener("focus", onArrival);
+    const stopWatchingFocus = watchAppWindows((view) => {
+      view.addEventListener("focus", onArrival);
+      return () => view.removeEventListener("focus", onArrival);
+    });
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       clearInterval(timer);
-      window.removeEventListener("focus", onArrival);
+      stopWatchingFocus();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       stopWatchingInteraction();
     };

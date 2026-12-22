@@ -21,6 +21,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { isAppFocused, watchAppWindows } from "./documentActivity";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -147,7 +148,7 @@ function createActivityReport(
     clientId: getClientId(),
     clientKind: resolveClientKind(),
     visible: document.visibilityState === "visible",
-    focused: document.hasFocus(),
+    focused: isAppFocused(),
     recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
     appState: document.visibilityState === "visible" ? "active" : "background",
     scopes,
@@ -334,6 +335,22 @@ export const layer = Layer.effectDiscard(
       }
     };
     const passiveListenerOptions = { passive: true } as const;
+    const watchWindow = (view: Window) => {
+      view.addEventListener("focus", requestReport);
+      view.addEventListener("blur", requestReport);
+      view.addEventListener("pointermove", recordInteraction);
+      view.addEventListener("keydown", recordInteraction);
+      view.addEventListener("wheel", recordInteraction, passiveListenerOptions);
+      view.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+      return () => {
+        view.removeEventListener("focus", requestReport);
+        view.removeEventListener("blur", requestReport);
+        view.removeEventListener("pointermove", recordInteraction);
+        view.removeEventListener("keydown", recordInteraction);
+        view.removeEventListener("wheel", recordInteraction);
+        view.removeEventListener("touchstart", recordInteraction);
+      };
+    };
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
@@ -608,15 +625,10 @@ export const layer = Layer.effectDiscard(
       Effect.sync(() => {
         retainedScopeListeners.add(requestReport);
         document.addEventListener("visibilitychange", handleVisibilityChange);
-        window.addEventListener("focus", requestReport);
-        window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        return watchAppWindows(watchWindow);
       }),
-      () =>
+      (stopWatchingWindows) =>
         Effect.sync(() => {
           disposed = true;
           cancelAllPendingRetries();
@@ -625,13 +637,8 @@ export const layer = Layer.effectDiscard(
           }
           retainedScopeListeners.delete(requestReport);
           document.removeEventListener("visibilitychange", handleVisibilityChange);
-          window.removeEventListener("focus", requestReport);
-          window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pointermove", recordInteraction);
-          window.removeEventListener("keydown", recordInteraction);
-          window.removeEventListener("wheel", recordInteraction);
-          window.removeEventListener("touchstart", recordInteraction);
+          stopWatchingWindows();
         }),
     );
 

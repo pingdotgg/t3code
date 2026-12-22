@@ -69,6 +69,39 @@ export function subscribeDocumentActivity(listener: () => void, view?: Window): 
   };
 }
 
+// The windows this page draws besides its own: its thread pop-outs.
+const popoutWindows = new Set<Window>();
+type WatchWindow = (view: Window) => () => void;
+const windowWatches = new Map<WatchWindow, Map<Window, () => void>>();
+
+/** Counts `view` as part of the app, so working in it is not being away. */
+export function addAppWindow(view: Window): () => void {
+  popoutWindows.add(view);
+  for (const [watch, stops] of windowWatches) stops.set(view, watch(view));
+  return () => {
+    popoutWindows.delete(view);
+    for (const stops of windowWatches.values()) {
+      stops.get(view)?.();
+      stops.delete(view);
+    }
+  };
+}
+
+/** Runs `watch` on this page's window and on every pop-out, now and as they open. */
+export function watchAppWindows(watch: WatchWindow): () => void {
+  const stops = new Map([window, ...popoutWindows].map((view) => [view, watch(view)] as const));
+  windowWatches.set(watch, stops);
+  return () => {
+    windowWatches.delete(watch);
+    for (const stop of stops.values()) stop();
+  };
+}
+
+/** Whether any of the app's windows has the keyboard. */
+export function isAppFocused(): boolean {
+  return document.hasFocus() || [...popoutWindows].some((view) => view.document.hasFocus());
+}
+
 /**
  * Fires on every window focus and every switch to a visible tab. Unlike
  * `subscribeDocumentActivity` it does not wait for the cached activity to flip:
@@ -80,10 +113,13 @@ export function subscribeDocumentReturn(listener: () => void): () => void {
   const handleVisibilityChange = () => {
     if (document.visibilityState === "visible") listener();
   };
-  window.addEventListener("focus", listener);
+  const stopWatchingFocus = watchAppWindows((view) => {
+    view.addEventListener("focus", listener);
+    return () => view.removeEventListener("focus", listener);
+  });
   document.addEventListener("visibilitychange", handleVisibilityChange);
   return () => {
-    window.removeEventListener("focus", listener);
+    stopWatchingFocus();
     document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
 }
