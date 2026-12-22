@@ -140,7 +140,7 @@ const fromLinkError = (error: PeerLinkError) =>
       });
 
 /** A peer whose links are off, by policy or an older one's Labs beta. Not final: a task there resumes once they are on. */
-const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
+const linkedEnvironmentsOffThere = new PeerCallNotSent({
   code: "orchestration_error",
   message:
     "The linked environment has linked environments turned off, by its organization's policy or, on an older version, in its Settings → Labs.",
@@ -221,7 +221,7 @@ const make = Effect.gen(function* () {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
-        return yield* new OrchestratorMcpFailure({
+        return yield* new PeerCallNotSent({
           code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
           message:
             initialized.status === 401

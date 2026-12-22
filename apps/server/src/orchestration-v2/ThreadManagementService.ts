@@ -91,6 +91,7 @@ import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
+import { stoppedRemoteWork } from "./remoteTaskWork.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -2298,9 +2299,10 @@ const make = Effect.gen(function* () {
                 taskId: task.id,
                 status: "interrupted",
                 result:
-                  input.reason === undefined
+                  (input.reason === undefined
                     ? "Stopped with its parent."
-                    : `Stopped with its parent: ${input.reason}`,
+                    : `Stopped with its parent: ${input.reason}`) +
+                  stoppedRemoteWork(task.remoteChild),
               }
             : {
                 type: "delegated_task.remote.stop",

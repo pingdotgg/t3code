@@ -230,10 +230,11 @@ const make = Effect.gen(function* () {
       Effect.mapError(() => failed("The thread's runs could not be read.")),
       Effect.flatMap(({ runs }) => {
         const run = runs.find((candidate) => candidate.id === runId);
-        return run !== undefined &&
-          !runs.some((later) => later.ordinal > run.ordinal && later.startedAt !== null)
-          ? Effect.void
-          : refused("The thread went on with a later message, which changes the same checkout.");
+        // Cancelled in the queue, it did nothing, and the checkout holds another run's work.
+        if (run === undefined || run.startedAt === null) return refused("It never started there.");
+        return runs.some((later) => later.ordinal > run.ordinal && later.startedAt !== null)
+          ? refused("The thread went on with a later message, which changes the same checkout.")
+          : Effect.void;
       }),
     );
     yield* refuseLaterWork;
