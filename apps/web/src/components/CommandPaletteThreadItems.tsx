@@ -1,13 +1,14 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
+  leadFor,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
-  isStrongMessageMatch,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   rankMessageMatches,
@@ -315,13 +316,10 @@ export function useCommandPaletteThreadItems(input: {
     PALETTE_MESSAGE_LIMIT,
     {
       locked: hasInteractedWithResults || messageSearch.isSettled,
-      canLead: (value) =>
-        isStrongMessageMatch(
-          messageItemByValue.get(value)?.threadContentMatch,
-          messageSearch.query,
-          threadSearchQuery,
-        ),
-      isOpen: (value) => messageItemByValue.get(value)?.secondary === true,
+      canLead: (value) => {
+        const item = messageItemByValue.get(value);
+        return !item?.secondary && isMessageWordMatch(item?.threadContentMatch.quality);
+      },
     },
   );
   if (order !== shownOrder) setShownOrder(order);
@@ -332,7 +330,7 @@ export function useCommandPaletteThreadItems(input: {
   return {
     threadItems,
     threadMessageItems,
-    leadingMessageValue: order.lead,
+    leadingMessageValue: leadFor(order, threadSearchQuery),
     now,
     isSearchPending: messageSearch.isPending,
     isSearchFailed: messageSearch.failed,

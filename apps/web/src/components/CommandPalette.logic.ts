@@ -625,7 +625,7 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
-    /** The value of the message item that leads; see `nextShownOrder`. */
+    /** The value of the message item that leads; see `leadFor`. */
     leadingMessageValue?: string | null;
     now?: number;
   },
@@ -767,8 +767,6 @@ export function filterCommandPaletteGroups(
       ? undefined
       : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
   const otherMessages = unlistedMessages.filter((item) => item !== lead);
-  // The open thread stays last, even when its title matches.
-  const trails = (item: PaletteItem) => (item.secondary ?? false) || contextOnly.has(item.value);
   const label = resolve(msg("In messages"));
   return [
     ...wholeNames,
@@ -776,7 +774,7 @@ export function filterCommandPaletteGroups(
     ...groups.map((group) =>
       lead === undefined || group.value !== "threads-search"
         ? group
-        : { ...group, items: insertLead(group.items, lead, trails) },
+        : { ...group, items: insertLead(group.items, lead, (item) => contextOnly.has(item.value)) },
     ),
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]

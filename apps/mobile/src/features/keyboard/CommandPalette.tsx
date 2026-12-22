@@ -4,6 +4,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { useNavigation } from "@react-navigation/native";
 import {
   filterSearchableThreads,
+  leadFor,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -11,7 +12,7 @@ import {
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import {
   foldSearchQuery,
-  isStrongMessageMatch,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   projectSearchPathTerm,
   rankMessageMatches,
@@ -636,13 +637,14 @@ export function CommandPalette(props: {
     PALETTE_MESSAGE_LIMIT,
     {
       locked: selection !== null || search.isSettled,
-      canLead: (key) => isStrongMessageMatch(contentMatchByKey.get(key), search.query, query),
-      isOpen: (key) =>
-        activeThread != null &&
-        key === scopedThreadKey(activeThread.environmentId, activeThread.id),
+      canLead: (key) =>
+        isMessageWordMatch(contentMatchByKey.get(key)?.quality) &&
+        (activeThread == null ||
+          key !== scopedThreadKey(activeThread.environmentId, activeThread.id)),
     },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, query);
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
     [messageOrder.keys, messageOrder.shown],
@@ -654,23 +656,14 @@ export function CommandPalette(props: {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
-      messageOrder.lead,
+      leadKey,
     );
     // Recent threads leave out the open one, which would always lead them.
     const activeKey = activeThread
       ? scopedThreadKey(activeThread.environmentId, activeThread.id)
       : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [
-    activeThread,
-    contentMatchByKey,
-    items,
-    messageMatchKeys,
-    messageOrder.lead,
-    now,
-    query,
-    search.query,
-  ]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
   const runResult = (item: CommandPaletteResult) => {
     const thread =
       item.kind === "thread" && query.trim() && !query.startsWith(">")

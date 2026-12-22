@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   foldSearchQuery,
-  isStrongMessageMatch,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   rankMessageMatches,
   type ThreadSearchSubject,
@@ -28,8 +28,12 @@ import * as ProjectStore from "../../apps/server/src/orchestration-v2/ProjectSto
 import * as ThreadSearch from "../../apps/server/src/orchestration-v2/ThreadSearch.ts";
 import * as SqlitePersistence from "../../apps/server/src/persistence/Sqlite.ts";
 import { presentThreadShell } from "../../packages/client-runtime/src/state/models.ts";
-import { searchThreadList } from "../../packages/client-runtime/src/state/threadList.ts";
 import {
+  canLeadThreadList,
+  searchThreadList,
+} from "../../packages/client-runtime/src/state/threadList.ts";
+import {
+  leadFor,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -225,19 +229,17 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
     matches.map((match) => [match.threadId, match]),
   );
   // One machine that answers once, before the user moves into the rows.
-  const shownOrder = (ranked: typeof matches, limit: number) =>
-    nextShownOrder(
-      null,
-      query,
-      ranked.map((match) => match.threadId),
-      limit,
-      {
-        canLead: (id) => isStrongMessageMatch(matchByThread.get(id), query, query),
-        isOpen: (id) => openTitles.has(id),
-      },
-    );
-  const palette = shownOrder(rankMessages({ withoutTitleMatches: true }), PALETTE_MESSAGE_LIMIT);
-  const messageKeys = palette.keys.slice(0, palette.shown);
+  const shownOrder = (ranked: typeof matches, limit: number, canLead: (id: string) => boolean) => {
+    const ids = ranked.map((match) => match.threadId);
+    const order = nextShownOrder(null, query, ids, limit, { canLead });
+    return { ids: order.keys.slice(0, order.shown), lead: leadFor(order, query) };
+  };
+  const palette = shownOrder(
+    rankMessages({ withoutTitleMatches: true }),
+    PALETTE_MESSAGE_LIMIT,
+    (id) => !openTitles.has(id) && isMessageWordMatch(matchByThread.get(id)?.quality),
+  );
+  const messageKeys = palette.ids;
   const projectTitles = [...new Set(entry.threads.map((thread) => thread.project))];
 
   const webThreads = threads.map((thread) => ({
@@ -313,12 +315,21 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       run: () => undefined,
     })),
   ];
-  const listOrder = shownOrder(rankMessages({ picks: false }), Number.POSITIVE_INFINITY);
+  const [openThread] = openTitles;
+  const listOrder = shownOrder(rankMessages({ picks: false }), Number.POSITIVE_INFINITY, (id) =>
+    canLeadThreadList({
+      match: { ...matchByThread.get(id)!, environmentId },
+      subject: subjects.get(ThreadId.make(id)),
+      openThreadKey: openThread === undefined ? null : `${environmentId}:${openThread}`,
+      query,
+      now: nowMs,
+    }),
+  );
   const list = searchThreadList(
     threads,
     query,
     new Map(
-      listOrder.keys.map((id) => [
+      listOrder.ids.map((id) => [
         threadSearchMatchKey({ environmentId, threadId: ThreadId.make(id) }),
         { leads: id === listOrder.lead },
       ]),

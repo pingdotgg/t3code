@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   buildThreadListItems,
+  canLeadThreadList,
   buildThreadListRowItems,
   getThreadListOrderedSection,
   resolveOlderSettledScopes,
@@ -40,6 +41,7 @@ import {
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  leadFor,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
@@ -76,11 +78,7 @@ import {
   type ProjectId,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import {
-  foldSearchQuery,
-  isStrongMessageMatch,
-  rankMessageMatches,
-} from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import {
   useCallback,
@@ -487,18 +485,22 @@ function useThreadListSearchMatches(input: {
     [projectRefs],
   );
   const search = useThreadSearch(input.environmentIds, input.query, scope);
+  const subjectByKey = useMemo(
+    () =>
+      new Map(
+        filterSearchableThreads(threads).map((thread) => [
+          threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+          threadSearchSubject(
+            thread,
+            projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+            environmentLabelById?.get(thread.environmentId) ?? null,
+          ),
+        ]),
+      ),
+    [environmentLabelById, projectTitleByKey, threads],
+  );
   const rankedKeys = useMemo(() => {
     if (search.matches.length === 0) return [];
-    const subjectByKey = new Map(
-      filterSearchableThreads(threads).map((thread) => [
-        threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-        threadSearchSubject(
-          thread,
-          projectTitleByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-          environmentLabelById?.get(thread.environmentId) ?? null,
-        ),
-      ]),
-    );
     return rankMessageMatches(
       search.matches,
       (match) => subjectByKey.get(threadSearchMatchKey(match)),
@@ -506,32 +508,33 @@ function useThreadListSearchMatches(input: {
       now,
       { picks: false },
     ).map(threadSearchMatchKey);
-  }, [environmentLabelById, now, projectTitleByKey, search.matches, search.query, threads]);
+  }, [now, search.matches, search.query, subjectByKey]);
   const matchByKey = useMemo(
     () => new Map(search.matches.map((match) => [threadSearchMatchKey(match), match])),
     [search.matches],
   );
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
-    canLead: (key) => isStrongMessageMatch(matchByKey.get(key), search.query, input.query),
-    isOpen: (key) => {
-      const match = matchByKey.get(key);
-      return (
-        match !== undefined &&
-        `${match.environmentId}:${match.threadId}` === input.selectedThreadKey
-      );
-    },
+    canLead: (key) =>
+      canLeadThreadList({
+        match: matchByKey.get(key),
+        subject: subjectByKey.get(key),
+        openThreadKey: input.selectedThreadKey,
+        query: search.query,
+        now,
+      }),
   });
   if (order !== shownOrder) setShownOrder(order);
+  const leadKey = leadFor(order, input.query);
   const searchMatches = useMemo(() => {
     if (order.keys.length === 0) return NO_MATCHES;
     return new Map(
       order.keys.flatMap((key) => {
         const match = matchByKey.get(key);
-        return match ? [[key, { ...match, leads: key === order.lead }] as const] : [];
+        return match ? [[key, { ...match, leads: key === leadKey }] as const] : [];
       }),
     );
-  }, [order, matchByKey]);
+  }, [leadKey, matchByKey, order]);
   return { search, searchMatches };
 }
 

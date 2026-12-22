@@ -12,6 +12,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   claimThreadOpen,
   filterSearchableThreads,
+  leadFor,
   nextShownOrder,
   threadSearchSubject,
   type EnvironmentThreadSearchMatch,
@@ -25,7 +26,7 @@ import {
 } from "@t3tools/contracts";
 import {
   foldSearchQuery,
-  isStrongMessageMatch,
+  isMessageWordMatch,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   projectSearchPathTerm,
@@ -700,12 +701,13 @@ function OpenCommandPaletteContent() {
     PALETTE_MESSAGE_LIMIT,
     {
       locked: selection !== null || search.isSettled,
-      canLead: (key) => isStrongMessageMatch(contentMatchByKey.get(key), search.query, query),
-      isOpen: (key) =>
-        activeThread != null && key === scopedKey(activeThread.environmentId, activeThread.id),
+      canLead: (key) =>
+        isMessageWordMatch(contentMatchByKey.get(key)?.quality) &&
+        (activeThread == null || key !== scopedKey(activeThread.environmentId, activeThread.id)),
     },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, query);
 
   const messageMatchKeys = useMemo(
     () => messageOrder.keys.slice(0, messageOrder.shown),
@@ -719,20 +721,11 @@ function OpenCommandPaletteContent() {
       messageMatchKeys,
       now,
       search.query === query.trim() ? contentMatchByKey : undefined,
-      messageOrder.lead,
+      leadKey,
     );
     const activeKey = activeThread ? scopedKey(activeThread.environmentId, activeThread.id) : null;
     return query.trim() ? ranked : ranked.filter((item) => item.key !== activeKey);
-  }, [
-    activeThread,
-    contentMatchByKey,
-    items,
-    messageMatchKeys,
-    messageOrder.lead,
-    now,
-    query,
-    search.query,
-  ]);
+  }, [activeThread, contentMatchByKey, items, messageMatchKeys, leadKey, now, query, search.query]);
 
   const selectedIndex = Math.max(
     0,

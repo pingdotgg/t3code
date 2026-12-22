@@ -101,6 +101,31 @@ export const cases: ReadonlyArray<SearchCase> = [
     expect: { thread: "Model rollout", within: VISIBLE_ROWS },
   },
   {
+    id: "project-thread-mentions-it-too",
+    kind: "bad",
+    source: "Review of #62632: a project's own thread that says its name must not use up the row.",
+    query: "acmelytics",
+    threads: [
+      ...dashboardThreads,
+      {
+        title: "Homepage defaults",
+        project: "acmelytics",
+        messages: [
+          "Check the acmelytics homepage.",
+          "Does acmelytics load?",
+          "acmelytics is slow.",
+        ],
+      },
+      {
+        title: "Model rollout",
+        project: "ops",
+        daysAgo: 1,
+        messages: ["Update Acmelytics to include the new models."],
+      },
+    ],
+    expect: { thread: "Model rollout", within: VISIBLE_ROWS },
+  },
+  {
     id: "mention-of-a-machine",
     kind: "bad",
     source: "The same report: a machine's name matches every thread on it, as a project's does.",
@@ -139,6 +164,22 @@ export const cases: ReadonlyArray<SearchCase> = [
       })),
     ],
     expect: { thread: "Default model visibility", within: 4 },
+  },
+  {
+    id: "weak-titles-stay-below-project-threads",
+    kind: "guard",
+    source: "Review of #62632: the leading row must not reorder the threads around it.",
+    query: "rust",
+    threads: [
+      ...inProject("rust", ["Port the parser", "Speed up the build"]),
+      ...Array.from({ length: 5 }, (_, index) => ({
+        title: `Browser trust ${index + 1}`,
+        project: "ops",
+        daysAgo: 20 + index,
+      })),
+      { title: "Pick a language", project: "ops", daysAgo: 1, messages: ["Should we use Rust?"] },
+    ],
+    expect: { thread: "Port the parser", within: 4, above: "Browser trust 1" },
   },
   {
     id: "title-before-mention",

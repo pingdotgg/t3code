@@ -440,7 +440,7 @@ export interface ShownOrder {
   readonly keys: ReadonlyArray<string>;
   /** How many of `keys` are on screen; only those hold their places. */
   readonly shown: number;
-  /** The match listed above threads matched only by project or environment name. */
+  /** The match that leads; see `leadFor`. */
   readonly lead: string | null;
 }
 
@@ -454,15 +454,22 @@ const LATE_ROOM = 3;
 export const THREAD_SEARCH_SETTLE_MS = 250;
 
 /**
- * `rows` with the leading message match above those that trail it: threads matched only by project
- * or environment name, and in a palette the open one.
+ * The message match to list above threads matched only by project or environment name, or null
+ * while the results on screen are for another query than `typed`. Keeping it for a longer query
+ * could drop it after the user has moved into the rows below, which would then move.
  */
+export function leadFor(order: ShownOrder, typed: string): string | null {
+  return order.query === typed.trim() ? order.lead : null;
+}
+
+/** `rows` with `lead` above the first one matched only by name. The other rows keep their order. */
 export function insertLead<T>(
   rows: ReadonlyArray<T>,
   lead: T,
-  trails: (row: T) => boolean,
+  onlyByName: (row: T) => boolean,
 ): ReadonlyArray<T> {
-  return [...rows.filter((row) => !trails(row)), lead, ...rows.filter(trails)];
+  const at = rows.findIndex(onlyByName);
+  return at === -1 ? rows : [...rows.slice(0, at), lead, ...rows.slice(at)];
 }
 
 /**
@@ -477,18 +484,14 @@ export function nextShownOrder(
   limit: number,
   options?: {
     readonly locked?: boolean;
+    /** Whether a match may lead: a word match in another thread than the open and listed ones. */
     readonly canLead?: (key: string) => boolean;
-    /** The open thread is never chosen: the user searches for another one. */
-    readonly isOpen?: (key: string) => boolean;
   },
 ): ShownOrder {
   const locked = options?.locked ?? previous?.query === query;
+  const heldLead = previous?.query === query ? previous.lead : null;
   const lead =
-    ranked.find(
-      (key) =>
-        (locked ? key === previous?.lead : options?.isOpen?.(key) !== true) &&
-        options?.canLead?.(key) === true,
-    ) ?? null;
+    ranked.find((key) => (locked ? key === heldLead : options?.canLead?.(key) === true)) ?? null;
   if (previous?.query !== query || options?.locked === false) {
     const shown = Math.min(limit, ranked.length);
     if (

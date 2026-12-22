@@ -18,6 +18,7 @@ import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
   makeThreadSearchKey,
+  leadFor,
   nextShownOrder,
   type ShownOrder,
   threadSearchMatchKey,
@@ -313,34 +314,22 @@ it("reranks freely while nextShownOrder is unlocked, then locks on settlement", 
   expect(locked.keys[10]).toBe("c0");
 });
 
-it("chooses the leading match only while unlocked, so a late one cannot move the rows below it", () => {
+it("holds the leading match once locked, and never adds one above rows the user moved into", () => {
   const canLead = (key: string) => key !== "weak";
-  const lead = (previous: ShownOrder | null, query: string, ranked: string[], locked: boolean) =>
+  const next = (previous: ShownOrder | null, query: string, ranked: string[], locked: boolean) =>
     nextShownOrder(previous, query, ranked, 10, { locked, canLead });
 
-  const fast = lead(null, "acme", ["a"], false);
+  const fast = next(null, "acme", ["weak", "a"], false);
   expect(fast.lead).toBe("a");
-  expect(lead(fast, "acme", ["b", "a"], false).lead).toBe("b");
-  expect(lead(fast, "acme", ["b", "a"], true).lead).toBe("a");
+  expect(next(fast, "acme", ["b", "a"], false).lead).toBe("b");
+  expect(next(fast, "acme", ["b", "a"], true).lead).toBe("a");
+  const none = next(null, "acme", ["weak"], false);
+  expect(next(none, "acme", ["b", "weak"], true).lead).toBeNull();
 
-  // Neither a weak match nor rows the user already moved into leave room for a late one.
-  const weak = lead(null, "acme", ["weak"], false);
-  expect(weak.lead).toBeNull();
-  expect(lead(weak, "acme", ["b", "weak"], true).lead).toBeNull();
-  expect(lead(null, "acme", ["b"], true).lead).toBeNull();
-
-  // The open thread never takes the place of the one being looked for, but opening the lead keeps it.
-  const isOpen = (key: string) => key === "a";
-  const options = { canLead, isOpen };
-  expect(nextShownOrder(null, "acme", ["a", "b"], 10, { ...options, locked: false }).lead).toBe(
-    "b",
-  );
-  expect(nextShownOrder(fast, "acme", ["a", "b"], 10, { ...options, locked: true }).lead).toBe("a");
-
-  // Results for a shorter query stay up while the next ones load; a lead they no longer hold drops.
-  expect(nextShownOrder(fast, "acme", ["a"], 10, { locked: true, canLead: () => false }).lead).toBe(
-    null,
-  );
+  // A longer query hides it at once, and results that arrive after the user moved bring none back.
+  expect(leadFor(fast, "acme ")).toBe("a");
+  expect(leadFor(fast, "acmel")).toBeNull();
+  expect(next(fast, "acmel", ["a"], true).lead).toBeNull();
 });
 
 it("marks untouched automated threads and settled/pinned flags in subjects", () => {

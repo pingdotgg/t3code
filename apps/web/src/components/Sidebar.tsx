@@ -43,6 +43,7 @@ import {
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
+  canLeadThreadList,
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
@@ -55,16 +56,13 @@ import {
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
+  leadFor,
   nextShownOrder,
   threadSearchMatchKey,
   threadSearchSubject,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import {
-  foldSearchQuery,
-  isStrongMessageMatch,
-  rankMessageMatches,
-} from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
@@ -1564,24 +1562,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             thread,
           ]),
         );
+  const searchSubjectOf = (key: string) => {
+    const thread = threadByMatchKey?.get(key);
+    return thread
+      ? threadSearchSubject(
+          thread,
+          searchProjectTitleOf(thread),
+          searchEnvironmentLabelOf?.(thread),
+        )
+      : undefined;
+  };
+  // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.
+  const searchRankedAt = Date.now();
   const rankedServerMatches =
     threadByMatchKey === null
       ? []
       : rankMessageMatches(
           threadSearch.matches,
-          (match) => {
-            const thread = threadByMatchKey.get(threadSearchMatchKey(match));
-            return thread
-              ? threadSearchSubject(
-                  thread,
-                  searchProjectTitleOf(thread),
-                  searchEnvironmentLabelOf?.(thread),
-                )
-              : undefined;
-          },
+          (match) => searchSubjectOf(threadSearchMatchKey(match)),
           foldSearchQuery(threadSearchQuery),
-          // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.
-          Date.now(),
+          searchRankedAt,
           // A list filter, as on mobile: a pick would move rows unexplained.
           { picks: false },
         );
@@ -1597,21 +1597,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     {
       locked: isSearchHighlightMoved || threadSearch.isSettled,
       canLead: (key) =>
-        isStrongMessageMatch(serverMatchByKey.get(key), threadSearch.query, threadSearchQuery),
-      isOpen: (key) => {
-        const match = serverMatchByKey.get(key);
-        return (
-          match !== undefined &&
-          scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)) === routeRowThreadKey
-        );
-      },
+        canLeadThreadList({
+          match: serverMatchByKey.get(key),
+          subject: searchSubjectOf(key),
+          openThreadKey: routeRowThreadKey,
+          query: threadSearch.query,
+          now: searchRankedAt,
+        }),
     },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
+  const leadKey = leadFor(messageOrder, threadSearchQuery);
   const { results: threadSearchResults, contentMatches: threadContentResults } = searchThreadList(
     searchCandidates,
     threadSearchQuery,
-    new Map(messageOrder.keys.map((key) => [key, { leads: key === messageOrder.lead }])),
+    new Map(messageOrder.keys.map((key) => [key, { leads: key === leadKey }])),
     undefined,
     {
       projectTitleOf: searchProjectTitleOf,

@@ -1463,6 +1463,11 @@ const MESSAGE_NEAR_BONUS = 0.1;
 // About what a result row shows.
 const MESSAGE_NEAR_SPAN = 60;
 
+/** Holds the query's words, not just part of one. Older servers send no quality; theirs count as words. */
+export function isMessageWordMatch(quality: number | undefined): boolean {
+  return (quality ?? 1) >= MESSAGE_PREFIX;
+}
+
 export function isMessagePhraseMatch(quality: number | undefined): boolean {
   return (quality ?? 0) >= 1 + MESSAGE_PHRASE_BONUS;
 }
@@ -2717,24 +2722,6 @@ export const PALETTE_THREAD_LIMIT = 20;
 export const PALETTE_MESSAGE_LIMIT = 10;
 /** Next to matching threads, other groups show only their best few rows. */
 export const PALETTE_SECONDARY_LIMIT = 3;
-
-/**
- * Whether a message match found for `foundFor` holds the words of `query`, not just part of one.
- * Results stay on screen while a longer query loads, so for another query the snippet decides.
- */
-export function isStrongMessageMatch(
-  match: { readonly snippet: string; readonly quality?: number | undefined } | undefined,
-  foundFor: string,
-  query: string,
-): boolean {
-  if (match === undefined) return false;
-  const quality =
-    foundFor === query.trim()
-      ? // Older servers send no quality; their matches count as words.
-        (match.quality ?? 1)
-      : (messageMatcher(query)(match.snippet)?.quality ?? 0);
-  return quality >= MESSAGE_PREFIX;
-}
 
 export function isWholeNameMatch(quality: number): boolean {
   return quality >= WHOLE_NAME;

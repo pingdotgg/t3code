@@ -51,7 +51,7 @@ export function filterCommandPaletteItems(
   messageMatchKeys: ReadonlyArray<string>,
   now = Date.now(),
   currentMessageMatches?: ReadonlyMap<string, { readonly quality?: number | undefined }>,
-  /** The key of the message match that leads; see `nextShownOrder`. */
+  /** The key of the message match that leads; see `leadFor`. */
   leadKey: string | null = null,
 ): CommandPaletteResult[] {
   const actionsOnly = query.startsWith(">");
@@ -130,17 +130,10 @@ export function filterCommandPaletteItems(
     ? fromMessages.find((item) => item.key === leadKey)
     : undefined;
   if (lead === undefined) return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
-  const firstThread = ranked.findIndex((item) => item.kind === "thread");
-  const threads = ranked.filter((item) => item.kind === "thread");
-  // The open thread stays last among the threads, even when its title matches.
-  const trails = (item: CommandPaletteResult) =>
-    item.secondary === true || item.contextOnly === true;
   return [
     ...wholeNames,
     ...phrases,
-    ...ranked.slice(0, firstThread),
-    ...insertLead(threads, { ...lead, leads: true }, trails),
-    ...ranked.slice(firstThread + threads.length),
+    ...insertLead(ranked, { ...lead, leads: true }, (item) => item.contextOnly === true),
     ...fromMessages.filter((item) => item !== lead),
   ];
 }

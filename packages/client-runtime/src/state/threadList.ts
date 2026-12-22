@@ -1,5 +1,11 @@
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
-import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import {
+  foldSearchQuery,
+  isMessageWordMatch,
+  rankSearchItems,
+  scoreThreadSearch,
+  type ThreadSearchSubject,
+} from "@t3tools/shared/paletteSearch";
 
 import { scopeThreadRef, scopedThreadKey } from "../environment/scoped.ts";
 import { threadKey as threadEntityKey } from "./entities.ts";
@@ -15,6 +21,7 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ThreadSearchShell,
+  type EnvironmentThreadSearchMatch,
 } from "./threadSearch.ts";
 import { adjacentGroupMembers, placePinnedGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -441,7 +448,7 @@ export function deriveThreadListShelves<
   };
 }
 
-/** Message matches by `threadSearchMatchKey`, best first; `leads` marks `ShownOrder.lead`. */
+/** Message matches by `threadSearchMatchKey`, best first; `leads` marks `leadFor`. */
 export type ThreadListMessageMatches = ReadonlyMap<string, { readonly leads?: boolean }>;
 
 export interface ThreadListSearchOptions<T> {
@@ -520,6 +527,30 @@ export function searchThreadList<
     ],
     contentMatches,
   };
+}
+
+/**
+ * Whether a message match may lead a thread list (`nextShownOrder`'s `canLead`): not one for the
+ * open thread, nor for a thread the list already shows for its title, links, project or environment.
+ */
+export function canLeadThreadList(input: {
+  readonly match: EnvironmentThreadSearchMatch | undefined;
+  readonly subject: ThreadSearchSubject | undefined;
+  readonly openThreadKey: string | null;
+  readonly query: string;
+  readonly now: number;
+}): boolean {
+  const { match, subject } = input;
+  return (
+    match !== undefined &&
+    subject !== undefined &&
+    isMessageWordMatch(match.quality) &&
+    scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)) !== input.openThreadKey &&
+    scoreThreadSearch(foldSearchQuery(input.query), subject, input.now, {
+      typos: true,
+      picks: false,
+    }) === null
+  );
 }
 
 /** The thread list's older-settled scope per environment: its scoped projects, or every project. */
