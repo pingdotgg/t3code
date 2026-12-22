@@ -176,6 +176,10 @@
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
     },
+    "./swarm": {
+      "types": "./src/swarm.ts",
+      "default": "./src/swarm.ts"
+    },
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
@@ -503,6 +507,10 @@
     "./state/terminal": {
       "types": "./src/state/terminal.ts",
       "default": "./src/state/terminal.ts"
+    },
+    "./state/swarms": {
+      "types": "./src/state/swarms.ts",
+      "default": "./src/state/swarms.ts"
     },
     "./state/threads": {
       "types": "./src/state/threads.ts",

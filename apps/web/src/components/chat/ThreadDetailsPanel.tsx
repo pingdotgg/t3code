@@ -33,6 +33,7 @@ import {
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
 import { ThreadDetailsThreadUsage, useThreadUsage } from "./ThreadDetailsThreadUsage";
+import { ThreadDetailsSwarm } from "./ThreadDetailsSwarm";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -360,12 +361,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             ) : null,
           relationships:
             density === "full" && !props.draftId && (visible.lineage || visible.sideChats) ? (
-              <ThreadRelationshipsPanel
-                environmentId={props.environmentId}
-                threadId={props.threadId}
-                showLineage={visible.lineage}
-                showSideChats={visible.sideChats}
-              />
+              <>
+                {visible.lineage ? <ThreadDetailsSwarm threadRef={activeThreadRef} /> : null}
+                <ThreadRelationshipsPanel
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  showLineage={visible.lineage}
+                  showSideChats={visible.sideChats}
+                />
+              </>
             ) : null,
           threadUsage: usageBesideChat ? null : threadUsage,
           mcp:

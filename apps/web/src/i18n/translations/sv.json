@@ -6576,6 +6576,8 @@
   "8199deb7ae65312b": "Överordnad tråd",
   "0e6e50ef4a7327bf": "Steg i arbetsflödeskörningen",
   "dbd3febb5f3e109a": "Öppna körning",
+  "b9e7f6f51311ed68": "Agent i Swarm",
+  "8f189594b7042909": "Öppna Swarm",
   "687716a9a272fdbc": ["Kunde inte ladda ned ", ["name"]],
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
   "e4213495c52a2956": "Det gick inte att avbryta den aktuella omgången.",
@@ -8346,7 +8348,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8355,7 +8361,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10697,6 +10707,10 @@
   ],
   "159ddd0d146a0f22": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter. Klicka för att sluta.",
   "1cbc8b5db51b4c77": "Merga",
+  "df86d0973b334280": "Behöver ditt godkännande",
+  "05cc69253c973f86": "Behöver ditt svar",
+  "9ee59ea32d0005e8": "Arbetar",
+  "8fbe592997cffd38": "Avslutad",
   "9f6da3c4955bdd3a": "Inte påbörjad",
   "8e87a705b94895b2": "Pågår",
   "923f23c203c37117": "Uppgifter",
@@ -13590,7 +13604,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -15249,7 +15273,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15281,10 +15312,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15724,6 +15769,7 @@
   "2d287723ff1c491a": [["provider"], "-instansen '", ["instanceId"], "' lades till."],
   "df0b1926f0b24578": "Lägg till leverantör",
   "c269e209043238c5": "Visa mer",
+  "43af778145e4d6d5": "Tillbaka till Swarm",
   "f26ff5861e819ae9": "Fler leverantörer",
   "b52d5696e3dd83ca": "Ange manuellt",
   "c3f9fa259cdecbbd": ["Kör en installerad ACP-fil på ", ["environment"], "."],
@@ -15966,7 +16012,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -16766,11 +16821,24 @@
   "5d425a19a50fc757": "Period för processhistorik",
   "2c6975d322e1d722": ["Kontrollerad ", ["time"]],
   "bf3621567e07d001": "1 call",
-  "0df1ac21d11c5530": [{ "i": 1, "v": "v" }, " calls"],
+  "0df1ac21d11c5530": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " calls"
+  ],
   "5e28a172cad849c7": "Disabled in settings",
   "2f46c4f2f0bffbde": "Server failed to start.",
   "4368b7770dfc45ee": "Definitions",
-  "21e89ef60eb21bd6": ["~", { "i": 1, "v": "v" }, " tokens"],
+  "21e89ef60eb21bd6": [
+    "~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "b44a601cc29819df": "Tool schemas unavailable.",
   "2970390abad24cf6": "Payload",
   "5a462357b1130037": "No calls in this thread.",
@@ -16778,7 +16846,13 @@
   "98068bbcd3a5d20a": "Errors",
   "eee1141761b24bba": "In",
   "656b3e3f5ca6a8d3": "Out",
-  "0d7c368663b8725b": [{ "i": 1, "v": "v" }, " active"],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active"
+  ],
   "61415e8d3f10ad01": "Token estimates use four bytes per token. Agents can load definitions on demand.",
   "5366f6bf29b3653b": "Det gick inte att öppna loggmappen.",
   "cb0baf7653941ff9": [
@@ -22024,6 +22098,10 @@
     ["version"],
     " igen med uppdateringsknappen."
   ],
+  "bbe898ef7609b745": "Leder de andra från den här chatten",
+  "5334795807ac90a7": [["label"], ": ", ["percent"], " % använt"],
+  "0418b7d515a88a09": "Gren",
+  "384e1b58e51f5fc5": "Delar en annan agents mapp",
   "9e415f0ae5ad30e1": "Leverantörsuppdateringen avbröts",
   "aed147971ae54e39": "Kunde inte kopiera",
   "6f1987ad33d55517": ["Mättnad och ljusstyrka för ", ["label"]],
@@ -23311,7 +23389,9 @@
   "d5955ff43dc976f4": "Fristående trådfönster",
   "0419a86dcbff1088": "beta popout lossa flytande fristående tråd fönster",
   "1157f537c401b4c1": "Visa subagenter",
+  "d7f9b2ccbdbedf84": "Visa Swarm",
   "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
+  "a315e9cef91ad8ae": "Be trådens agent att starta en Swarm.",
   "af78759c2937cec5": "Inga subagenter i den här tråden ännu.",
   "9a471246c0b75e69": "Subagenter",
   "87c43dba480dd8e0": "Följ och öppna subagenter som körs för den här tråden.",
@@ -23641,8 +23721,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
@@ -23666,11 +23759,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",
@@ -23689,46 +23792,79 @@
   "8077d6efcae6cf94": "Läser in ärenden",
   "cd87cdd348f8dc82": "Kunde inte läsa in ärenden",
   "8d152cc8a5489b5d": "Värde",
-  "d3e8bb7d23e4f51a": "State",
-  "9bd16eb671497fa4": "Swarms",
-  "9736efe9d4beda59": ["Peers in ", ["title"]],
-  "7f752a5fd2057c51": "Settled swarms",
   "1435ad11b1e8a56b": "Swarm",
   "8a703b8a93e89acc": "Commit",
-  "a0c32c9651332f0f": "Mention",
-  "2e2778049a296ced": "Message the swarm",
+  "27f1b831331ea6b4": "dig",
+  "14d5a363300724a8": "till alla",
+  "faea29c6ec734bc4": ["till ", ["names"]],
   "84173d68900b5a55": "Messages",
-  "4d8b6c21ef2d02c6": "Error",
-  "5ae7fd1fc9c3f5a9": "System",
+  "e2f5a3551c85ac34": "Du",
+  "94bb7e9a0113d090": "Läs allt",
   "dcc777fc1bee54a4": "Load earlier messages",
+  "30f38df24be7506d": "Här skriver agenterna till varandra. Inget än.",
   "9c44ebdaa0139cd1": "Load later messages",
+  "51789d8dec63b42f": [["title"], " (avslutad)"],
+  "c748d716efa74c00": [["done"], " av ", ["total"], " klara"],
+  "a5428ec9f842810b": "Inte klart än",
+  "efb1f4c6cd7fbd6a": "arbetar fortfarande",
+  "6d07250d9739841b": "ej committade ändringar",
+  "e612c184d034793a": "grenen är inte sammanslagen",
+  "e90128e207d642f7": "Karta",
+  "23673e612d0af6cd": "Ingen arbetar",
+  "24ac4eb1f3fb9e18": "Swarm-alternativ",
+  "ba0ac102a984c3cc": ["Efter ", ["minutes"], " minuter"],
+  "61b5461c9ce727f0": "Swarm-vyer",
+  "4a47c3286e04acae": ["Räknar de senaste ", ["count"], " meddelandena"],
+  "0bd262c523cd8eb0": "Be trådens agent att starta en Swarm.",
+  "db085fa8ae3caa7a": "Om du avslutar nu stoppas agenter som fortfarande arbetar och deras ej committade ändringar tas bort. Grenarna finns kvar.",
+  "421652eac2b1f042": "Avsluta ändå",
+  "a3ca467e8ec740f4": "Låt den fortsätta",
+  "be704faeb8f1f33d": "Varna när en agent tystnar",
+  "fc36a21e5cc53b73": "Aldrig",
+  "b2175ad39429bc1b": "Avsluta Swarm",
+  "6acb10d7c6b7f407": "Räkna fler",
   "5fae800c47fade90": [["input"], " in, ", ["output"], " out"],
-  "a5ee5f2add76b901": ["Kill ", ["name"]],
-  "498919a0542a5d2b": "Goal",
-  "7b0aa21dde485b57": "Open",
-  "14ff27308a8b692c": "Peers",
-  "d135cdc8b8b3ed3e": "Screenshots",
-  "298ff7a5cf4e2568": "Unavailable",
-  "2b9449338eb43419": "Partial",
-  "1233e13d192f04fe": "Peer",
-  "ef72aa560b77e35a": "Action",
-  "2ac88ed8a15a2a64": "Total tokens",
-  "5a568ce87646e51a": ["Watchdog ", ["seconds"], "s"],
-  "792b74f808ba64a5": "Watchdog Off",
-  "e5cf58ffcee8669c": "Dirty",
-  "f91c5e3a0496125a": "Unmerged",
+  "2f719b67f9fb1734": ["Detaljer om ", ["name"]],
+  "6795f55429de6683": ["Agenterna har använt ", ["total"], " token hittills"],
+  "ca0c833caaf52895": [
+    "Stoppa ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4986c8cb0567d7d9": "Koordinatorn lägger strax till agenter.",
+  "3b7a300c399ef4d8": "Klar",
+  "9e43df5705a84f60": ["Öppna chatten med ", ["name"]],
+  "a8a483bb21f3164d": "Skriv ett meddelande",
+  "83f0a31f5aaad438": "Meddelande till alla",
+  "4adb6b8d7c9ca6b9": ["Meddelande till ", ["names"]],
+  "e2045d54e57ae4e6": "Till alla",
+  "89edb658e5067383": ["Till ", ["names"]],
+  "3c1b66a2c683daa3": "Skicka",
+  "4edb542f7a9a946d": "Alla",
+  "88c3d8d0aeef9548": "Direkt",
+  "aada91d2f306f5bc": "När de är klara",
+  "bf91b66c545a166d": "De läser det mitt i arbetet",
+  "ba43c71928984b10": "De läser det efter det de gör nu",
+  "e6ca51eaeba0e332": [["first"], " och ", ["second"], ": ", ["count"], " meddelanden"],
+  "cc694b0d1e54b3ba": "Inga meddelanden än",
+  "2203cb70a7868cf4": "Vem som skriver till vem. Tjockare linjer betyder fler meddelanden.",
+  "18c41c62c93841e3": "Ingen har skrivit till någon än",
+  "3d4018d4c70dce80": [["name"], " gick med och kör ", ["model"]],
+  "389d876740293910": [["name"], " stoppades"],
+  "4e8938ade7974bda": "Swarm avslutades",
+  "87b1031c3922a0db": [
+    "Ingen agent har arbetat på ",
+    ["minutes"],
+    " min, så koordinatorn har fått veta det"
+  ],
+  "bc43061531503398": [
+    ["name"],
+    " har varit tyst i ",
+    ["minutes"],
+    " min, så koordinatorn har fått veta det"
+  ],
   "879e4616c9c496c7": "Swarm",
-  "525e4e978f60ef37": "Loading swarm",
-  "dca4ec933578e3a7": "Stall timeout in seconds",
-  "fdb1c71c3a35e106": "Force settle",
-  "f1f55521bea76543": "Board",
-  "29f0824614831f53": "Overview",
-  "946196e49bad6204": "Settled",
-  "b344b80f26b4ed67": "Killed",
-  "72dc99264c2d630d": ["Wake ", ["names"]],
-  "e59c0572f546d063": ["Steer ", ["names"]],
-  "6a80d673b6819ae7": "Wake",
-  "7f62e7a654ade18a": "Idle recipients start now. Busy recipients get the message after their turn.",
-  "33097245347327f9": "Idle recipients start now. Busy recipients get the message between tool calls.",
-  "2fe1d5ad6fa339c0": "Mentions don’t wake peers."
+  "13dcf62fa60974af": "Se ett team av agenter arbeta tillsammans och läs vad de skriver."
 }

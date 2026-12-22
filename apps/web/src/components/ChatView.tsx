@@ -357,6 +357,8 @@ import {
   useThreadCheckpointSummaries,
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
+import { useSwarmOfPeer } from "../state/swarms";
+import { useThreadSwarm } from "../state/swarmAgents";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
   buildComposerPromptHistoryEntries,
@@ -1163,6 +1165,7 @@ export default function ChatView(props: ChatViewProps) {
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromTitle = useQuietThreadShellSelector(delegatedFromRef, selectShellTitle);
+  const memberSwarm = useSwarmOfPeer(activeThread ? routeThreadRef : null);
   const contextThreadId = activeThread ? sideChatContextThreadId(activeThread.lineage) : null;
   const sideChatParentRef =
     contextThreadId === null ? null : scopeThreadRef(environmentId, contextThreadId);
@@ -1218,6 +1221,24 @@ export default function ChatView(props: ChatViewProps) {
           void navigate({
             to: "/workflows",
             search: { env: workflowRun.environmentId, run: workflowRun.runId },
+          });
+        },
+      };
+    }
+    if (memberSwarm !== null) {
+      const { environmentId: ownerId, swarm } = memberSwarm;
+      const relation = { label: gt`Agent in the swarm`, actionLabel: gt`Open swarm` };
+      // Embedded, the coordinator's chat is the view around it.
+      if (embedded) return { title: swarm.title, relation };
+      return {
+        title: swarm.title,
+        relation,
+        open: (): void => {
+          const coordinatorRef = scopeThreadRef(ownerId, swarm.coordinatorThreadId);
+          useRightPanelStore.getState().open(coordinatorRef, "swarm");
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(coordinatorRef),
           });
         },
       };
@@ -2514,6 +2535,7 @@ export default function ChatView(props: ChatViewProps) {
       : hasActiveSubagents
         ? ("running" as const)
         : null;
+  const swarmTab = useThreadSwarm(subagentsOwnerRef);
   const proactiveSubagents =
     isServerThread && !embedded
       ? deriveProactiveSubagentsKey({
@@ -2568,7 +2590,9 @@ export default function ChatView(props: ChatViewProps) {
     visiblePullRequestCount,
     subagentsKey: proactiveSubagents.key,
     activeSubagentsKey: proactiveSubagents.activeKey,
-    hasActiveSubagents,
+    // A running swarm keeps its tab in front the same way running subagents do.
+    hasActiveSubagents: hasActiveSubagents || swarmTab.activeSwarmId !== null,
+    activeSwarmId: shouldUsePlanSidebarSheet ? null : swarmTab.activeSwarmId,
     onDiffPanelOpen,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- consumes a pending maximize request from the right panel store once the panel can maximize
@@ -2948,6 +2972,7 @@ export default function ChatView(props: ChatViewProps) {
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
+    addSwarmSurfaceStable,
     closePreviewPanelStable,
     copyRightPanelFilePathStable,
     createBrowserSurface,
@@ -2982,6 +3007,7 @@ export default function ChatView(props: ChatViewProps) {
     supportsPullRequests,
     pullRequestsSurfaceAvailable: linkedItemsSurfaceAvailable,
     subagentsSurfaceAvailable,
+    swarmSurfaceAvailable: swarmTab.available,
     gitCwd,
     activeProjectCwd,
     onDiffPanelOpen,
@@ -4065,6 +4091,7 @@ export default function ChatView(props: ChatViewProps) {
       onCloseSurface={closeRightPanelSurface}
       sideChatParentPanel={sideChatParentPanel}
       onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+      onBackToSwarm={swarmTab.available ? addSwarmSurfaceStable : undefined}
       onOpenInMainView={openSurfaceInMainView}
       terminal={{
         launchContext: activeTerminalLaunchContext ?? null,
@@ -4957,6 +4984,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
+          onAddSwarm={isServerThread ? addSwarmSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -4967,6 +4995,8 @@ export default function ChatView(props: ChatViewProps) {
           deviceAvailable={activeThreadRef !== null}
           subagentsAvailable={subagentsSurfaceAvailable}
           subagentsStatus={subagentsTabStatus}
+          swarmAvailable={swarmTab.available}
+          swarmStatus={swarmTab.status}
           sideChatAvailable={sideChat.available}
           sideChatDisabledReason={sideChatDisabledReason}
         >

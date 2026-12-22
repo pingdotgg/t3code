@@ -7367,6 +7367,8 @@
   "8199deb7ae65312b": "Wątek nadrzędny",
   "0e6e50ef4a7327bf": "Krok uruchomienia przepływu pracy",
   "dbd3febb5f3e109a": "Otwórz uruchomienie",
+  "b9e7f6f51311ed68": "Agent w Swarm",
+  "8f189594b7042909": "Otwórz Swarm",
   "687716a9a272fdbc": ["Nie udało się pobrać ", ["name"]],
   "42c2b330d1501e1d": "Załącznik jest niedostępny.",
   "e4213495c52a2956": "Nie udało się przerwać bieżącej tury.",
@@ -9306,7 +9308,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9315,7 +9321,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9324,7 +9334,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9333,7 +9347,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -11754,6 +11772,10 @@
   ],
   "159ddd0d146a0f22": "Obserwacja: agent budzi się, gdy zakończą się sprawdzenia, ktoś doda komentarz lub gałęzie wejdą w konflikt. Kliknij, aby zatrzymać.",
   "1cbc8b5db51b4c77": "Scal",
+  "df86d0973b334280": "Wymaga Twojej zgody",
+  "05cc69253c973f86": "Czeka na Twoją odpowiedź",
+  "9ee59ea32d0005e8": "Pracuje",
+  "8fbe592997cffd38": "Zakończony",
   "9f6da3c4955bdd3a": "Nie rozpoczęto",
   "8e87a705b94895b2": "W toku",
   "923f23c203c37117": "Zadania",
@@ -14800,7 +14822,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16654,7 +16686,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17186,6 +17225,7 @@
   "2d287723ff1c491a": ["Dodano instancję ", ["provider"], " '", ["instanceId"], "'."],
   "df0b1926f0b24578": "Dodaj dostawcę",
   "c269e209043238c5": "Pokaż więcej",
+  "43af778145e4d6d5": "Powrót do Swarm",
   "f26ff5861e819ae9": "Więcej dostawców",
   "b52d5696e3dd83ca": "Wprowadź ręcznie",
   "c3f9fa259cdecbbd": ["Uruchom zainstalowany plik wykonywalny ACP na ", ["environment"], "."],
@@ -17433,7 +17473,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -18284,11 +18329,24 @@
   "5d425a19a50fc757": "Okres historii procesów",
   "2c6975d322e1d722": ["Sprawdzono ", ["time"]],
   "bf3621567e07d001": "1 call",
-  "0df1ac21d11c5530": [{ "i": 1, "v": "v" }, " calls"],
+  "0df1ac21d11c5530": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " calls"
+  ],
   "5e28a172cad849c7": "Disabled in settings",
   "2f46c4f2f0bffbde": "Server failed to start.",
   "4368b7770dfc45ee": "Definitions",
-  "21e89ef60eb21bd6": ["~", { "i": 1, "v": "v" }, " tokens"],
+  "21e89ef60eb21bd6": [
+    "~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "b44a601cc29819df": "Tool schemas unavailable.",
   "2970390abad24cf6": "Payload",
   "5a462357b1130037": "No calls in this thread.",
@@ -18296,7 +18354,13 @@
   "98068bbcd3a5d20a": "Errors",
   "eee1141761b24bba": "In",
   "656b3e3f5ca6a8d3": "Out",
-  "0d7c368663b8725b": [{ "i": 1, "v": "v" }, " active"],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active"
+  ],
   "61415e8d3f10ad01": "Token estimates use four bytes per token. Agents can load definitions on demand.",
   "5366f6bf29b3653b": "Nie udało się otworzyć folderu logów.",
   "cb0baf7653941ff9": [
@@ -23833,6 +23897,10 @@
     ["version"],
     " ponownie z przycisku aktualizacji."
   ],
+  "bbe898ef7609b745": "Kieruje pozostałymi z tego czatu",
+  "5334795807ac90a7": [["label"], ": wykorzystano ", ["percent"], "%"],
+  "0418b7d515a88a09": "Gałąź",
+  "384e1b58e51f5fc5": "Korzysta z folderu innego agenta",
   "9e415f0ae5ad30e1": "Aktualizacja dostawcy przerwana",
   "aed147971ae54e39": "Nie udało się skopiować",
   "6f1987ad33d55517": ["Nasycenie i jasność: ", ["label"]],
@@ -25154,7 +25222,9 @@
   "d5955ff43dc976f4": "Osobne okna wątków",
   "0419a86dcbff1088": "beta popout odłącz pływające osobne wątek okno",
   "1157f537c401b4c1": "Pokaż subagentów",
+  "d7f9b2ccbdbedf84": "Pokaż Swarm",
   "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
+  "a315e9cef91ad8ae": "Poproś agenta tego wątku o uruchomienie Swarm.",
   "af78759c2937cec5": "W tym wątku nie ma jeszcze subagentów.",
   "9a471246c0b75e69": "Subagenci",
   "87c43dba480dd8e0": "Obserwuj i otwieraj subagentów działających dla tego wątku.",
@@ -25507,8 +25577,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25532,11 +25615,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",
@@ -25555,46 +25648,70 @@
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
   "8d152cc8a5489b5d": "Wartość",
-  "d3e8bb7d23e4f51a": "State",
-  "9bd16eb671497fa4": "Swarms",
-  "9736efe9d4beda59": ["Peers in ", ["title"]],
-  "7f752a5fd2057c51": "Settled swarms",
   "1435ad11b1e8a56b": "Swarm",
   "8a703b8a93e89acc": "Commit",
-  "a0c32c9651332f0f": "Mention",
-  "2e2778049a296ced": "Message the swarm",
+  "27f1b831331ea6b4": "Ciebie",
+  "14d5a363300724a8": "do wszystkich",
+  "faea29c6ec734bc4": ["do: ", ["names"]],
   "84173d68900b5a55": "Messages",
-  "4d8b6c21ef2d02c6": "Error",
-  "5ae7fd1fc9c3f5a9": "System",
+  "e2f5a3551c85ac34": "Ty",
+  "94bb7e9a0113d090": "Czytaj całość",
   "dcc777fc1bee54a4": "Load earlier messages",
+  "30f38df24be7506d": "Tutaj agenci piszą do siebie. Na razie nic.",
   "9c44ebdaa0139cd1": "Load later messages",
+  "51789d8dec63b42f": [["title"], " (zakończony)"],
+  "c748d716efa74c00": ["Gotowe: ", ["done"], " z ", ["total"]],
+  "a5428ec9f842810b": "Jeszcze niegotowe",
+  "efb1f4c6cd7fbd6a": "nadal pracuje",
+  "6d07250d9739841b": "niezacommitowane zmiany",
+  "e612c184d034793a": "gałąź niescalona",
+  "e90128e207d642f7": "Mapa",
+  "23673e612d0af6cd": "Nikt nie pracuje",
+  "24ac4eb1f3fb9e18": "Opcje Swarm",
+  "ba0ac102a984c3cc": ["Po ", ["minutes"], " min"],
+  "61b5461c9ce727f0": "Widoki Swarm",
+  "4a47c3286e04acae": ["Liczone wiadomości: ostatnie ", ["count"]],
+  "0bd262c523cd8eb0": "Poproś agenta tego wątku o uruchomienie Swarm.",
+  "db085fa8ae3caa7a": "Zakończenie teraz zatrzyma pracujących agentów i usunie ich niezacommitowane zmiany. Gałęzie zostaną.",
+  "421652eac2b1f042": "Zakończ mimo to",
+  "a3ca467e8ec740f4": "Zostaw uruchomiony",
+  "be704faeb8f1f33d": "Alarmuj, gdy agent zamilknie",
+  "fc36a21e5cc53b73": "Nigdy",
+  "b2175ad39429bc1b": "Zakończ Swarm",
+  "6acb10d7c6b7f407": "Policz więcej",
   "5fae800c47fade90": [["input"], " in, ", ["output"], " out"],
-  "a5ee5f2add76b901": ["Kill ", ["name"]],
-  "498919a0542a5d2b": "Goal",
-  "7b0aa21dde485b57": "Open",
-  "14ff27308a8b692c": "Peers",
-  "d135cdc8b8b3ed3e": "Screenshots",
-  "298ff7a5cf4e2568": "Unavailable",
-  "2b9449338eb43419": "Partial",
-  "1233e13d192f04fe": "Peer",
-  "ef72aa560b77e35a": "Action",
-  "2ac88ed8a15a2a64": "Total tokens",
-  "5a568ce87646e51a": ["Watchdog ", ["seconds"], "s"],
-  "792b74f808ba64a5": "Watchdog Off",
-  "e5cf58ffcee8669c": "Dirty",
-  "f91c5e3a0496125a": "Unmerged",
+  "2f719b67f9fb1734": ["Szczegóły: ", ["name"]],
+  "6795f55429de6683": ["Tokeny zużyte dotąd przez agentów: ", ["total"]],
+  "ca0c833caaf52895": [
+    "Zatrzymaj: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4986c8cb0567d7d9": "Koordynator zaraz doda agentów.",
+  "3b7a300c399ef4d8": "Skończył",
+  "9e43df5705a84f60": ["Otwórz czat: ", ["name"]],
+  "a8a483bb21f3164d": "Napisz wiadomość",
+  "83f0a31f5aaad438": "Wiadomość do wszystkich",
+  "4adb6b8d7c9ca6b9": ["Wiadomość do: ", ["names"]],
+  "e2045d54e57ae4e6": "Do wszystkich",
+  "89edb658e5067383": ["Do: ", ["names"]],
+  "3c1b66a2c683daa3": "Wyślij",
+  "4edb542f7a9a946d": "Wszyscy",
+  "88c3d8d0aeef9548": "Od razu",
+  "aada91d2f306f5bc": "Gdy skończą",
+  "bf91b66c545a166d": "Przeczytają ją w trakcie pracy",
+  "ba43c71928984b10": "Przeczytają ją po tym, co teraz robią",
+  "e6ca51eaeba0e332": [["first"], " i ", ["second"], ", liczba wiadomości: ", ["count"]],
+  "cc694b0d1e54b3ba": "Nie ma jeszcze wiadomości",
+  "2203cb70a7868cf4": "Kto do kogo pisze. Grubsza linia oznacza więcej wiadomości.",
+  "18c41c62c93841e3": "Nikt jeszcze do nikogo nie napisał",
+  "3d4018d4c70dce80": [["name"], " w zespole, model: ", ["model"]],
+  "389d876740293910": ["Zatrzymano: ", ["name"]],
+  "4e8938ade7974bda": "Swarm został zakończony",
+  "87b1031c3922a0db": ["Od ", ["minutes"], " min nikt nie pracuje, koordynator już o tym wie"],
+  "bc43061531503398": [["name"], " milczy od ", ["minutes"], " min, koordynator już o tym wie"],
   "879e4616c9c496c7": "Swarm",
-  "525e4e978f60ef37": "Loading swarm",
-  "dca4ec933578e3a7": "Stall timeout in seconds",
-  "fdb1c71c3a35e106": "Force settle",
-  "f1f55521bea76543": "Board",
-  "29f0824614831f53": "Overview",
-  "946196e49bad6204": "Settled",
-  "b344b80f26b4ed67": "Killed",
-  "72dc99264c2d630d": ["Wake ", ["names"]],
-  "e59c0572f546d063": ["Steer ", ["names"]],
-  "6a80d673b6819ae7": "Wake",
-  "7f62e7a654ade18a": "Idle recipients start now. Busy recipients get the message after their turn.",
-  "33097245347327f9": "Idle recipients start now. Busy recipients get the message between tool calls.",
-  "2fe1d5ad6fa339c0": "Mentions don’t wake peers."
+  "13dcf62fa60974af": "Zobacz, jak zespół agentów pracuje razem, i czytaj, co piszą."
 }

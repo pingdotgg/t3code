@@ -79,6 +79,19 @@ export const SwarmPeer = Schema.Struct({
   quota: Schema.NullOr(OrchestrationV2UsageLimits),
 });
 export type SwarmPeer = typeof SwarmPeer.Type;
+/** A swarm with who is in it, so a client can keep the agents under their coordinator's thread. */
+export const SwarmSummary = Schema.Struct({
+  ...Swarm.fields,
+  peers: Schema.Array(
+    Schema.Struct({
+      name: SwarmPeer.fields.name,
+      threadId: ThreadId,
+      environmentId: EnvironmentId,
+      state: SwarmPeer.fields.state,
+    }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+});
+export type SwarmSummary = typeof SwarmSummary.Type;
 // Older rows record references but have no explicit delivery lists.
 const recipients = Schema.optional(Schema.Array(Schema.String)).pipe(
   Schema.withDecodingDefault(Effect.succeed([])),

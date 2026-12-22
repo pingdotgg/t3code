@@ -6503,6 +6503,8 @@
   "8199deb7ae65312b": "Parent thread",
   "0e6e50ef4a7327bf": "Step of the workflow run",
   "dbd3febb5f3e109a": "Open run",
+  "b9e7f6f51311ed68": "Agent in the swarm",
+  "8f189594b7042909": "Open swarm",
   "687716a9a272fdbc": ["Could not download ", ["name"]],
   "42c2b330d1501e1d": "The attachment is unavailable.",
   "e4213495c52a2956": "Failed to interrupt the current turn.",
@@ -8269,7 +8271,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8278,7 +8284,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10575,6 +10585,10 @@
   ],
   "159ddd0d146a0f22": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.",
   "1cbc8b5db51b4c77": "Merge",
+  "df86d0973b334280": "Needs your approval",
+  "05cc69253c973f86": "Needs your answer",
+  "9ee59ea32d0005e8": "Working",
+  "8fbe592997cffd38": "Ended",
   "9f6da3c4955bdd3a": "Pending",
   "8e87a705b94895b2": "Running",
   "923f23c203c37117": "Tasks",
@@ -13443,7 +13457,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15124,7 +15148,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15156,10 +15187,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15608,6 +15653,7 @@
   "2d287723ff1c491a": [["provider"], " instance '", ["instanceId"], "' was added."],
   "df0b1926f0b24578": "Add provider",
   "c269e209043238c5": "Show more",
+  "43af778145e4d6d5": "Back to swarm",
   "f26ff5861e819ae9": "More providers",
   "b52d5696e3dd83ca": "Enter manually",
   "c3f9fa259cdecbbd": ["Run an installed ACP executable on ", ["environment"], "."],
@@ -15850,7 +15896,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -16649,11 +16704,24 @@
   "5d425a19a50fc757": "Process history period",
   "2c6975d322e1d722": ["Checked ", ["time"]],
   "bf3621567e07d001": "1 call",
-  "0df1ac21d11c5530": [{ "i": 1, "v": "v" }, " calls"],
+  "0df1ac21d11c5530": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " calls"
+  ],
   "5e28a172cad849c7": "Disabled in settings",
   "2f46c4f2f0bffbde": "Server failed to start.",
   "4368b7770dfc45ee": "Definitions",
-  "21e89ef60eb21bd6": ["~", { "i": 1, "v": "v" }, " tokens"],
+  "21e89ef60eb21bd6": [
+    "~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "b44a601cc29819df": "Tool schemas unavailable.",
   "2970390abad24cf6": "Payload",
   "5a462357b1130037": "No calls in this thread.",
@@ -16661,7 +16729,13 @@
   "98068bbcd3a5d20a": "Errors",
   "eee1141761b24bba": "In",
   "656b3e3f5ca6a8d3": "Out",
-  "0d7c368663b8725b": [{ "i": 1, "v": "v" }, " active"],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active"
+  ],
   "61415e8d3f10ad01": "Token estimates use four bytes per token. Agents can load definitions on demand.",
   "5366f6bf29b3653b": "Unable to open logs folder.",
   "cb0baf7653941ff9": [
@@ -21867,6 +21941,10 @@
     ["version"],
     " again from the update button."
   ],
+  "bbe898ef7609b745": "Leads the others from this chat",
+  "5334795807ac90a7": [["label"], ": ", ["percent"], "% used"],
+  "0418b7d515a88a09": "Branch",
+  "384e1b58e51f5fc5": "Shares another agent's folder",
   "9e415f0ae5ad30e1": "Provider update interrupted",
   "aed147971ae54e39": "Failed to copy",
   "6f1987ad33d55517": [["label"], " saturation and brightness"],
@@ -23178,7 +23256,9 @@
   "d5955ff43dc976f4": "Thread pop-out windows",
   "0419a86dcbff1088": "beta popout pop out detach floating standalone thread window",
   "1157f537c401b4c1": "Show subagents",
+  "d7f9b2ccbdbedf84": "Show swarm",
   "812a2837be6f89a7": "This thread has no subagents yet.",
+  "a315e9cef91ad8ae": "Ask this thread's agent to start a swarm.",
   "af78759c2937cec5": "No subagents in this thread yet.",
   "9a471246c0b75e69": "Subagents",
   "87c43dba480dd8e0": "Watch and open subagents running for this thread.",
@@ -23501,8 +23581,23 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -23526,11 +23621,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",
@@ -23549,46 +23654,79 @@
   "8077d6efcae6cf94": "Loading issues",
   "cd87cdd348f8dc82": "Could not load issues",
   "8d152cc8a5489b5d": "Value",
-  "d3e8bb7d23e4f51a": "State",
-  "9bd16eb671497fa4": "Swarms",
-  "9736efe9d4beda59": ["Peers in ", ["title"]],
-  "7f752a5fd2057c51": "Settled swarms",
   "1435ad11b1e8a56b": "Swarm",
   "8a703b8a93e89acc": "Commit",
-  "a0c32c9651332f0f": "Mention",
-  "2e2778049a296ced": "Message the swarm",
+  "27f1b831331ea6b4": "you",
+  "14d5a363300724a8": "to everyone",
+  "faea29c6ec734bc4": ["to ", ["names"]],
   "84173d68900b5a55": "Messages",
-  "4d8b6c21ef2d02c6": "Error",
-  "5ae7fd1fc9c3f5a9": "System",
+  "e2f5a3551c85ac34": "You",
+  "94bb7e9a0113d090": "Read all",
   "dcc777fc1bee54a4": "Load earlier messages",
+  "30f38df24be7506d": "The agents write to each other here. Nothing yet.",
   "9c44ebdaa0139cd1": "Load later messages",
+  "51789d8dec63b42f": [["title"], " (ended)"],
+  "c748d716efa74c00": [["done"], " of ", ["total"], " done"],
+  "a5428ec9f842810b": "Not done yet",
+  "efb1f4c6cd7fbd6a": "still working",
+  "6d07250d9739841b": "uncommitted changes",
+  "e612c184d034793a": "branch not merged",
+  "e90128e207d642f7": "Map",
+  "23673e612d0af6cd": "No one working",
+  "24ac4eb1f3fb9e18": "Swarm options",
+  "ba0ac102a984c3cc": ["After ", ["minutes"], " minutes"],
+  "61b5461c9ce727f0": "Swarm views",
+  "4a47c3286e04acae": ["Counts the last ", ["count"], " messages"],
+  "0bd262c523cd8eb0": "Ask this thread's agent to start a swarm.",
+  "db085fa8ae3caa7a": "Ending now stops the agents that are still working and deletes changes they have not committed. Their branches stay.",
+  "421652eac2b1f042": "End anyway",
+  "a3ca467e8ec740f4": "Keep it running",
+  "be704faeb8f1f33d": "Alert when an agent goes silent",
+  "fc36a21e5cc53b73": "Never",
+  "b2175ad39429bc1b": "End swarm",
+  "6acb10d7c6b7f407": "Count more",
   "5fae800c47fade90": [["input"], " in, ", ["output"], " out"],
-  "a5ee5f2add76b901": ["Kill ", ["name"]],
-  "498919a0542a5d2b": "Goal",
-  "7b0aa21dde485b57": "Open",
-  "14ff27308a8b692c": "Peers",
-  "d135cdc8b8b3ed3e": "Screenshots",
-  "298ff7a5cf4e2568": "Unavailable",
-  "2b9449338eb43419": "Partial",
-  "1233e13d192f04fe": "Peer",
-  "ef72aa560b77e35a": "Action",
-  "2ac88ed8a15a2a64": "Total tokens",
-  "5a568ce87646e51a": ["Watchdog ", ["seconds"], "s"],
-  "792b74f808ba64a5": "Watchdog Off",
-  "e5cf58ffcee8669c": "Dirty",
-  "f91c5e3a0496125a": "Unmerged",
+  "2f719b67f9fb1734": ["Details about ", ["name"]],
+  "6795f55429de6683": [["total"], " tokens used by the agents so far"],
+  "ca0c833caaf52895": [
+    "Stop ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4986c8cb0567d7d9": "The coordinator is about to add agents.",
+  "3b7a300c399ef4d8": "Finished",
+  "9e43df5705a84f60": ["Open ", ["name"], "'s chat"],
+  "a8a483bb21f3164d": "Write a message",
+  "83f0a31f5aaad438": "Message everyone",
+  "4adb6b8d7c9ca6b9": ["Message ", ["names"]],
+  "e2045d54e57ae4e6": "To everyone",
+  "89edb658e5067383": ["To ", ["names"]],
+  "3c1b66a2c683daa3": "Send",
+  "4edb542f7a9a946d": "Everyone",
+  "88c3d8d0aeef9548": "Right away",
+  "aada91d2f306f5bc": "When they finish",
+  "bf91b66c545a166d": "They read it in the middle of their work",
+  "ba43c71928984b10": "They read it after what they are doing now",
+  "e6ca51eaeba0e332": [["first"], " and ", ["second"], ": ", ["count"], " messages"],
+  "cc694b0d1e54b3ba": "No messages yet",
+  "2203cb70a7868cf4": "Who writes to whom. Thicker lines mean more messages.",
+  "18c41c62c93841e3": "No one has messaged anyone yet",
+  "3d4018d4c70dce80": [["name"], " joined, running ", ["model"]],
+  "389d876740293910": [["name"], " was stopped"],
+  "4e8938ade7974bda": "The swarm ended",
+  "87b1031c3922a0db": [
+    "No agent has been working for ",
+    ["minutes"],
+    " min, so the coordinator was told"
+  ],
+  "bc43061531503398": [
+    ["name"],
+    " has been silent for ",
+    ["minutes"],
+    " min, so the coordinator was told"
+  ],
   "879e4616c9c496c7": "Swarm",
-  "525e4e978f60ef37": "Loading swarm",
-  "dca4ec933578e3a7": "Stall timeout in seconds",
-  "fdb1c71c3a35e106": "Force settle",
-  "f1f55521bea76543": "Board",
-  "29f0824614831f53": "Overview",
-  "946196e49bad6204": "Settled",
-  "b344b80f26b4ed67": "Killed",
-  "72dc99264c2d630d": ["Wake ", ["names"]],
-  "e59c0572f546d063": ["Steer ", ["names"]],
-  "6a80d673b6819ae7": "Wake",
-  "7f62e7a654ade18a": "Idle recipients start now. Busy recipients get the message after their turn.",
-  "33097245347327f9": "Idle recipients start now. Busy recipients get the message between tool calls.",
-  "2fe1d5ad6fa339c0": "Mentions don’t wake peers."
+  "13dcf62fa60974af": "Watch a team of agents work together and read what they say."
 }

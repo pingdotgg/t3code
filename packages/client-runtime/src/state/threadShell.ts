@@ -34,6 +34,7 @@ import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import type { EnvironmentShellState } from "./shell.ts";
+import { NO_SWARM_PEERS, type SwarmPeerParents } from "./swarms.ts";
 import {
   arrayElementsEqual,
   parseProjectRefCollectionKey,
@@ -524,6 +525,12 @@ export function createEnvironmentThreadShellAtoms(input: {
   ) => Atom.Atom<ReadonlyArray<string> | null>;
   /** The environment's Thread groups setting. While off, its threads read as having no group. */
   readonly threadGroupsEnabledAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+  /**
+   * The environment's threads that are swarm agents, by coordinator (`createSwarmAtoms`). They read
+   * as work their coordinator delegated, so they stay under it. A client that cannot show a swarm
+   * leaves this out, and they stay in its lists.
+   */
+  readonly swarmPeersAtom?: (environmentId: EnvironmentId) => Atom.Atom<SwarmPeerParents>;
 }) {
   // Point reads and aggregate lists share values without keeping an atom alive
   // for every listed thread. Replaced source objects can be collected.
@@ -572,8 +579,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     return phased;
   };
 
+  const noSwarmPeersAtom = Atom.make(NO_SWARM_PEERS);
+  const swarmPeersAtom = input.swarmPeersAtom ?? (() => noSwarmPeersAtom);
+
   // One copy for each thread, so rows keep their identity between snapshots.
   const ungrouped = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
+  const swarmPeerCopies = new WeakMap<OrchestrationV2ThreadShell, OrchestrationV2ThreadShell>();
   const environmentThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): ReadonlyArray<OrchestrationV2ThreadShell> => {
       let threads = get(input.snapshotAtom(environmentId))?.threads ?? EMPTY_THREADS;
@@ -588,6 +599,19 @@ export function createEnvironmentThreadShellAtoms(input: {
           return copy;
         });
       }
+      const swarmPeers = get(swarmPeersAtom(environmentId));
+      if (swarmPeers.size > 0) {
+        threads = threads.map((thread) => {
+          const coordinator = swarmPeers.get(thread.id);
+          if (coordinator === undefined || thread.delegatedFrom != null) return thread;
+          let copy = swarmPeerCopies.get(thread);
+          if (copy?.delegatedFrom !== coordinator) {
+            copy = { ...thread, delegatedFrom: coordinator };
+            swarmPeerCopies.set(thread, copy);
+          }
+          return copy;
+        });
+      }
       // A family changes the list and its visibility filter together. Publish inside
       // the batch so subscribers never see new children with the old hidden keys.
       Atom.batch(() => get.setSelf(threads));
@@ -595,7 +619,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
-  // Parents with a task at work on another connected environment.
+  // Parents with a delegated task or swarm agent at work on a connected environment.
   const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
   let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
   const remoteWorkAtom = Atom.make((get) => {
@@ -604,12 +628,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
-        if (
-          parent &&
-          parent.environmentId !== environmentId &&
-          thread.archivedAt === null &&
-          delegatedChildIsWorking(thread)
-        ) {
+        if (parent && thread.archivedAt === null && delegatedChildIsWorking(thread)) {
           next ??= new Set();
           next.add(threadKey(parent));
         }
@@ -713,7 +732,23 @@ export function createEnvironmentThreadShellAtoms(input: {
   const localSubagentRequestsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyMap<ThreadId, RolledUpRequest> = EMPTY_SUBAGENT_REQUESTS;
     return Atom.make((get) => {
-      const next = pendingSubagentRequestsByThread(get(environmentThreadsAtom(environmentId)));
+      const threads = get(environmentThreadsAtom(environmentId));
+      let next = pendingSubagentRequestsByThread(threads);
+      const swarmRequests: Array<{ parentThreadId: ThreadId; request: RolledUpRequest }> = [];
+      for (const thread of threads) {
+        if (thread.delegatedFrom?.environmentId !== environmentId) continue;
+        const request = stronger(
+          next.get(thread.id),
+          rolledUpRequest(thread, subagentRequest(thread)),
+        );
+        if (request === null) continue;
+        swarmRequests.push({
+          parentThreadId: thread.delegatedFrom.threadId,
+          // A coordinator cannot answer its agents' questions, so they need the user.
+          request: request === "user_input" ? "user_only_input" : request,
+        });
+      }
+      if (swarmRequests.length > 0) next = pendingSubagentRequestsByThread(threads, swarmRequests);
       if (sameRequests(previous, next)) return previous;
       previous = next;
       return next;
@@ -1270,6 +1305,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
     const next = new Set<string>();
     for (const environmentId of environmentIds) {
+      // A swarm agent never gets its own row: its coordinator's thread shows it even once archived.
+      for (const threadId of get(swarmPeersAtom(environmentId)).keys()) {
+        next.add(threadKey({ environmentId, threadId }));
+      }
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
         if (

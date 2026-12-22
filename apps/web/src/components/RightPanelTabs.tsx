@@ -54,6 +54,7 @@ import {
   Files,
   Globe2,
   MessagesSquare,
+  NetworkIcon,
   Plus,
   TerminalSquare,
   Volume2Icon,
@@ -116,6 +117,7 @@ import {
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
+import { useSwarmAgentLook } from "~/state/swarms";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
@@ -124,6 +126,7 @@ import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { SwarmAvatar } from "./swarm/SwarmAvatar";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -185,6 +188,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where swarms are not offered. */
+  onAddSwarm?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -195,13 +200,18 @@ export interface RightPanelTabsProps {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable?: boolean;
-  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  subagentsStatus?: AgentsTabStatus;
+  swarmAvailable?: boolean;
+  swarmStatus?: AgentsTabStatus;
   sideChatAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
 }
+
+/** What the dot on the Subagents or Swarm tab says about the agents in it. */
+export type AgentsTabStatus = "approval" | "user_input" | "running" | null | undefined;
 
 export interface PullRequestTabStatus {
   projectId: string;
@@ -226,6 +236,7 @@ const SURFACE_DISABLED_REASONS = {
   pullRequests: msg("This thread has no linked items."),
   device: msg("Devices are only available from a thread."),
   subagents: msg("This thread has no subagents yet."),
+  swarm: msg("Ask this thread's agent to start a swarm."),
   sideChat: msg("Side chats start after the first message."),
 } as const;
 
@@ -253,6 +264,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
   pullRequests: msg("No linked items available."),
   device: msg("Available from a thread."),
   subagents: msg("No subagents in this thread yet."),
+  swarm: msg("Ask this thread's agent to start a swarm."),
   sideChat: msg("Available after the first message."),
 } as const;
 
@@ -379,6 +391,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** Absent where swarms are not offered. */
+  onAddSwarm?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -389,6 +403,7 @@ function RightPanelEmptyState(props: {
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
   subagentsAvailable: boolean;
+  swarmAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
 }) {
@@ -466,6 +481,19 @@ function RightPanelEmptyState(props: {
             available: props.subagentsAvailable,
             disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddSwarm
+      ? [
+          {
+            label: msg("Swarm"),
+            description: msg("Watch a team of agents work together and read what they say."),
+            icon: NetworkIcon,
+            shortcut: "W",
+            available: props.swarmAvailable,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.swarm),
+            onClick: props.onAddSwarm,
           },
         ]
       : []),
@@ -683,6 +711,8 @@ function surfaceTitle(
       return resolve(msg("Linked items"));
     case "subagents":
       return resolve(msg("Subagents"));
+    case "swarm":
+      return resolve(msg("Swarm"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -747,7 +777,7 @@ function SurfaceIcon({
   theme,
   environmentId,
   pullRequestStatusSeed,
-  subagentsStatus,
+  agentsStatus,
 }: {
   surface: RightPanelSurface;
   previewUrl: string | null;
@@ -755,7 +785,7 @@ function SurfaceIcon({
   theme: "light" | "dark";
   environmentId: EnvironmentId | null;
   pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
-  subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+  agentsStatus: AgentsTabStatus;
 }) {
   switch (surface.kind) {
     case "preview":
@@ -786,20 +816,23 @@ function SurfaceIcon({
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
     case "subagents":
+    case "swarm": {
+      const Icon = surface.kind === "swarm" ? NetworkIcon : Bot;
       return (
         <>
-          <Bot className="size-3 shrink-0" />
-          {subagentsStatus ? (
+          <Icon className="size-3 shrink-0" />
+          {agentsStatus ? (
             <span
               className={cn(
                 "absolute -top-0.5 -right-0.5 size-1.5 rounded-full",
-                subagentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
+                agentsStatus === "running" ? "bg-muted-foreground" : "bg-info",
               )}
               aria-hidden
             />
           ) : null}
         </>
       );
+    }
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -857,10 +890,17 @@ function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId:
         );
   const state = useAtomValue(shellAtom, sideChatTabState);
   const isSubagent = useAtomValue(shellAtom, selectIsSubagentTab);
+  const swarmAgent = useSwarmAgentLook(
+    props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
+  );
   const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
-      <Icon className="size-3 shrink-0" />
+      {swarmAgent === null ? (
+        <Icon className="size-3 shrink-0" />
+      ) : (
+        <SwarmAvatar look={swarmAgent.look} size="tab" />
+      )}
       {state === null ? null : (
         <span
           className={cn(
@@ -1076,7 +1116,7 @@ function RightPanelTab(
     theme: "light" | "dark";
     environmentId: EnvironmentId | null;
     pullRequestStatusSeed: PullRequestTabStatusSeed | undefined;
-    subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
+    agentsStatus: AgentsTabStatus;
     renaming: boolean;
     canRename: boolean;
     ownsDesktopTitleBar: boolean;
@@ -1122,19 +1162,22 @@ function RightPanelTab(
         )
       : NO_THREAD_SHELL;
   const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
-  const title = sideChatTitle ?? props.title;
+  const swarmAgent = useSwarmAgentLook(
+    surface.kind === "thread" && props.environmentId !== null
+      ? scopeThreadRef(props.environmentId, surface.threadId)
+      : null,
+  );
+  const title = swarmAgent?.name ?? sideChatTitle ?? props.title;
   const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
-  const subagentsTabState =
-    surface.kind !== "subagents" ||
-    props.subagentsStatus === null ||
-    props.subagentsStatus === undefined
+  const agentsTabState =
+    props.agentsStatus == null
       ? null
-      : props.subagentsStatus === "approval"
+      : props.agentsStatus === "approval"
         ? "needs approval"
-        : props.subagentsStatus === "user_input"
+        : props.agentsStatus === "user_input"
           ? "needs input"
           : "running";
-  const tabActivityState = sideChatState ?? subagentsTabState;
+  const tabActivityState = sideChatState ?? agentsTabState;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1145,7 +1188,7 @@ function RightPanelTab(
           theme={props.theme}
           environmentId={props.environmentId}
           pullRequestStatusSeed={props.pullRequestStatusSeed}
-          subagentsStatus={props.subagentsStatus}
+          agentsStatus={props.agentsStatus}
         />
         {props.pending ? (
           <span
@@ -1438,6 +1481,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             available: props.subagentsAvailable === true,
             disabledReason: messages(SURFACE_DISABLED_REASONS.subagents),
             onClick: props.onAddSubagents,
+          },
+        ]
+      : []),
+    ...(props.onAddSwarm
+      ? [
+          {
+            label: msg("Swarm"),
+            icon: NetworkIcon,
+            shortcut: "W",
+            available: props.swarmAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.swarm),
+            onClick: props.onAddSwarm,
           },
         ]
       : []),
@@ -1817,7 +1872,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       theme={resolvedTheme}
                       environmentId={props.environmentId}
                       pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
-                      subagentsStatus={props.subagentsStatus}
+                      agentsStatus={
+                        surface.kind === "subagents"
+                          ? props.subagentsStatus
+                          : surface.kind === "swarm"
+                            ? props.swarmStatus
+                            : null
+                      }
                       renaming={renamingDevice === surface.id}
                       canRename={props.onRenameDevice !== undefined}
                       ownsDesktopTitleBar={ownsDesktopTitleBar}
@@ -2000,6 +2061,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddSwarm={props.onAddSwarm}
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
@@ -2009,6 +2071,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             pullRequestsAvailable={props.pullRequestsAvailable}
             deviceAvailable={props.deviceAvailable}
             subagentsAvailable={props.subagentsAvailable === true}
+            swarmAvailable={props.swarmAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
           />

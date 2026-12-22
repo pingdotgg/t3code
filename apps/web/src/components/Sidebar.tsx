@@ -268,7 +268,6 @@ import {
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
-import { SidebarSwarms } from "./swarm/SidebarSwarms";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -3804,19 +3803,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
-          {showThreadList
-            ? connectedEnvironmentIds.map((environmentId) => (
-                <SidebarSwarms
-                  key={environmentId}
-                  environmentId={environmentId}
-                  scopedProjectKeys={scopedProjectKeys}
-                  environmentLabel={searchEnvironmentLabels?.[environmentId]}
-                  onNavigate={() => {
-                    if (isMobile) setOpenMobile(false);
-                  }}
-                />
-              ))
-            : null}
           {showRecentSearches ? (
             <>
               <ul

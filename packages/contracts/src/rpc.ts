@@ -1,5 +1,5 @@
 import {
-  Swarm,
+  SwarmSummary,
   SwarmDetails,
   SwarmRead,
   SwarmPage,
@@ -1046,7 +1046,7 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
 const swarmError = Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]);
 const swarmListRpc = Rpc.make(WS_METHODS.swarmList, {
   payload: Schema.Struct({ projectId: Schema.optional(ProjectId) }),
-  success: Schema.Array(Swarm),
+  success: Schema.Array(SwarmSummary),
   error: swarmError,
 });
 const swarmDetailsRpc = Rpc.make(WS_METHODS.swarmDetails, {

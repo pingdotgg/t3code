@@ -27,7 +27,7 @@ const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | nul
 
 /**
  * Opens the right panel on its own when there is something new to look at:
- * subagents, a change request linked to the thread, or the diff of a turn that
+ * a swarm, subagents, a change request linked to the thread, or the diff of a turn that
  * just completed. A panel the user opened or closed since wins; see
  * observeProactivePanelUserChoice.
  */
@@ -54,6 +54,11 @@ export function useProactivePanels(input: {
   readonly subagentsKey: string | null;
   readonly activeSubagentsKey: string | null;
   readonly hasActiveSubagents: boolean;
+  /**
+   * A running swarm whose tab may open beside the chat, or null. `enabled` does not apply: someone
+   * asked for the swarm, and its tab opens only the once.
+   */
+  readonly activeSwarmId: string | null;
   readonly onDiffPanelOpen: (() => void) | undefined;
 }) {
   const {
@@ -77,12 +82,25 @@ export function useProactivePanels(input: {
     subagentsKey: proactiveSubagentsKey,
     activeSubagentsKey: proactiveActiveSubagentsKey,
     hasActiveSubagents,
+    activeSwarmId,
     onDiffPanelOpen,
   } = input;
   const proactivePanelObservationRef = useRef<ReturnType<
     typeof observeProactivePanelUserChoice
   > | null>(null);
   const threadKey = threadRef ? scopedThreadKey(threadRef) : null;
+
+  // Apart from the offers below, which depend on each other: a swarm opens once, when it starts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the swarm tab in the right panel store when the server reports a new swarm
+  useEffect(() => {
+    if (threadKey === null || threadRef === null || activeSwarmId === null) return;
+    const panels = useRightPanelStore.getState();
+    panels.openProactive(
+      threadRef,
+      { kind: "swarm", swarmId: activeSwarmId },
+      panels.getUserActionRevision(threadRef),
+    );
+  }, [activeSwarmId, threadKey, threadRef]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens proactive surfaces in the right panel store as runs, subagents, and linked PRs change
   useEffect(() => {

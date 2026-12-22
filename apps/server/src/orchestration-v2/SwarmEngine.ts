@@ -8,6 +8,7 @@ import {
   type SwarmPost,
   type SwarmDetails,
   type SwarmStranded,
+  type SwarmSummary,
   type ThreadId,
   type ProjectId,
   type EnvironmentId,
@@ -133,9 +134,26 @@ export const makeEngine = Effect.fn("SwarmEngine.make")(function* (host: Host) {
   };
   const notify = (id: string) => PubSub.publish(changes, { swarmId: id });
   const list = Effect.fn("Swarm.list")(function* (projectId: ProjectId | undefined) {
-    const rows =
-      yield* sql<Row>`SELECT payload FROM message_swarms ${projectId ? sql`WHERE project_id=${projectId}` : sql``} ORDER BY rowid DESC`;
-    return yield* Effect.forEach(rows, (r) => decodeSwarm(r.payload));
+    // Without its coordinator's thread a swarm has nowhere to show, and its agents stand alone.
+    const rows = yield* sql<Row & { id: string }>`SELECT s.id, s.payload FROM message_swarms s
+      LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=s.coordinator
+      WHERE t.deleted_at IS NULL ${projectId ? sql`AND s.project_id=${projectId}` : sql``}
+      ORDER BY s.rowid DESC`;
+    const peers = Map.groupBy(
+      yield* sql<{ swarmId: string } & SwarmSummary["peers"][number]>`SELECT
+        swarm_id AS "swarmId", name, thread_id AS "threadId",
+        json_extract(payload,'$.environmentId') AS "environmentId",
+        json_extract(payload,'$.state') AS state FROM swarm_peers ORDER BY rowid`,
+      (peer) => peer.swarmId,
+    );
+    return yield* Effect.forEach(rows, (row) =>
+      decodeSwarm(row.payload).pipe(
+        Effect.map((swarm): SwarmSummary => ({
+          ...swarm,
+          peers: (peers.get(row.id) ?? []).map(({ swarmId: _, ...peer }) => peer),
+        })),
+      ),
+    );
   }, Effect.mapError(dbFailure));
   const load = Effect.fn("Swarm.load")(function* (id: string) {
     const [row] =
@@ -402,6 +420,8 @@ export const makeEngine = Effect.fn("SwarmEngine.make")(function* (host: Host) {
     function* (actor: Actor, input: SwarmPost) {
       const { swarm } = yield* load(input.swarmId);
       const message = yield* recordPost(swarm, actor, input);
+      // Waking its recipients can take seconds, and whoever watches should see the message meanwhile.
+      yield* notify(input.swarmId);
       yield* drain(swarm);
       return message;
     },

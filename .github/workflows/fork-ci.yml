@@ -87,26 +87,36 @@ jobs:
         apps/web/src/components/chat/ThreadDetailsMcp.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
+        apps/web/src/components/chat/ThreadDetailsSwarm.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
         apps/web/src/components/chat/ThreadDetailsUsage.tsx
         apps/web/src/components/chat/timelineMinimapItems.ts
         apps/web/src/components/ChatView.tsx
         apps/web/src/components/Sidebar.tsx
         apps/web/src/components/sidebar/mainAppLocation.ts
-        apps/web/src/components/swarm/SidebarSwarms.tsx
         apps/web/src/components/swarm/Swarm.browser.test.tsx
-        apps/web/src/components/swarm/SwarmBoard.tsx
+        apps/web/src/components/swarm/SwarmAgents.tsx
+        apps/web/src/components/swarm/SwarmAgentState.tsx
+        apps/web/src/components/swarm/SwarmAgentTrigger.tsx
+        apps/web/src/components/swarm/SwarmAvatar.tsx
+        apps/web/src/components/swarm/SwarmComposer.tsx
         apps/web/src/components/swarm/SwarmImage.tsx
-        apps/web/src/components/swarm/SwarmOverview.tsx
-        apps/web/src/components/swarm/SwarmPage.tsx
-        apps/web/src/components/swarm/SwarmPeerState.tsx
+        apps/web/src/components/swarm/SwarmMap.tsx
+        apps/web/src/components/swarm/SwarmMessages.tsx
+        apps/web/src/components/swarm/SwarmPanel.tsx
+        apps/web/src/components/swarm/swarmSprites.ts
         apps/web/src/components/swarm/useSwarmMessages.ts
-        apps/web/src/routes/_chat.swarms.$swarmId.tsx
         apps/web/src/routeTree.gen.ts
+        apps/web/src/state/swarmAgents.ts
+        apps/web/src/state/swarms.ts
         packages/client-runtime/src/rpc/client.ts
         packages/client-runtime/src/state/orchestrationV2Projection.test.ts
         packages/client-runtime/src/state/orchestrationV2Projection.ts
         packages/client-runtime/src/state/server.ts
+        packages/client-runtime/src/state/swarms.ts
+        packages/client-runtime/src/state/threadShell.test.ts
+        packages/client-runtime/src/state/threadShell.ts
+        packages/client-runtime/src/swarm.ts
         packages/contracts/src/agentTools.ts
         packages/contracts/src/clientRpcPermissions.ts
         packages/contracts/src/index.ts
@@ -155,7 +165,7 @@ jobs:
 
       - name: Run client projection tests
         working-directory: packages/client-runtime
-        run: vp test run src/state/orchestrationV2Projection.test.ts
+        run: vp test run src/state/orchestrationV2Projection.test.ts src/state/threadShell.test.ts
 
       - name: Install Chromium
         run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium

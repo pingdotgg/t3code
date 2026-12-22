@@ -41,6 +41,7 @@ import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
+import { useSwarmAgentLook } from "../../state/swarms";
 import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
@@ -55,6 +56,7 @@ import { PoppedOutThreadState } from "../ThreadPopoutHost";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { SwarmAvatar } from "../swarm/SwarmAvatar";
 import { AgentElapsed } from "./AgentElapsed";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -71,25 +73,24 @@ export function SubagentPaneHeader(props: {
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBackToSubagents?: (() => void) | undefined;
+  /** Leads back to the swarm instead, for one of its agents. */
+  readonly onBackToSwarm?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
   const gt = useGT();
+  const onBack = props.onBackToSwarm ?? props.onBackToSubagents;
+  const backLabel = props.onBackToSwarm ? gt`Back to swarm` : gt`Back to subagents`;
   return (
     <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border/60 pr-1.5 pl-2">
-      {props.onBackToSubagents ? (
+      {onBack ? (
         <SharedTooltipTrigger
           render={
-            <Button
-              variant="ghost-muted"
-              size="icon-xs"
-              aria-label={gt`Back to subagents`}
-              onClick={props.onBackToSubagents}
-            >
+            <Button variant="ghost-muted" size="icon-xs" aria-label={backLabel} onClick={onBack}>
               <ArrowLeftIcon />
             </Button>
           }
-          label={gt`Back to subagents`}
+          label={backLabel}
           side="bottom"
         />
       ) : null}
@@ -137,6 +138,7 @@ export default function SideThreadPane(props: {
   readonly parentPanel: SideChatParentPanel;
   readonly onClose: () => void;
   readonly onBackToSubagents?: (() => void) | undefined;
+  readonly onBackToSwarm?: (() => void) | undefined;
   readonly onOpenInMainView?: (() => void) | undefined;
 }) {
   const { parentRef, surface } = props;
@@ -195,6 +197,7 @@ export default function SideThreadPane(props: {
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
   const kind = sideThreadKindOf(threadMeta) ?? "subagent";
   const isSideChat = kind === "side-chat";
+  const swarmAgent = useSwarmAgentLook(threadRef);
   const canOperate = useEnvironmentScope(parentRef.environmentId, AuthOrchestrationOperateScope);
   const canOperateWorkflow = useAtomValue(
     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
@@ -338,7 +341,7 @@ export default function SideThreadPane(props: {
         : gt`Subagent`
       : isSideChat
         ? thread.title
-        : formatSubagentDisplayTitle(thread.title);
+        : (swarmAgent?.name ?? formatSubagentDisplayTitle(thread.title));
 
   return (
     <div
@@ -391,14 +394,19 @@ export default function SideThreadPane(props: {
         <SubagentPaneHeader
           title={title}
           onBackToSubagents={props.onBackToSubagents}
+          onBackToSwarm={swarmAgent === null ? undefined : props.onBackToSwarm}
           onOpenInMainView={thread !== null ? props.onOpenInMainView : undefined}
           onClose={props.onClose}
           leading={
-            <ThreadRelationshipIcon
-              driver={subagentDriver}
-              provider={subagentProvider}
-              status={subagentStatus}
-            />
+            swarmAgent === null ? (
+              <ThreadRelationshipIcon
+                driver={subagentDriver}
+                provider={subagentProvider}
+                status={subagentStatus}
+              />
+            ) : (
+              <SwarmAvatar look={swarmAgent.look} size="small" asleep={!subagentRunning} />
+            )
           }
           trailing={
             <>

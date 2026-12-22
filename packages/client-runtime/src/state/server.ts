@@ -20,6 +20,7 @@ import {
   type ServerSelfUpdateResult,
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
+  SwarmSummary,
   USAGE_CONTRACT_VERSION,
   UsageSummary,
   type UsageSummaryInput,
@@ -1532,6 +1533,8 @@ export function createServerEnvironmentAtoms<R, E>(
     swarmList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:swarmList",
       tag: WS_METHODS.swarmList,
+      // Known from the start, so its agents never flash up as threads of their own.
+      persistence: persistQuery(Schema.Array(SwarmSummary)),
       refreshTrigger: ({ environmentId }) => swarmUpdates({ environmentId, input: {} }),
     }),
     swarmDetails: createEnvironmentRpcQueryAtomFamily(runtime, {

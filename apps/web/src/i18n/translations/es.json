@@ -6632,6 +6632,8 @@
   "8199deb7ae65312b": "Hilo principal",
   "0e6e50ef4a7327bf": "Paso de la ejecución del flujo de trabajo",
   "dbd3febb5f3e109a": "Abrir ejecución",
+  "b9e7f6f51311ed68": "Agente del Swarm",
+  "8f189594b7042909": "Abrir Swarm",
   "687716a9a272fdbc": ["No se pudo descargar ", ["name"]],
   "42c2b330d1501e1d": "El adjunto no está disponible.",
   "e4213495c52a2956": "No se pudo interrumpir el turno actual.",
@@ -8408,7 +8410,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8417,7 +8423,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10732,6 +10742,10 @@
   ],
   "159ddd0d146a0f22": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos. Haz clic para dejar de seguir.",
   "1cbc8b5db51b4c77": "Fusionar",
+  "df86d0973b334280": "Necesita tu aprobación",
+  "05cc69253c973f86": "Necesita tu respuesta",
+  "9ee59ea32d0005e8": "Trabajando",
+  "8fbe592997cffd38": "Finalizado",
   "9f6da3c4955bdd3a": "Sin empezar",
   "8e87a705b94895b2": "En curso",
   "923f23c203c37117": "Tareas",
@@ -13654,7 +13668,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15312,7 +15336,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15345,10 +15376,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -15799,6 +15844,7 @@
   "2d287723ff1c491a": ["Se añadió la instancia '", ["instanceId"], "' de ", ["provider"], "."],
   "df0b1926f0b24578": "Añadir proveedor",
   "c269e209043238c5": "Mostrar más",
+  "43af778145e4d6d5": "Volver al Swarm",
   "f26ff5861e819ae9": "Más proveedores",
   "b52d5696e3dd83ca": "Introducir manualmente",
   "c3f9fa259cdecbbd": ["Ejecuta un ejecutable ACP instalado en ", ["environment"], "."],
@@ -16041,7 +16087,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -16845,11 +16900,24 @@
   "5d425a19a50fc757": "Periodo del historial de procesos",
   "2c6975d322e1d722": ["Comprobado ", ["time"]],
   "bf3621567e07d001": "1 call",
-  "0df1ac21d11c5530": [{ "i": 1, "v": "v" }, " calls"],
+  "0df1ac21d11c5530": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " calls"
+  ],
   "5e28a172cad849c7": "Disabled in settings",
   "2f46c4f2f0bffbde": "Server failed to start.",
   "4368b7770dfc45ee": "Definitions",
-  "21e89ef60eb21bd6": ["~", { "i": 1, "v": "v" }, " tokens"],
+  "21e89ef60eb21bd6": [
+    "~",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " tokens"
+  ],
   "b44a601cc29819df": "Tool schemas unavailable.",
   "2970390abad24cf6": "Payload",
   "5a462357b1130037": "No calls in this thread.",
@@ -16857,7 +16925,13 @@
   "98068bbcd3a5d20a": "Errors",
   "eee1141761b24bba": "In",
   "656b3e3f5ca6a8d3": "Out",
-  "0d7c368663b8725b": [{ "i": 1, "v": "v" }, " active"],
+  "0d7c368663b8725b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " active"
+  ],
   "61415e8d3f10ad01": "Token estimates use four bytes per token. Agents can load definitions on demand.",
   "5366f6bf29b3653b": "No se pudo abrir la carpeta de registros.",
   "cb0baf7653941ff9": [
@@ -22137,6 +22211,10 @@
     ["version"],
     " desde el botón de actualizar."
   ],
+  "bbe898ef7609b745": "Dirige a los demás desde este chat",
+  "5334795807ac90a7": [["label"], ": ", ["percent"], " % usado"],
+  "0418b7d515a88a09": "Rama",
+  "384e1b58e51f5fc5": "Comparte la carpeta de otro agente",
   "9e415f0ae5ad30e1": "Actualización del proveedor interrumpida",
   "aed147971ae54e39": "No se pudo copiar",
   "6f1987ad33d55517": ["Saturación y brillo de ", ["label"]],
@@ -23474,7 +23552,9 @@
   "d5955ff43dc976f4": "Ventanas emergentes de hilos",
   "0419a86dcbff1088": "beta popout emergente separar flotante independiente hilo ventana",
   "1157f537c401b4c1": "Mostrar subagentes",
+  "d7f9b2ccbdbedf84": "Mostrar Swarm",
   "812a2837be6f89a7": "Este hilo aún no tiene subagentes.",
+  "a315e9cef91ad8ae": "Pide al agente de este hilo que inicie un Swarm.",
   "af78759c2937cec5": "Aún no hay subagentes en este hilo.",
   "9a471246c0b75e69": "Subagentes",
   "87c43dba480dd8e0": "Sigue y abre los subagentes en ejecución de este hilo.",
@@ -23808,8 +23888,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -23833,11 +23926,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",
@@ -23856,46 +23959,79 @@
   "8077d6efcae6cf94": "Cargando issues",
   "cd87cdd348f8dc82": "No se pudieron cargar las issues",
   "8d152cc8a5489b5d": "Valor",
-  "d3e8bb7d23e4f51a": "State",
-  "9bd16eb671497fa4": "Swarms",
-  "9736efe9d4beda59": ["Peers in ", ["title"]],
-  "7f752a5fd2057c51": "Settled swarms",
   "1435ad11b1e8a56b": "Swarm",
   "8a703b8a93e89acc": "Commit",
-  "a0c32c9651332f0f": "Mention",
-  "2e2778049a296ced": "Message the swarm",
+  "27f1b831331ea6b4": "ti",
+  "14d5a363300724a8": "a todos",
+  "faea29c6ec734bc4": ["a ", ["names"]],
   "84173d68900b5a55": "Messages",
-  "4d8b6c21ef2d02c6": "Error",
-  "5ae7fd1fc9c3f5a9": "System",
+  "e2f5a3551c85ac34": "Tú",
+  "94bb7e9a0113d090": "Leer todo",
   "dcc777fc1bee54a4": "Load earlier messages",
+  "30f38df24be7506d": "Aquí se escriben los agentes. Aún no hay nada.",
   "9c44ebdaa0139cd1": "Load later messages",
+  "51789d8dec63b42f": [["title"], " (finalizado)"],
+  "c748d716efa74c00": [["done"], " de ", ["total"], " hechos"],
+  "a5428ec9f842810b": "Aún no hecho",
+  "efb1f4c6cd7fbd6a": "sigue trabajando",
+  "6d07250d9739841b": "cambios sin commit",
+  "e612c184d034793a": "rama sin fusionar",
+  "e90128e207d642f7": "Mapa",
+  "23673e612d0af6cd": "Nadie trabaja",
+  "24ac4eb1f3fb9e18": "Opciones del Swarm",
+  "ba0ac102a984c3cc": ["Después de ", ["minutes"], " minutos"],
+  "61b5461c9ce727f0": "Vistas del Swarm",
+  "4a47c3286e04acae": ["Cuenta los últimos ", ["count"], " mensajes"],
+  "0bd262c523cd8eb0": "Pide al agente de este hilo que inicie un Swarm.",
+  "db085fa8ae3caa7a": "Si finalizas ahora, se detienen los agentes que siguen trabajando y se eliminan sus cambios sin commit. Sus ramas se conservan.",
+  "421652eac2b1f042": "Finalizar de todos modos",
+  "a3ca467e8ec740f4": "Seguir ejecutándolo",
+  "be704faeb8f1f33d": "Avisar cuando un agente deje de responder",
+  "fc36a21e5cc53b73": "Nunca",
+  "b2175ad39429bc1b": "Finalizar Swarm",
+  "6acb10d7c6b7f407": "Contar más",
   "5fae800c47fade90": [["input"], " in, ", ["output"], " out"],
-  "a5ee5f2add76b901": ["Kill ", ["name"]],
-  "498919a0542a5d2b": "Goal",
-  "7b0aa21dde485b57": "Open",
-  "14ff27308a8b692c": "Peers",
-  "d135cdc8b8b3ed3e": "Screenshots",
-  "298ff7a5cf4e2568": "Unavailable",
-  "2b9449338eb43419": "Partial",
-  "1233e13d192f04fe": "Peer",
-  "ef72aa560b77e35a": "Action",
-  "2ac88ed8a15a2a64": "Total tokens",
-  "5a568ce87646e51a": ["Watchdog ", ["seconds"], "s"],
-  "792b74f808ba64a5": "Watchdog Off",
-  "e5cf58ffcee8669c": "Dirty",
-  "f91c5e3a0496125a": "Unmerged",
+  "2f719b67f9fb1734": ["Detalles de ", ["name"]],
+  "6795f55429de6683": ["Los agentes han usado ", ["total"], " tokens hasta ahora"],
+  "ca0c833caaf52895": [
+    "Detener ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "4986c8cb0567d7d9": "El coordinador está a punto de añadir agentes.",
+  "3b7a300c399ef4d8": "Terminado",
+  "9e43df5705a84f60": ["Abrir el chat de ", ["name"]],
+  "a8a483bb21f3164d": "Escribe un mensaje",
+  "83f0a31f5aaad438": "Mensaje para todos",
+  "4adb6b8d7c9ca6b9": ["Mensaje para ", ["names"]],
+  "e2045d54e57ae4e6": "A todos",
+  "89edb658e5067383": ["A ", ["names"]],
+  "3c1b66a2c683daa3": "Enviar",
+  "4edb542f7a9a946d": "Todos",
+  "88c3d8d0aeef9548": "Ahora mismo",
+  "aada91d2f306f5bc": "Cuando terminen",
+  "bf91b66c545a166d": "Lo leen en medio de su trabajo",
+  "ba43c71928984b10": "Lo leen después de lo que están haciendo ahora",
+  "e6ca51eaeba0e332": [["first"], " y ", ["second"], ": ", ["count"], " mensajes"],
+  "cc694b0d1e54b3ba": "Aún no hay mensajes",
+  "2203cb70a7868cf4": "Quién escribe a quién. Las líneas más gruesas indican más mensajes.",
+  "18c41c62c93841e3": "Nadie ha escrito a nadie todavía",
+  "3d4018d4c70dce80": [["name"], " se unió con ", ["model"]],
+  "389d876740293910": ["Se detuvo a ", ["name"]],
+  "4e8938ade7974bda": "El Swarm finalizó",
+  "87b1031c3922a0db": [
+    "Ningún agente ha trabajado en ",
+    ["minutes"],
+    " min, así que se avisó al coordinador"
+  ],
+  "bc43061531503398": [
+    ["name"],
+    " lleva ",
+    ["minutes"],
+    " min en silencio, así que se avisó al coordinador"
+  ],
   "879e4616c9c496c7": "Swarm",
-  "525e4e978f60ef37": "Loading swarm",
-  "dca4ec933578e3a7": "Stall timeout in seconds",
-  "fdb1c71c3a35e106": "Force settle",
-  "f1f55521bea76543": "Board",
-  "29f0824614831f53": "Overview",
-  "946196e49bad6204": "Settled",
-  "b344b80f26b4ed67": "Killed",
-  "72dc99264c2d630d": ["Wake ", ["names"]],
-  "e59c0572f546d063": ["Steer ", ["names"]],
-  "6a80d673b6819ae7": "Wake",
-  "7f62e7a654ade18a": "Idle recipients start now. Busy recipients get the message after their turn.",
-  "33097245347327f9": "Idle recipients start now. Busy recipients get the message between tool calls.",
-  "2fe1d5ad6fa339c0": "Mentions don’t wake peers."
+  "13dcf62fa60974af": "Mira cómo trabaja un equipo de agentes y lee lo que dicen."
 }

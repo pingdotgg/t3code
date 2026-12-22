@@ -29,6 +29,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-request",
   "pull-requests",
   "subagents",
+  "swarm",
   "issue",
   "thread",
   "linked-thread",
@@ -93,6 +94,8 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  /** The swarm the panel's thread coordinates. */
+  | { id: "swarm"; kind: "swarm" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -174,6 +177,7 @@ export interface ThreadRightPanelState {
   proactiveDiffTurnId?: RunId;
   proactiveSubagentsKey?: string;
   proactivePullRequestsKey?: string;
+  proactiveSwarmId?: string;
 }
 
 export interface ThreadPanelVisibility {
@@ -205,6 +209,7 @@ interface RightPanelStoreState {
           /** The active thread tab shows no composer (read-only, or hidden by a pop-out), so it yields like any other tab. */
           activeThreadYields?: boolean;
         }
+      | { kind: "swarm"; swarmId: string }
       | { kind: "diff"; turnId: RunId },
     expectedUserActionRevision: number,
     activateExisting?: boolean,
@@ -361,6 +366,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
+    case "swarm":
+      return { id: "swarm", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -540,7 +547,8 @@ const updateThreadStateMap = (
     !next.dismissedDeviceSurfaceIds?.length &&
     next.proactiveDiffTurnId === undefined &&
     next.proactiveSubagentsKey === undefined &&
-    next.proactivePullRequestsKey === undefined
+    next.proactivePullRequestsKey === undefined &&
+    next.proactiveSwarmId === undefined
   ) {
     if (!(threadKey in byThreadKey)) return byThreadKey;
     const { [threadKey]: _removed, ...rest } = byThreadKey;
@@ -967,6 +975,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   ...(typeof validThreadState?.proactivePullRequestsKey === "string"
                     ? { proactivePullRequestsKey: validThreadState.proactivePullRequestsKey }
                     : {}),
+                  ...(typeof validThreadState?.proactiveSwarmId === "string"
+                    ? { proactiveSwarmId: validThreadState.proactiveSwarmId }
+                    : {}),
                   ...(Array.isArray(validThreadState?.dismissedDeviceSurfaceIds)
                     ? {
                         dismissedDeviceSurfaceIds:
@@ -1068,6 +1079,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return automaticUpdate(state, threadKey, (thread) => ({
               ...(opened ? upsertSurface(thread, singletonSurface("diff")) : thread),
               proactiveDiffTurnId: request.turnId,
+            }));
+          }
+          if (request.kind === "swarm") {
+            const current = selectThreadRightPanelState(state.byThreadKey, ref);
+            if (current.proactiveSwarmId === request.swarmId) return state;
+            opened =
+              (state.userActionRevisionByThreadKey[threadKey] ?? 0) === expectedUserActionRevision;
+            // As with subagents, an open thread tab keeps its composer and the swarm joins behind it.
+            const activate =
+              !current.isOpen ||
+              current.surfaces.find((entry) => entry.id === current.activeSurfaceId)?.kind !==
+                "thread";
+            return automaticUpdate(state, threadKey, (thread) => ({
+              ...(opened ? upsertSurface(thread, singletonSurface("swarm"), activate) : thread),
+              proactiveSwarmId: request.swarmId,
             }));
           }
           if (request.kind === "subagents") {

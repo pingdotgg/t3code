@@ -19,6 +19,7 @@ import type { EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
+import { NO_SWARM_PEERS, type SwarmPeerParents } from "./swarms.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
@@ -52,6 +53,9 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
   const threadFamilyAtom = (familyEnvironmentId: EnvironmentId, threadId: ThreadId) =>
     familyAtom(JSON.stringify([familyEnvironmentId, threadId]));
   const threadGroupsEnabledAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(true));
+  const swarmPeersAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make<SwarmPeerParents>(NO_SWARM_PEERS),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -78,6 +82,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     shellStateAtom,
     threadFamilyAtom,
     threadGroupsEnabledAtom,
+    swarmPeersAtom,
     threads: createEnvironmentThreadShellAtoms({
       catalogValueAtom,
       snapshotAtom,
@@ -86,6 +91,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
       threadFamilyAtom,
       hiddenThreadTagsAtom: () => Atom.make(null),
       threadGroupsEnabledAtom,
+      swarmPeersAtom,
     }),
   };
 }
@@ -740,6 +746,47 @@ describe("v2 thread shell lists", () => {
     expect(isThreadWorking(registry.get(parent)!)).toBe(true);
     disposeInputs();
     disposeParent();
+    registry.dispose();
+  });
+
+  it("keeps swarm agents out of the list and brings what they ask to their coordinator", () => {
+    const { registry, threads, snapshotAtom, swarmPeersAtom } = makeHarness();
+    const coordinator = v2ThreadShell;
+    const agent = {
+      ...v2ThreadShell,
+      id: ThreadId.make("swarm-agent"),
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    };
+    const approval = {
+      id: RuntimeRequestId.make("cat-file"),
+      kind: "command" as const,
+      createdAt: v2Now,
+    };
+    const coordinatorAtom = threads.threadShellAtom({ environmentId, threadId: coordinator.id });
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const disposeCoordinator = registry.mount(coordinatorAtom);
+    const listed = () =>
+      registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
+    const show = (shown: OrchestrationV2ThreadShell) =>
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [coordinator, shown],
+      });
+    show(agent);
+    expect(listed()).toHaveLength(2);
+
+    registry.set(
+      swarmPeersAtom(environmentId),
+      new Map([[agent.id, { environmentId, threadId: coordinator.id, title: "Garden game" }]]),
+    );
+    expect(listed()).toEqual([coordinator.id]);
+    show({ ...agent, pendingRuntimeRequest: approval });
+    expect(registry.get(coordinatorAtom)?.pendingSubagentRequest).toBe("approval");
+    show({ ...agent, pendingRuntimeRequest: { ...approval, kind: "user_input" as const } });
+    expect(registry.get(coordinatorAtom)?.pendingSubagentRequest).toBe("user_input");
+    disposeCoordinator();
+    disposeNavigation();
     registry.dispose();
   });
 
