@@ -189,25 +189,6 @@ export const BooleanFlag = Schema.Literals(["1", "0"]).pipe(
   ),
 );
 
-const storedCompactSidebar = storedString("t3code.effect.compactSidebar", BooleanFlag);
-const storedInAppNotifications = storedString("t3code.effect.inAppNotifications", BooleanFlag);
-
-/** The shell's own preferences, which have no server setting. */
-export interface StoredAppPreferences {
-  readonly compactSidebar: boolean;
-  readonly inAppNotifications: boolean;
-}
-
-export const loadStoredPreferences = (): StoredAppPreferences => ({
-  compactSidebar: storedCompactSidebar.readOr(false),
-  inAppNotifications: storedInAppNotifications.readOr(true),
-});
-
-export function saveStoredPreferences(prefs: StoredAppPreferences): void {
-  storedCompactSidebar.write(prefs.compactSidebar);
-  storedInAppNotifications.write(prefs.inAppNotifications);
-}
-
 // One store for the stored Atoms: the browser's localStorage, or memory where there is none.
 const storageRuntime = Atom.runtime(
   KeyValueStore.layerStorage(() => browserStorage("local") ?? memoryStorage()),

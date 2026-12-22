@@ -16,15 +16,8 @@ import * as DeviceApi from "../../services/DeviceApi.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { readStoredText, storedJson, storedKeys } from "../../lib/storage.ts";
-import {
-  APPS_WEB_RIGHT_PANEL_KEY,
-  appsWebPersistedState,
-  panelTabsFromAppsWeb,
-} from "../panel/appsWebPanels.ts";
-import { rightPanelStorageKey } from "../panel/panelFront.ts";
-import { PanelSurface } from "../panel/panelSurface.ts";
-import { DeviceTabTarget, deviceTabId } from "./deviceTarget.ts";
+import { rightPanelChangeAtom, savedPanel } from "../panel/rightPanelStore.ts";
+import { DeviceTabTarget } from "./deviceTarget.ts";
 
 // apps/web keeps the device tabs a user closed in its right-panel store, per thread, so a device
 // the agent opens again does not bring them back.
@@ -75,24 +68,17 @@ export function withDismissedDevices(
   };
 }
 
-const SavedTabs = Schema.Struct({
-  surfaces: Schema.Array(Schema.Struct({ id: Schema.String })),
-  activeId: Schema.optional(Schema.String),
-});
+type ThreadRef = { readonly environmentId: string; readonly threadId: string };
 
-/** The tab a thread's panel saved as in front, as DiffView keeps it. */
-export const savedPanelActiveId = (threadId: string): string | null =>
-  Option.match(storedJson(rightPanelStorageKey(threadId), SavedTabs).read(), {
-    onNone: () => null,
-    onSome: (saved) => saved.activeId ?? null,
-  });
+/** The tab a thread's panel saved as in front. */
+export const savedPanelActiveId = (thread: ThreadRef): string | null => {
+  const activeId = savedPanel(thread)?.activeId ?? "";
+  return activeId === "" ? null : activeId;
+};
 
-/** The tab ids a thread's panel saved, as DiffView keeps them. */
-export const savedPanelTabIds = (threadId: string): ReadonlyArray<string> =>
-  Option.match(storedJson(rightPanelStorageKey(threadId), SavedTabs).read(), {
-    onNone: () => [],
-    onSome: (saved) => saved.surfaces.map((surface) => surface.id),
-  });
+/** The tab ids a thread's panel saved. */
+export const savedPanelTabIds = (thread: ThreadRef): ReadonlyArray<string> =>
+  savedPanel(thread)?.surfaces.map((surface) => surface.id) ?? [];
 
 const AgentOpenedDevice = Schema.Struct({
   thread: ScopedThreadRef,
@@ -271,43 +257,6 @@ export const agentOpenedDevices: Stream.Stream<
   }),
 );
 
-const storedPanel = (threadId: string) =>
-  storedJson(
-    rightPanelStorageKey(threadId),
-    Schema.Struct({
-      environmentId: Schema.optional(Schema.String),
-      surfaces: Schema.Array(PanelSurface),
-      activeId: Schema.String,
-      closed: Schema.optional(Schema.Array(PanelSurface)),
-    }),
-  );
-
-/**
- * apps/web's openDevice saves the tab in its store at once, so a reload keeps it before the
- * thread's panel ever shows: the device's tab, in front, in place of a picking tab. A panel that
- * saved nothing here starts from the tabs apps/web had open for the thread, as DiffView does.
- */
-const saveDeviceTab = ({ thread, target }: AgentOpenedDevice) => {
-  const stored = storedPanel(thread.threadId);
-  const saved =
-    Option.getOrNull(stored.read()) ??
-    panelTabsFromAppsWeb(
-      appsWebPersistedState(readStoredText(APPS_WEB_RIGHT_PANEL_KEY)),
-      scopedThreadKey(thread),
-    );
-  const surfaces = saved?.surfaces ?? [];
-  const id = deviceTabId(target);
-  if (surfaces.some((surface) => surface.id === id)) return;
-  const tab: PanelSurface = { id, kind: "device", path: "", revealLine: 0, device: target };
-  const replaced = surfaces.map((surface) => (surface.id === "device" ? tab : surface));
-  stored.write({
-    ...saved,
-    environmentId: thread.environmentId,
-    surfaces: replaced.some((surface) => surface.id === id) ? replaced : [...replaced, tab],
-    activeId: id,
-  });
-};
-
 export const PendingDeviceTab = Schema.Struct({
   target: DeviceTabTarget,
   /** The agent opened it, rather than the user (apps/web's `automatic` openDevice). */
@@ -331,7 +280,13 @@ export class QueueAgentDevice extends Command.Service<QueueAgentDevice>()(
       (registry) =>
         ({ opened }) =>
           Effect.sync(() => {
-            saveDeviceTab(opened);
+            // apps/web's openDevice saves the tab at once, so a reload keeps it before the
+            // thread's panel ever shows.
+            registry.set(rightPanelChangeAtom, {
+              _tag: "OpenDeviceTab",
+              key: scopedThreadKey(opened.thread),
+              target: opened.target,
+            });
             registry.update(pendingAgentDevicesAtom(scopedThreadKey(opened.thread)), (pending) => [
               ...pending,
               { target: opened.target, automatic: true },
@@ -352,13 +307,6 @@ export const stoppedDeviceTabsAtom = Atom.family((_environmentId: string) =>
   }).pipe(Atom.keepAlive),
 );
 
-const SavedEnvironmentPanel = Schema.Struct({
-  environmentId: Schema.optional(Schema.String),
-  surfaces: Schema.Array(PanelSurface),
-  activeId: Schema.String,
-  closed: Schema.optional(Schema.Array(PanelSurface)),
-});
-
 /** The panel without the closing tabs; the tab in front gives way to the one before it. */
 export function withoutTabs<P extends { readonly id: string }>(
   surfaces: ReadonlyArray<P>,
@@ -372,25 +320,6 @@ export function withoutTabs<P extends { readonly id: string }>(
   const index = surfaces.findIndex((surface) => surface.id === activeId);
   const before = surfaces.slice(0, index).filter((surface) => !closing.includes(surface.id)).length;
   return { surfaces: kept, activeId: kept[Math.min(before, kept.length - 1)]?.id ?? "" };
-}
-
-/** Closes stopped devices' tabs in the panels saved for threads of `environmentId`. */
-export function closeSavedDeviceTabs(environmentId: string, ids: ReadonlyArray<string>) {
-  const prefix = rightPanelStorageKey("");
-  for (const key of storedKeys()) {
-    if (!key.startsWith(prefix)) continue;
-    const stored = storedJson(key, SavedEnvironmentPanel);
-    const saved = Option.getOrNull(stored.read());
-    // A panel saved before it recorded its environment closes the tab too, as apps/web's thread
-    // keys always name theirs; a device's tab id already names its host.
-    if (
-      saved === null ||
-      (saved.environmentId !== undefined && saved.environmentId !== environmentId)
-    )
-      continue;
-    const next = withoutTabs(saved.surfaces, saved.activeId, ids);
-    if (next.surfaces.length !== saved.surfaces.length) stored.write({ ...saved, ...next });
-  }
 }
 
 /**
@@ -408,7 +337,7 @@ export class CloseStoppedDevices extends Command.Service<CloseStoppedDevices>()(
       (registry) =>
         ({ environmentId, ids }) =>
           Effect.sync(() => {
-            closeSavedDeviceTabs(environmentId, ids);
+            registry.set(rightPanelChangeAtom, { _tag: "CloseTabsIn", environmentId, ids });
             registry.update(stoppedDeviceTabsAtom(environmentId), (current) => ({
               seq: current.seq + 1,
               ids,

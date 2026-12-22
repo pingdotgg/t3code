@@ -7,11 +7,13 @@ import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, type PlayAppOptions, PlayServers } from "../testkit/PlayApp.ts";
 import type { ReviewOptions } from "../testkit/server/Review.ts";
 
@@ -292,4 +294,98 @@ it.effect(
         ),
       ),
     ),
+);
+
+const DIFF_STORE_KEY = "t3code:diff-panel-state:v1";
+const decodeSaved = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
+const threadKey = "local:thread-1";
+
+it.effect(
+  "the Diff opens on the scope apps/web saved for the thread, and a new pick is saved where apps/web reads it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openDiff;
+      yield* play.expect(scope("Uncommitted")).toExist();
+      yield* play.expect(region("src/math.ts")).toExist();
+
+      yield* play.click(scope("Uncommitted"));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Commits" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: /^Add usage view/ }));
+      yield* play.expect(scope("Add usage view")).toExist();
+      const saved = (yield* storedLocally).local?.[DIFF_STORE_KEY] ?? "";
+      assert.deepStrictEqual(yield* decodeSaved(saved), {
+        state: {
+          byThreadKey: {
+            [threadKey]: { kind: "commit", sha: "abc1234", baseRef: "origin/release" },
+          },
+          defaultScope: "branch",
+          branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+          gitRepositoryPathByThreadKey: {},
+        },
+        version: 2,
+      });
+    }).pipe(
+      Effect.provide(
+        diffApp(
+          {
+            workingTree: { files: [{ path: "src/math.ts", hunks: hunk("clamp") }] },
+            commits: [{ sha: "abc1234", subject: "Add usage view", files: [] }],
+          },
+          "/local/thread-1",
+          timelines,
+          {
+            local: {
+              // As apps/web's diffPanelStore saves it (version 2).
+              [DIFF_STORE_KEY]: JSON.stringify({
+                state: {
+                  byThreadKey: { [threadKey]: { kind: "unstaged" } },
+                  defaultScope: "branch",
+                  branchBaseRefByThreadKey: { [threadKey]: "origin/release" },
+                  gitRepositoryPathByThreadKey: {},
+                },
+                version: 2,
+              }),
+            },
+          },
+        ),
+      ),
+    ),
+);
+
+const foldedApp = () =>
+  diffApp({
+    branch: {
+      files: [
+        { path: "src/math.ts", hunks: hunk("clamp") },
+        { path: "src/usage.ts", hunks: hunk("usage") },
+      ],
+    },
+  });
+
+const toggle = (verb: "Expand" | "Collapse", path: string) =>
+  HtmlLocator.role("button", { name: `${verb} ${path}` });
+
+// Files start folded, as the client's default; the fold a reader sets is the session's.
+it.effect("a file unfolded by hand stays so when its Diff tab closes and opens again", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.click(toggle("Expand", "src/math.ts"));
+    yield* play.expect(toggle("Collapse", "src/math.ts")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close Diff" }));
+    yield* play.expect(region("src/math.ts")).toBeAbsent();
+    // Its last tab gone, the panel closed: it opens again on its launcher.
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.expect(toggle("Collapse", "src/math.ts")).toExist();
+    yield* play.expect(toggle("Expand", "src/usage.ts")).toExist();
+  }).pipe(Effect.provide(foldedApp())),
+);
+
+// Runs after the story above, which unfolded the same thread's file in an app of its own.
+it.effect("a fresh app starts with none of an earlier app's folds", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.expect(region("src/math.ts")).toExist();
+    yield* play.expect(toggle("Expand", "src/math.ts")).toExist();
+  }).pipe(Effect.provide(foldedApp())),
 );

@@ -9,13 +9,13 @@ import {
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { Component } from "effect/ui";
-import { PersistStoredValue } from "../../lib/storage.ts";
 import { vi } from "vite-plus/test";
 
 import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, type DiffPanelProps } from "./DiffPanel.ts";
-import { DiffWhitespaceOverride } from "./diffSession.ts";
+import { SaveDiffSelection } from "./diffSelection.ts";
+import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
 import type { GitDiffPreview, ThreadDiffContext } from "./diffQueries.ts";
 
 const props = {
@@ -32,8 +32,13 @@ const props = {
 const start = (p: DiffPanelProps) =>
   Story.start(DiffPanelNoDeps, p)
     .shared(DiffWhitespaceOverride, null)
+    .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
     .keepPending("context")
     .keepPending("vcsStatus");
+
+// apps/web's diffPanelStore (version 2) with only its menu's last scope.
+const savedDefaultScope = (defaultScope: string) =>
+  JSON.stringify({ state: { byThreadKey: {}, defaultScope }, version: 2 });
 
 const argsOf = (
   s: {
@@ -218,7 +223,7 @@ it("a tool call's diff shows the timeline's edit, opened, without a read", () =>
   const folds = s.model.collapsed;
   const jumpId = s.model.jump?.id ?? 0;
   const remembers = () =>
-    s.current.pending.filter((pending) => pending.command.name === "RememberDiffView");
+    s.current.pending.filter((pending) => pending.command.name === "DiffViewSession.set");
   for (const pending of remembers()) s.keepPending(pending.command);
   const remembered = remembers().length;
   s.send(DiffPanelMessage.RequestedRevealFile({ path: "src/a.ts", scope: "tool-call:item-1" }));
@@ -303,21 +308,22 @@ it("a commit opened from a link is the tab's remembered selection, as apps/web s
   assert.deepInclude(
     s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
     {
-      name: "PersistStoredValue",
+      name: "t3/diff/SaveDiffSelection",
       args: {
-        key: `t3code.effect.diffPanel.selection.${props.threadId}`,
-        value: JSON.stringify({
-          scope: `commit:${sha}`,
-          baseRef: "",
-          repository: "",
-          gitRepository: null,
-        }),
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        scope: `commit:${sha}`,
+        baseRef: "",
+        repository: "",
+        gitRepository: null,
+        file: null,
+        runs: {},
       },
     },
   );
 });
 
-it("a thread's first Diff here opens on the selection apps/web kept for it", () => {
+it("a thread's Diff opens on the selection apps/web's store keeps for it", () => {
   const threadKey = scopedThreadKey({
     environmentId: props.environmentId,
     threadId: props.threadId,
@@ -342,20 +348,6 @@ it("a thread's first Diff here opens on the selection apps/web kept for it", () 
     s.keepPending("gitDiff");
     assert.strictEqual(s.model.scope, "unstaged");
     assert.strictEqual(s.model.baseOverride, "origin/release");
-    assert.deepInclude(
-      s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
-      {
-        name: "PersistStoredValue",
-        args: {
-          key: `t3code.effect.diffPanel.selection.${props.threadId}`,
-          value: JSON.stringify({
-            scope: "unstaged",
-            baseRef: "origin/release",
-            gitRepository: null,
-          }),
-        },
-      },
-    );
   } finally {
     vi.unstubAllGlobals();
   }
@@ -393,10 +385,8 @@ it("a turn apps/web kept by its run shows once the turns load, else the latest t
       const s = start(props);
       s.keepPending("gitDiff");
       assert.strictEqual(s.model.pendingRun, "run-2");
-      // Saved as this app's on the first open; the turn is placed when the turns load.
-      s.resolve(PersistStoredValue, Component.noop).send(
-        DiffPanelMessage.ObservedTurns({ turns: kept }),
-      );
+      // The turn is placed when the turns load.
+      s.send(DiffPanelMessage.ObservedTurns({ turns: kept }));
       return s;
     } finally {
       vi.unstubAllGlobals();
@@ -408,15 +398,16 @@ it("a turn apps/web kept by its run shows once the turns load, else the latest t
   assert.deepInclude(
     shown.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
     {
-      name: "PersistStoredValue",
+      name: "t3/diff/SaveDiffSelection",
       args: {
-        key: `t3code.effect.diffPanel.selection.${props.threadId}`,
-        value: JSON.stringify({
-          scope: "turn:2",
-          baseRef: "",
-          repository: "",
-          gitRepository: null,
-        }),
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        scope: "turn:2",
+        baseRef: "",
+        repository: "",
+        gitRepository: null,
+        file: null,
+        runs: { "3": "run-3", "2": "run-2" },
       },
     },
   );
@@ -430,7 +421,7 @@ it("a turn apps/web kept by its run shows once the turns load, else the latest t
   live.keepPending("turnDiff");
   for (const pending of live.current.pending) live.keepPending(pending.command);
   live
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(SaveDiffSelection, Component.noop)
     .send(DiffPanelMessage.ObservedTurns({ turns: [] }));
   assert.strictEqual(live.model.scope, "branch");
 });
@@ -443,13 +434,13 @@ it("the scope picked last in the menu opens threads without their own pick, as a
   assert.deepInclude(
     s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
     {
-      name: "PersistStoredValue",
-      args: { key: "t3code.effect.diffPanel.defaultScope", value: "latest-turn" },
+      name: "t3/diff/SaveDiffDefaultScope",
+      args: { scope: "latest-turn" },
     },
   );
   for (const pending of s.current.pending) s.keepPending(pending.command);
 
-  const values = new Map([["t3code.effect.diffPanel.defaultScope", "latest-turn"]]);
+  const values = new Map([["t3code:diff-panel-state:v1", savedDefaultScope("latest-turn")]]);
   vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
   try {
     const other = start({ ...props, threadId: ThreadId.make("thread-other"), turnCount: 3 });
@@ -459,7 +450,7 @@ it("the scope picked last in the menu opens threads without their own pick, as a
     const fresh = start({ ...props, threadId: ThreadId.make("thread-fresh"), turnCount: 0 });
     fresh.keepPending("gitDiff");
     assert.strictEqual(fresh.model.scope, "branch");
-    values.set("t3code.effect.diffPanel.defaultScope", "unstaged");
+    values.set("t3code:diff-panel-state:v1", savedDefaultScope("unstaged"));
     const uncommitted = start({ ...props, threadId: ThreadId.make("thread-uncommitted") });
     uncommitted.keepPending("gitDiff");
     assert.strictEqual(uncommitted.model.scope, "unstaged");
@@ -469,7 +460,7 @@ it("the scope picked last in the menu opens threads without their own pick, as a
 });
 
 it("the default Latest turn follows a newer turn while the panel stays open, as apps/web (#53158)", () => {
-  const values = new Map([["t3code.effect.diffPanel.defaultScope", "latest-turn"]]);
+  const values = new Map([["t3code:diff-panel-state:v1", savedDefaultScope("latest-turn")]]);
   vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
   try {
     const s = start({ ...props, threadId: ThreadId.make("thread-follow") });

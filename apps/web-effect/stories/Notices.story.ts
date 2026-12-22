@@ -15,6 +15,7 @@ import { AppRoute } from "../src/routes.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import type { PageStorage } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, PlayServers, type PlayAppOptions } from "../testkit/PlayApp.ts";
+import { connectDevice } from "../testkit/server/Access.ts";
 
 const STUDIO = EnvironmentId.make("studio");
 // TestHost runs no transitions, so a closed toast stays in its exit.
@@ -93,4 +94,58 @@ it.effect("the previous version's threads show a toast while they migrate, closi
     });
     yield* play.expect(closing).toExist();
   }).pipe(Effect.provide(app())),
+);
+
+// apps/web's watermark: the newest device approval each environment's toast announced.
+const SEEN_KEY = "t3code:connect-devices-seen-through";
+const newDevice = Locator.text("New device signed in to Local");
+
+it.effect(
+  "a device that got in without approval is announced once, past what apps/web already announced",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(newDevice).toExist();
+      yield* play
+        .expect(Locator.text("Kitchen iPad connected through T3 Connect. Not you? Review it."))
+        .toExist();
+      // The watermark moved on, so a reload doesn't announce it again.
+      assert.deepStrictEqual((yield* storedLocally).local?.[SEEN_KEY], `{"local":2000}`);
+    }).pipe(
+      Effect.provide(
+        app({
+          storage: { local: { [SEEN_KEY]: JSON.stringify({ local: 1000 }) } },
+          primary: {
+            access: {
+              connectDevices: [
+                connectDevice("old", "Office laptop", "1970-01-01T00:00:01.000Z"),
+                connectDevice("new", "Kitchen iPad", "1970-01-01T00:00:02.000Z"),
+              ],
+            },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect("the first look announces nothing, and a device that joins after it is announced", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Local")).toExist();
+    yield* play.expect(newDevice).toBeAbsent();
+    yield* (yield* PlayServers).primary.access.connect(
+      connectDevice("new", "Kitchen iPad", "1970-01-01T00:00:02.000Z"),
+    );
+    yield* play.expect(newDevice).toExist();
+  }).pipe(
+    Effect.provide(
+      app({
+        primary: {
+          access: {
+            connectDevices: [connectDevice("old", "Office laptop", "1970-01-01T00:00:01.000Z")],
+          },
+        },
+      }),
+    ),
+  ),
 );

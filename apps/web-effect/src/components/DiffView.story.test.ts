@@ -6,6 +6,8 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../lib/storage.ts";
+import { savedRightPanels } from "../../testkit/fixtures/RightPanel.ts";
+import { ChangeRightPanel } from "./panel/rightPanelStore.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
@@ -59,10 +61,10 @@ it("a new browser tab whose session arrived first is drawn once", () => {
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.PickedAddSurface({ kind: "browser" }));
-  s.resolve(PersistStoredValue, Component.noop)
+  s.resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ListedPreviews({ sessions: [snapshot] }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .send(DiffViewMessage.OpenedPreviewStart({ surfaceId: "browser:new", snapshot }));
   assert.deepStrictEqual(
     s.current.model.surfaces.map((surface) => surface.id),
@@ -92,10 +94,10 @@ it("the browser shortcut opens the person's newest tab, never an agent's backgro
       }),
     )
     .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab_a" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ReceivedPreviewToggle({ show: true }));
   assert.strictEqual(s.current.model.activeId, "browser:tab_b");
@@ -108,7 +110,7 @@ it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in
     .keepPending("diffContext")
     .send(DiffViewMessage.ReceivedDiffToggle({ show: true }));
   assert.strictEqual(s.current.model.activeId, "diff");
-  s.resolve(PersistStoredValue, Component.noop)
+  s.resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ReceivedDiffToggle({ show: false }))
     .emitted(DiffViewEvents.RequestedClose());
@@ -127,7 +129,7 @@ it("Lineage's subagents button shows the Subagents tab, and closes the panel whe
     s.current.model.surfaces.find((surface) => surface.id === s.current.model.activeId)?.kind,
     "subagents",
   );
-  s.resolve(PersistStoredValue, Component.noop)
+  s.resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ReceivedSubagentsToggle({ show: false }))
     .emitted(DiffViewEvents.RequestedClose());
@@ -161,12 +163,12 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
   assert.strictEqual(s.current.model.activeId, "diff");
   assert.strictEqual(s.current.model.diffReveal?.scope, scope);
   // A tab opened while the next lookup ran cancels it.
-  s.resolve(PersistStoredValue, Component.noop)
+  s.resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.HandledDiffReveal({ seq: 1 }))
     .send(DiffViewMessage.MarkedLinkOpen({ token: "t:2" }))
     .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ReceivedCommitLink({ sha, token: "t:2" }));
   assert.strictEqual(s.current.model.activeId, "files");
@@ -187,20 +189,20 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   assert.strictEqual(s.current.model.activeId, id);
   // A later open that knows the title names the tab; one that does not keeps it.
   s.send(DiffViewMessage.RequestedOpenLinkedThread({ target: { ...target, title: "Audit tests" } }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
-    .resolve(PersistStoredValue, Component.noop);
+    .resolve(ChangeRightPanel, Component.noop);
   assert.deepStrictEqual(
     s.current.model.surfaces.map((surface) => surface.kind === "linked-thread" && surface.title),
     ["Audit tests"],
   );
   s.send(DiffViewMessage.LoadedLinkedThreadTitle({ id, title: "Audit the tests" })).resolve(
-    PersistStoredValue,
+    ChangeRightPanel,
     Component.noop,
   );
   // apps/web useOpenSurfaceInMainView: the tab closes and the thread opens on the main screen.
@@ -235,7 +237,7 @@ it("a linked thread's tab closes once this device connects there, and the thread
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ConnectedLinkedThread({ id: linkedTabId(target), stayed: true }))
     .emitted(
@@ -261,20 +263,20 @@ it("a linked thread's tab closes once paired, but moves nobody who left the page
       .keepPending("config")
       .keepPending("diffContext")
       .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
-      .resolve(PersistStoredValue, Component.noop)
+      .resolve(ChangeRightPanel, Component.noop)
       .resolve(FocusSurface, true);
   // The page changed while pairing ran: the tab closes and nothing opens.
   const left = open()
     .send(DiffViewMessage.ConnectedLinkedThread({ id, stayed: false }))
-    .resolve(PersistStoredValue, Component.noop);
+    .resolve(ChangeRightPanel, Component.noop);
   assert.deepStrictEqual(left.current.model.surfaces, []);
   // Another tab came to the front while pairing ran.
   const behind = open()
     .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ConnectedLinkedThread({ id, stayed: true }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     // The closed tab is remembered for Reopen Closed Tab, as apps/web's.
     .resolve(RememberClosedViews, Component.noop)
     .expectNone();
@@ -291,7 +293,7 @@ it("a side chat's Open in main view closes its tab and keeps the side chat", () 
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.RightClickedTab({ id: `thread:${threadId}`, x: 10, y: 10 }))
     .send(DiffViewMessage.PickedTabMenuItem({ value: "open-in-main-view" }))
@@ -321,7 +323,7 @@ it("a thread's Subagents tab is offered once it has subagents, and opens one whe
       }),
     )
     .send(DiffViewMessage.PickedAddSurface({ kind: "subagents" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepInclude(s.current.model.surfaces, {
     id: "subagents",
@@ -342,7 +344,7 @@ it("a thread's Subagents tab is offered once it has subagents, and opens one whe
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
   "linked-thread:" + [LOCAL_ENVIRONMENT_ID, target.environmentId, target.threadId].join(":");
 
-it("a thread's first open here shows the tabs apps/web had open for it, and saves them", () => {
+it("a thread's panel opens on the tabs apps/web's store keeps for it", () => {
   const values = new Map([
     [
       "t3code:right-panel-state:v2",
@@ -381,24 +383,10 @@ it("a thread's first open here shows the tabs apps/web had open for it, and save
       ["diff", "file:README.md"],
     );
     assert.strictEqual(s.current.model.activeId, "file:README.md");
-    assert.deepInclude(pendingOf(s), {
-      name: "PersistStoredValue",
-      args: {
-        key: `t3code.effect.rightPanel.${props.threadId}`,
-        value: JSON.stringify({
-          environmentId: props.environmentId,
-          surfaces: [
-            { id: "diff", kind: "diff", path: "", revealLine: 0 },
-            { id: "file:README.md", kind: "file", path: "README.md", revealLine: 0 },
-          ],
-          activeId: "file:README.md",
-        }),
-      },
-    });
     // apps/web's Copy path on a file tab copies the full path, not the relative one.
-    s.resolve(PersistStoredValue, Component.noop)
-      .send(DiffViewMessage.RightClickedTab({ id: "file:README.md", x: 10, y: 10 }))
-      .send(DiffViewMessage.PickedTabMenuItem({ value: "copy-path" }));
+    s.send(DiffViewMessage.RightClickedTab({ id: "file:README.md", x: 10, y: 10 })).send(
+      DiffViewMessage.PickedTabMenuItem({ value: "copy-path" }),
+    );
     assert.deepInclude(pendingOf(s), {
       name: "CopyText",
       args: { text: "/repo/codething-mvp/README.md" },
@@ -444,13 +432,13 @@ it("each pull request opens in a tab of its own beside the list, as apps/web's o
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.PickedAddSurface({ kind: "pullRequests" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.RequestedOpenPullRequest(link(8)))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.RequestedOpenPullRequest(link(9)))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(
     s.current.model.surfaces.map((surface) => surface.id),
@@ -462,7 +450,7 @@ it("each pull request opens in a tab of its own beside the list, as apps/web's o
   );
   // Opening one again fronts its tab; Back fronts the list and keeps the pull request.
   s.send(DiffViewMessage.RequestedOpenPullRequest(link(8))).resolve(
-    PersistStoredValue,
+    ChangeRightPanel,
     Component.noop,
   );
   assert.strictEqual(s.current.model.activeId, "pull-request::github.com:acme%2Fapp:8");
@@ -489,7 +477,7 @@ it("an issue tab keeps the link it was opened from, as apps/web's openIssue (#58
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.RequestedOpenIssue({ issue: issue(first) }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   const issueTab = () => s.current.model.surfaces.filter((surface) => surface.kind === "issue");
   assert.deepStrictEqual(
@@ -503,12 +491,12 @@ it("an issue tab keeps the link it was opened from, as apps/web's openIssue (#58
   );
   // A reopen without a link keeps the tab's own; one with a link keeps the newer link.
   s.send(DiffViewMessage.RequestedOpenIssue({ issue: issue() })).resolve(
-    PersistStoredValue,
+    ChangeRightPanel,
     Component.noop,
   );
   assert.isTrue(issueTab()[0]!.path.endsWith(first));
   s.send(DiffViewMessage.RequestedOpenIssue({ issue: issue(comment) })).resolve(
-    PersistStoredValue,
+    ChangeRightPanel,
     Component.noop,
   );
   assert.lengthOf(issueTab(), 1);
@@ -526,10 +514,10 @@ it("a device opened from the device tab gets its own tab, as apps/web's openDevi
     .keepPending("config")
     .keepPending("diffContext")
     .send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(pickerGone, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(s.current.model.surfaces, [
@@ -537,10 +525,10 @@ it("a device opened from the device tab gets its own tab, as apps/web's openDevi
   ]);
   // Another picking tab that opens the same device gives way to the device's tab.
   s.send(DiffViewMessage.PickedAddSurface({ kind: "device" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.OpenedDeviceTab({ target: phone }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(pickerGone, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(
@@ -588,7 +576,7 @@ it("stopping a device closes its tab in this thread too, not as dismissed, as ap
     .keepPending("diffContext")
     .send(DiffViewMessage.ReceivedAgentDevices({ targets: [{ target: phone, automatic: true }] }))
     .resolve(ClearAgentDevices, Component.noop)
-    .resolve(PersistStoredValue, Component.noop);
+    .resolve(ChangeRightPanel, Component.noop);
   s.send(DiffViewMessage.StoppedDevices({ ids: ["device:mac:sim-1"] })).expectExact(
     CloseStoppedDevices.make({
       environmentId: props.environmentId,
@@ -613,7 +601,7 @@ it("a file browsed to replaces the last one's preview tab until that tab is kept
     );
   const settle = () => {
     const names = pendingOf(s).map(({ name }) => name);
-    if (names.includes(PersistStoredValue.name)) s.resolve(PersistStoredValue, Component.noop);
+    if (names.includes(ChangeRightPanel.key)) s.resolve(ChangeRightPanel, Component.noop);
     if (names.includes(FocusSurface.name)) s.resolve(FocusSurface, true);
   };
   const browse = (path: string, preview = true) => {
@@ -672,7 +660,7 @@ it("a failed page updates Back and Forward, keeping them when an older server om
     .keepPending("diffContext")
     .send(DiffViewMessage.ListedPreviews({ sessions: [session] }))
     .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(
       DiffViewMessage.ReceivedPreviewEvent({
@@ -713,11 +701,11 @@ it("a closed browser tab stays closed while the server close is in flight, as ap
     .keepPending("diffContext")
     .send(DiffViewMessage.ListedPreviews({ sessions: [session("tab-1"), session("tab-2")] }))
     .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-1" }))
     .keepPending(ClosePreview)
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   assert.deepStrictEqual(tabs(), ["browser:tab-2"]);
   // Another tab finishes loading before the server confirms the close.
@@ -754,11 +742,11 @@ it("a failed browser tab close selects that tab again only while its fallback is
     .keepPending("diffContext")
     .send(DiffViewMessage.ListedPreviews({ sessions: [session("tab-1"), session("tab-2")] }))
     .emitted(DiffViewEvents.ShowedPreviewTab({ tabId: "tab-1" }))
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-1" }))
     .keepPending(ClosePreview)
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true);
   assert.strictEqual(s.current.model.activeId, "browser:tab-2");
   s.send(
@@ -772,7 +760,7 @@ it("a failed browser tab close selects that tab again only while its fallback is
   // A background close that fails leaves the selection alone.
   s.send(DiffViewMessage.PressedCloseTab({ id: "browser:tab-2" }))
     .keepPending(ClosePreview)
-    .resolve(PersistStoredValue, Component.noop)
+    .resolve(ChangeRightPanel, Component.noop)
     .send(
       DiffViewMessage.FailedClosePreview({
         tabId: "tab-2",
@@ -801,7 +789,7 @@ it("a pull request opened on Guide keeps the tab it was left on, as apps/web's d
     return surface?.kind === "pull-request" ? surface.detailTab : undefined;
   };
   assert.strictEqual(tabOf(), "guide");
-  s.resolve(PersistStoredValue, Component.noop)
+  s.resolve(ChangeRightPanel, Component.noop)
     .resolve(FocusSurface, true)
     .send(DiffViewMessage.ChangedPullRequestTab({ id, tab: "summary" }));
   assert.strictEqual(tabOf(), "summary");
@@ -809,14 +797,19 @@ it("a pull request opened on Guide keeps the tab it was left on, as apps/web's d
 
 it("a pop-out's panel hides other conversations' tabs, keeps them saved, and opens a side chat in the main window, as apps/web (#51939)", () => {
   const sideChat = ThreadId.make("thread-side-1");
-  const stored = {
-    surfaces: [
-      { id: "diff", kind: "diff", path: "", revealLine: 0 },
-      { id: `thread:${sideChat}`, kind: "thread", path: sideChat, revealLine: 0 },
-    ],
-    activeId: `thread:${sideChat}`,
-  };
-  const values = new Map([[`t3code.effect.rightPanel.${props.threadId}`, JSON.stringify(stored)]]);
+  const values = new Map(
+    Object.entries(
+      savedRightPanels({
+        [scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId })]: {
+          surfaces: [
+            { id: "diff", kind: "diff" },
+            { id: `thread:${sideChat}`, kind: "thread", threadId: sideChat },
+          ],
+          activeSurfaceId: `thread:${sideChat}`,
+        },
+      }),
+    ),
+  );
   vi.stubGlobal("window", { localStorage: { getItem: (key: string) => values.get(key) ?? null } });
   try {
     const s = Story.start(DiffViewNoDeps, { ...props, inPopout: true })
@@ -831,21 +824,21 @@ it("a pop-out's panel hides other conversations' tabs, keeps them saved, and ope
     s.send(DiffViewMessage.PickedAddSurface({ kind: "files" }));
     // The side chat's tab waits in the saved panel for the thread to return.
     assert.deepInclude(pendingOf(s), {
-      name: "PersistStoredValue",
+      name: ChangeRightPanel.key,
       args: {
-        key: `t3code.effect.rightPanel.${props.threadId}`,
-        value: JSON.stringify({
-          environmentId: props.environmentId,
+        change: {
+          _tag: "SetTabs",
+          key: scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId }),
           surfaces: [
             { id: "diff", kind: "diff", path: "", revealLine: 0 },
             { id: "files", kind: "files", path: "", revealLine: 0 },
-            stored.surfaces[1],
           ],
           activeId: "files",
-        }),
+          keepConversations: true,
+        },
       },
     });
-    s.resolve(PersistStoredValue, Component.noop).resolve(FocusSurface, true);
+    s.resolve(ChangeRightPanel, Component.noop).resolve(FocusSurface, true);
     const other = ThreadId.make("thread-side-2");
     s.send(DiffViewMessage.RequestedOpenSideChat({ threadId: other })).emitted(
       DiffViewEvents.RequestedOpenThread({
@@ -865,7 +858,7 @@ it("a starting subagent joins behind a side chat in front, and in front of a rea
       .keepPending("config")
       .keepPending("diffContext")
       .send(DiffViewMessage.RequestedOpenSideChat({ threadId }))
-      .resolve(PersistStoredValue, Component.noop)
+      .resolve(ChangeRightPanel, Component.noop)
       .resolve(FocusSurface, true);
   const behind = start().send(DiffViewMessage.OfferedSubagents());
   assert.strictEqual(behind.current.model.activeId, `thread:${threadId}`);

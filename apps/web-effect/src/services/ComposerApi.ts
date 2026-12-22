@@ -134,20 +134,18 @@ import {
   isPastedTextAttachment,
   snapShotSourceOf,
 } from "../domain/composer/composerLogic.ts";
-import { storedJson, storedString } from "../lib/storage.ts";
 import {
-  draftStorageKey,
-  importAppsWebComposerDrafts,
-  importAppsWebPromptStash,
   MAX_STASH_ENTRIES,
-  PROMPT_STASH_STORAGE_KEY,
-} from "../components/composer/appsWebDraftImport.ts";
-import {
-  isEmptyDraftContext,
-  readDraftContext,
-  removeDraftContext,
-  writeDraftContext,
-} from "../components/composer/draftContext.ts";
+  moveDraftEntry,
+  PROMPT_STASH_KEY,
+  readDraft,
+  readStash as readSavedStash,
+  tryReadDraft,
+  writeDraft as writeSavedDraft,
+  writeStash as writeSavedStash,
+} from "../components/composer/composerDraftFile.ts";
+import { isEmptyDraftContext, readDraftContext } from "../components/composer/draftContext.ts";
+import { StorageReadError } from "../lib/storage.ts";
 import { hasPendingKeys, movePendingKeys } from "../components/composer/pendingKeys.ts";
 import { hasReviewComments, moveReviewComments } from "../components/composer/reviewComments.ts";
 import type { UploadedAttachment } from "../model.ts";
@@ -684,9 +682,6 @@ const previousWorktreeOf = (
 
 const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 
-const stashStore = storedJson(PROMPT_STASH_STORAGE_KEY, Schema.Array(StashEntry));
-const decodeStash = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(StashEntry)));
-
 /**
  * apps/web promptStashStore's storage listener: the stash as another tab leaves it. Cleared site
  * data empties it; storage this tab can't read or decode leaves it as it is.
@@ -696,19 +691,13 @@ export const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.ca
     Effect.sync(() => {
       if (typeof window === "undefined") return null;
       const listener = (event: StorageEvent) => {
-        if (event.key !== PROMPT_STASH_STORAGE_KEY && event.key !== null) return;
-        let raw: string | null;
+        if (event.key !== PROMPT_STASH_KEY && event.key !== null) return;
         try {
-          raw = window.localStorage.getItem(PROMPT_STASH_STORAGE_KEY);
+          window.localStorage.getItem(PROMPT_STASH_KEY);
         } catch {
           return;
         }
-        if (raw === null) {
-          Queue.offerUnsafe(queue, []);
-          return;
-        }
-        const entries = decodeStash(raw);
-        if (Option.isSome(entries)) Queue.offerUnsafe(queue, entries.value);
+        Queue.offerUnsafe(queue, readSavedStash());
       };
       window.addEventListener("storage", listener);
       return listener;
@@ -719,9 +708,19 @@ export const otherTabStash: Stream.Stream<ReadonlyArray<StashEntry>> = Stream.ca
       }),
   ).pipe(Effect.asVoid),
 );
-// One codec for every draft key, so each read and write reuses its compiled parser.
-const DraftJson = Schema.fromJsonString(StoredDraft);
-const draftStore = (key: string) => storedString(draftStorageKey(key), DraftJson);
+/** A composer's draft in apps/web's composer drafts: its text, attachments and files. */
+const draftStore = (key: string) => ({
+  read: () => Option.fromNullishOr(readDraft(key)),
+  write: (draft: StoredDraft) => void writeSavedDraft(key, draft),
+  remove: Effect.sync(() => void writeSavedDraft(key, null)),
+  trySet: (draft: StoredDraft) => Effect.sync(() => writeSavedDraft(key, draft)),
+  tryGet: Effect.suspend(() =>
+    Option.match(tryReadDraft(key), {
+      onNone: () => Effect.fail(new StorageReadError({ key })),
+      onSome: (draft) => Effect.succeed(Option.fromNullishOr(draft)),
+    }),
+  ),
+});
 
 // This tab's own draft as of its last read or write of each key: what still matches it was not
 // edited here, so a save keeps what other tabs changed since, as apps/web's merge does.
@@ -729,7 +728,6 @@ const draftBaselines = new Map<string, StoredDraft | null>();
 
 /** The saved draft under `key`, read synchronously: a composer seeds its first frame with it. */
 export const readStoredDraft = (key: string): StoredDraft | null => {
-  importAppsWebComposerDrafts();
   const draft = Option.getOrNull(draftStore(key).read());
   draftBaselines.set(key, draft);
   return draft;
@@ -1434,12 +1432,12 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => {
-    importAppsWebPromptStash();
-    return stashStore.readOr([]);
-  });
+  const readStash = Effect.sync((): ReadonlyArray<StashEntry> => readSavedStash());
   const writeStash = (entries: ReadonlyArray<StashEntry>) =>
-    stashStore.set(entries).pipe(Effect.as(entries));
+    Effect.sync(() => {
+      writeSavedStash(entries);
+      return entries;
+    });
 
   /**
    * apps/web's send-time check: every attachment must still be on the server. One that expired
@@ -2663,17 +2661,9 @@ const make = Effect.gen(function* () {
         (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
       if (from === to || !holds(from) || holds(to)) return;
       const draft = readStoredDraft(from);
-      if (hasDraftContent(draft)) {
-        if (!(yield* writeDraft(to, draft))) return;
-        draftBaselines.set(to, draft);
-        yield* draftStore(from).remove;
-        draftBaselines.set(from, null);
-      }
-      const context = readDraftContext(from);
-      if (!isEmptyDraftContext(context)) {
-        writeDraftContext(to, context);
-        yield* removeDraftContext(from);
-      }
+      if (!moveDraftEntry(from, to)) return;
+      draftBaselines.set(to, hasDraftContent(draft) ? draft : null);
+      draftBaselines.set(from, null);
       if (registry !== null) {
         moveReviewComments(registry, from, to);
         movePendingKeys(registry, from, to);
@@ -2682,7 +2672,18 @@ const make = Effect.gen(function* () {
     persistDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {
-      const entry = yield* makeStashEntry(input);
+      // apps/web's stash names each mentioned thread's machine; a mention here leaves out its own.
+      const environmentId = yield* rpc.environmentId;
+      const context =
+        input.context === undefined
+          ? undefined
+          : {
+              ...input.context,
+              threadMentions: input.context.threadMentions.map((mention) =>
+                mention.environmentId === undefined ? { ...mention, environmentId } : mention,
+              ),
+            };
+      const entry = yield* makeStashEntry({ ...input, context });
       const current = yield* readStash;
       return yield* writeStash([entry, ...current].slice(0, MAX_STASH_ENTRIES));
     }),

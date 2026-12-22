@@ -13,13 +13,6 @@ import { STANDARD_CONTEXT_CHIP_VARIABLES } from "./standardContextChips.ts";
 import { storedJson } from "./storage.ts";
 import { setAppliedThemeSyntax } from "./syntaxTheme.ts";
 
-// Moved to storage.ts; re-exported for existing imports.
-export {
-  loadStoredPreferences,
-  saveStoredPreferences,
-  type StoredAppPreferences,
-} from "./storage.ts";
-
 export const ThemePaletteId = Schema.Literals([
   "default",
   "t3-chat",

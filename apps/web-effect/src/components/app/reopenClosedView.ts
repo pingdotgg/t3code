@@ -10,7 +10,6 @@ import {
 } from "@t3tools/contracts";
 import { Command } from "effect/ui";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AtomRegistry } from "effect/reactivity";
@@ -19,7 +18,6 @@ import { msg } from "gt-i18n";
 import { messagesFor } from "../../i18n/messages.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import { shortcutsForCommand } from "../../lib/keybindings.ts";
-import { storedJson } from "../../lib/storage.ts";
 import * as Environments from "../../services/Environments.ts";
 import { Toaster } from "../../ui/Toaster.ts";
 import {
@@ -31,7 +29,7 @@ import {
   type ReopenOwnerState,
   writeClosedViews,
 } from "../panel/closedViews.ts";
-import { rightPanelStorageKey } from "../panel/panelFront.ts";
+import { savedPanel } from "../panel/rightPanelStore.ts";
 import { listDraftSessions } from "../sidebar/draftSessions.ts";
 import { storedIssueSearch } from "../issue/issueListPreferences.ts";
 import { storedListSearch } from "../pullRequest/pullRequestListPreferences.ts";
@@ -52,14 +50,11 @@ export const ReopenContext = Schema.Struct({
 });
 export type ReopenContext = typeof ReopenContext.Type;
 
-const SavedTabs = Schema.Struct({ surfaces: Schema.Array(Schema.Struct({ id: Schema.String })) });
-
-/** The tab ids a thread's panel saved, as DiffView keeps them. */
-const savedTabIds = (threadId: string): ReadonlyArray<string> =>
-  Option.match(storedJson(rightPanelStorageKey(threadId), SavedTabs).read(), {
-    onNone: () => [],
-    onSome: (saved) => saved.surfaces.map((surface) => surface.id),
-  });
+/** The tab ids a thread's panel saved. */
+const savedTabIds = (thread: {
+  readonly environmentId: string;
+  readonly threadId: string;
+}): ReadonlyArray<string> => savedPanel(thread)?.surfaces.map((surface) => surface.id) ?? [];
 
 /**
  * apps/web keeps a draft's panel under the thread the draft starts as, so a closed tab names
@@ -133,9 +128,7 @@ export const reopenOwnerStateOf =
       shellLive,
       // A browser tab opens a new session, so it is never open already.
       alreadyOpen:
-        tabId !== null &&
-        context.openPanels.includes(key) &&
-        savedTabIds(owner.threadId).includes(tabId),
+        tabId !== null && context.openPanels.includes(key) && savedTabIds(owner).includes(tabId),
     };
   };
 

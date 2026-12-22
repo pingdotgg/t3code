@@ -15,7 +15,6 @@ import { MarkdownVideoElement } from "./components/media/MarkdownVideo.ts";
 import { VoiceNoteElement } from "./components/media/VoiceNote.ts";
 import { MarkdownMentionElement } from "./components/thread/MarkdownMention.ts";
 import { systemUiLanguages } from "./components/app/desktopShell.ts";
-import { importAppsWebComposerDrafts } from "./components/composer/appsWebDraftImport.ts";
 import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
 import { syncDocumentPinchZoomAttribute } from "./lib/pinchZoom.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
@@ -29,9 +28,6 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const stopSyncingPinchZoom = syncDocumentPinchZoomAttribute();
 import.meta.hot?.dispose(stopSyncingPinchZoom);
-
-// apps/web's unsent drafts come over before any page reads its own draft storage.
-importAppsWebComposerDrafts();
 
 const storedTheme = readResolvedTheme();
 applyT3ThemeColors(

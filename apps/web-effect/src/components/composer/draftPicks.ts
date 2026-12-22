@@ -7,12 +7,20 @@ import {
   ModelChoice,
   ModelOptionSelection,
 } from "../../domain/composer/composerSchemas.ts";
-import { storedJson } from "../../lib/storage.ts";
+import {
+  draftEntryOf,
+  entryWithMode,
+  entryWithModelPick,
+  interactionModeOfEntry,
+  modelPickOfEntry,
+  readDraftsState,
+  updateDraftEntry,
+} from "./composerDraftFile.ts";
 
 /**
  * apps/web composerDraftStore's model pick (`activeProvider` with `modelSelectionExplicit`) and
- * `interactionMode` for a thread composer, by draft key. A send clears the draft's text but keeps
- * these, as apps/web's composerDraftContent leaves them out of what it clears.
+ * `interactionMode` for a thread composer, in its saved draft. A send clears the draft's text but
+ * keeps these, as apps/web's composerDraftContent leaves them out of what it clears.
  */
 /** The picked model with the traits picked for it, as apps/web's draft `modelSelectionByProvider`. */
 export const DraftModelPick = Schema.Struct({
@@ -32,37 +40,54 @@ export const DraftPick = Schema.Struct({
 });
 export type DraftPick = typeof DraftPick.Type;
 
-export const DraftPicks = storedJson(
-  "t3code.effect.composer.draftPicks",
-  Schema.Record(Schema.String, DraftPick),
-);
+const decodeModelChoice = Schema.decodeUnknownOption(ModelChoice);
 
-export const draftPickOf = (key: string): DraftPick => DraftPicks.readOr({})[key] ?? {};
+export const draftPickOf = (key: string): DraftPick => {
+  const entry = draftEntryOf(readDraftsState(), key);
+  const saved = modelPickOfEntry(entry);
+  const choice = saved === null ? null : decodeModelChoice(saved);
+  const interactionMode = interactionModeOfEntry(entry);
+  return {
+    ...(saved === null || choice === null || choice._tag === "None"
+      ? {}
+      : {
+          model: {
+            ...choice.value,
+            ...(saved.options === undefined ? {} : { options: saved.options }),
+            ...(saved.seeded ? { seeded: true } : {}),
+          },
+        }),
+    ...(interactionMode === null ? {} : { interactionMode }),
+  };
+};
 
-/** Changes the fields given; a null model drops the pick, and an empty pick drops the entry. */
+/** Changes the fields given; a null model drops the pick. */
 export const writeDraftPick = (
   key: string,
   {
     model,
     interactionMode,
   }: { readonly model?: DraftModelPick | null; readonly interactionMode?: InteractionModeValue },
-) => {
-  const all = DraftPicks.readOr({});
-  const { model: keptModel, ...rest } = all[key] ?? {};
-  const next: DraftPick = {
-    ...rest,
-    ...(model === undefined
-      ? keptModel === undefined
-        ? {}
-        : { model: keptModel }
-      : model === null
-        ? {}
-        : { model }),
-    ...(interactionMode === undefined ? {} : { interactionMode }),
-  };
-  const { [key]: _, ...others } = all;
-  DraftPicks.write(Object.keys(next).length === 0 ? others : { ...others, [key]: next });
-};
+) =>
+  updateDraftEntry(key, (entry) => {
+    const withModel =
+      model === undefined
+        ? entry
+        : entryWithModelPick(
+            entry,
+            model === null
+              ? null
+              : {
+                  provider: model.provider,
+                  model: model.model,
+                  ...(model.options === undefined ? {} : { options: model.options }),
+                  seeded: model.seeded === true,
+                },
+          );
+    return interactionMode === undefined
+      ? withModel
+      : entryWithMode(withModel, "interactionMode", interactionMode);
+  });
 
 export const SaveDraftPick = Command.make(
   "SaveDraftPick",
@@ -88,12 +113,12 @@ export const SaveDraftPickOptions = Command.make(
   },
   ({ key, choice, options }) =>
     Effect.sync(() => {
-      const all = DraftPicks.readOr({});
-      const pick = all[key];
-      const held = pick?.model;
-      if (pick !== undefined && held?.provider === choice.provider && held.model === choice.model) {
-        DraftPicks.write({ ...all, [key]: { ...pick, model: { ...held, options } } });
-      }
+      updateDraftEntry(key, (entry) => {
+        const held = modelPickOfEntry(entry);
+        return held === null || held.provider !== choice.provider || held.model !== choice.model
+          ? entry
+          : entryWithModelPick(entry, { ...held, options });
+      });
       return Component.noop;
     }),
 );

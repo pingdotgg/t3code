@@ -8,17 +8,29 @@ import * as Stream from "effect/Stream";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { Command, Component, UiAtom } from "effect/ui";
 
-import { storedAtom } from "../../lib/storage.ts";
-import { reviewCommentsStorageKey } from "./appsWebDraftImport.ts";
+import {
+  draftEntryOf,
+  entryWithReviewComments,
+  readDraftsState,
+  reviewCommentsOfEntry,
+  updateDraftEntry,
+} from "./composerDraftFile.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { PullRequestHandoff } from "../pullRequest/pullRequestHandoff.ts";
 
 const ReviewComments = Schema.Array(ReviewCommentContext);
 
-// apps/web's composer draft `reviewComments`, kept per draft key next to the draft text that cites
+// apps/web's composer draft `reviewComments`, in the saved draft next to the text that cites
 // them, so they outlive a panel remount and a reload.
 const reviewCommentsAtom = Atom.family((key: string) =>
-  storedAtom(reviewCommentsStorageKey(key), ReviewComments, () => []),
+  Atom.writable(
+    (): ReadonlyArray<ReviewCommentContext> =>
+      reviewCommentsOfEntry(draftEntryOf(readDraftsState(), key)),
+    (ctx, comments: ReadonlyArray<ReviewCommentContext>) => {
+      updateDraftEntry(key, (entry) => entryWithReviewComments(entry, comments));
+      ctx.setSelf(comments);
+    },
+  ).pipe(Atom.keepAlive),
 );
 
 /**

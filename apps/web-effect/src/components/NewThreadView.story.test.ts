@@ -20,7 +20,7 @@ import { vi } from "vite-plus/test";
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
 import { I18n } from "../i18n/I18n.ts";
 import type { WorktreeRepositories } from "../queries/LiveWorktreeRepositories.ts";
-import { PersistStoredValue } from "../lib/storage.ts";
+import { SaveStickyModel } from "./composer/stickyModel.ts";
 import type { ProjectItem } from "../model.ts";
 import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
@@ -444,8 +444,8 @@ describe("NewThreadView", () => {
         .loaded("repositories", NO_REPOSITORIES)
         .loaded("status", plainFolder)
         .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
-        .expectExact(PersistStoredValue)
-        .resolve(PersistStoredValue, Component.noop)
+        .expectExact(SaveStickyModel)
+        .resolve(SaveStickyModel, Component.noop)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in remote-app"]);
@@ -1364,7 +1364,7 @@ describe("NewThreadView", () => {
             .keepPending("repositories")
             .keepPending("status")
             .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
-            .resolve(PersistStoredValue, Component.noop);
+            .resolve(SaveStickyModel, Component.noop);
           const toLocal = NewThreadMessage.CheckedMachines({
             environmentId: LOCAL_ENVIRONMENT_ID,
             failed: false,

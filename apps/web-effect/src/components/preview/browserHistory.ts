@@ -13,11 +13,11 @@ import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 import { Command, UiAtom } from "effect/ui";
 
-import { readAppsWebIndexedDbValue } from "../../lib/appsWebIndexedDb.ts";
-import { readStoredText, storedAtom } from "../../lib/storage.ts";
+import { readStoredText, writeStoredText } from "../../lib/storage.ts";
 
 // apps/web's browserHistoryStore: the pages a project's browser tabs visited, newest first, which
-// a blank tab offers as "Recently used". Kept in this browser's localStorage, one key per project.
+// a blank tab offers as "Recently used". Both apps read and write apps/web's one record: in
+// IndexedDB, or in localStorage under the same key where IndexedDB is denied.
 
 export const BrowserHistoryEntry = Schema.Struct({
   url: Schema.String,
@@ -29,15 +29,297 @@ export type BrowserHistoryEntry = typeof BrowserHistoryEntry.Type;
 const BrowserHistoryEntries = Schema.Array(BrowserHistoryEntry);
 
 const MAX_ENTRIES = 50;
+const MAX_PROJECTS = 20;
+const MAX_THREAD_MAPPINGS = 100;
 const MAX_URL_LENGTH = 2048;
 /** How many recents a blank tab lists. */
 export const RECENT_URL_LIMIT = 8;
 
-const storageKey = (key: string) => `t3code.effect.browserHistory:${key}`;
-const historyAtom = Atom.family((key: string) =>
-  storedAtom(storageKey(key), BrowserHistoryEntries, () => []),
+const STORAGE_KEY = "t3code:browser-history:v1";
+const OBJECT_STORE = "history";
+
+interface SavedHistory {
+  readonly byProjectKey: Readonly<Record<string, ReadonlyArray<BrowserHistoryEntry>>>;
+  readonly projectKeyByThreadKey: Readonly<Record<string, string>>;
+}
+const EMPTY: SavedHistory = { byProjectKey: {}, projectKeyByThreadKey: {} };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const decodeEntry = Schema.decodeUnknownOption(BrowserHistoryEntry);
+
+/** apps/web's migratePersistedBrowserHistoryState: valid visits, newest first, one per page. */
+const historyOf = (raw: unknown): SavedHistory => {
+  if (!isRecord(raw)) return EMPTY;
+  const byProjectKey: Record<string, ReadonlyArray<BrowserHistoryEntry>> = {};
+  for (const [projectKey, value] of Object.entries(
+    isRecord(raw.byProjectKey) ? raw.byProjectKey : {},
+  )) {
+    if (!Array.isArray(value)) continue;
+    const seen = new Set<string>();
+    const entries = value
+      .flatMap((candidate) => {
+        const entry = Option.getOrNull(decodeEntry(candidate));
+        const url = entry === null ? null : normalizeHistoryUrl(entry.url);
+        return entry === null || url === null || !Number.isFinite(entry.lastVisitedAt)
+          ? []
+          : [{ ...entry, url }];
+      })
+      .toSorted((a, b) => b.lastVisitedAt - a.lastVisitedAt)
+      .filter((entry) => {
+        const key = visitLookupKey(entry.url);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, MAX_ENTRIES);
+    if (entries.length > 0) byProjectKey[projectKey] = entries;
+  }
+  const mappings = isRecord(raw.projectKeyByThreadKey) ? raw.projectKeyByThreadKey : {};
+  return {
+    byProjectKey: evictExcessProjects(byProjectKey),
+    projectKeyByThreadKey: Object.fromEntries(
+      Object.entries(mappings).filter(
+        (entry): entry is [string, string] => typeof entry[1] === "string",
+      ),
+    ),
+  };
+};
+
+/** apps/web's evictExcessProjects: the projects visited most recently. */
+const evictExcessProjects = (
+  byProjectKey: Readonly<Record<string, ReadonlyArray<BrowserHistoryEntry>>>,
+) => {
+  const keys = Object.keys(byProjectKey);
+  if (keys.length <= MAX_PROJECTS) return byProjectKey;
+  const newest = (key: string) => byProjectKey[key]?.[0]?.lastVisitedAt ?? 0;
+  return Object.fromEntries(
+    keys
+      .toSorted((a, b) => newest(b) - newest(a))
+      .slice(0, MAX_PROJECTS)
+      .map((key) => [key, byProjectKey[key] ?? []]),
+  );
+};
+
+/** apps/web's boundThreadMappings: mappings to projects that lost their history go. */
+const bounded = (previous: SavedHistory, next: SavedHistory): SavedHistory => ({
+  ...next,
+  projectKeyByThreadKey: Object.fromEntries(
+    Object.entries(next.projectKeyByThreadKey)
+      .filter(
+        ([, projectKey]) =>
+          !Object.hasOwn(previous.byProjectKey, projectKey) ||
+          Object.hasOwn(next.byProjectKey, projectKey),
+      )
+      .slice(-MAX_THREAD_MAPPINGS),
+  ),
+});
+
+const decodeLegacyFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ state: Schema.Unknown })),
 );
 
+/** The localStorage copy: apps/web's file before IndexedDB, and where IndexedDB is denied. */
+const readLocal = (): SavedHistory | null => {
+  const raw = readStoredText(STORAGE_KEY);
+  return raw === null
+    ? null
+    : Option.match(decodeLegacyFile(raw), {
+        onNone: () => EMPTY,
+        onSome: (file) => historyOf(file.state),
+      });
+};
+
+/** apps/web's mergeLegacyHistory: visits a localStorage copy gained join the saved record. */
+const mergeLocal = (saved: SavedHistory, local: SavedHistory): SavedHistory => {
+  const byProjectKey: Record<string, ReadonlyArray<BrowserHistoryEntry>> = {
+    ...saved.byProjectKey,
+  };
+  for (const [projectKey, entries] of Object.entries(local.byProjectKey)) {
+    byProjectKey[projectKey] = [...(byProjectKey[projectKey] ?? []), ...entries];
+  }
+  return {
+    ...historyOf({ byProjectKey }),
+    projectKeyByThreadKey: { ...local.projectKeyByThreadKey, ...saved.projectKeyByThreadKey },
+  };
+};
+
+type Update = (history: SavedHistory) => SavedHistory;
+
+let database: Promise<IDBDatabase> | undefined;
+
+const openDatabase = () => {
+  if (database !== undefined) return database;
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(STORAGE_KEY, 1);
+    request.addEventListener("upgradeneeded", () => request.result.createObjectStore(OBJECT_STORE));
+    request.addEventListener("success", () => {
+      const db = request.result;
+      const forget = () => {
+        if (database === opening) database = undefined;
+      };
+      db.addEventListener("close", forget);
+      db.addEventListener("versionchange", () => {
+        forget();
+        db.close();
+      });
+      resolve(db);
+    });
+    request.addEventListener("error", () => reject(request.error));
+  });
+  database = opening;
+  opening.catch(() => {
+    if (database === opening) database = undefined;
+  });
+  return opening;
+};
+
+/** apps/web's transactIndexedHistory: `update` applied to the record as it is, in one transaction. */
+const transactIndexed = async (update?: Update): Promise<SavedHistory> => {
+  const db = await openDatabase();
+  const transaction = db.transaction(OBJECT_STORE, update ? "readwrite" : "readonly");
+  return new Promise((resolve, reject) => {
+    const store = transaction.objectStore(OBJECT_STORE);
+    const request = store.get(STORAGE_KEY);
+    let history = EMPTY;
+    request.addEventListener("success", () => {
+      const saved = request.result === undefined ? null : historyOf(request.result);
+      const local = update ? readLocal() : null;
+      const previous =
+        saved !== null && local !== null ? mergeLocal(saved, local) : (saved ?? local ?? EMPTY);
+      const next = update?.(previous) ?? previous;
+      history = next === previous ? previous : bounded(previous, next);
+      if (update && history !== saved) store.put(history, STORAGE_KEY);
+    });
+    transaction.addEventListener("complete", () => {
+      // The localStorage copy goes once the record holding it has committed.
+      if (update) writeStoredText(STORAGE_KEY, null);
+      resolve(history);
+    });
+    transaction.addEventListener("abort", () => reject(transaction.error));
+  });
+};
+
+/** apps/web's transactLegacyHistory: without IndexedDB, the localStorage file is the record. */
+const transactLocal = (update: Update, current: SavedHistory): SavedHistory => {
+  const previous = readLocal() ?? current;
+  const next = update(previous);
+  if (next === previous) return previous;
+  const history = bounded(previous, next);
+  writeStoredText(STORAGE_KEY, JSON.stringify({ state: history, version: 1 }));
+  return history;
+};
+
+const hasIndexedDb = () => typeof indexedDB !== "undefined";
+
+let channel: BroadcastChannel | null = null;
+const historyChannel = () => {
+  if (channel === null && typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel(STORAGE_KEY);
+    } catch {
+      // History still persists when the browser cannot send change notifications.
+    }
+  }
+  return channel;
+};
+
+/**
+ * The record, with each thread's visits that have no project to keep them by, which live as
+ * long as the page, as apps/web's pending visits.
+ */
+interface History extends SavedHistory {
+  readonly byThread: Readonly<Record<string, ReadonlyArray<BrowserHistoryEntry>>>;
+}
+
+/** What a browser tab changes in its history. */
+export type BrowserHistoryChange =
+  | { readonly _tag: "Visited"; readonly url: string; readonly at: number }
+  | { readonly _tag: "Removed"; readonly url: string };
+
+const changedEntries = (
+  entries: ReadonlyArray<BrowserHistoryEntry>,
+  change: BrowserHistoryChange,
+) =>
+  change._tag === "Visited"
+    ? recordVisit(entries, change.url, change.at)
+    : removeVisit(entries, change.url);
+
+const historyStoreAtom = Atom.writable(
+  (get): History => {
+    const loaded = (saved: SavedHistory) =>
+      get.setSelf<History>({
+        ...saved,
+        byThread: Option.match(get.self<History>(), {
+          onNone: () => ({}),
+          onSome: (current) => current.byThread,
+        }),
+      });
+    if (hasIndexedDb()) {
+      const reload = () => void transactIndexed().then(loaded, () => undefined);
+      reload();
+      const listening = historyChannel();
+      listening?.addEventListener("message", reload);
+      get.addFinalizer(() => listening?.removeEventListener("message", reload));
+    }
+    return { ...(readLocal() ?? EMPTY), byThread: {} };
+  },
+  (ctx, { key, change }: { readonly key: string; readonly change: BrowserHistoryChange }) => {
+    const current = ctx.get(historyStoreAtom);
+    if (key.startsWith("thread:")) {
+      ctx.setSelf({
+        ...current,
+        byThread: {
+          ...current.byThread,
+          [key]: changedEntries(current.byThread[key] ?? [], change),
+        },
+      });
+      return;
+    }
+    const projectKey = key.slice("project:".length);
+    const update: Update = (history) => {
+      const before = history.byProjectKey[projectKey] ?? [];
+      const after = changedEntries(before, change);
+      if (after === before) return history;
+      const { [projectKey]: _previous, ...others } = history.byProjectKey;
+      return {
+        ...history,
+        byProjectKey: evictExcessProjects(
+          after.length === 0 ? others : { ...others, [projectKey]: after },
+        ),
+      };
+    };
+    // Shown at once; the saved record follows, with what other tabs saved meanwhile.
+    ctx.setSelf({ ...current, ...update(current) });
+    const set = (saved: SavedHistory) =>
+      ctx.setSelf({ ...saved, byThread: ctx.get(historyStoreAtom).byThread });
+    if (!hasIndexedDb()) {
+      set(transactLocal(update, current));
+      return;
+    }
+    void transactIndexed(update).then(
+      (saved) => {
+        set(saved);
+        historyChannel()?.postMessage(null);
+      },
+      () => set(transactLocal(update, current)),
+    );
+  },
+).pipe(Atom.keepAlive);
+
+export const historyAtom = Atom.family((key: string) =>
+  Atom.writable(
+    (get): ReadonlyArray<BrowserHistoryEntry> => {
+      const history = get(historyStoreAtom);
+      return key.startsWith("thread:")
+        ? (history.byThread[key] ?? [])
+        : (history.byProjectKey[key.slice("project:".length)] ?? []);
+    },
+    (ctx, change: BrowserHistoryChange) => ctx.set(historyStoreAtom, { key, change }),
+  ),
+);
+
+/** A history's visits, newest first; `set` applies a visit or a removal. */
 export const StoredBrowserHistory = UiAtom.family(historyAtom, {
   name: "StoredBrowserHistory",
   schema: BrowserHistoryEntries,
@@ -50,7 +332,10 @@ export const StampVisit = Command.make(
   ({ url }) => Effect.map(Clock.currentTimeMillis, (at) => ({ url, at })),
 );
 
-/** Whose history a tab records into: its project group's, as apps/web's, else its own thread's. */
+/**
+ * Whose history a tab records into: its project group's, as apps/web's; a thread without one keeps
+ * its visits for the page's life.
+ */
 export const browserHistoryKey = (threadId: string, projectKey: string | undefined) =>
   projectKey === undefined ? `thread:${threadId}` : `project:${projectKey}`;
 
@@ -121,87 +406,3 @@ export const removeVisit = (
 /** The entries a blank tab lists. */
 export const recentEntries = (entries: ReadonlyArray<BrowserHistoryEntry>) =>
   entries.filter((entry) => parseUrl(entry.url) !== null).slice(0, RECENT_URL_LIMIT);
-
-// apps/web's browserHistoryStore: one IndexedDB record (localStorage before, or where IndexedDB
-// is denied) holding each project's visits and which project each thread's tabs recorded into.
-const APPS_WEB_HISTORY_KEY = "t3code:browser-history:v1";
-const AppsWebHistory = Schema.Struct({
-  byProjectKey: Schema.Record(Schema.String, Schema.Array(Schema.Unknown)),
-  projectKeyByThreadKey: Schema.optional(Schema.Record(Schema.String, Schema.String)),
-});
-type AppsWebHistory = typeof AppsWebHistory.Type;
-const decodeAppsWebHistory = Schema.decodeUnknownOption(AppsWebHistory);
-const decodeLegacyFile = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ state: AppsWebHistory })),
-);
-const decodeEntry = Schema.decodeUnknownOption(BrowserHistoryEntry);
-
-/**
- * The visits apps/web recorded under the project group `projectKey` (its deriveHistoryProjectKey),
- * or, for a thread without one, under the project apps/web registered the thread to; newest
- * first, as this app keeps them (apps/web's migratePersistedBrowserHistoryState).
- */
-export const appsWebHistoryFor = (
-  history: ReadonlyArray<AppsWebHistory>,
-  threadId: string,
-  projectKey: string | null = null,
-): ReadonlyArray<BrowserHistoryEntry> => {
-  const suffix = `:${threadId}`;
-  const entries = history.flatMap((file) => {
-    const key =
-      projectKey ??
-      Object.entries(file.projectKeyByThreadKey ?? {}).find(([threadKey]) =>
-        threadKey.endsWith(suffix),
-      )?.[1];
-    return key === undefined ? [] : (file.byProjectKey[key] ?? []);
-  });
-  const visits = entries.flatMap((raw) => {
-    const entry = Option.getOrNull(decodeEntry(raw));
-    const url = entry === null ? null : normalizeHistoryUrl(entry.url);
-    if (entry === null || url === null || !Number.isFinite(entry.lastVisitedAt)) return [];
-    return [{ ...entry, url }];
-  });
-  return withAppsWebHistory([], visits);
-};
-
-/**
- * On a history's first use here, the visits apps/web recorded for the thread's project; nothing
- * once this app has kept a history of its own under `key`.
- */
-export const ImportAppsWebHistory = Command.make(
-  "t3/preview/ImportAppsWebHistory",
-  {
-    args: { key: Schema.String, threadId: Schema.String, projectKey: Schema.NullOr(Schema.String) },
-  },
-  ({ key, threadId, projectKey }) =>
-    readStoredText(storageKey(key)) !== null
-      ? Effect.succeed<ReadonlyArray<BrowserHistoryEntry>>([])
-      : Effect.map(
-          readAppsWebIndexedDbValue(APPS_WEB_HISTORY_KEY, "history", APPS_WEB_HISTORY_KEY),
-          (saved) =>
-            appsWebHistoryFor(
-              [
-                ...Option.toArray(decodeAppsWebHistory(saved)),
-                ...Option.toArray(decodeLegacyFile(readStoredText(APPS_WEB_HISTORY_KEY))).map(
-                  (file) => file.state,
-                ),
-              ],
-              threadId,
-              projectKey,
-            ),
-        ),
-);
-
-/** `current` with apps/web's visits joined in: one entry per page, newest first. */
-export function withAppsWebHistory(
-  current: ReadonlyArray<BrowserHistoryEntry>,
-  imported: ReadonlyArray<BrowserHistoryEntry>,
-): ReadonlyArray<BrowserHistoryEntry> {
-  const byUrl = new Map<string, BrowserHistoryEntry>();
-  for (const entry of [...current, ...imported].toSorted(
-    (a, b) => b.lastVisitedAt - a.lastVisitedAt,
-  )) {
-    if (!byUrl.has(entry.url)) byUrl.set(entry.url, entry);
-  }
-  return [...byUrl.values()].slice(0, MAX_ENTRIES);
-}

@@ -16,12 +16,10 @@ import {
 import { EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { browserCatalogBackend, catalogFromAppsWeb, makeCatalog } from "./catalog.ts";
+import { browserCatalogBackend, makeCatalog } from "./catalog.ts";
 
-const OWN_KEY = "t3code:web-effect:connection-catalog";
 const APPS_WEB_DATABASE = "t3code:connection-runtime";
 const encodeCatalog = Schema.encodeSync(Schema.fromJsonString(ConnectionCatalogDocument));
 const decodeCatalog = Schema.decodeSync(Schema.fromJsonString(ConnectionCatalogDocument));
@@ -122,77 +120,25 @@ const appsWebCatalog = Effect.promise(
     }),
 );
 
-const fresh = Effect.acquireRelease(
-  Effect.gen(function* () {
-    window.localStorage.removeItem(OWN_KEY);
-    yield* deleteAppsWebDatabase;
-  }),
-  () =>
-    Effect.gen(function* () {
-      window.localStorage.removeItem(OWN_KEY);
-      yield* deleteAppsWebDatabase;
-    }),
-);
-
-it("carries apps/web's catalog over as it decodes, and drops one that doesn't", () => {
-  assert.deepStrictEqual(
-    Option.map(catalogFromAppsWeb(encodeCatalog(pairedInAppsWeb)), (raw) => decodeCatalog(raw)),
-    Option.some(pairedInAppsWeb),
-  );
-  assert.isTrue(Option.isNone(catalogFromAppsWeb("{not-json")));
-  assert.isTrue(Option.isNone(catalogFromAppsWeb({ schemaVersion: 1 })));
-  assert.isTrue(Option.isNone(catalogFromAppsWeb(undefined)));
-});
+const fresh = Effect.acquireRelease(deleteAppsWebDatabase, () => deleteAppsWebDatabase);
 
 it.live(
-  "machines paired in apps/web are still saved, with their credentials, after the switch",
+  "machines paired in apps/web are saved here with their credentials, and changes here are what apps/web reads",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
         yield* fresh;
-        const raw = encodeCatalog(pairedInAppsWeb);
-        yield* seedAppsWebCatalog(raw);
+        yield* seedAppsWebCatalog(encodeCatalog(pairedInAppsWeb));
 
         const catalog = yield* makeCatalog(browserCatalogBackend);
         const document = yield* catalog.read;
         assert.deepStrictEqual(document, pairedInAppsWeb);
-        assert.lengthOf(document.targets, 2);
         assert.lengthOf(document.credentials, 1);
         assert.lengthOf(document.remoteDpopTokens, 1);
-        // Carried over once, into this app's own key; apps/web keeps its copy for a rollback.
-        assert.isNotNull(window.localStorage.getItem(OWN_KEY));
-        assert.strictEqual(yield* appsWebCatalog, raw);
 
-        // Later changes land in this app's key only.
         yield* catalog.update((current) => ({ ...current, targets: [] }));
-        assert.strictEqual(yield* appsWebCatalog, raw);
-        const reloaded = yield* (yield* makeCatalog(browserCatalogBackend)).read;
-        assert.deepStrictEqual(reloaded.targets, []);
+        const saved = yield* appsWebCatalog;
+        assert.deepStrictEqual(typeof saved === "string" ? decodeCatalog(saved).targets : null, []);
       }),
     ),
-);
-
-it.live("a corrupt apps/web catalog starts empty and is left alone", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* fresh;
-      yield* seedAppsWebCatalog("{not-json");
-      const document = yield* (yield* makeCatalog(browserCatalogBackend)).read;
-      assert.deepStrictEqual(document, EMPTY_CONNECTION_CATALOG_DOCUMENT);
-      assert.isNull(window.localStorage.getItem(OWN_KEY));
-      assert.strictEqual(yield* appsWebCatalog, "{not-json");
-    }),
-  ),
-);
-
-it.live("without apps/web's database, nothing is created in its name", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      yield* fresh;
-      const document = yield* (yield* makeCatalog(browserCatalogBackend)).read;
-      assert.deepStrictEqual(document, EMPTY_CONNECTION_CATALOG_DOCUMENT);
-      const names = (yield* Effect.promise(() => indexedDB.databases())).map(({ name }) => name);
-      assert.notInclude(names, APPS_WEB_DATABASE);
-    }),
-  ),
 );

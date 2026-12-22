@@ -14,7 +14,7 @@ import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
-import { rightPanelStorageKey } from "../src/components/panel/panelFront.ts";
+import { savedRightPanels } from "../testkit/fixtures/RightPanel.ts";
 import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -122,12 +122,12 @@ const openSideChatApp = Layer.mergeAll(
   makePlayApp({
     url: "/local/thread-1",
     storage: {
-      local: {
-        [rightPanelStorageKey("thread-1")]: JSON.stringify({
-          surfaces: [{ id: `thread:${SIDE}`, kind: "thread", path: SIDE, revealLine: 0 }],
-          activeId: `thread:${SIDE}`,
-        }),
-      },
+      local: savedRightPanels({
+        "local:thread-1": {
+          surfaces: [{ id: `thread:${SIDE}`, kind: "thread", threadId: SIDE }],
+          activeSurfaceId: `thread:${SIDE}`,
+        },
+      }),
     },
     primary: {
       shell: {
@@ -191,15 +191,13 @@ it.effect("an unlisted side chat whose load failed says so instead of a blank pa
         makePlayApp({
           url: "/local/thread-1",
           storage: {
-            local: {
-              // An older side chat the machine's list no longer names.
-              [rightPanelStorageKey("thread-1")]: JSON.stringify({
-                surfaces: [
-                  { id: "thread:older-1", kind: "thread", path: "older-1", revealLine: 0 },
-                ],
-                activeId: "thread:older-1",
-              }),
-            },
+            // An older side chat the machine's list no longer names.
+            local: savedRightPanels({
+              "local:thread-1": {
+                surfaces: [{ id: "thread:older-1", kind: "thread", threadId: "older-1" }],
+                activeSurfaceId: "thread:older-1",
+              },
+            }),
           },
           primary: {
             shell: {

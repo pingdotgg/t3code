@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -11,15 +12,11 @@ import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
-import { readStoredText, storedJson } from "../../lib/storage.ts";
+import { readStoredText, writeStoredText } from "../../lib/storage.ts";
 import { IssueRefArgs } from "../issue/issueRef.ts";
 import { PullRequestRefArgs } from "../pullRequest/pullRequestRef.ts";
-import {
-  APPS_WEB_CLOSED_VIEWS_KEY,
-  appsWebPersistedState,
-  closedViewsFromAppsWeb,
-} from "./appsWebPanels.ts";
 import { PanelSurface } from "./panelSurface.ts";
+import { surfaceOfTab, tabOfSurface } from "./rightPanelStore.ts";
 
 /** Whose right panel a closed tab came from: a thread's, or a new-thread draft's. */
 export const ClosedViewOwner = Schema.Union([
@@ -78,14 +75,40 @@ export const closedViewKey = (view: WithoutId<ClosedView>): string => {
   }
 };
 
-// The saved list is read entry by entry, so one entry this version cannot read is dropped, not
-// the list, as apps/web's migrate filters its entries.
-const savedClosedViews = storedJson(
-  "t3code:web-effect:closed-views:v1",
-  Schema.Array(Schema.Unknown),
+// apps/web's closed-view store (`t3code:closed-views:v2`), which both apps read and write. Each
+// entry is read on its own, so one this version cannot read is kept as it was, not the list.
+const STORE_KEY = "t3code:closed-views:v2";
+const STORE_VERSION = 3;
+
+const ThreadRef = Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId });
+const SavedEntry = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("panel-tab"),
+    threadRef: ThreadRef,
+    surface: Schema.Unknown,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("browser"),
+    threadRef: ThreadRef,
+    snapshot: PreviewSessionSnapshot,
+  }),
+]);
+const decodeEntry = Schema.decodeUnknownOption(SavedEntry);
+const decodeFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ state: Schema.Struct({ entries: Schema.Array(Schema.Unknown) }) }),
+  ),
 );
-const decodeView = Schema.decodeUnknownOption(ClosedView);
-const encodeView = Schema.encodeSync(ClosedView);
+const encodeSnapshot = Schema.encodeSync(PreviewSessionSnapshot);
+
+// apps/web's PULL_REQUESTS_PANEL_REF and ISSUES_PANEL_REF: the global pages' shared panels.
+const PULL_REQUESTS_PAGE = {
+  environmentId: "pull-requests-panel",
+  threadId: "pull-requests-panel",
+};
+const ISSUES_PAGE = { environmentId: "issues-panel", threadId: "issues-panel" };
+const isPage = (ref: typeof ThreadRef.Type, page: typeof PULL_REQUESTS_PAGE) =>
+  ref.environmentId === page.environmentId && ref.threadId === page.threadId;
 
 const withId = (view: WithoutId<ClosedView>): ClosedView => {
   const id = closedViewKey(view);
@@ -101,29 +124,136 @@ const withId = (view: WithoutId<ClosedView>): ClosedView => {
   }
 };
 
-/** The saved entries this version can read; the rest are dropped. */
-export const closedViewsFrom = (saved: ReadonlyArray<unknown>): ReadonlyArray<ClosedView> =>
-  saved.flatMap((entry) => Option.toArray(decodeView(entry)));
-
-/**
- * The saved list; on a first run, apps/web's closed views, saved as this app's. apps/web's own
- * key stays as it is, for a user who goes back to apps/web.
- */
-const readSaved = (): ReadonlyArray<ClosedView> =>
-  Option.match(savedClosedViews.read(), {
-    onSome: closedViewsFrom,
-    onNone: () => {
-      const views = rememberClosedViews(
-        [],
-        closedViewsFromAppsWeb(appsWebPersistedState(readStoredText(APPS_WEB_CLOSED_VIEWS_KEY)))
-          .map(withId)
-          .filter(isPersistent)
-          .toReversed(),
-      );
-      if (views.length > 0) savedClosedViews.write(views.map((view) => encodeView(view)));
-      return views;
+/** An apps/web entry as this app's view; null for one it has no view for. */
+const viewOfEntry = (raw: unknown): ClosedView | null =>
+  Option.match(decodeEntry(raw), {
+    onNone: () => null,
+    onSome: (entry): ClosedView | null => {
+      const owner = { _tag: "Thread" as const, ...entry.threadRef };
+      if (entry.kind === "browser")
+        return withId({ _tag: "Browser", owner, snapshot: entry.snapshot });
+      const tab = tabOfSurface(entry.surface);
+      if (tab === null) return null;
+      const pullRequestsPage = isPage(entry.threadRef, PULL_REQUESTS_PAGE);
+      if (pullRequestsPage || isPage(entry.threadRef, ISSUES_PAGE)) {
+        // The pages list every environment's items, so a tab there names its environment.
+        const surface = entry.surface as { readonly environmentId?: unknown };
+        if (typeof surface.environmentId !== "string" || surface.environmentId === "") return null;
+        const environmentId = EnvironmentId.make(surface.environmentId);
+        if (pullRequestsPage && tab.kind === "pull-request") {
+          const [host = "", repository = "", number = "", projectId = ""] = tab.path.split("\n");
+          return withId({
+            _tag: "PullRequestTab",
+            ref: {
+              environmentId,
+              projectId: ProjectId.make(projectId),
+              host,
+              repository,
+              number: Number(number),
+            },
+          });
+        }
+        if (!pullRequestsPage && tab.kind === "issue") {
+          const [projectId = "", tracker = "", host = "", scope = "", key = ""] =
+            tab.path.split("\n");
+          return Option.match(
+            decodeIssueRef({ environmentId, projectId, tracker, host, scope, key }),
+            {
+              onNone: () => null,
+              onSome: (ref) => withId({ _tag: "IssueTab", ref }),
+            },
+          );
+        }
+        return null;
+      }
+      return withId({ _tag: "PanelTab", owner, surface: tab });
     },
   });
+const decodeIssueRef = Schema.decodeUnknownOption(IssueRefArgs);
+
+/** This app's view as apps/web saves it; null for one apps/web has no entry for. */
+const entryOfView = (view: ClosedView): Readonly<Record<string, unknown>> | null => {
+  switch (view._tag) {
+    case "Browser":
+      return {
+        id: view.id,
+        kind: "browser",
+        threadRef: { environmentId: view.owner.environmentId, threadId: view.owner.threadId },
+        snapshot: encodeSnapshot(view.snapshot),
+      };
+    case "PanelTab": {
+      const surface = surfaceOfTab(view.surface);
+      return surface === null
+        ? null
+        : {
+            id: view.id,
+            kind: "panel-tab",
+            threadRef: { environmentId: view.owner.environmentId, threadId: view.owner.threadId },
+            surface,
+          };
+    }
+    case "PullRequestTab": {
+      const { environmentId, projectId, host, repository, number } = view.ref;
+      const surface = surfaceOfTab(
+        {
+          id: `pull-request:${encodeURIComponent(projectId)}`,
+          kind: "pull-request",
+          path: `${host}\n${repository}\n${number}\n${projectId}`,
+          revealLine: 0,
+        },
+        environmentId,
+      );
+      return surface === null
+        ? null
+        : { id: view.id, kind: "panel-tab", threadRef: PULL_REQUESTS_PAGE, surface };
+    }
+    case "IssueTab": {
+      const { environmentId, projectId, tracker, host, scope, key } = view.ref;
+      const surface = surfaceOfTab(
+        {
+          id: "issue",
+          kind: "issue",
+          path: [projectId, tracker, host, scope, key].join("\n"),
+          revealLine: 0,
+        },
+        environmentId,
+      );
+      return surface === null
+        ? null
+        : { id: view.id, kind: "panel-tab", threadRef: ISSUES_PAGE, surface };
+    }
+  }
+};
+
+/** Entries this version could not read when it last read the store, kept as they were. */
+let unreadEntries: ReadonlyArray<unknown> = [];
+
+const readSaved = (): ReadonlyArray<ClosedView> => {
+  const entries = Option.match(decodeFile(readStoredText(STORE_KEY) ?? ""), {
+    onNone: () => [],
+    onSome: (file) => file.state.entries,
+  });
+  const views: Array<ClosedView> = [];
+  const unread: Array<unknown> = [];
+  for (const entry of entries) {
+    const view = viewOfEntry(entry);
+    if (view === null) unread.push(entry);
+    else if (!views.some((kept) => kept.id === view.id)) views.push(view);
+  }
+  unreadEntries = unread;
+  return views;
+};
+
+const save = (views: ReadonlyArray<ClosedView>) => {
+  const entries = [
+    ...views.filter(isPersistent).flatMap((view) => {
+      const entry = entryOfView(view);
+      return entry === null ? [] : [entry];
+    }),
+    ...unreadEntries,
+  ].slice(0, CLOSED_VIEWS_LIMIT);
+  writeStoredText(STORE_KEY, JSON.stringify({ state: { entries }, version: STORE_VERSION }));
+};
 
 /**
  * apps/web's closed-view store, for this app: every right panel's closed tabs, newest first. Read
@@ -141,7 +271,7 @@ export const writeClosedViews = (
 ) => {
   const next = change(registry.get(closedViewsAtom));
   registry.set(closedViewsAtom, next);
-  savedClosedViews.write(next.filter(isPersistent).map((view) => encodeView(view)));
+  save(next);
 };
 
 /** apps/web's remember: newest first, one entry per view, twenty at most. */

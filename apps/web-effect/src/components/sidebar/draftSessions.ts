@@ -4,12 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { storedJson, storedString } from "../../lib/storage.ts";
+import {
+  listSessions,
+  readSession,
+  readSessionText,
+  restoreSessionText,
+  writeSession,
+} from "../composer/composerDraftFile.ts";
 import { DraftId } from "../../routes.ts";
 
-// NewThreadView's DRAFT_SESSION_STORAGE_PREFIX and draftComposerKey; that module loads lazily,
-// so the sidebar keeps its own copy rather than pulling the page into the main chunk.
-export const DRAFT_SESSION_PREFIX = "t3code.effect.draftSession.";
+// NewThreadView's draftComposerKey; that module loads lazily, so the sidebar keeps its own copy
+// rather than pulling the page into the main chunk.
 const DRAFT_COMPOSER_PREFIX = "draft:";
 
 /** The part of a stored draft session the sidebar reads; the rest is NewThreadView's. */
@@ -19,6 +24,7 @@ const DraftSessionHead = Schema.Struct({
   selectedBranch: Schema.optional(Schema.NullOr(Schema.String)),
   threadId: Schema.optional(ThreadId),
 });
+const decodeHead = Schema.decodeUnknownOption(DraftSessionHead);
 
 export interface DraftSessionRow {
   readonly draftId: DraftId;
@@ -31,23 +37,11 @@ export interface DraftSessionRow {
   readonly threadId: ThreadId | undefined;
 }
 
-const storageKeys = (): ReadonlyArray<string> => {
-  try {
-    return Array.from(
-      { length: window.localStorage.length },
-      (_, index) => window.localStorage.key(index) ?? "",
-    );
-  } catch {
-    return [];
-  }
-};
-
 /** Every new-thread draft session this browser keeps. */
 export const listDraftSessions: Effect.Effect<ReadonlyArray<DraftSessionRow>> = Effect.sync(() =>
-  storageKeys().flatMap((key) => {
-    if (!key.startsWith(DRAFT_SESSION_PREFIX)) return [];
-    const draftId = DraftId.make(key.slice(DRAFT_SESSION_PREFIX.length));
-    return Option.match(storedJson(key, DraftSessionHead).read(), {
+  listSessions().flatMap(([id, fields]) => {
+    const draftId = DraftId.make(id);
+    return Option.match(decodeHead(fields), {
       onNone: () => [],
       onSome: (session) => [
         {
@@ -74,7 +68,7 @@ export const draftIdOfComposerKey = (key: string): DraftId | null =>
 
 /** A draft session's project, if it has one. */
 export const draftSessionProject = (draftId: DraftId) =>
-  Option.match(storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).read(), {
+  Option.match(Option.flatMap(Option.fromNullishOr(readSession(draftId)), decodeHead), {
     onNone: () => null,
     onSome: ({ environmentId, projectId }) =>
       projectId === null ? null : { environmentId, projectId },
@@ -82,14 +76,10 @@ export const draftSessionProject = (draftId: DraftId) =>
 
 /** Forgets a discarded draft session, so it no longer opens with its pickers. */
 export const removeDraftSession = (draftId: DraftId) =>
-  storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).remove;
+  Effect.sync(() => void writeSession(draftId, null));
 
-const rawSession = (draftId: DraftId) =>
-  storedString(`${DRAFT_SESSION_PREFIX}${draftId}`, Schema.String);
-
-/** A draft session's stored JSON as is, so a discard's undo can put it back. */
-export const readDraftSession = (draftId: DraftId) =>
-  Effect.map(rawSession(draftId).get, Option.getOrNull);
+/** A draft session's saved form, so a discard's undo can put it back. */
+export const readDraftSession = (draftId: DraftId) => Effect.sync(() => readSessionText(draftId));
 
 export const restoreDraftSession = (draftId: DraftId, session: string) =>
-  rawSession(draftId).set(session);
+  Effect.sync(() => void restoreSessionText(draftId, session));

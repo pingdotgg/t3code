@@ -96,16 +96,11 @@ import {
   StreamServerBrowser,
 } from "./serverBrowser.ts";
 import {
-  BrowserHistoryEntry,
   browserHistoryKey,
-  ImportAppsWebHistory,
   recentEntries,
   recordsHistory,
-  recordVisit,
-  removeVisit,
   StampVisit,
   StoredBrowserHistory,
-  withAppsWebHistory,
 } from "./browserHistory.ts";
 import {
   BrowserFavicons,
@@ -350,8 +345,6 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   /** The desktop captured the page's favicon. */
   CapturedFavicon: { favicon: CapturedFavicon },
   StampedFavicon: { favicon: CapturedFavicon, now: Schema.Number },
-  /** The visits apps/web recorded for this history, on its first use here. */
-  ImportedAppsWebHistory: { entries: Schema.Array(BrowserHistoryEntry) },
   UpdatedUrl: { value: Schema.String },
   SubmittedUrl: {},
   PressedUrlKey: { key: Schema.String },
@@ -578,19 +571,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       pickOutcome: null,
       recording: false,
       capture: null,
-    }).run(
-      ImportAppsWebHistory.make({
-        key: browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-        threadId: $.props.threadId,
-        projectKey: $.props.historyProjectKey ?? null,
-      }).pipe(
-        Command.map((entries) =>
-          entries.length === 0
-            ? Component.noop
-            : PreviewSurfaceMessage.ImportedAppsWebHistory({ entries }),
-        ),
-      ),
-    ),
+    }),
   update: {
     CapturedFavicon: ($, { favicon }) =>
       $.run(
@@ -616,13 +597,6 @@ export const PreviewSurfaceNoDeps = Html.component({
             ...(after.byKey === before.byKey ? [] : [saveFavicons(after)]),
           );
     },
-    ImportedAppsWebHistory: ($, { entries }) =>
-      $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          withAppsWebHistory($.reads.history, entries),
-        ),
-      ),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     UpdatedUrl: ($, { value }) => $.evolve({ urlDraft: value }),
@@ -668,17 +642,18 @@ export const PreviewSurfaceNoDeps = Html.component({
         : $,
     StampedVisit: ($, { url, at }) =>
       $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          recordVisit($.reads.history, url, at),
-        ),
+        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
+          _tag: "Visited",
+          url,
+          at,
+        }),
       ),
     PressedRemoveRecent: ($, { url }) =>
       $.run(
-        StoredBrowserHistory.set(
-          browserHistoryKey($.props.threadId, $.props.historyProjectKey),
-          removeVisit($.reads.history, url),
-        ),
+        StoredBrowserHistory.set(browserHistoryKey($.props.threadId, $.props.historyProjectKey), {
+          _tag: "Removed",
+          url,
+        }),
       ),
     ToggledErrorDetails: ($) => $.evolve({ errorDetails: !$.model.errorDetails }),
     PressedDownloadFile: ($, { id, fileName }) =>

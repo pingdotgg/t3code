@@ -1,12 +1,9 @@
-import type { EnvironmentId } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type { M } from "gt-i18n";
 
 import { panelCopyTarget, type PanelCopy } from "../../lib/copyReference.ts";
-import { storedJson } from "../../lib/storage.ts";
-import { type DiffSelection, isTurnScope, storedDiffSelection } from "./diffSelection.ts";
-import { rightPanelStorageKey } from "./panelFront.ts";
+import { type DiffSelection, isTurnScope, readDiffSelection } from "./diffSelection.ts";
+import { savedPanelIn } from "./rightPanelStore.ts";
 import { PanelSurface } from "./panelSurface.ts";
 
 /**
@@ -22,7 +19,7 @@ export const panelSurfaceCopy = (
     readonly environmentId: EnvironmentId;
     readonly threadId: string;
     readonly cwd: string;
-    /** The Diff tab's kept selection (`storedDiffSelection`), for a diff tab. */
+    /** The Diff tab's kept selection (`readDiffSelection`), for a diff tab. */
     readonly diffSelection?: Pick<DiffSelection, "scope" | "file"> | null | undefined;
   },
   m: M,
@@ -74,18 +71,15 @@ export const panelSurfaceCopy = (
   }
 };
 
-const SavedPanel = Schema.Struct({
-  surfaces: Schema.Array(PanelSurface),
-  activeId: Schema.String,
-});
+/** The Diff tab's kept selection for a thread; none for a folder without one. */
+export const keptDiffSelection = (environmentId: EnvironmentId, threadId: string) =>
+  threadId === "" ? null : readDiffSelection({ environmentId, threadId: ThreadId.make(threadId) });
 
-/** The Diff tab's kept selection for a thread (`threadId`, or its folder without one). */
-export const keptDiffSelection = (threadKey: string) =>
-  Option.getOrNull(storedDiffSelection(threadKey).read());
-
-/** The tab in front of a thread's right panel, as DiffView last saved it. */
-export const rightPanelFrontSurface = (threadId: string): PanelSurface | null =>
-  Option.match(storedJson(rightPanelStorageKey(threadId), SavedPanel).read(), {
-    onNone: () => null,
-    onSome: ({ surfaces, activeId }) => surfaces.find((surface) => surface.id === activeId) ?? null,
-  });
+/** The tab in front of a thread's right panel, as the right-panel store saves it. */
+export const rightPanelFrontSurface = (
+  store: Readonly<Record<string, unknown>>,
+  threadKey: string,
+): PanelSurface | null => {
+  const saved = savedPanelIn(store, threadKey);
+  return saved?.surfaces.find((surface) => surface.id === saved.activeId) ?? null;
+};

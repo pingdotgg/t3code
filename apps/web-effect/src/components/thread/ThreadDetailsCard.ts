@@ -395,9 +395,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
           const selection = Option.fromNullishOr(
-            threadId === null
-              ? null
-              : readDiffSelection(threadId, { environmentId, threadId }).selection,
+            threadId === null ? null : readDiffSelection({ environmentId, threadId }),
           );
           const client = yield* Stream.runHead(settings.clientSettings);
           const input = {
