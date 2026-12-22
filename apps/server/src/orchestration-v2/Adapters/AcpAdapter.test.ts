@@ -2275,6 +2275,14 @@ describe("AcpAdapter", () => {
               }),
             );
             yield* copilotTool("view-a", "Viewing a.txt", "read", "completed", "a.txt", "agent-a");
+            const _meta = { "github.com/copilot": { agentId: "agent-a" } };
+            yield* ctrl.emitSessionUpdate(
+              u.tc("shell-a", "Reading shell output", "read", "pending", {
+                rawInput: { shellId: "1" },
+                _meta,
+              }),
+            );
+            yield* ctrl.emitSessionUpdate(u.done("shell-a", { _meta }));
             yield* chunk("`a.txt` says", "task-a");
             yield* agentChunk("`b.txt` has", "agent-b");
             yield* chunk(" hello.", "task-a");
@@ -2345,6 +2353,7 @@ describe("AcpAdapter", () => {
       );
       for (const [task, title] of [
         ["task-a", "Read a.txt"],
+        ["task-a", "Reading shell output"],
         ["task-bg", "Read b.txt"],
       ] as const) {
         assert.isTrue(
@@ -2352,6 +2361,7 @@ describe("AcpAdapter", () => {
             (i) =>
               i.threadId === tasks.get(task)?.childThreadId &&
               i.type === "dynamic_tool" &&
+              i.status === "completed" &&
               i.title === title,
           ),
         );
@@ -2581,6 +2591,11 @@ describe("AcpAdapter", () => {
     Effect.gen(function* () {
       const readCases = [
         [
+          "read-filename",
+          { title: "Opening file", rawInput: { filename: "notes.md" } },
+          { title: "Read notes.md", input: { filename: "notes.md" }, viewedImagePath: undefined },
+        ],
+        [
           "structured-read",
           {
             title: "Read `src/env.ts`",
@@ -2751,6 +2766,16 @@ describe("AcpAdapter", () => {
                 ],
               }),
               ...readCases.map(([id, fields]) => u.done(id, { kind: "read", ...fields })),
+              u.done("shell-read", {
+                title: "Reading shell output",
+                kind: "read",
+                rawInput: { shellId: "1", delay: 30 },
+              }),
+              u.done("shell-stop", {
+                title: "Stopping shell session",
+                kind: "execute",
+                rawInput: { shellId: "1" },
+              }),
               ...searchCases.map(([id, fields]) =>
                 u.done(id, { title: "Grep", kind: "search", ...fields }),
               ),
@@ -2931,6 +2956,14 @@ describe("AcpAdapter", () => {
           expected,
           id,
         );
+      }
+      for (const [id, title] of [
+        ["shell-read", "Reading shell output"],
+        ["shell-stop", "Stopping shell session"],
+      ] as const) {
+        const i = items.findLast((c) => c.nativeItemRef?.nativeId?.endsWith(id));
+        assert.equal(i?.title, title);
+        assert.isFalse(i?.type === "dynamic_tool" && i.toolName === "Read", id);
       }
       assert.equal(items.find((i) => i.type === "file_search")?.title, "Searched TODO in web");
       for (const [id, , expected] of searchCases) {
