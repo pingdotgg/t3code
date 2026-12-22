@@ -527,12 +527,14 @@ function PullRequestCodeTab({
   const selectedCommit = detail.commits.find((entry) => entry.oid === selectedCommitOid);
   const commitPending =
     linkCommit !== null && linkCommit === selectedCommitOid && !selectedCommit && commitsPending;
-  const waitingForCommit = draft === null && commitPending;
   const commit = selectedCommit?.oid ?? null;
   const scopeKey = JSON.stringify([environmentId, referenceKey, commit]);
   // The panel keeps this mounted across pull requests, so an open composer would otherwise
   // survive the switch and attach its comment to whichever one is on screen when it is sent.
-  const [stateScopeKey, setStateScopeKey] = useState(scopeKey);
+  const [stateScopeKey, setStateScopeKey] = useState(commitPending ? null : scopeKey);
+  // Dropping an active All commits query would cancel an in-flight read or refetch a stale diff.
+  const waitingForCommit = commitPending && stateScopeKey !== scopeKey;
+  const nextScopeKey = waitingForCommit ? null : scopeKey;
   const [folds, setFoldsState] = useState(
     () => foldsByScopeKey.get(scopeKey) ?? EMPTY_PULL_REQUEST_DIFF_FOLDS,
   );
@@ -552,8 +554,8 @@ function PullRequestCodeTab({
     path: string,
     update: (choices: FileDiffFoldChoices) => FileDiffFoldChoices,
   ) => setFolds((current) => withPullRequestDiffFold(current, isTestChangedFile(path), update));
-  if (stateScopeKey !== scopeKey) {
-    setStateScopeKey(scopeKey);
+  if (stateScopeKey !== nextScopeKey) {
+    setStateScopeKey(nextScopeKey);
     setLastViewedFileKey(null);
     setDraft(null);
     setSelectedLines(null);
