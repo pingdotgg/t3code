@@ -1,3 +1,4 @@
+import { squashFailure } from "../errors/squashFailure.ts";
 import { msg } from "gt-i18n";
 import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -292,7 +293,7 @@ function describeManagedRelayFailure(cause: Cause.Cause<unknown>): {
   readonly i18nMessage?: MarkedText;
   readonly traceId: string | null;
 } {
-  const error = Cause.squash(cause);
+  const error = squashFailure(cause);
   const traceId = findErrorTraceId(error);
   if (isManagedRelayRequestFailedError(error) && error.relayError) {
     return { ...translatableMessage(...relayProtectedErrorText(error.relayError)), traceId };
