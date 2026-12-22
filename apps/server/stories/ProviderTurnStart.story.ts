@@ -478,4 +478,24 @@ describe("Regressions: Provider turn startup", () => {
       ),
     );
   });
+
+  it.effect("[#62900] Codex's notice does not repeat the receiving thread's own id", () => {
+    const thread = Thread.ref("notice-receiver");
+    return Story.make({
+      name: "notice-receiver",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, "recognizable update text ".repeat(80), {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("notice-sender"),
+        }),
+      ),
+      // Codex keeps every notice verbatim across compactions, so each redundant id is paid for again.
+      Story.turnStarts(thread, new RegExp(`^(?![\\s\\S]*${thread})[\\s\\S]*t3_thread_read `)),
+    );
+  });
 });
