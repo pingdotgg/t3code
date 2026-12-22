@@ -10445,6 +10445,7 @@
   "afa6fe3dd9b61105": "El modelo que elegiste se usa cuando envías un mensaje ahora. Envía uno primero o vuelve al modelo anterior.",
   "38830f231f8e0a00": "Este comando se ejecuta de inmediato. Envíalo ahora.",
   "267fbce7240462e9": "No se pudo cancelar el mensaje",
+  "d59d474308ee6e2b": "Ya se está enviando al hilo.",
   "6fa7b60b4966eeaa": "Ya se envió al hilo.",
   "fb14541374931247": "Ya se ejecutó y falló. El texto sigue en Automatizaciones, en los detalles del hilo.",
   "b5f9e20a2e3cb813": "Mensaje cancelado",

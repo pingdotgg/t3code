@@ -10288,6 +10288,7 @@
   "afa6fe3dd9b61105": "The model you picked is used once you send a message now. Send one first, or switch the model back.",
   "38830f231f8e0a00": "This command runs right away. Send it now instead.",
   "267fbce7240462e9": "Could not cancel the message",
+  "d59d474308ee6e2b": "It is already being sent to the thread.",
   "6fa7b60b4966eeaa": "It was already sent to the thread.",
   "fb14541374931247": "It already ran and failed. Its text is still under Automations in the thread details.",
   "b5f9e20a2e3cb813": "Message canceled",

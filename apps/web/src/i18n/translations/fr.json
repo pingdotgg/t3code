@@ -10522,6 +10522,7 @@
   "afa6fe3dd9b61105": "Le modèle choisi n’est utilisé qu’après l’envoi d’un message. Envoyez-en un d’abord ou revenez au modèle précédent.",
   "38830f231f8e0a00": "Cette commande s’exécute immédiatement. Envoyez-la maintenant.",
   "267fbce7240462e9": "Impossible d’annuler le message",
+  "d59d474308ee6e2b": "Il est déjà en cours d’envoi dans le fil.",
   "6fa7b60b4966eeaa": "Il a déjà été envoyé dans le fil.",
   "fb14541374931247": "Il a déjà été exécuté et a échoué. Son texte se trouve toujours sous Automatisations dans les détails du fil.",
   "b5f9e20a2e3cb813": "Message annulé",

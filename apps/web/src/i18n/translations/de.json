@@ -10561,6 +10561,7 @@
   "afa6fe3dd9b61105": "Das gewählte Modell wird erst verwendet, wenn du jetzt eine Nachricht sendest. Sende zuerst eine oder wechsle das Modell zurück.",
   "38830f231f8e0a00": "Dieser Befehl wird sofort ausgeführt. Sende ihn stattdessen jetzt.",
   "267fbce7240462e9": "Die Nachricht konnte nicht abgebrochen werden",
+  "d59d474308ee6e2b": "Sie wird bereits an den Thread gesendet.",
   "6fa7b60b4966eeaa": "Sie wurde bereits an den Thread gesendet.",
   "fb14541374931247": "Sie wurde bereits ausgeführt und ist fehlgeschlagen. Der Text steht weiterhin unter „Automatisierungen“ in den Thread-Details.",
   "b5f9e20a2e3cb813": "Nachricht abgebrochen",

@@ -144,7 +144,9 @@ export function useSendLater(input: {
           description:
             paused.value.task.lastRunStatus === "failed"
               ? gt`It already ran and failed. Its text is still under Automations in the thread details.`
-              : gt`It was already sent to the thread.`,
+              : paused.value.task.lastRunStatus === "running"
+                ? gt`It is already being sent to the thread.`
+                : gt`It was already sent to the thread.`,
         }),
       );
       return;

@@ -10486,6 +10486,7 @@
   "afa6fe3dd9b61105": "O modelo escolhido só é usado quando você envia uma mensagem agora. Envie uma primeiro ou volte ao modelo anterior.",
   "38830f231f8e0a00": "Este comando é executado imediatamente. Envie-o agora.",
   "267fbce7240462e9": "Não foi possível cancelar a mensagem",
+  "d59d474308ee6e2b": "Ela já está sendo enviada para a thread.",
   "6fa7b60b4966eeaa": "Ela já foi enviada para a thread.",
   "fb14541374931247": "Ela já foi executada e falhou. O texto continua em Automações, nos detalhes da thread.",
   "b5f9e20a2e3cb813": "Mensagem cancelada",
