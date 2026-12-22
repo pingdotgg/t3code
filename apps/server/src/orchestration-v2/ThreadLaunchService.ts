@@ -16,6 +16,7 @@ import {
   type OrchestrationV2WorkflowOrigin,
   type OrchestrationV2LinkOrigin,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadLaunchInput,
@@ -49,6 +50,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
+  branchNameFromTitle,
   buildTemporaryWorktreeBranchName,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
@@ -142,6 +144,8 @@ export interface ThreadLaunchInput {
   readonly linkOrigin?: OrchestrationV2LinkOrigin;
   /** The parent there, when that environment's agent delegated this as a task. */
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
+  /** The thread whose agent asked for this launch. */
+  readonly launchedFrom?: OrchestrationV2ThreadReference;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
@@ -742,6 +746,26 @@ const make = Effect.gen(function* () {
             yield* serverSettings.getSettings,
             input.projectId,
           ).settings;
+          // The agent waits for this name, so a title that somebody chose for the work gives it
+          // without a model. One that only repeats the start of the prompt was not chosen.
+          if (settings.branchNamingMode === "static") {
+            const { thread } = yield* threads.getThreadRecords(threadId, []);
+            const name =
+              (thread.titleRenamed === true ||
+                thread.lineage.relationshipToParent === "subagent") &&
+              !message.text.trimStart().startsWith(thread.title.replace(/\.{3}$/, ""))
+                ? branchNameFromTitle(thread.title)
+                : null;
+            if (name !== null) {
+              return {
+                branch: formatGeneratedBranchName(name, {
+                  mode: "static",
+                  prefix: settings.branchNamePrefix,
+                  instructions: "",
+                }),
+              };
+            }
+          }
           const modelSelection =
             settings.sourceControlWriterModelSelection === null
               ? settings.textGenerationModelSelection
@@ -1711,6 +1735,7 @@ const make = Effect.gen(function* () {
                 : { importedNativeThread: input.importedNativeThread }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+              ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
               createdBy: input.createdBy,
               creationSource: input.creationSource,
