@@ -360,10 +360,9 @@ export const make = (
   });
 
   /**
-   * Moves the scope's index (or copies this folder's last saved one) to `indexFile` and makes it
-   * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec, and inside
-   * it every captured path `git add -A` would still stage, except a gitlink HEAD does not track.
-   * Returns the saved tree and index checksum, or undefined to rebuild.
+   * Moves the scope's index (or copies this folder's last saved one) to `indexFile` to match a
+   * rebuilt index before `git add`: HEAD outside the pathspec or on any gitlink in HEAD or the
+   * kept tree, else kept paths `git add -A` would still stage. Undefined means rebuild.
    */
   const claim = Effect.fn("GitVcsDriver.checkpoints.claimCaptureIndex")(
     function* (input: {
@@ -446,8 +445,9 @@ export const make = (
         if (
           !staged(entryPath) ||
           oldMode === "000000" ||
-          // A kept gitlink HEAD lacks makes add -A run git status inside that nested checkout.
-          (oldMode === "160000" && newMode === "000000")
+          // Take HEAD's entry: add -A cannot refresh unpopulated gitlinks or drop untracked ones.
+          oldMode === "160000" ||
+          newMode === "160000"
         ) {
           // HEAD's entry, as a rebuilt index holds it; add -A then decides as it would there.
           updates.push(
@@ -457,7 +457,7 @@ export const make = (
           );
         } else if (newMode === "000000") {
           candidates.push({ path: entryPath, oid: oldOid });
-        } else if (oldMode !== "160000") {
+        } else {
           kept.add(oldOid);
         }
       }
