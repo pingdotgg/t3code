@@ -101,3 +101,13 @@ it("formats a military time or split range after a label that ends in a version 
   expect(format("Time of release: 1830 UTC.")).toBe("Time of release: 18:30 UTC.");
   expect(format("Time of release: 18 to 20, 30 UTC.")).toBe("Time of release: 18:00 to 20:30 UTC.");
 });
+
+it("formats a zoned split range at the start of a new sentence", () => {
+  expect(format("Ship it. 18 to 20, 30 UTC.")).toBe("Ship it. 18:00 to 20:30 UTC.");
+  expect(format("Done. 18 to 20, 30 local time.")).toBe("Done. 18:00 to 20:30 local time.");
+  expect(format("Done? 18 to 20, 30 UTC.")).toBe("Done? 18:00 to 20:30 UTC.");
+  expect(format("Done! 18 to 20, 30 UTC.")).toBe("Done! 18:00 to 20:30 UTC.");
+  expect(format("Version 2. 18 to 20, 30 UTC.")).toBe("Version 2. 18:00 to 20:30 UTC.");
+  expect(format("Ship it. 10 to 20, 30 items")).toBe("Ship it. 10 to 20, 30 items");
+  expect(format("Ship it. 10 to 20, 30 to 40 UTC.")).toBe("Ship it. 10 to 20, 30 to 40 UTC.");
+});
