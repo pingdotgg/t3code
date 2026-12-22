@@ -1,19 +1,34 @@
 import { describe, expect, it } from "@effect/vitest";
+import { WS_METHODS, serverConfigSnapshotUnchangedEvent } from "@t3tools/contracts";
 
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
+  const tunnel = Story.Host.define("tunnel", {
+    label: "Tunnel",
+    httpBaseUrl: "https://tunnel.example.test",
+    dpopEnabled: true,
+  });
+  const tunnelStory = Story.make({
+    name: "saved-tunnel",
+    hosts: [tunnel],
+    initialCloudAccount: { accountId: "account-1" },
+    connection: { dpopWebSocketHeaders: true, providerStatusDeltas: true },
+  });
+  const connectAndCacheTunnel = [
+    Story.Relay.linkHost(tunnel),
+    Story.Client.registerRelay(tunnel),
+    Story.Client.awaitConnected(tunnel),
+    Story.Connection.seedServerConfigCache(tunnel),
+    Auth.rememberCounts(tunnel),
+  ];
+
   it.effect("signs the saved T3 Connect tunnel upgrade but still checks direct hosts first", () => {
     const direct = Story.Host.define("direct", {
       label: "Direct",
       httpBaseUrl: "https://paired.example.test",
-      dpopEnabled: true,
-    });
-    const tunnel = Story.Host.define("tunnel", {
-      label: "Tunnel",
-      httpBaseUrl: "https://tunnel.example.test",
       dpopEnabled: true,
     });
     return Story.make({
@@ -23,13 +38,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       connection: { dpopWebSocketHeaders: true },
     })(
       Story.Client.pair(direct),
-      Story.Relay.linkHost(tunnel),
-      Story.Client.registerRelay(tunnel),
-      ...[direct, tunnel].flatMap((host) => [
-        Story.Client.awaitConnected(host),
-        Story.Connection.seedServerConfigCache(host),
-        Auth.rememberCounts(host),
-      ]),
+      ...connectAndCacheTunnel,
+      Story.Client.awaitConnected(direct),
+      Story.Connection.seedServerConfigCache(direct),
+      Auth.rememberCounts(direct),
       Story.Client.restart(),
       Story.Client.awaitConnected(direct),
       Story.Client.awaitConnected(tunnel),
@@ -44,6 +56,57 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
     );
   });
+
+  it.effect("falls back to one ticket when a proxy refuses the signed upgrade", () =>
+    tunnelStory(
+      ...connectAndCacheTunnel,
+      Story.Host.configure(tunnel, "hold the upgrade", (host) => {
+        host.endpointBehavior().socketOpenSilent = true;
+      }),
+      Story.Client.restart(),
+      Story.settle(),
+      Story.Host.configure(tunnel, "refuse the signed upgrade", (host) => {
+        host.endpointBehavior().socketOpenSilent = false;
+        const socket = host.sockets.at(-1)!;
+        expect(socket.headers?.dpop).toBeTruthy();
+        socket.failHandshake();
+      }),
+      Story.Client.awaitConnected(tunnel),
+      Auth.expectCounts(tunnel, {
+        socketsDelta: 2,
+        wsTicketFetchesDelta: 1,
+        relayConnectsDelta: 0,
+      }),
+    ),
+  );
+
+  it.effect("keeps config deltas when an older server omits the environment ID", () =>
+    tunnelStory(
+      ...connectAndCacheTunnel,
+      Story.Rpc.serveConfig(tunnel, ({ config, input }) => {
+        if (!input.knownConfigDigest) return Story.Rpc.snapshot(config);
+        const { environmentId: _, ...legacy } = serverConfigSnapshotUnchangedEvent(config);
+        return legacy;
+      }),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(tunnel),
+      Story.Rpc.expectRequests(
+        tunnel,
+        WS_METHODS.subscribeServerConfig,
+        "retry only without the digest",
+        (requests) => {
+          expect(requests).toHaveLength(2);
+          expect(requests[0]!.payload).toHaveProperty("knownConfigDigest");
+          expect(requests[1]!.payload).not.toHaveProperty("knownConfigDigest");
+          expect(requests[1]!.payload).toMatchObject({
+            providerStatusDeltas: true,
+            checkStampDeltas: true,
+          });
+        },
+      ),
+      Auth.expectCounts(tunnel, { socketsDelta: 1, wsTicketFetchesDelta: 0 }),
+    ),
+  );
 
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {
     const lan = Story.Host.define("env-auth-lan", {
