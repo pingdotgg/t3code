@@ -165,7 +165,6 @@ const encodePersistedSummaryCache = Schema.encodeEffect(
 
 const ScanCacheJson = Schema.fromJsonString(Schema.Unknown);
 const decodeScanCacheFile = Schema.decodeUnknownOption(ScanCacheJson);
-const isLegacyBaseIds = Schema.is(Schema.Array(Schema.String));
 
 function decodeSnapshot(document: Record<string, unknown> | undefined) {
   const files = decodeScanCache(document, transcriptFormats);
@@ -210,22 +209,6 @@ function usageInstanceEnabled(
 
 function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
-}
-
-const recordIdentity = (record: UsageRecord) =>
-  encodeUsageRecordKey([
-    record.provider,
-    record.sessionId,
-    record.timestampMs,
-    record.model,
-    record.rateModel,
-    record.totals,
-    record.reportedCostUsd,
-    record.dedupeKey,
-  ]);
-
-function sameObservation(a: CachedFile, b: CachedFile) {
-  return a.provider === b.provider && a.mtimeMs === b.mtimeMs && a.size === b.size;
 }
 
 const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
@@ -477,53 +460,6 @@ export const make = Effect.gen(function* () {
   const correctedRecord = (record: UsageRecord) => resolvedRecords.get(record) ?? record;
   const correctedBatch = (records: readonly UsageRecord[]) =>
     records.some((record) => resolvedRecords.has(record)) ? records.map(correctedRecord) : records;
-  const correctedFile = (entry: CachedFile) => {
-    const records = correctedBatch(entry.records);
-    const tailRecords = correctedBatch(entry.tailRecords);
-    return records === entry.records && tailRecords === entry.tailRecords
-      ? entry
-      : { ...entry, records, tailRecords };
-  };
-  // Re-parses and other cache versions can lack corrections whose history is no longer available.
-  const reuseTierRepairs = (
-    saved: CachedFile,
-    current: Pick<CachedFile, "records" | "tailRecords">,
-  ) => {
-    const occurrences = new Map<string, UsageRecord[]>();
-    // Match equal requests in order, including ones already resolved on either side.
-    for (const batch of [saved.tailRecords, saved.records]) {
-      for (let i = batch.length - 1; i >= 0; i--) {
-        const previous = correctedRecord(batch[i]!);
-        const key = recordIdentity(previous);
-        const matches = occurrences.get(key);
-        if (matches === undefined) occurrences.set(key, [previous]);
-        else matches.push(previous);
-      }
-    }
-    for (const batch of [current.records, current.tailRecords]) {
-      for (const record of batch) {
-        const previous = occurrences.get(recordIdentity(record))?.pop();
-        if (
-          record.unresolvedServiceTierTurnId !== undefined &&
-          previous !== undefined &&
-          previous.unresolvedServiceTierTurnId === undefined
-        ) {
-          resolvedRecords.set(record, previous);
-        }
-      }
-    }
-  };
-
-  const mergeCachedFile = (existing: CachedFile, candidate: CachedFile, original?: CachedFile) => {
-    if (!sameObservation(existing, candidate)) {
-      if (original !== undefined && sameObservation(existing, original)) return candidate;
-      return isLaterRead(candidate, existing) ? candidate : existing;
-    }
-    if (!getFileMeta(existing).hasUnresolvedTier) return existing;
-    reuseTierRepairs(candidate, existing);
-    return correctedFile(existing);
-  };
-
   const sourceCache = new Map<string, typeof CachedSource.Type>();
   // Earliest window start a complete scan read each transcript directory from.
   const coveredSince = new Map<string, number>();
@@ -1028,8 +964,9 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  let importedLegacyBaseIds: readonly string[] | undefined;
-  let mergedLegacyPaths: ReadonlyMap<string, { hasSidecar: boolean }> = new Map();
+  const unmergedLegacyPaths = new Set<string>();
+  const hasLegacyChanges = (fileName: string) =>
+    LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName);
 
   const readDocument = Effect.fn("UsageService.readScanCacheDocument")(function* (
     filePath: string,
@@ -1043,7 +980,7 @@ export const make = Effect.gen(function* () {
     }
     const document = Option.getOrUndefined(decodeScanCacheFile(raw.success));
     return Predicate.isObject(document)
-      ? { status: "ok" as const, document, raw: raw.success }
+      ? { status: "ok" as const, document }
       : { status: "corrupt" as const };
   });
 
@@ -1086,101 +1023,67 @@ export const make = Effect.gen(function* () {
         }
       }
       const current = savedSnapshot.status !== "missing" || changes.status !== "missing";
-      const imported = new Set(
-        complete && isLegacyBaseIds(document?.importedLegacyBaseIds)
-          ? document.importedLegacyBaseIds
-          : [],
-      );
-      const active = new Set<string>();
-      const merged = new Map<string, { hasSidecar: boolean }>();
-      let historyChanged = false;
-      const merge = (
-        path: string,
-        entry: CachedFile,
-        original?: CachedFile,
-        skipPrunedOriginal = false,
-      ) => {
-        const existing = decoded.get(path);
-        if (
-          skipPrunedOriginal &&
-          existing === undefined &&
-          original !== undefined &&
-          !isLaterRead(entry, original)
-        )
-          return;
-        const next = existing === undefined ? entry : mergeCachedFile(existing, entry, original);
-        if (next === existing) return;
-        decoded.set(path, next);
-        historyChanged = true;
-      };
-
-      // Retry unreadable pairs without replaying snapshots whose files v22 may have pruned.
       const names = yield* fileSystem.readDirectory(config.stateDir).pipe(Effect.option);
-      let anyLegacySnapshotUnreadable = false;
+      let historyChanged = false;
+      let hasAnyMergedLegacyToClean = false;
       for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (Option.isSome(names) && !names.value.includes(fileName)) continue;
+        const hasChanges = hasLegacyChanges(fileName);
+        if (Option.isSome(names) && !names.value.includes(fileName)) {
+          if (hasChanges && names.value.includes(`${fileName}.changes`))
+            hasAnyMergedLegacyToClean = true;
+          continue;
+        }
+        if (!hasChanges && (current || decoded.size > 0)) {
+          if (Option.isSome(names)) hasAnyMergedLegacyToClean = true;
+          break;
+        }
         const legacyPath = path.join(config.stateDir, fileName);
         const saved = yield* readDocument(legacyPath);
         if (saved.status === "missing") continue;
-        if (saved.status !== "ok") {
-          anyLegacySnapshotUnreadable = true;
+        if (saved.status === "ioError") {
+          unmergedLegacyPaths.add(legacyPath);
+          continue;
+        }
+        if (saved.status === "corrupt") {
+          hasAnyMergedLegacyToClean = true;
           continue;
         }
         const legacy = decodeSnapshot(saved.document);
-        const importId = legacy.id ?? `legacy:${fileName}:${hashCacheDiscriminator(saved.raw)}`;
-        const snapshotAlreadyImported = imported.has(importId);
-        active.add(importId);
         let legacyDocument = saved.document;
-        const sidecar =
-          legacy.id !== undefined &&
-          LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName)
-            ? yield* readDocument(`${legacyPath}.changes`)
-            : { status: "missing" as const };
-        let changesDone = sidecar.status === "missing";
-        let patched: ScanCache | undefined;
-        const sidecarPrefix = `sidecar:${legacy.id}:`;
-        if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
-          if (sidecar.document.baseId !== legacy.id) {
-            changesDone = true;
-          } else {
-            const sidecarId = sidecarPrefix + hashCacheDiscriminator(sidecar.raw);
-            active.add(sidecarId);
-            const patch = decodeSnapshot(sidecar.document);
-            if (!imported.has(sidecarId)) patched = patch.files;
-            legacyDocument = sidecar.document;
-            changesDone = patch.complete;
-          }
-        } else if (!changesDone) {
-          // A transient read failure must not make an imported sidecar look new on retry.
-          for (const id of imported) if (id.startsWith(sidecarPrefix)) active.add(id);
-        }
-        if (!snapshotAlreadyImported) {
-          // Deleted transcripts with the same dedupe key keep the first file's model.
-          for (const [path, original] of legacy.files) {
-            const replacement = patched?.get(path);
-            if (replacement !== undefined) merge(path, replacement, original);
-            else merge(path, original);
-          }
-          if (patched !== undefined) {
-            for (const [path, entry] of patched) {
-              if (!legacy.files.has(path)) merge(path, entry);
+        if (hasChanges && legacy.id !== undefined) {
+          const sidecar = yield* readDocument(`${legacyPath}.changes`);
+          if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
+            if (sidecar.document.baseId === legacy.id) {
+              for (const [path, entry] of decodeSnapshot(sidecar.document).files) {
+                // A previous start may have saved the snapshot while its changes were unreadable.
+                const existing = decoded.get(path);
+                const original = legacy.files.get(path);
+                if (
+                  existing !== undefined &&
+                  existing.mtimeMs === original?.mtimeMs &&
+                  existing.size === original.size
+                ) {
+                  decoded.set(path, entry);
+                  historyChanged = true;
+                }
+                legacy.files.set(path, entry);
+              }
+              legacyDocument = sidecar.document;
             }
-          }
-          document ??= legacyDocument;
-        } else if (patched !== undefined) {
-          for (const [path, entry] of patched) {
-            merge(path, entry, legacy.files.get(path), true);
+          } else if (sidecar.status !== "missing") {
+            // Retry unreadable changes with their snapshot on a later start.
+            unmergedLegacyPaths.add(legacyPath);
           }
         }
-        if (legacy.complete && changesDone) {
-          merged.set(legacyPath, { hasSidecar: sidecar.status !== "missing" });
+        for (const [path, entry] of legacy.files) {
+          if (decoded.has(path)) continue;
+          decoded.set(path, entry);
+          historyChanged = true;
         }
+        document ??= legacyDocument;
+        if (!unmergedLegacyPaths.has(legacyPath)) hasAnyMergedLegacyToClean = true;
+        if (!hasChanges) break;
       }
-
-      if (Option.isNone(names) || anyLegacySnapshotUnreadable) {
-        for (const id of imported) active.add(id);
-      }
-      const importsChanged = active.size !== imported.size || !imported.isSubsetOf(active);
       const sources = decodeCachedSources(document);
       for (const [path, entry] of decoded) setFileCache(path, entry);
       if (Option.isSome(sources)) {
@@ -1193,10 +1096,8 @@ export const make = Effect.gen(function* () {
         }
       }
       base = complete ? loaded : undefined;
-      importedLegacyBaseIds = active.size > 0 ? [...active] : undefined;
-      mergedLegacyPaths = merged;
       scanCacheChangedSinceBoot = historyChanged;
-      cacheDirty = (current && !complete) || historyChanged || importsChanged || merged.size > 0;
+      cacheDirty = (current && !complete) || historyChanged || hasAnyMergedLegacyToClean;
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       scanCacheLoaded = true;
     }),
@@ -1354,10 +1255,13 @@ export const make = Effect.gen(function* () {
 
   let supersededFilesRemoved = false;
   const removeSupersededCacheFiles = Effect.gen(function* () {
-    for (const [legacyPath, { hasSidecar }] of mergedLegacyPaths) {
-      if (hasSidecar && !(yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.isSuccess)))
-        continue;
+    for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+      const legacyPath = path.join(config.stateDir, fileName);
+      if (unmergedLegacyPaths.has(legacyPath)) continue;
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
+      if (hasLegacyChanges(fileName)) {
+        yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
+      }
     }
     // Atomic writes share the state dir with settings saves; the idle threshold spares live ones.
     const tempPrefixes = [
@@ -1394,7 +1298,6 @@ export const make = Effect.gen(function* () {
           order: changes?.order,
           orderHash: changes?.orderHash,
           baseId: snapshot.id,
-          importedLegacyBaseIds,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });
@@ -1620,8 +1523,39 @@ export const make = Effect.gen(function* () {
         failed: true,
       };
 
+    const identity = (record: UsageRecord) =>
+      encodeUsageRecordKey([
+        record.provider,
+        record.sessionId,
+        record.timestampMs,
+        record.model,
+        record.rateModel,
+        record.totals,
+        record.reportedCostUsd,
+        record.dedupeKey,
+      ]);
     if (!parsed.resumed && cached !== undefined && cached.provider === provider) {
-      reuseTierRepairs(cached, parsed);
+      // A whole-file re-parse re-emits saved requests unresolved. Keep their saved tier
+      // corrections, since the history that resolved them may no longer be available.
+      // Equal requests keep their own corrections by matching occurrences in order.
+      const saved = new Map<string, UsageRecord[]>();
+      for (const previous of [...cached.records, ...cached.tailRecords]) {
+        const corrected = correctedRecord(previous);
+        const key = identity(corrected);
+        const occurrences = saved.get(key);
+        if (occurrences === undefined) saved.set(key, [corrected]);
+        else occurrences.push(corrected);
+      }
+      for (const record of [...parsed.records, ...parsed.tailRecords]) {
+        const corrected = saved.get(identity(record))?.shift();
+        if (
+          record.unresolvedServiceTierTurnId !== undefined &&
+          corrected !== undefined &&
+          corrected.unresolvedServiceTierTurnId === undefined
+        ) {
+          resolvedRecords.set(record, corrected);
+        }
+      }
     }
     if (parsed.resumed && cached !== undefined && cached.tailRecords.length > 0) {
       // Completing a tentative line reparses it. Reuse its saved correction only when the
@@ -1633,7 +1567,7 @@ export const make = Effect.gen(function* () {
         if (
           record?.unresolvedServiceTierTurnId !== undefined &&
           corrected.unresolvedServiceTierTurnId === undefined &&
-          recordIdentity(record) === recordIdentity(corrected)
+          identity(record) === identity(corrected)
         ) {
           resolvedRecords.set(record, corrected);
         }
@@ -1753,7 +1687,11 @@ export const make = Effect.gen(function* () {
             current === undefined ||
             isLaterRead(update.entry, current)
           ) {
-            const stored = correctedFile(update.entry);
+            const stored: CachedFile = {
+              ...update.entry,
+              records: correctedBatch(update.entry.records),
+              tailRecords: correctedBatch(update.entry.tailRecords),
+            };
             setFileCache(path, stored);
             cacheDirty = true;
             return { path, records, malformedRecords, cached: stored };
@@ -2373,9 +2311,11 @@ export const make = Effect.gen(function* () {
     const replacedCachedEntries = new Map<CachedFile, CachedFile>();
     if (resolvedAny) {
       for (const [filePath, entry] of fileCache) {
+        const records = correctedBatch(entry.records);
+        const tailRecords = correctedBatch(entry.tailRecords);
+        if (records === entry.records && tailRecords === entry.tailRecords) continue;
         // Update the current entry by identity; a slow resolver cannot restore an older file.
-        const updated = correctedFile(entry);
-        if (updated === entry) continue;
+        const updated: CachedFile = { ...entry, records, tailRecords };
         setFileCache(filePath, updated);
         scanFileCacheVersion += 1;
         replacedCachedEntries.set(entry, updated);

@@ -9,6 +9,7 @@ import {
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
+import { hashCacheDiscriminator } from "./usageTranscriptReader.ts";
 import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
 import { initialCodexScanState, parseCodexLine } from "../provider/Drivers/codexUsage.ts";
 
@@ -94,6 +95,27 @@ describe("scan cache round trip", () => {
     ]);
     files.delete("/large");
     expect(base.changes(files)).toBeUndefined();
+  });
+
+  it("rejects damaged order ranges and changes outside the restored order", () => {
+    const files = cacheWith([["/base", 100, []]]);
+    const base = scanCacheBase("base", files);
+    const baseHash = hashCacheDiscriminator(JSON.stringify([...files.keys()]));
+    const added = cacheWith([["/new", 200, []]]);
+    const paths = [...added.keys()];
+    const overlaid = new Map([...files, ...added]);
+    const restore = (
+      order: number[][],
+      patch = added,
+      orderHash = hashCacheDiscriminator(JSON.stringify([baseHash, paths, order])),
+    ) => base.restoreOrder(overlaid, { files: patch, paths, order, orderHash });
+    const last = [1, 1];
+    expect(restore([last])).toEqual(added);
+    expect(restore([[1, 2]])).toBeUndefined();
+    expect(restore([last, last])).toBeUndefined();
+    expect(restore([[0, 1]])).toBeUndefined();
+    expect(restore([[0, 2]], added, "broken")).toBeUndefined();
+    expect(restore([[0, 2]], cacheWith([["/unknown", 300, []]]))).toBeUndefined();
   });
 
   it("restores cached history unchanged except for Claude local placeholders", () => {
