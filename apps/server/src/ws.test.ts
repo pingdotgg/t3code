@@ -4532,10 +4532,16 @@ const acpStores = Layer.mergeAll(
 
 const seedAcpThread = Effect.fn(function* (
   sessionId: string,
-  state: { readonly imported: boolean; readonly ran: boolean; readonly nativeId?: string },
+  state: {
+    readonly imported: boolean;
+    readonly ran: boolean;
+    readonly nativeId?: string;
+    readonly archived?: boolean;
+    readonly updatedAt?: string;
+  },
 ) {
   const sink = yield* EventSink.EventSinkV2;
-  const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
+  const now = DateTime.makeUnsafe(state.updatedAt ?? "2026-10-23T00:00:00.000Z");
   const threadId = acpThreadId(sessionId);
   const thread: OrchestrationV2AppThread = {
     createdBy: "user",
@@ -4555,7 +4561,7 @@ const seedAcpThread = Effect.fn(function* (
     forkedFrom: null,
     createdAt: now,
     updatedAt: now,
-    archivedAt: null,
+    archivedAt: state.archived ? now : null,
     deletedAt: null,
     settledOverride: null,
     settledAt: null,
@@ -4634,10 +4640,21 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
     const pending = yield* seedAcpThread("pending", { imported: false, ran: false });
     const complete = yield* seedAcpThread("complete", { imported: true, ran: false });
     const ran = yield* seedAcpThread("ran", { imported: false, ran: true });
+    const archived = yield* seedAcpThread("archived", {
+      imported: false,
+      ran: false,
+      archived: true,
+    });
     const owned = yield* seedAcpThread("existing-t3-thread", {
       imported: false,
       ran: true,
       nativeId: "owned-session",
+    });
+    yield* seedAcpThread("a-stale-owner", {
+      imported: false,
+      ran: false,
+      nativeId: "owned-session",
+      updatedAt: "2026-10-22T00:00:00.000Z",
     });
     const crossProject = yield* seedAcpThread("existing-pending-thread", {
       imported: false,
@@ -4666,9 +4683,15 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
           Effect.succeed({
             sessions:
               cwd === "/workspace/acp"
-                ? ["new", "pending", "complete", "ran", "owned-session", "cross-project"].map(
-                    session,
-                  )
+                ? [
+                    "new",
+                    "pending",
+                    "complete",
+                    "ran",
+                    "archived",
+                    "owned-session",
+                    "cross-project",
+                  ].map(session)
                 : [],
             nextCursor: null,
             canLoad: true,
@@ -4722,6 +4745,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
                 (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
               ),
             ),
+        getShellSnapshot: (options) => projections.getShellSnapshot(options).pipe(Effect.orDie),
       }),
       // Repairing an existing thread must not launch another one.
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
@@ -4768,6 +4792,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
         ["pending", pending, true],
         ["complete", complete, undefined],
         ["ran", ran, undefined],
+        ["archived", archived, true],
         ["owned-session", owned, undefined],
         ["cross-project", crossProject, true],
       ],
