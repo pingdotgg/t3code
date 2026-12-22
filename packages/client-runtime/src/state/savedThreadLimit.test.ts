@@ -1,5 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,11 +20,15 @@ function setup() {
   const uses = new Map<string, string>();
   const held = new Set<ThreadId>();
   const state = { connected: true };
+  const shell: {
+    current?: { threads: ReadonlyArray<object>; archivedThreads: ReadonlyArray<object> };
+  } = {};
   const cache = {
     removeThread: (environmentId: EnvironmentId, threadId: ThreadId) =>
       Effect.sync(() => void pages.get(environmentId)!.delete(threadId)),
     listThreadIds: (environmentId: EnvironmentId) =>
       Effect.sync(() => [...pages.get(environmentId)!]),
+    loadShell: () => Effect.sync(() => Option.fromUndefinedOr(shell.current)),
   } as unknown as Persistence.EnvironmentCacheStore["Service"];
   const store = {
     load: (environmentId: EnvironmentId, key: string) =>
@@ -40,6 +45,7 @@ function setup() {
     uses,
     held,
     state,
+    shell,
     make,
     provide: Effect.provideService(EnvironmentQueryStore, store),
   };
@@ -129,6 +135,30 @@ describe("makeSavedThreadLimit", () => {
       yield* TestClock.adjust("5 minutes");
       expect(pages.get(quiet)!.size).toBe(200);
       expect(pages.get(quiet)!.has(id(5))).toBe(true);
+    }).pipe(Effect.scoped, provide);
+  });
+
+  it.effect("goes by the last activity of their threads when no page has a recorded use", () => {
+    const { pages, shell, make, provide } = setup();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(1_800_000_000_000);
+      const at = (day: number) => DateTime.makeUnsafe(1_700_000_000_000 + day * 86_400_000);
+      // Listed newest first. 10 more pages belong to threads the list no longer has.
+      for (const threadId of range(0, 230).reverse()) pages.get(busy)!.add(threadId);
+      for (const threadId of range(900, 910)) pages.get(busy)!.add(threadId);
+      const threads = range(0, 230).map((id, day) =>
+        // An old thread that was opened lately counts as used then.
+        day === 2
+          ? { id, latestRunCompletedAt: at(day), lastVisitedAt: at(300) }
+          : { id, latestRunCompletedAt: at(day), lastVisitedAt: null },
+      );
+      const neverSaved = range(10_000, 15_000).map((id) => ({ id, latestRunCompletedAt: at(400) }));
+      shell.current = { threads: [...neverSaved, ...threads], archivedThreads: [] };
+      const use = yield* make;
+      yield* use({ environmentId: busy, threadId: id(229) }, "save");
+      yield* TestClock.adjust("5 minutes");
+      const kept = [id(2), ...range(31, 230)];
+      expect([...pages.get(busy)!].sort()).toEqual(kept.sort());
     }).pipe(Effect.scoped, provide);
   });
 });

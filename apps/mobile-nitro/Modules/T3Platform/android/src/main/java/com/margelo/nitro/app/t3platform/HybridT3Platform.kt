@@ -43,6 +43,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
@@ -220,7 +221,10 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
 
   override fun listCacheFiles(path: String): Promise<Array<String>> =
-    Promise.async { cacheFile(path).list() ?: emptyArray() }
+    Promise.async {
+      val folder = cacheFile(path)
+      if (!folder.exists()) emptyArray() else folder.list() ?: throw IOException("Cannot list $path")
+    }
 
   override fun uploadCacheFile(
     id: String,

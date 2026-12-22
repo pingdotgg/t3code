@@ -13,6 +13,7 @@ import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persi
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ServerConfig, ServerProviders, ThreadId } from "@t3tools/contracts";
 import { ServerSettingsFullWire } from "@t3tools/contracts/settings";
+import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -446,7 +447,7 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () => {
           // A write in progress has its own file beside the page.
           names
             .filter((name) => name.endsWith(".json"))
-            .map((name) => ThreadId.make(decodeURIComponent(name.slice(0, -".json".length)))),
+            .map((name) => ThreadId.make(safeDecodeURIComponent(name.slice(0, -".json".length)))),
         ),
       ),
     ),

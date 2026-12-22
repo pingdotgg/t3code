@@ -1,5 +1,6 @@
 import { type EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -48,6 +49,7 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
   const update = Effect.fn("SavedThreadLimit.update")(function* (
     environmentId: EnvironmentId,
     isStale?: (id: string, usedAt: number) => boolean,
+    unrecordedUses?: ReadonlyMap<string, number>,
   ) {
     unrecorded.delete(environmentId);
     const uses = new Map(Object.entries(yield* load(environmentId)));
@@ -58,6 +60,7 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       ownUses.delete(environmentId);
       return { uses, now };
     }
+    for (const [id, at] of unrecordedUses ?? []) if (!uses.has(id)) uses.set(id, at);
     for (const [id, at] of own ?? []) uses.set(id, Math.max(at, uses.get(id) ?? 0));
     for (const threadId of kept) uses.set(threadId, now);
     if (isStale !== undefined) {
@@ -71,9 +74,37 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
     return { uses, now };
   }, lock.withPermits(1));
 
+  /**
+   * Stands in for the uses of pages saved before uses were recorded: a page was saved when its
+   * thread last finished or was last opened. A thread the list no longer has counts as oldest.
+   */
+  const earlierUses = Effect.fn("SavedThreadLimit.earlierUses")(function* (
+    environmentId: EnvironmentId,
+    pages: ReadonlySet<ThreadId>,
+  ) {
+    const recorded = yield* load(environmentId);
+    const earlier = new Map<string, number>();
+    for (const id of pages) if (!(id in recorded)) earlier.set(id, 0);
+    if (earlier.size === 0) return earlier;
+    const shell = yield* cache.loadShell(environmentId);
+    if (Option.isNone(shell)) return earlier;
+    for (const thread of [...shell.value.threads, ...shell.value.archivedThreads]) {
+      if (!earlier.has(thread.id)) continue;
+      const times = [thread.latestRunCompletedAt, thread.lastVisitedAt].flatMap((time) =>
+        time ? [DateTime.toEpochMillis(time)] : [],
+      );
+      earlier.set(thread.id, Math.max(0, ...times));
+    }
+    return earlier;
+  });
+
   const trim = Effect.fn("SavedThreadLimit.trim")(function* (environmentId: EnvironmentId) {
-    const { uses, now: startedAt } = yield* update(environmentId);
     const pages = new Set(yield* cache.listThreadIds(environmentId));
+    // Only pages count, never listed threads without one. Reading the thread list is slow, so it
+    // happens once: afterwards every page has a recorded use.
+    const earlier =
+      pages.size > MAX_SAVED_THREADS ? yield* earlierUses(environmentId, pages) : undefined;
+    const { uses, now: startedAt } = yield* update(environmentId, undefined, earlier);
     const usedAt = (id: ThreadId) => uses.get(id) ?? 0;
     const isConnected = yield* connection(environmentId);
     const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));

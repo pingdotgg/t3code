@@ -308,7 +308,7 @@ const makeLazy = Effect.gen(function* () {
           database.getAllAsync<{ readonly key: string }>(
             // This index holds the keys, so no payload is read.
             `SELECT cache_key AS key FROM client_cache INDEXED BY client_cache_environment_updated
-             WHERE environment_id = ? AND kind = ?`,
+             WHERE environment_id = ? AND kind = ? ORDER BY updated_at`,
             environmentId,
             kind,
           ),
