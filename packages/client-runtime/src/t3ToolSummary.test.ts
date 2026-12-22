@@ -38,6 +38,13 @@ describe("summarizeT3ToolCalls", () => {
     expect(
       label("read-pr", [{ number: 42 }, { number: 42, include: ["diff"] }, { number: 7 }]),
     ).toBe("Read 2 pull requests");
+    // Each thread's project says which repository a bare number is in.
+    expect(
+      label("watch-pr", [
+        { threadId: "thread-1", number: 7 },
+        { threadId: "thread-2", number: 7 },
+      ]),
+    ).toBe("Watching 2 pull requests");
     expect(
       label("comment-issue", [
         { key: "7", body: "a" },

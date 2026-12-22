@@ -163,14 +163,19 @@ export function summarizeT3ToolCalls(
       : `${id(call.input?.environmentId) ?? ""}\n${id(call.input?.projectId) ?? ""}\n${name}`;
   });
   // Results drop the PR or issue they name, so calls are told apart by their input.
-  const targetIds = (...keys: ReadonlyArray<string>) =>
+  const targetIds = (target: (input: Record<string, unknown>) => ReadonlyArray<unknown>) =>
     selected.map(({ input }) =>
-      input === undefined
-        ? undefined
-        : (id(input.url) ?? JSON.stringify(keys.map((key) => input[key]))),
+      input === undefined ? undefined : (id(input.url) ?? JSON.stringify(target(input))),
     );
-  const pullRequestIds = targetIds("environmentId", "host", "repository", "number");
-  const issueIds = targetIds("projectId", "key");
+  const pullRequestIds = targetIds(({ environmentId, host, repository, number, threadId }) => [
+    environmentId,
+    host,
+    repository,
+    number,
+    // The thread's project fills in a missing host or repository.
+    host === undefined || repository === undefined ? threadId : undefined,
+  ]);
+  const issueIds = targetIds(({ projectId, key }) => [projectId, key]);
   let label: string;
   switch (action) {
     case "delegate": {
