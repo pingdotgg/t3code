@@ -42,6 +42,7 @@ import {
   type SelectionPoint,
 } from "../../lib/selectionActions.ts";
 import { PlaceSelectionToolbar, SelectionPlacement } from "../../lib/selectionToolbar.ts";
+import { MarkdownServerOrigin, threadLinkOrigins } from "../../lib/markdown/serverOrigin.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
@@ -505,6 +506,8 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
       settings: ReadAloudSettings,
       /** The reply's host's `windowsDrivePaths` capability, which decides what reads as a file. */
       windowsDrivePaths: Schema.optional(Schema.Boolean),
+      /** The reply's server, whose thread links are read as the thread's title. */
+      serverOrigin: Schema.optional(Schema.String),
     },
     success: CiteSelectionMessage,
   },
@@ -512,7 +515,7 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const { controller, highlight } = yield* ReadAloud;
-      return ({ id, markdown, settings, windowsDrivePaths }) =>
+      return ({ id, markdown, settings, windowsDrivePaths, serverOrigin }) =>
         Effect.gen(function* () {
           const selection = typeof document === "undefined" ? null : focusedSelection();
           const range =
@@ -525,6 +528,7 @@ class ReadFromSelection extends Command.Service<ReadFromSelection>()(
           yield* Effect.promise(() =>
             controller.start(id, markdown, settings, from ?? undefined, from !== null, undefined, {
               windowsDrivePaths,
+              appOrigins: threadLinkOrigins(serverOrigin),
             }),
           );
           const state = controller.getSnapshot();
@@ -572,7 +576,7 @@ export const CiteSelectionToolbar = Html.component({
   }),
   message: CiteSelectionMessage,
   events: CiteSelectionEvents,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, serverOrigin: { owner: MarkdownServerOrigin, optional: true } },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}) },
     config: {
@@ -649,6 +653,7 @@ export const CiteSelectionToolbar = Html.component({
             settings,
             windowsDrivePaths: Option.getOrUndefined(AsyncResult.value($.queries.config))
               ?.environment.capabilities.windowsDrivePaths,
+            serverOrigin: $.reads.serverOrigin ?? undefined,
           }),
         );
       },

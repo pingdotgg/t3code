@@ -13,7 +13,11 @@ import { AsyncResult } from "effect/reactivity";
 import type { ThreadRow } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { MarkdownHostPaths } from "../../lib/markdown/serverOrigin.ts";
+import {
+  MarkdownHostPaths,
+  MarkdownServerOrigin,
+  threadLinkOrigins,
+} from "../../lib/markdown/serverOrigin.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveReadAloudAway, LiveReadAloudState } from "../../queries/LiveReadAloud.ts";
 import { ReadAloud, type ReadAloudController } from "../../services/ReadAloud.ts";
@@ -70,14 +74,21 @@ class ToggleReadAloud extends Command.Service<ToggleReadAloud>()("t3/readAloud/T
     settings: ReadAloudSettings,
     /** The reply's host's `windowsDrivePaths` capability, which decides what reads as a file. */
     windowsDrivePaths: Schema.optional(Schema.Boolean),
+    /** The reply's server, whose thread links are read as the thread's title. */
+    serverOrigin: Schema.optional(Schema.String),
   },
   success: ReadAloudButtonMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const { controller } = yield* ReadAloud;
-      return ({ id, text, settings, windowsDrivePaths }) =>
-        Effect.promise(() => controller.toggle(id, text, settings, { windowsDrivePaths })).pipe(
+      return ({ id, text, settings, windowsDrivePaths, serverOrigin }) =>
+        Effect.promise(() =>
+          controller.toggle(id, text, settings, {
+            windowsDrivePaths,
+            appOrigins: threadLinkOrigins(serverOrigin),
+          }),
+        ).pipe(
           Effect.map(() =>
             ReadAloudButtonMessage.FinishedReadAloud({ error: readingError(controller, id) }),
           ),
@@ -96,7 +107,11 @@ export const ReadAloudButton = Html.component({
   model: Schema.Null,
   message: ReadAloudButtonMessage,
   // The thread's host, whose `windowsDrivePaths` decides which prose paths read as file chips.
-  reads: { i18n: I18n, hostPaths: { owner: MarkdownHostPaths, optional: true } },
+  reads: {
+    i18n: I18n,
+    hostPaths: { owner: MarkdownHostPaths, optional: true },
+    serverOrigin: { owner: MarkdownServerOrigin, optional: true },
+  },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}) },
     state: { query: LiveReadAloudState, args: () => ({}) },
@@ -116,6 +131,7 @@ export const ReadAloudButton = Html.component({
                 text: $.props.text,
                 settings,
                 windowsDrivePaths: $.reads.hostPaths?.windowsDrivePaths ?? undefined,
+                serverOrigin: $.reads.serverOrigin ?? undefined,
               }),
             );
       },

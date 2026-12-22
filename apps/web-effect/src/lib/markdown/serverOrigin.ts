@@ -1,5 +1,16 @@
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+const CONFIGURED_HOSTED_APP_URL =
+  import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+
+/** apps/web threadLinkOrigins: this page's, the hosted app's, and the message's server's. */
+export const threadLinkOrigins = (serverOrigin?: string | undefined) => [
+  typeof window === "undefined" ? "" : window.location.origin,
+  CONFIGURED_HOSTED_APP_URL,
+  ...(serverOrigin === undefined ? [] : [serverOrigin]),
+];
 
 /**
  * The origin of the server a thread's messages come from, which every chat markdown under it
