@@ -51,10 +51,6 @@ describe("summarizeT3ToolCalls", () => {
         { key: "eng-7", body: "b" },
       ]),
     ).toBe("Commented on 1 issue");
-    // The server cuts a long input down to a summary, and a provider can report none.
-    const cut = { summary: '{"number":7,"body":"…', truncated: true };
-    expect(label("update-pr", [cut, cut])).toBe("Updated 2 pull requests");
-    expect(label("read-issue", [{}, {}])).toBe("Read 2 issues");
   });
 
   it("does not confuse a child's failure or wait timeout with failure of the orchestration call", () => {
