@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ContextTransfer,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
@@ -164,6 +165,12 @@ export type TimelineEntry = (
       readonly kind: "event";
       readonly createdAt: string;
       readonly projectedItem: OrchestrationV2ProjectedTurnItem;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "merged-fork";
+      readonly createdAt: string;
+      readonly sourceThreadId: ThreadId;
     }
 ) & {
   readonly attempt?: TimelineAttempt;
@@ -827,6 +834,38 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   }
 
   return entries;
+}
+
+/**
+ * Marks where each fork was merged back into the thread, which leaves no turn item of its own. A
+ * merge follows the run it forked from, so one older than every entry is in history not loaded yet.
+ */
+export function withMergedForks(
+  entries: ReadonlyArray<TimelineEntry>,
+  transfers: ReadonlyArray<OrchestrationV2ContextTransfer>,
+  threadId: ThreadId,
+): ReadonlyArray<TimelineEntry> {
+  const merges = transfers.filter(
+    (transfer) =>
+      transfer.type === "merge_back" &&
+      transfer.targetThreadId === threadId &&
+      transfer.status !== "superseded" &&
+      transfer.status !== "failed",
+  );
+  if (merges.length === 0) return entries;
+  const merged = [...entries];
+  for (const { id, sourceThreadId, createdAt: at } of merges) {
+    const createdAt = DateTime.formatIso(at);
+    const index = merged.findIndex((entry) => entry.createdAt > createdAt);
+    if (index === 0 || merged.length === 0) continue;
+    merged.splice(index === -1 ? merged.length : index, 0, {
+      id,
+      kind: "merged-fork",
+      createdAt,
+      sourceThreadId,
+    });
+  }
+  return merged;
 }
 
 type AttachmentResource = Extract<AssetResource, { readonly _tag: "attachment" }>;

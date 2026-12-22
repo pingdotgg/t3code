@@ -208,6 +208,10 @@
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
     },
+    "./thread-origin": {
+      "types": "./src/threadOrigin.ts",
+      "default": "./src/threadOrigin.ts"
+    },
     "./unconfirmed-side-chat-fork": {
       "types": "./src/unconfirmedSideChatFork.ts",
       "default": "./src/unconfirmedSideChatFork.ts"

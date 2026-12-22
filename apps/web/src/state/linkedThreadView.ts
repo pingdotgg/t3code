@@ -19,8 +19,10 @@ import {
 import { connectPairing, reachesEnvironment } from "../connection/onboarding";
 import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { useEnvironmentConnected, useEnvironmentLabel } from "./environments";
+import { readEnvironment, useEnvironmentConnected, useEnvironmentLabel } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
@@ -84,6 +86,29 @@ export function useLinkedThreadOpener(
       });
     },
   };
+}
+
+/**
+ * The same choice for a link that never asked whether `viaEnvironmentId` links to the thread's
+ * environment, such as the name of a message's sender: it asks when the link is clicked.
+ */
+export async function readLinkedThreadOpen(
+  viaEnvironmentId: EnvironmentId,
+  environmentId: EnvironmentId,
+): Promise<Exclude<LinkedThreadOpen, "unavailable">> {
+  if (environmentId === viaEnvironmentId) return "direct";
+  const own = readEnvironment(environmentId);
+  if (own === null) return "linked";
+  if (own.connection.phase === "connected") return "direct";
+  const names = await executeAtomQuery(
+    appAtomRegistry,
+    peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }),
+    { label: "linked thread open", reportFailure: false },
+  );
+  return names._tag === "Success" &&
+    names.value.links.some((link) => link.environmentId === environmentId)
+    ? "linked"
+    : "direct";
 }
 
 type TabKey = readonly [

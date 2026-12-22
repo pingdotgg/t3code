@@ -241,15 +241,39 @@ const threadOf = (event: OrchestrationV2DomainEvent): OrchestrationV2AppThread |
   }
 };
 
-/** A guest sees that a file changed, never the text of the change, whatever its status. */
-const withoutFileText = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
-  if (item.type !== "file_change") return item;
-  const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
-  return shown;
+/**
+ * A guest sees that a file changed, never the text of the change, whatever its status. Nor does a
+ * guest learn which of the owner's other threads stopped a run or answered a question.
+ */
+const guestItem = (item: OrchestrationV2TurnItem): OrchestrationV2TurnItem => {
+  switch (item.type) {
+    case "file_change": {
+      const { diffStr: _diff, oldStr: _old, newStr: _new, ...shown } = item;
+      return shown;
+    }
+    case "run_interrupt_request": {
+      const { stoppedBy: _stoppedBy, ...shown } = item;
+      return shown;
+    }
+    case "user_input_request": {
+      const { answeredBy: _answeredBy, ...shown } = item;
+      return shown;
+    }
+    default:
+      return item;
+  }
 };
-const rowWithoutFileText = <Row extends { readonly item: OrchestrationV2TurnItem }>(
-  row: Row,
-): Row => ({ ...row, item: withoutFileText(row.item) });
+/** The live events that carry the thread carry all of it, so what launched it is left out. */
+const guestEvent = (event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent => {
+  if (event.type === "turn-item.updated") return { ...event, payload: guestItem(event.payload) };
+  if (!("launchedFrom" in event.payload)) return event;
+  const { launchedFrom: _launchedFrom, ...payload } = event.payload;
+  return { ...event, payload } as OrchestrationV2DomainEvent;
+};
+const guestRow = <Row extends { readonly item: OrchestrationV2TurnItem }>(row: Row): Row => ({
+  ...row,
+  item: guestItem(row.item),
+});
 
 const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
@@ -640,9 +664,7 @@ const make = Effect.gen(function* () {
         Stream.map((item) => {
           if (endsShare(item.event)) return item;
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
-          return item.event.type === "turn-item.updated"
-            ? { ...item, event: { ...item.event, payload: withoutFileText(item.event.payload) } }
-            : item;
+          return { ...item, event: guestEvent(item.event) };
         }),
         // A failed read closes the response without `ended`: the browser reconnects, and
         // `authorize` decides whether the link still works.
@@ -651,12 +673,14 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
+    const { launchedFrom: _launchedFrom, ...guestThread } = snapshot.projection.thread;
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
         ...snapshot.projection,
-        turnItems: snapshot.projection.turnItems.map(withoutFileText),
-        visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
+        thread: guestThread,
+        turnItems: snapshot.projection.turnItems.map(guestItem),
+        visibleTurnItems: snapshot.projection.visibleTurnItems.map(guestRow),
       }),
       pruneOffWindowMessages,
     });
@@ -786,7 +810,7 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { item } = yield* threadItem(session, itemId);
-    const detail = projectTurnItemForDetail(withoutFileText(item));
+    const detail = projectTurnItemForDetail(guestItem(item));
     observe?.("guestDetail", [detail]);
     return { item: detail };
   });
@@ -805,7 +829,7 @@ const make = Effect.gen(function* () {
       page.items.map((row) => row.item),
     );
     observe?.("guestHistory", page.items);
-    const stripped = { ...page, items: page.items.map(rowWithoutFileText) };
+    const stripped = { ...page, items: page.items.map(guestRow) };
     return options?.compactItemBodies === true ? compactHistoryPageForWire(stripped) : stripped;
   });
 

@@ -12,7 +12,9 @@ import {
   type OrchestrationV2TurnItem,
   ProjectId,
   ProviderDriverKind,
+  EnvironmentId,
   ProviderInstanceId,
+  RuntimeRequestId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -530,6 +532,14 @@ const writeItem = (
         "type" | "status" | "fileName" | "diffStr" | "oldStr" | "newStr"
       >
     | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "run_interrupt_request" }>,
+        "type" | "status" | "message" | "stoppedBy"
+      >
+    | Pick<
+        Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
+        "type" | "status" | "requestId" | "questions" | "answeredBy"
+      >
+    | Pick<
         Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
         "type" | "status" | "toolName" | "input" | "output"
       >,
@@ -665,6 +675,61 @@ it.effect("gives the guest a failed edit without the text it tried to write", ()
       assert.deepInclude(change, { status: "failed", fileName: "src/auth.ts" });
       assert.doesNotHaveAnyKeys(change, ["diffStr", "oldStr", "newStr"]);
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("never names the owner's other threads that launched, stopped or answered this one", () =>
+  Effect.gen(function* () {
+    const { orchestrator, guestShares, credential } = yield* shareThread;
+    const { token: session } = yield* guestShares.redeem({ credential, name: "Sam" });
+    const secret = {
+      environmentId: EnvironmentId.make("environment-laptop"),
+      threadId: ThreadId.make("thread:secret"),
+      title: "Acquisition talks",
+    };
+    const eventSink = yield* EventSink.EventSinkV2;
+    const writeAll = (id: string) =>
+      Effect.gen(function* () {
+        const { thread } = yield* orchestrator.getThreadProjection(threadId);
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:${id}:thread`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...thread, launchedFrom: secret },
+            },
+          ],
+        });
+        yield* writeItem(`${id}:stop`, {
+          type: "run_interrupt_request",
+          status: "completed",
+          message: "Stopped by an agent",
+          stoppedBy: secret,
+        });
+        return yield* writeItem(`${id}:answer`, {
+          type: "user_input_request",
+          status: "completed",
+          requestId: RuntimeRequestId.make(`${id}:request`),
+          questions: [],
+          answeredBy: secret,
+        });
+      });
+    const answered = yield* writeAll("before");
+    const events = yield* guestShares.stream(session);
+    yield* writeAll("during");
+    const { item } = yield* guestShares.item(session, answered);
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.close",
+      commandId: CommandId.make("close-after-origins"),
+      threadId,
+    });
+    const received = JSON.stringify([item, Array.from(yield* Stream.runCollect(events))]);
+    assert.include(received, "before:stop");
+    assert.include(received, "during:answer");
+    assert.notInclude(received, secret.threadId);
+    assert.notInclude(received, secret.title);
   }).pipe(Effect.provide(layerTest)),
 );
 

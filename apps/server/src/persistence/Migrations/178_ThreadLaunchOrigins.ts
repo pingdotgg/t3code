@@ -1,0 +1,44 @@
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+
+/**
+ * Records which thread scheduled a task, and backfills which thread launched each thread an agent
+ * started before launches kept it: the sender of its first message.
+ */
+export default Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE scheduled_tasks ADD COLUMN created_from_json TEXT`;
+  // CASE keeps json_extract off a payload that is not JSON, which would fail startup.
+  yield* sql`
+    WITH launched AS (
+      SELECT thread.thread_id, (
+        SELECT CASE
+          WHEN NOT json_valid(message.payload_json) THEN NULL
+          -- A thread launched with no message may get its first one from another thread later.
+          WHEN json_extract(message.payload_json, '$.creationSource') IS NOT 'mcp'
+            OR message.message_id LIKE '%:thread-send%' THEN NULL
+          WHEN json_type(message.payload_json, '$.linkedSender') = 'object'
+            THEN json_extract(message.payload_json, '$.linkedSender')
+          WHEN json_type(message.payload_json, '$.senderThreadId') = 'text'
+            THEN json_object('threadId', json_extract(message.payload_json, '$.senderThreadId'))
+        END
+        FROM orchestration_v2_projection_messages AS message
+        WHERE message.thread_id = thread.thread_id AND message.role = 'user'
+        ORDER BY message.created_at ASC, message.message_id ASC
+        LIMIT 1
+      ) AS origin
+      FROM orchestration_v2_projection_threads AS thread
+      -- A moved thread's first message can name the thread it moved from.
+      WHERE thread.thread_id NOT LIKE 'thread:import:%'
+        AND CASE WHEN json_valid(thread.payload_json) THEN
+          json_extract(thread.payload_json, '$.creationSource') = 'mcp'
+          AND json_extract(thread.payload_json, '$.lineage.parentThreadId') IS NULL
+          AND json_extract(thread.payload_json, '$.delegatedFrom') IS NULL
+        END
+    )
+    UPDATE orchestration_v2_projection_threads AS thread
+    SET payload_json = json_set(thread.payload_json, '$.launchedFrom', json(launched.origin))
+    FROM launched
+    WHERE thread.thread_id = launched.thread_id AND launched.origin IS NOT NULL
+  `;
+});

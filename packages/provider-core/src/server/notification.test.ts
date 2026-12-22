@@ -136,6 +136,11 @@ describe("notificationTurnItem", () => {
       outcome: "failed",
       summary:
         "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+      threads: [
+        { threadId: ThreadId.make("thread:a"), title: "Review src/math.ts" },
+        { threadId: ThreadId.make("thread:b"), title: "Write tests" },
+        { threadId: ThreadId.make("thread:c"), title: "Update docs" },
+      ],
     });
     assert.deepInclude(
       notificationTurnItem(userMessage, delivery(["a", "b"]), [
