@@ -233,6 +233,11 @@ function dropProviderWorkspaceSnapshot(provider: ServerProvider, cwd: string): S
     : provider;
 }
 
+const withSharedSkills = <Snapshot extends { readonly skills: ServerProvider["skills"] }>(
+  snapshot: Snapshot,
+  shared: ServerProvider["skills"],
+): Snapshot => ({ ...snapshot, skills: SharedSkills.addSharedSkills(snapshot.skills, shared) });
+
 export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
@@ -467,7 +472,15 @@ export const mergeProviderSnapshot = (
           ...(previousWorkspaceSnapshots ?? []).filter(
             ({ cwd }) => !nextWorkspaceSnapshots.some((snapshot) => snapshot.cwd === cwd),
           ),
-          ...nextWorkspaceSnapshots,
+          // Nor does it know the skills T3 shares with its folder.
+          ...nextWorkspaceSnapshots.map((snapshot) =>
+            withSharedSkills(
+              snapshot,
+              previousWorkspaceSnapshots
+                ?.find(({ cwd }) => cwd === snapshot.cwd)
+                ?.skills.filter((skill) => skill.shared !== undefined) ?? [],
+            ),
+          ),
         ].slice(-MAX_WORKSPACE_SNAPSHOTS_PER_PROVIDER);
   return {
     ...(savedAccount?.status === "ready" ? nextWithoutMessage : nextProvider),
@@ -1467,14 +1480,12 @@ export const layer = Layer.effect(
           Effect.zip(snapshotForCwd(scanCwd), listSharedSkills, { concurrent: true }),
           (scanBase, [scopedSnapshot, shared]) => ({
             scanBase,
-            scopedSnapshot: {
-              ...scopedSnapshot,
-              skills: SharedSkills.addSharedSkills(scopedSnapshot.skills, shared),
-            },
+            shared,
+            scopedSnapshot: withSharedSkills(scopedSnapshot, shared),
           }),
         ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
-        Effect.flatMap(({ scanBase, scopedSnapshot }) =>
+        Effect.flatMap(({ scanBase, shared, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(
             Effect.flatMap((currentInstance) => {
               if (currentInstance !== instance) return Ref.get(providersRef);
@@ -1484,11 +1495,19 @@ export const layer = Layer.effect(
                   return currentProviders;
                 }
                 return currentProviders.map((candidate) => {
-                  if (
-                    candidate.instanceId !== input.instanceId ||
-                    !Equal.equals(workspaceSnapshotOf(candidate), scanBase)
-                  ) {
-                    return candidate;
+                  if (candidate.instanceId !== input.instanceId) return candidate;
+                  if (!Equal.equals(workspaceSnapshotOf(candidate), scanBase)) {
+                    // The provider reported the folder itself meanwhile, without the shared skills.
+                    return candidate.workspaceSnapshots === undefined
+                      ? candidate
+                      : {
+                          ...candidate,
+                          workspaceSnapshots: candidate.workspaceSnapshots.map((snapshot) =>
+                            snapshot.cwd === input.cwd
+                              ? withSharedSkills(snapshot, shared)
+                              : snapshot,
+                          ),
+                        };
                   }
                   const scanned = upsertProviderWorkspaceSnapshot(
                     candidate,

@@ -897,7 +897,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
   Layer.provideMerge(
     ProviderRegistry.layer.pipe(
-      Layer.provide(SharedSkills.layer.pipe(Layer.provide(SqlitePersistence.layerConfig))),
+      Layer.provideMerge(SharedSkills.layer.pipe(Layer.provide(SqlitePersistence.layerConfig))),
     ),
   ),
   Layer.provideMerge(

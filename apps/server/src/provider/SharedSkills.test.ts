@@ -27,31 +27,32 @@ const writeSkill = Effect.fn(function* (folder: string, name: string, body: stri
   return file;
 });
 
-const instanceId = ProviderInstanceId.make("codex");
+const instanceId = ProviderInstanceId.make("provider");
 
-const registryListing = (cwd: string, skills: ReadonlyArray<ServerProviderSkill>) =>
+const providerListing = (
+  driver: string,
+  cwd: string,
+  skills: ReadonlyArray<ServerProviderSkill>,
+): ServerProvider => ({
+  instanceId,
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  version: null,
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [],
+  slashCommands: [],
+  skills: [],
+  workspaceSnapshots: [{ cwd, checkedAt: "2026-01-01T00:00:00.000Z", slashCommands: [], skills }],
+});
+
+const registryListing = (provider: ServerProvider) =>
   Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
     ProviderRegistry.ProviderRegistry.of({
       ...empty,
-      refreshWorkspaceSnapshot: () =>
-        Effect.succeed([
-          {
-            instanceId,
-            driver: ProviderDriverKind.make("codex"),
-            enabled: true,
-            installed: true,
-            version: null,
-            status: "ready",
-            auth: { status: "authenticated" },
-            checkedAt: "2026-01-01T00:00:00.000Z",
-            models: [],
-            slashCommands: [],
-            skills: [],
-            workspaceSnapshots: [
-              { cwd, checkedAt: "2026-01-01T00:00:00.000Z", slashCommands: [], skills },
-            ],
-          } satisfies ServerProvider,
-        ]),
+      refreshWorkspaceSnapshot: () => Effect.succeed([provider]),
     }),
   ).pipe(Effect.provide(ProviderRegistry.layerEmpty));
 
@@ -95,12 +96,12 @@ it.layer(NodeServices.layer)("SharedSkills", (it) => {
       );
       assert.equal(listed[0]?.path, own);
 
-      const native = (file: string): ServerProviderSkill => ({
-        name: "review",
+      const native = (file: string, name = "review"): ServerProviderSkill => ({
+        name,
         path: file,
         enabled: true,
       });
-      const textFor = (skills: ReadonlyArray<ServerProviderSkill>, text: string) =>
+      const textFor = (driver: string, skills: ReadonlyArray<ServerProviderSkill>, text: string) =>
         Effect.gen(function* () {
           const pickedSkillText = yield* makePickedSkillText;
           return yield* pickedSkillText({
@@ -110,21 +111,41 @@ it.layer(NodeServices.layer)("SharedSkills", (it) => {
             text,
           });
         }).pipe(
+          Effect.provideService(SharedSkills.SharedSkills, shared),
           Effect.provideServiceEffect(
             ProviderRegistry.ProviderRegistry,
-            registryListing(here, skills),
+            registryListing(providerListing(driver, here, skills)),
           ),
         );
-      const once = SharedSkills.addSharedSkills([native(own)], listed);
-      assert.equal(yield* textFor(once, "$review this"), "");
+      assert.equal(yield* textFor("codex", [native(own)], "$review this"), "");
       assert.equal(
-        yield* textFor(once, "$deploy to staging, then $review"),
+        yield* textFor("codex", [native(own)], "$deploy to staging, then $review"),
         `\n\n<skill>\n<name>deploy</name>\n<path>${deploy}</path>\n---\nname: deploy\ndescription: deploy.\n---\n\nDeploy it.\n</skill>`,
       );
       // Codex loads neither file when two share a name.
       assert.include(
-        yield* textFor([native(own), native(`${own}.copy`)], "$review this"),
+        yield* textFor("codex", [native(own), native(`${own}.copy`)], "$review this"),
         "Review here.",
+      );
+      // Antigravity lists its skills but never puts their files in the prompt.
+      assert.include(yield* textFor("antigravity", [native(own)], "$review this"), "Review here.");
+      // Claude expands only the last of its skills.
+      const both = yield* textFor(
+        "claudeAgent",
+        [native(own), native(deploy, "deploy")],
+        "$review it, then $deploy",
+      );
+      assert.include(both, "Review here.");
+      assert.notInclude(both, "Deploy it.");
+
+      // A session that starts reports the folder itself; the picker keeps the shared skills.
+      const merged = ProviderRegistry.mergeProviderSnapshot(
+        providerListing("antigravity", here, SharedSkills.addSharedSkills([native(own)], listed)),
+        providerListing("antigravity", here, [native(own)]),
+      );
+      assert.deepEqual(
+        merged.workspaceSnapshots?.[0]?.skills.map(({ name }) => name),
+        ["review", "study", "deploy", "phone"],
       );
     }),
   );
