@@ -77,7 +77,9 @@ export function buildFileReviewComment(input: {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
   // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const selectedLines = input.contents
+    .split(/\r\n|\r|\n/, Math.min(endLine, 0xffffffff))
+    .slice(startLine - 1);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {
@@ -100,7 +102,7 @@ export function buildFileReviewComment(input: {
 }
 
 function stripTrailingNewline(value: string): string {
-  return value.endsWith("\n") ? value.slice(0, -1) : value;
+  return value.replace(/\r?\n$|\r$/, "");
 }
 
 function buildDiffReviewLines(
@@ -450,6 +452,19 @@ function formatDiffReviewRangeLabel(lines: ReadonlyArray<DiffExcerptLine>): stri
     : `${marker}${firstNumber} to ${marker}${lastNumber}`;
 }
 
+/** The endpoint drawn lower in stacked view, where Pierre pins the comment button. */
+export function diffSelectionBottom(
+  fileDiff: FileDiffMetadata,
+  range: SelectedLineRange,
+): { lineNumber: number; side: SelectionSide | undefined } {
+  const start = { lineNumber: range.start, side: range.side };
+  const end = { lineNumber: range.end, side: range.endSide ?? range.side };
+  return findDiffReviewLineIndex(fileDiff, start.lineNumber, start.side) >
+    findDiffReviewLineIndex(fileDiff, end.lineNumber, end.side)
+    ? start
+    : end;
+}
+
 export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange): string {
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
@@ -505,8 +520,50 @@ export function buildDiffReviewComment(input: {
   };
 }
 
+interface RelocationRecord {
+  readonly additionLines: FileDiffMetadata["additionLines"];
+  readonly deletionLines: FileDiffMetadata["deletionLines"];
+  readonly isPartial: FileDiffMetadata["isPartial"];
+  readonly result: ReviewCommentContext | null;
+}
+
+// Keyed by the hunks array because diff views rewrap the same parsed file on every fold. Pierre's
+// in-place hydration can keep the hunks while swapping the line arrays and `isPartial`.
+const relocationCache = new WeakMap<
+  FileDiffMetadata["hunks"],
+  WeakMap<ReviewCommentContext, RelocationRecord>
+>();
+
 /** Moves a diff comment to the rows it quotes in a refreshed diff, or null when they are gone. */
 export function relocateDiffReviewComment(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): ReviewCommentContext | null {
+  let byComment = relocationCache.get(fileDiff.hunks);
+  const cached = byComment?.get(comment);
+  if (
+    cached &&
+    cached.additionLines === fileDiff.additionLines &&
+    cached.deletionLines === fileDiff.deletionLines &&
+    cached.isPartial === fileDiff.isPartial
+  ) {
+    return cached.result;
+  }
+  const result = relocateDiffReviewCommentUncached(fileDiff, comment);
+  if (!byComment) {
+    byComment = new WeakMap();
+    relocationCache.set(fileDiff.hunks, byComment);
+  }
+  byComment.set(comment, {
+    additionLines: fileDiff.additionLines,
+    deletionLines: fileDiff.deletionLines,
+    isPartial: fileDiff.isPartial,
+    result,
+  });
+  return result;
+}
+
+function relocateDiffReviewCommentUncached(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
@@ -517,7 +574,12 @@ export function relocateDiffReviewComment(
     : null;
   if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
-  const found = findDiffExcerpt(rows, comment.diff, comment.startIndex);
+  const found = findDiffExcerpt(
+    rows,
+    comment.diff,
+    comment.startIndex,
+    comment.endIndex - comment.startIndex + 1,
+  );
   if (!found) return null;
   const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
   const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);

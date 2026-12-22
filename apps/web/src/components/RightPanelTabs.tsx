@@ -1,17 +1,20 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
   preloadRightPanelSurface,
   preloadThreadPullRequestsPanel,
 } from "./chat/rightPanelSurfacePreload";
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { useProjects, useQuietThreadShell, useServerConfigs } from "~/state/entities";
+import { Atom } from "effect/reactivity";
+import { useProjects, useServerConfigs } from "~/state/entities";
+import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
   EnvironmentId,
@@ -291,7 +294,7 @@ function tabMuteMenuItem(
     overlay: DesktopPreviewOverlay | null;
     canResolveRuntimeTabId: boolean;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): { label: string; disabled: boolean } {
   const muted = input.overlay?.audioMuted ?? false;
   return {
@@ -551,6 +554,7 @@ function RightPanelEmptyState(props: {
       data-workspace-focus-default
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      role="group"
       aria-label={gt`Open a surface`}
       data-surface-launcher-keys={
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
@@ -634,6 +638,7 @@ function RightPanelEmptyState(props: {
                 reason={action.disabledReason}
                 trigger={
                   <div
+                    role="button"
                     tabIndex={0}
                     aria-disabled="true"
                     className="flex h-8 w-full cursor-default items-center gap-2.5 rounded-(--control-radius) px-2.5 text-left text-sm opacity-50"
@@ -656,7 +661,7 @@ function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
   terminalLabelsById: ReadonlyMap<string, string>,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (surface.kind) {
     case "diff":
@@ -832,13 +837,27 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
   return threadRuntimeIsActive(shell.runtime) ? "running" : null;
 }
 
+const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
+const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
+  shell !== null && shell.lineage.sideChat !== true;
+const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+  shell === null
+    ? null
+    : shell.lineage.sideChat === true
+      ? shell.title
+      : formatSubagentDisplayTitle(shell.title);
+
 // Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const shell = useQuietThreadShell(
-    props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
-  );
-  const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const shellAtom =
+    props.environmentId === null
+      ? NO_THREAD_SHELL
+      : environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, props.threadId),
+        );
+  const state = useAtomValue(shellAtom, sideChatTabState);
+  const isSubagent = useAtomValue(shellAtom, selectIsSubagentTab);
+  const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -899,6 +918,7 @@ function PullRequestSurfaceIcon({
   environmentId: EnvironmentId | null;
   seed: PullRequestTabStatusSeed | undefined;
 }) {
+  const m = useMessages();
   const resolvedEnvironmentId =
     (surface.environmentId as EnvironmentId | undefined) ?? environmentId;
   const projects = useProjects();
@@ -944,10 +964,13 @@ function PullRequestSurfaceIcon({
   if (status === null) {
     return <PullRequestGlyph.pullRequest className="size-3 shrink-0 text-muted-foreground" />;
   }
-  const presentation = resolvePullRequestState({
-    state: status.state,
-    isDraft: status.isDraft ?? seed?.isDraft ?? false,
-  });
+  const presentation = resolvePullRequestState(
+    {
+      state: status.state,
+      isDraft: status.isDraft ?? seed?.isDraft ?? false,
+    },
+    m,
+  );
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
@@ -1092,18 +1115,15 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
+  const sideChatShellAtom =
     surface.kind === "thread" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
-  );
-  const title =
-    sideChatShell === null
-      ? props.title
-      : sideChatShell.lineage.sideChat === true
-        ? sideChatShell.title
-        : formatSubagentDisplayTitle(sideChatShell.title);
-  const sideChatState = sideChatTabState(sideChatShell);
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, surface.threadId),
+        )
+      : NO_THREAD_SHELL;
+  const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
+  const title = sideChatTitle ?? props.title;
+  const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
   const subagentsTabState =
     surface.kind !== "subagents" ||
     props.subagentsStatus === null ||
@@ -1141,6 +1161,7 @@ function RightPanelTab(
               type="button"
               className="cursor-pointer flex size-4 shrink-0 items-center justify-center rounded-sm hover:bg-muted"
               aria-label={audio === "muted" ? gt`Unmute ${{ title }}` : gt`Mute ${{ title }}`}
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={(event) => {
                 event.stopPropagation();
                 void previewBridge
@@ -1161,11 +1182,15 @@ function RightPanelTab(
       {props.renaming ? (
         <input
           aria-label={gt`Device tab name`}
+          dir={textDirection(title) ?? "auto"}
           className="w-24 min-w-0 rounded-sm bg-background px-1 outline-none ring-1 ring-inset ring-ring"
           defaultValue={title}
           ref={(element) => {
             element?.focus();
             element?.select();
+          }}
+          onInput={(event) => {
+            event.currentTarget.dir = textDirection(event.currentTarget.value) ?? "auto";
           }}
           onBlur={(event) => onFinishRename(surface.id, event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -1206,7 +1231,11 @@ function RightPanelTab(
             >
               <span
                 className={cn("truncate", isPreviewFileSurface(surface) && "italic")}
-                dir={sideChatShell === null ? undefined : textDirection(title)}
+                dir={
+                  sideChatTitle === null && surface.kind !== "device"
+                    ? undefined
+                    : textDirection(title)
+                }
               >
                 {title}
               </span>
@@ -1219,7 +1248,7 @@ function RightPanelTab(
                 environmentId={props.environmentId}
                 title={title}
               />
-            ) : sideChatShell === null ? (
+            ) : sideChatTitle === null ? (
               title
             ) : (
               <div dir={textDirection(title)}>{title}</div>
@@ -1254,6 +1283,8 @@ function RightPanelTab(
         props.selected &&
           !isDragging &&
           "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
+        (props.active || props.selected) &&
+          "forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
         isDragging && "relative z-10",
       )}
     >
@@ -1954,7 +1985,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      {/* Positioned for the document panels kept behind the selected tab. */}
+      <div className="relative flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
@@ -2002,7 +2034,7 @@ function DeviceTabTooltip(props: {
   const host = target ? state.hosts.find((entry) => entry.id === target.hostId) : undefined;
   return (
     <div className="flex flex-col gap-0.5">
-      <span>{props.title}</span>
+      <span dir={textDirection(props.title)}>{props.title}</span>
       {target ? (
         <span className="text-muted-foreground">
           {host?.label ?? gt`Device host`} ·{" "}

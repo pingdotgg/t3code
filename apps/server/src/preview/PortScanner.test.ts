@@ -2,6 +2,7 @@ import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
 import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Duration from "effect/Duration";
@@ -54,6 +55,20 @@ const processProbeFailure: ProcessRunner.ProcessRunner["Service"]["run"] = (inpu
       }),
     }),
   );
+
+const isLsofProbe = (input: ProcessRunner.ProcessRunInput): boolean =>
+  input.command === "/bin/sh" && input.args[2] === "lsof";
+
+const lsofNotInstalled = Effect.succeed<ProcessRunner.ProcessRunOutput>({
+  stdout: "",
+  stderr: "sh: exec: lsof: not found\n",
+  code: ChildProcessSpawner.ExitCode(127),
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+  stdoutInvalidUtf8: false,
+  stderrInvalidUtf8: false,
+});
 
 const layerNoProc = FileSystem.layerNoop({});
 
@@ -167,7 +182,7 @@ effectIt.effect("projects configured paths independently for simultaneous subscr
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-effectIt.effect("skips scheduled scans while no client is in the foreground", () => {
+effectIt.effect("skips scans while no client is subscribed or in the foreground", () => {
   let lsofRuns = 0;
   let foreground = true;
   const layer = layerLsofScanner({
@@ -182,6 +197,9 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
 
   return Effect.gen(function* () {
     const scanner = yield* PortScanner.PortDiscovery;
+    yield* scanner.retain.pipe(Effect.scoped);
+    expect(lsofRuns).toBe(0);
+
     yield* scanner.subscribe(
       { configuredUrls: [`http://localhost:${LSOF_TEST_PORT}/`], initialSnapshot: [] },
       () => Effect.void,
@@ -198,6 +216,33 @@ effectIt.effect("skips scheduled scans while no client is in the foreground", ()
     yield* TestClock.adjust(Duration.seconds(3));
     expect(lsofRuns).toBeGreaterThan(afterInitialScan);
   }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+effectIt.effect.each([
+  { name: "is interrupted", read: Effect.interrupt },
+  { name: "dies", read: Effect.die("environ read failed") },
+])("retries startup agent discovery when the first lookup $name", ({ read }) => {
+  const missing = FileSystem.makeNoop({});
+  let failing = true;
+  const layer = layerProbeFailure(
+    () => Effect.succeed(processOutput(`p4242\ncnode\nn*:${LSOF_TEST_PORT}\n`)),
+    undefined,
+    FileSystem.layerNoop({
+      readFileString: (path) => {
+        if (path !== "/proc/4242/environ") return missing.readFileString(path);
+        return failing ? read : Effect.succeed(`${PortScanner.AGENT_THREAD_ENV}=thread-agent\0`);
+      },
+    }),
+  );
+
+  return Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    // Mirrors the preview subscription: retain, then take the first snapshot.
+    const open = scanner.retain.pipe(Effect.andThen(scanner.scan()), Effect.scoped);
+    yield* Effect.exit(open);
+    failing = false;
+    expect(yield* open).toMatchObject([{ pid: 4242, agent: { threadId: "thread-agent" } }]);
+  }).pipe(Effect.provide(layer));
 });
 
 effectIt.effect("discovers owned listeners without sending HTTP or TLS probes", () => {
@@ -395,6 +440,69 @@ effectIt.effect(
   },
 );
 
+effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "walks a large real Linux process table for socket owners off the event loop",
+  () => {
+    // Only this process is real; absent pids size the table around the worker threshold.
+    const scanWithProcessTable = (absentPids: number, port: number) => {
+      let fdReadLinks = 0;
+      const fileSystem = Layer.effect(
+        FileSystem.FileSystem,
+        Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
+          FileSystem.FileSystem.of({
+            ...real,
+            readDirectory: (path, options) =>
+              path === "/proc"
+                ? Effect.succeed([
+                    String(process.pid),
+                    ...Array.from({ length: absentPids }, (_, i) => String(99_999_000 + i)),
+                  ])
+                : real.readDirectory(path, options),
+            readLink: (path) => {
+              if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
+              return real.readLink(path);
+            },
+          }),
+        ),
+      ).pipe(Layer.provide(NodeServices.layer));
+      return Effect.gen(function* () {
+        const scanner = yield* ownedScanner([process.pid]);
+        const servers = yield* scanner.scan();
+        return {
+          owner: servers
+            .filter((server) => server.port === port)
+            .map(({ pid, processName }) => ({ pid, processName })),
+          fdReadLinks,
+        };
+      }).pipe(
+        Effect.provide(layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem)),
+      );
+    };
+    return Effect.gen(function* () {
+      const port = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<{ readonly server: NodeNet.Server; readonly port: number }>((resolve) => {
+              const server = NodeNet.createServer();
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                resolve({ server, port: typeof address === "object" ? address!.port : 0 });
+              });
+            }),
+        ),
+        ({ server }) =>
+          Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
+      ).pipe(Effect.map(({ port }) => port));
+      const inWorker = yield* scanWithProcessTable(127, port);
+      const onEventLoop = yield* scanWithProcessTable(126, port);
+      expect(inWorker.owner).toEqual([{ pid: process.pid, processName: expect.any(String) }]);
+      expect(inWorker.owner).toEqual(onEventLoop.owner);
+      expect(onEventLoop.fdReadLinks).toBeGreaterThan(0);
+      expect(inWorker.fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
+    }).pipe(Effect.scoped);
+  },
+);
+
 effectIt.effect.each([
   { mode: "missing", fallback: true },
   { mode: "denied", fallback: true },
@@ -458,9 +566,9 @@ effectIt.effect.each([
                 : missing.readLink(path),
         }),
         Layer.succeed(ProcessRunner.ProcessRunner, {
-          run: (input) => {
+          run: () => {
             lsofSpawns += 1;
-            if (mode === "fd-budget-no-lsof") return processProbeFailure(input);
+            if (mode === "fd-budget-no-lsof") return lsofNotInstalled;
             return Effect.succeed(processOutput(`p1234\ncnode\nn*:${LSOF_TEST_PORT}\n`));
           },
         }),
@@ -595,8 +703,8 @@ effectIt.effect("rechecks the socket owner before stopping a Linux server withou
   const missing = FileSystem.makeNoop({});
   const layer = layerProbeFailure(
     (input) =>
-      input.command === "lsof"
-        ? processProbeFailure(input)
+      isLsofProbe(input)
+        ? lsofNotInstalled
         : Effect.succeed(processOutput("4242 1 4300\n5000 1 5300\n")),
     () => Promise.resolve(new Response("app", { headers: { "content-type": "text/html" } })),
     FileSystem.layerNoop({
@@ -650,6 +758,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
     const otherListener = `p5000\ncpostgres\nn127.0.0.1:${otherPort}\n`;
     let lsofStdout = otherListener;
     let lsofFails = false;
+    let exitDuringLsof: (() => void) | undefined;
     let environmentFails = false;
     let lsofCalls = 0;
     let environmentReads = 0;
@@ -679,8 +788,9 @@ effectIt.effect.each(["linux", "darwin"] as const)(
           }),
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 lsofCalls += 1;
+                exitDuringLsof?.();
                 return lsofFails
                   ? Effect.fail(
                       new ProcessRunner.ProcessTimeoutError({
@@ -767,6 +877,15 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       const lsofCallsAfterExit = lsofCalls;
       expect(yield* scanner.scan()).toEqual([]);
       expect(lsofCalls).toBe(lsofCallsAfterExit);
+
+      // The agent leaves a server after lsof takes its snapshot but before it returns.
+      exitDuringLsof = scanner.trackAgent();
+      expect(yield* scanner.scan()).toEqual([]);
+      exitDuringLsof = undefined;
+      lsofStdout = agentListener;
+      expect(yield* scanner.scan()).toMatchObject([
+        { port: agentPort, agent: { threadId: "thread-agent" } },
+      ]);
     }).pipe(Effect.provide(layer), Effect.provideService(PortScanner.ProcessGroupSignaler, signal));
   },
 );
@@ -802,7 +921,7 @@ effectIt.effect.each(["linux", "darwin"] as const)(
             run: (input) =>
               Effect.succeed(
                 processOutput(
-                  input.command === "lsof"
+                  isLsofProbe(input)
                     ? "p4500\ncpython3\nn[::1]:52749\nn127.0.0.1:52750\n" +
                         "p4600\ncpython\nn[::1]:52756\nn127.0.0.1:52757\n"
                     : input.args.includes("-E")
@@ -830,6 +949,161 @@ effectIt.effect.each(["linux", "darwin"] as const)(
       const scanner = yield* PortScanner.PortDiscovery;
       expect(yield* scanner.scan()).toEqual([]);
     }).pipe(Effect.provide(layer));
+  },
+);
+
+// https://github.com/pingdotgg/t3code/issues/57211
+effectIt.effect.each(
+  (["linux", "darwin", "win32"] as const).flatMap((platform) =>
+    (["binary", "npm launcher"] as const).map((cli) => ({ platform, cli })),
+  ),
+)(
+  "does not pin a session on a stdio MCP server Codex starts outside its group ($platform, $cli)",
+  ({ platform, cli }) => {
+    // `codex app-server` starts each stdio MCP server as the leader of a new process group, with
+    // the thread id T3 Code passes in its env. The server opens a loopback port for itself.
+    const thread = ThreadId.make("thread-agent");
+    const missing = FileSystem.makeNoop({});
+    // From npm, `codex` is a Node launcher that runs the binary in its own group.
+    const codexParent = cli === "binary" ? process.pid : 4200;
+    // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
+    const processes = new Map([
+      [4200, { parent: process.pid, group: 4200, command: "node codex.js", marked: false }],
+      [4300, { parent: codexParent, group: codexParent, command: "codex", marked: false }],
+      [4500, { parent: 4300, group: 4500, command: "node firecrawl-local mcp", marked: true }],
+      [4600, { parent: 4500, group: 4600, command: "node vite", marked: true }],
+      // Default spawn options leave a dev server in the MCP server's group.
+      [4700, { parent: 4500, group: 4500, command: "node server.js", marked: true }],
+    ]);
+    const environment = (pid: number) =>
+      processes.get(pid)?.marked
+        ? [`${PortScanner.AGENT_THREAD_ENV}=${thread}`, `${PortScanner.AGENT_MCP_SERVER_ENV}=1`]
+        : ["PATH=/usr/bin"];
+    const requestedRows = (
+      pids: string | undefined,
+      row: (pid: number, found: NonNullable<ReturnType<typeof processes.get>>) => string,
+    ) =>
+      (pids ?? "")
+        .split(",")
+        .map(Number)
+        .flatMap((pid) => {
+          const found = processes.get(pid);
+          return found === undefined ? [] : [row(pid, found)];
+        })
+        .join("\n");
+    let listeners = [4500];
+    const layer = layerScanner.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          FileSystem.layerNoop({
+            readFileString: (path) => {
+              const [, pid, file] = /^\/proc\/(\d+)\/(environ|stat)$/.exec(path) ?? [];
+              const found = processes.get(Number(pid));
+              if (found === undefined) return missing.readFileString(path);
+              return Effect.succeed(
+                file === "environ"
+                  ? `${environment(Number(pid)).join("\0")}\0`
+                  : `${pid} (${found.command}) S ${found.parent} ${found.group} ${found.group} 0`,
+              );
+            },
+          }),
+          Layer.succeed(ProcessRunner.ProcessRunner, {
+            run: (input) => {
+              if (input.command === "netstat.exe") {
+                return Effect.succeed(
+                  processOutput(
+                    input.args.includes("tcpv6")
+                      ? ""
+                      : listeners
+                          .map((pid) => `  TCP    127.0.0.1:${pid}  0.0.0.0:0  LISTENING  ${pid}`)
+                          .join("\r\n"),
+                  ),
+                );
+              }
+              if (input.command.endsWith("powershell.exe")) {
+                const forMark = Buffer.from(input.args.at(-1) ?? "", "base64")
+                  .toString("utf16le")
+                  .includes(PortScanner.AGENT_MCP_SERVER_ENV);
+                return Effect.succeed(
+                  processOutput(
+                    requestedRows(input.stdin, (pid, found) =>
+                      [
+                        pid,
+                        found.parent,
+                        ...(found.marked ? [1, forMark ? "1" : thread] : [0, ""]),
+                        found.command,
+                      ].join("\t"),
+                    ),
+                  ),
+                );
+              }
+              if (isLsofProbe(input)) {
+                return Effect.succeed(
+                  processOutput(
+                    listeners.map((pid) => `p${pid}\ncnode\nn127.0.0.1:${pid}\n`).join(""),
+                  ),
+                );
+              }
+              const columns = input.args[input.args.indexOf("-o") + 1];
+              return Effect.succeed(
+                processOutput(
+                  requestedRows(input.args.at(-1), (pid, found) =>
+                    input.args.includes("-E")
+                      ? `${pid} ${found.parent} ${found.group} ${found.command} ${environment(pid).join(" ")}`
+                      : columns === "pid=,ppid="
+                        ? `${pid} ${found.parent}`
+                        : `${pid} ${found.parent} ${found.group}`,
+                  ),
+                ),
+              );
+            },
+          }),
+          Layer.succeed(HostProcess.Platform, platform),
+          Layer.succeed(HostProcess.Environment, {}),
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch, () =>
+                Promise.reject(new Error("not an HTTP server")),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      scanner.trackAgent();
+      // A pinned session is never closed, so a pending provider update waits on it forever.
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(false);
+      // Windows scans list terminal servers only.
+      if (platform !== "win32") expect(yield* scanner.scan()).toEqual([]);
+
+      listeners = [4500, 4600];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4600, agent: { threadId: thread } }]);
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      listeners = [4500, 4700];
+      if (platform !== "win32") {
+        expect(yield* scanner.scan()).toMatchObject([{ pid: 4700, agent: { threadId: thread } }]);
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+
+      // The MCP server exits. Unix reparents its dev server, here to a user service manager.
+      listeners = [4600];
+      processes.delete(4500);
+      if (platform !== "win32") {
+        processes.set(4600, { ...processes.get(4600)!, parent: 900 });
+        processes.set(900, { parent: 1, group: 900, command: "systemd", marked: false });
+      }
+      expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
+      Effect.provideService(WindowsTcpListeners.NativeBinding, null),
+    );
   },
 );
 
@@ -894,7 +1168,7 @@ effectIt.effect(
           layerNoProc,
           Layer.succeed(ProcessRunner.ProcessRunner, {
             run: (input) => {
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(processOutput(`p4242\ncnode\nn127.0.0.1:${port}\n`));
               }
               if (input.args[0] === "-A") {
@@ -1058,7 +1332,7 @@ effectIt.effect.each(["linux-proc", "linux-lsof", "darwin", "win32"] as const)(
                   ),
                 );
               }
-              if (input.command === "lsof") {
+              if (isLsofProbe(input)) {
                 return Effect.succeed(
                   processOutput(
                     "p4242\ncnode\nn127.0.0.1:43130\n" +
