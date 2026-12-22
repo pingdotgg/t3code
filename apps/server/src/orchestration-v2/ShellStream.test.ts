@@ -864,7 +864,7 @@ describe("skipUnchangedThreadShells", () => {
       events.map(([sequence, type]) =>
         toShellApplicationEvent({
           sequence,
-          event: { threadId: ThreadId.make("a"), type },
+          event: { threadId: ThreadId.make("a"), type, payload: {} },
         } as ApplicationStoredEvent),
       ),
     ).map((stored) =>

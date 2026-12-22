@@ -10,7 +10,9 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2StoredEvent,
   ProjectId,
+  RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   isListedThreadLineage,
@@ -583,6 +585,13 @@ export const loadOlderSettledThreadsPage = Effect.fn("ShellStream.loadOlderSettl
   },
 );
 
+/** A running reply or reasoning item. Updating it again changes only its thread's `updatedAt`. */
+interface StreamingShellItem {
+  readonly id: TurnItemId;
+  readonly runId: RunId;
+  readonly type: "assistant_message" | "reasoning";
+}
+
 export type ShellApplicationEvent =
   | Pick<
       Extract<ApplicationStoredEvent, { readonly aggregateKind: "project" }>,
@@ -592,6 +601,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      readonly streamingItem?: StreamingShellItem;
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -650,20 +660,36 @@ export function shouldPublishShellApplicationEvent(
   return !(subagentThreadIds.has(event.threadId) && isSubagentTranscriptEvent(event));
 }
 
+function streamingShellItem(
+  event: OrchestrationV2StoredEvent["event"],
+): StreamingShellItem | undefined {
+  if (event.type !== "turn-item.updated") return undefined;
+  const item = event.payload;
+  return (item.type === "assistant_message" || item.type === "reasoning") &&
+    item.streaming &&
+    item.status === "running" &&
+    item.runId !== null
+    ? { id: item.id, runId: item.runId, type: item.type }
+    : undefined;
+}
+
 /** Shell updates refetch an aggregate; drop transcript bodies before retaining an event. */
 export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellApplicationEvent {
-  return "aggregateKind" in stored
-    ? {
-        aggregateKind: stored.aggregateKind,
-        aggregateId: stored.aggregateId,
-        type: stored.type,
-        sequence: stored.sequence,
-      }
-    : {
-        sequence: stored.sequence,
-        event: { threadId: stored.event.threadId },
-        ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
-      };
+  if ("aggregateKind" in stored) {
+    return {
+      aggregateKind: stored.aggregateKind,
+      aggregateId: stored.aggregateId,
+      type: stored.type,
+      sequence: stored.sequence,
+    };
+  }
+  const streamingItem = streamingShellItem(stored.event);
+  return {
+    sequence: stored.sequence,
+    event: { threadId: stored.event.threadId },
+    ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
+    ...(streamingItem !== undefined && { streamingItem }),
+  };
 }
 
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
@@ -868,6 +894,8 @@ export function shellStreamItemsFromResumeSnapshot(input: {
 }
 
 const UNCHANGED_THREAD_SHELL_RESEND_MS = 5_000;
+// Reads resume this long before a resend is due, so a slow read does not delay it.
+const THREAD_SHELL_RESEND_READ_LEAD_MS = 250;
 const MAX_SHELL_PATCH_FIELDS = 12;
 const MAX_TRACKED_SHELL_THREADS = 2_048;
 
@@ -935,15 +963,71 @@ export function diffThreadShell(
 interface TrackedShellEntry {
   readonly thread: OrchestrationV2ThreadShell;
   readonly sentAt: number;
+  /** The last event whose row was compared with `thread`, sent or not. */
+  readonly sequence: number;
+}
+
+/** The rows one delta subscriber holds, as `applyShellStreamWireOptions` delivered them. */
+export type SentThreadShells = Map<ThreadId, TrackedShellEntry>;
+
+/**
+ * Drops live events that only extend a reply whose row the subscriber already holds, before that
+ * row is read again. Any other event may change any row (threads share provider sessions), so it
+ * restarts every thread. An undelivered row, a removal, an eviction or a due resend reads too.
+ */
+export function makeStreamingShellFilter(sentShells: SentThreadShells) {
+  const lastRead = new Map<
+    ThreadId,
+    { readonly item: StreamingShellItem; readonly sequence: number }
+  >();
+  const isRepeat = (threadId: ThreadId, item: StreamingShellItem, now: number) => {
+    const read = lastRead.get(threadId);
+    const sent = sentShells.get(threadId);
+    return (
+      read !== undefined &&
+      read.item.id === item.id &&
+      read.item.runId === item.runId &&
+      read.item.type === item.type &&
+      sent !== undefined &&
+      sent.sequence >= read.sequence &&
+      sent.thread.activeRunId === item.runId &&
+      // A fork also counts items of the thread it came from, which can still be running.
+      sent.thread.visibleItemCount === sent.thread.itemCount &&
+      now - sent.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS - THREAD_SHELL_RESEND_READ_LEAD_MS
+    );
+  };
+  return (
+    events: ReadonlyArray<ShellApplicationEvent>,
+    now: number,
+  ): ReadonlyArray<ShellApplicationEvent> => {
+    const changed = new Set<ThreadId>();
+    const mixed = events.some((stored) => "event" in stored && stored.streamingItem === undefined);
+    if (mixed) lastRead.clear();
+    for (const stored of events) {
+      if (!("event" in stored)) continue;
+      const { threadId } = stored.event;
+      const item = stored.streamingItem;
+      if (item === undefined) {
+        // An earlier thread in this batch may share a read that started before this commit.
+        lastRead.clear();
+        changed.add(threadId);
+      } else if (!isRepeat(threadId, item, now)) {
+        lastRead.set(threadId, { item, sequence: stored.sequence });
+        changed.add(threadId);
+      }
+    }
+    return events.filter((stored) => !("event" in stored) || changed.has(stored.event.threadId));
+  };
 }
 
 function rememberSentThread(
-  lastSent: Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>,
+  lastSent: SentThreadShells,
   thread: OrchestrationV2ThreadShell,
   sentAt: number,
+  sequence: number,
 ): void {
   lastSent.delete(thread.id);
-  lastSent.set(thread.id, { thread, sentAt });
+  lastSent.set(thread.id, { thread, sentAt, sequence });
   if (lastSent.size > MAX_TRACKED_SHELL_THREADS) {
     const oldest = lastSent.keys().next().value;
     if (oldest !== undefined) lastSent.delete(oldest);
@@ -954,6 +1038,8 @@ interface ShellStreamWireOptions {
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
   readonly acceptShellDeltas?: boolean;
+  /** Where delta delivery records what it sent, for `makeStreamingShellFilter`. */
+  readonly sentShells?: SentThreadShells;
 }
 
 /**
@@ -972,7 +1058,7 @@ export function applyShellStreamWireOptions<E, R>(
   // Transform per chunk so rechunked replay+synchronized batches stay in one RPC frame.
   return stream.pipe(
     Stream.mapAccumArrayEffect(
-      () => new Map<OrchestrationV2ThreadShell["id"], TrackedShellEntry>(),
+      (): SentThreadShells => options.sentShells ?? new Map(),
       (lastSent, items) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
           const sent: Array<OrchestrationV2ShellStreamItem> = [];
@@ -982,7 +1068,7 @@ export function applyShellStreamWireOptions<E, R>(
                 if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
                   lastSent.clear();
                   for (const thread of item.snapshot.threads) {
-                    rememberSentThread(lastSent, thread, now);
+                    rememberSentThread(lastSent, thread, now, item.snapshot.snapshotSequence);
                   }
                 }
                 sent.push({
@@ -1030,9 +1116,10 @@ export function applyShellStreamWireOptions<E, R>(
                       (patchKeys.length === 0 ||
                         (patchKeys.length === 1 && patchKeys[0] === "updatedAt"))
                     ) {
+                      lastSent.set(item.thread.id, { ...previous, sequence: item.sequence });
                       break;
                     }
-                    rememberSentThread(lastSent, item.thread, now);
+                    rememberSentThread(lastSent, item.thread, now, item.sequence);
                     sent.push(
                       patchKeys.length === 0
                         ? { kind: "cursor" as const, sequence: item.sequence }
@@ -1047,7 +1134,7 @@ export function applyShellStreamWireOptions<E, R>(
                     break;
                   }
                 }
-                rememberSentThread(lastSent, item.thread, now);
+                rememberSentThread(lastSent, item.thread, now, item.sequence);
                 sent.push(fullItem);
                 break;
               }

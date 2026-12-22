@@ -12,6 +12,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   extractKeybindingOverrides,
 } from "@t3tools/shared/keybindings";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -193,12 +194,14 @@ import {
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
   loadSubscriberShellSnapshot,
+  makeStreamingShellFilter,
   planShellResume,
   resumeIdentityRoots,
   shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
+  type SentThreadShells,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
 import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
@@ -1953,10 +1956,20 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       );
     });
 
-    const toShellStream = <E, R>(stream: Stream.Stream<ShellApplicationEvent, E, R>) =>
+    const sentShells: SentThreadShells = new Map();
+    const dropStreamingRepeats =
+      input.acceptShellDeltas === true ? makeStreamingShellFilter(sentShells) : undefined;
+    const toShellStream = <E, R>(
+      stream: Stream.Stream<ShellApplicationEvent, E, R>,
+      select?: typeof dropStreamingRepeats,
+    ) =>
       stream.pipe(
         Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
-        Stream.mapEffect((events) => projectShellItems(Array.from(events))),
+        Stream.mapEffect((events) =>
+          Effect.map(Clock.currentTimeMillis, (now) => select?.(events, now) ?? events),
+        ),
+        Stream.filter((events) => events.length > 0),
+        Stream.mapEffect(projectShellItems),
         Stream.flatMap(Stream.fromIterable),
       );
 
@@ -1968,6 +1981,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             project: projectLiveShellEvent,
             filter: filterSubagentTranscript,
           }),
+          dropStreamingRepeats,
         ),
       );
 
@@ -2163,6 +2177,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       compactShell: input.compactShell === true,
       compactIds: input.compactIds === true,
       acceptShellDeltas: input.acceptShellDeltas === true,
+      sentShells,
     }).pipe(
       Stream.mapError(
         (cause) =>
