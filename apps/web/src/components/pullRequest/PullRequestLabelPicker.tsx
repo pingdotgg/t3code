@@ -116,7 +116,7 @@ export function PullRequestLabelPicker({
               className="size-2 shrink-0 rounded-full bg-muted-foreground"
               {...(dot ? { style: { backgroundColor: dot } } : {})}
             />
-            <span className="min-w-0 flex-1 truncate">
+            <span dir="auto" className="min-w-0 flex-1 truncate">
               {candidate.name}
               {candidate.description ? (
                 <span className="text-muted-foreground"> · {candidate.description}</span>

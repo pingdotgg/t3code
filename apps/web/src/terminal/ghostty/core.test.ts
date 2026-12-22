@@ -145,11 +145,14 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "CapsLock", key: "Escape", expected: "\x1b" },
     { code: "Escape", key: "CapsLock", expected: "" },
     { code: "", key: "a", expected: "a" },
+    { code: "Backquote", key: "`", ctrlKey: true, expected: "\x00" },
+    { mode: "\x1b[>1u", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[96;5u" },
+    { mode: "\x1b[>4;2m", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[27;5;96~" },
     { code: "KeyA", key: "𐐀", expected: "𐐀" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
     "encodes key $key with physical code '$code'",
-    async ({ mode = "", code, key, numLock = false, expected }) => {
+    async ({ mode = "", code, key, ctrlKey = false, numLock = false, expected }) => {
       const core = await createCore();
       core.write(mode);
       const event = {
@@ -157,7 +160,7 @@ describe("GhosttyTerminalCore snapshots", () => {
         key,
         repeat: false,
         shiftKey: false,
-        ctrlKey: false,
+        ctrlKey,
         altKey: false,
         metaKey: false,
         isComposing: false,
@@ -353,6 +356,91 @@ describe("GhosttyTerminalCore snapshots", () => {
       underline: false,
       selected: false,
     });
+  });
+
+  it("reads unstyled cells in bulk and decodes only styled, wide, erased and selected cells", async () => {
+    const runtime = await loadGhosttyRuntime();
+    const fn = runtime.fn.bind(runtime);
+    let decodedCells = 0;
+    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
+      const call = fn(name);
+      if (name !== "ghostty_render_state_row_cells_get_multi") return call;
+      return (...args) => {
+        decodedCells += 1;
+        return call(...args);
+      };
+    });
+    const core = await createCore();
+    core.write("a b\r\n\x1b[31mR\x1b[0m界x\r\n\x1b[44m\x1b[K");
+
+    const [plain, mixed, erased] = core.snapshot().rowData;
+    // R, 界 and its spacer tail, plus one decode for the 12 erased blue cells.
+    expect(decodedCells).toBe(4);
+    expect(plain!.text).toBe("a b");
+    expect(plain!.cells.slice(0, 4).map(({ text }) => text)).toEqual(["a", " ", "b", ""]);
+    expect(plain!.cells[3]).toEqual({
+      text: "",
+      wide: 0,
+      foreground: { r: 255, g: 255, b: 255 },
+      background: { r: 0, g: 0, b: 0 },
+      bold: false,
+      italic: false,
+      invisible: false,
+      strikethrough: false,
+      overline: false,
+      underline: false,
+      selected: false,
+    });
+    expect(mixed!.cells.slice(0, 4).map(({ text, wide }) => ({ text, wide }))).toEqual([
+      { text: "R", wide: 0 },
+      { text: "界", wide: 0 },
+      { text: "", wide: GHOSTTY_CELL_WIDE.spacerTail },
+      { text: "x", wide: 0 },
+    ]);
+    expect(mixed!.cells[0]!.foreground).not.toEqual(mixed!.cells[3]!.foreground);
+    expect(new Set(erased!.cells.map(({ background }) => JSON.stringify(background))).size).toBe(1);
+    expect(erased!.cells[0]!.background).not.toEqual({ r: 0, g: 0, b: 0 });
+
+    decodedCells = 0;
+    core.setSelection({ x: 0, y: 0 }, { x: 1, y: 0 });
+    const selected = core.snapshot().rowData[0]!;
+    // The selection redraws every row; only the selected one goes through the iterator.
+    expect(decodedCells).toBe(12 + 4);
+    expect(selected.cells.slice(0, 3).map((cell) => cell.selected)).toEqual([true, true, false]);
+  });
+
+  it("decodes each styled ASCII run once and matches the per-cell iterator", async () => {
+    const runtime = await loadGhosttyRuntime();
+    const fn = runtime.fn.bind(runtime);
+    let decodedCells = 0;
+    using _fn = vi.spyOn(runtime, "fn").mockImplementation((name) => {
+      const call = fn(name);
+      if (name !== "ghostty_render_state_row_cells_get_multi") return call;
+      return (...args) => {
+        decodedCells += 1;
+        return call(...args);
+      };
+    });
+    const core = await createCore();
+    core.write(
+      "\x1b[1;38;5;196mabcd\x1b[4;58;2;1;2;3;38;2;9;8;7mefgh\x1b[0;44m\x1b[K\x1b[0m\r\n" +
+        "\x1b[2;3;7;48;5;4mxy界z\x1b[0m e\u0301\x1b[2;3;7;48;5;4mw\r\n" +
+        "\x1b[9;53;8mst\x1b[0mu\x1b[9;53;8mvw\x1b[44m\x1b[K\x1b[0m",
+    );
+
+    const fast = core.snapshot().rowData.map((row) => ({ ...row, cells: [...row.cells] }));
+    // abcd/efgh/erased: 3. xy, 界 + tail, z, é, w: 6. st, vw, erased: 3. Plain cells stay in bulk.
+    expect(decodedCells, "decodes once per style run").toBe(12);
+    expect(fast.map((row) => row.text)).toEqual(["abcdefgh", "xy界 z e\u0301w", "stuvw"]);
+
+    core.selectAll();
+    const iterated = core.snapshot().rowData;
+    expect(fast).toEqual(
+      iterated.map((row) => ({
+        ...row,
+        cells: row.cells.map((cell) => ({ ...cell, selected: false })),
+      })),
+    );
   });
 
   it("rebuilds the grid to the new shape when the terminal grows and shrinks", async () => {

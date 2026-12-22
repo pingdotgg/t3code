@@ -21,6 +21,7 @@ import { WorkflowForge, unavailable as unavailableForge } from "../workflows/Wor
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1107,6 +1108,15 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       yield* deleteThread(forkThreadId);
       yield* deleteThread(sourceThreadId);
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
+
+      // `first` still shows the deleted source's inherited response, but nothing shows its later one.
+      yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
+      const forkOfUnshown = yield* fork(
+        sourceThreadId,
+        later.runId,
+        ThreadId.make("html-fork-of-unshown"),
+      ).pipe(Effect.flip);
+      assert.include(String("cause" in forkOfUnshown && forkOfUnshown.cause), "was deleted");
 
       // `first`'s delete pauses after reading what to free. A fork of it and the project delete,
       // which reaches `second`, must each wait on a lock it holds rather than decide on the same
@@ -2592,6 +2602,84 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect("a question card answer from the web preserves suggestions and queue holds", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-async-question-suggestion");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("runtime-async-question-suggestion-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        projectId: ProjectId.make("runtime-async-question-suggestion-project"),
+        title: "Async question answered from the web",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      for (const text of ["ask", "later"]) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const { requestId } = yield* seedPendingQuestion(threadId, runs[0]!.id, {
+        type: "message",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      const held = stopped.runs.find((run) => run.status === "queued");
+      assert.isTrue(held?.queueHeld);
+
+      // An agent can start a turn without releasing the user's queue. The answer must wait its turn.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        messageId: MessageId.make(`${threadId}:agent`),
+        threadId,
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Agent follow-up",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make("runtime-async-question-suggestion-answer"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      const answer = answered.messages.find(
+        (message) => message.id === `async-answer:${requestId}`,
+      );
+      assert.isDefined(answer);
+      assert.isTrue(canSuggestPrompt({ appThread: answered.thread, message: answer }));
+      const answerRun = answered.runs.find((run) => run.userMessageId === answer.id);
+      assert.equal(answerRun?.status, "queued");
+      assert.isNotTrue(answerRun?.queueHeld);
+      assert.isTrue(answered.runs.find((run) => run.id === held?.id)?.queueHeld);
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
@@ -4273,6 +4361,129 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("[#60350] a planned restart sends the first message once, up to three attempts", () =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("restart-first-send");
+      const thread = yield* queueTestThread(threadId);
+      yield* thread.send("first", "user", true);
+      const first = yield* thread.runFor("first");
+      const restart = Effect.gen(function* () {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+      });
+      const claim = outbox.claimNext({ workerId: "restart-worker", lane: "turns" });
+      for (let attempt = 0; attempt < 3; attempt++) {
+        yield* restart;
+        assert.deepEqual(yield* thread.runFor("first"), first);
+        const start = Option.getOrThrow(yield* claim);
+        assert.deepEqual(start.request, { type: "provider-turn.start", runId: first.id });
+        // Another shutdown cuts the worker before it reaches the provider.
+      }
+      yield* restart;
+      assert.include(yield* thread.runFor("first"), { status: "queued", queueHeld: true });
+      assert.isTrue(Option.isNone(yield* claim));
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([
+    "crash",
+    "crash-after-restart",
+    "stale-quit",
+    "disabled",
+    "stop",
+    "started",
+    "follow-up",
+  ] as const)("keeps an unsent user message held on restart after %s", (scenario) =>
+    Effect.gen(function* () {
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`restart-hold-${scenario}`);
+      const thread = yield* queueTestThread(threadId);
+      if (scenario === "follow-up") {
+        yield* thread.send("earlier", "user", true);
+        yield* thread.end("earlier", "completed");
+      }
+      yield* thread.send("prompt", "user", true);
+      const run = yield* thread.runFor("prompt");
+      const now = yield* DateTime.now;
+      if (scenario === "started" || scenario === "stop") {
+        const event = {
+          id: EventId.make(`${threadId}:cut`),
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+        };
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            scenario === "started"
+              ? {
+                  ...event,
+                  type: "run.updated",
+                  payload: { ...run, status: "running", startedAt: now },
+                }
+              : {
+                  ...event,
+                  type: "turn-item.updated",
+                  payload: {
+                    id: TurnItemId.make(`${threadId}:stop`),
+                    type: "run_interrupt_request",
+                    threadId,
+                    runId: run.id,
+                    nodeId: run.rootNodeId,
+                    providerThreadId: run.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: "Interrupt requested",
+                    message: "Stop",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+          ],
+        });
+      }
+      if (scenario === "crash-after-restart") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        yield* TestClock.adjust("1 second");
+        yield* recovery.recover;
+        const claimed = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "worker", lane: "turns" }),
+        );
+        assert.equal(claimed.threadId, threadId);
+        yield* TestClock.adjust("1 second");
+      } else if (scenario !== "crash") {
+        yield* recovery.prepareForShutdown;
+        yield* recovery.reconcile("shutdown");
+        if (scenario === "stale-quit") yield* TestClock.adjust("6 minutes");
+      }
+      if (scenario === "disabled") {
+        yield* (yield* ServerSettings.ServerSettingsService).updateSettings({
+          projectSettingsOverrides: {
+            [`${threadId}:project`]: { continueThreadsAfterServerUpdate: false },
+          },
+        });
+      }
+      yield* recovery.recover;
+      assert.include(yield* thread.runFor("prompt"), { status: "queued", queueHeld: true });
+      const resends = yield* outbox.listByCommandId(
+        CommandId.make(`command:restart-resend:${run.id}`),
+      );
+      assert.deepEqual(
+        resends.filter((effect) => effect.status === "pending"),
+        [],
+      );
+    }),
+  );
+
   it.effect.each(["startup"] as const)(
     "sends a delegated task's prompt again after a %s cut it before the provider accepted it",
     (trigger) =>
@@ -4992,7 +5203,36 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         creationSource: "web",
       });
       const target = { type: "project", projectId: newProjectId } as const;
+      const sideId = ThreadId.make("workspace-move-side");
+      yield* orchestrator.dispatch({
+        type: "thread.fork",
+        commandId: CommandId.make("workspace-move-side"),
+        sourceThreadId: threadId,
+        targetThreadId: sideId,
+        sourcePoint: { type: "latest_stable" },
+        sideChat: true,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const refused = yield* workspace
+        .moveWorkspace({ threadId: sideId, target })
+        .pipe(Effect.flip);
+      assert.match(refused.message, /Side chats cannot change projects/);
+      const direct = yield* orchestrator
+        .dispatch({
+          type: "thread.workspace.move",
+          commandId: CommandId.make("workspace-move-side-direct"),
+          threadId: sideId,
+          projectId: newProjectId,
+          worktreePath: null,
+          expectedProjectId: SCRATCH_PROJECT_ID,
+          expectedWorktreePath: folder,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
+      assert.equal(direct.cause, refused.message);
       const moved = yield* workspace.moveWorkspace({ threadId, target });
+      assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
       const shell = yield* shellOf(threadId);
       assert.equal(shell?.id, threadId);
@@ -5298,6 +5538,35 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("PR link events", (it
         (yield* orchestrator.getThreadShell(threadId))?.pullRequests,
         after?.pullRequests,
       );
+
+      // Unlinking any PR leaves a lean tombstone (no snapshot or stack) so discovery does not
+      // bring it back.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-1"),
+        threadId,
+        ...key,
+        number: 1,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.unlink",
+        commandId: CommandId.make("compact-pr-unlink-2"),
+        threadId,
+        ...key,
+        number: 2,
+      });
+      const afterUnlink = yield* orchestrator.getThreadShell(threadId);
+      const unlinked1 = afterUnlink?.pullRequests?.find((link) => link.number === 1);
+      const unlinked2 = afterUnlink?.pullRequests?.find((link) => link.number === 2);
+      assert.equal(unlinked1?.source, "stack-dismissed");
+      assert.equal(unlinked1?.snapshot, null);
+      assert.equal(unlinked1?.stack, null);
+      assert.equal(unlinked2?.source, "stack-dismissed");
+      assert.equal(unlinked2?.snapshot, null);
+      assert.equal(unlinked2?.stack, null);
+      assert.isUndefined(unlinked2?.watch);
+      assert.isDefined(unlinked2?.endedWatch);
+      assert.isTrue((yield* maintenance.rebuild).valid);
     }),
   );
 
@@ -5742,6 +6011,231 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
+      }
+    }),
+  );
+
+  it.effect.each([
+    { name: "no-reset", key: "none", reset: "none", autoResume: true, manualSnooze: false },
+    {
+      name: "expired-reset",
+      key: "expired",
+      reset: "expired",
+      autoResume: true,
+      manualSnooze: false,
+    },
+    // Global auto-resume off: the per-thread resume of the first limit carries over.
+    {
+      name: "no-reset under a per-thread resume",
+      key: "thread",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
+    // Snooze-on-limit on, and the user snoozes longer after the sweep picked the thread.
+    {
+      name: "expired-reset past a later manual snooze",
+      key: "snoozed",
+      reset: "expired",
+      autoResume: true,
+      manualSnooze: true,
+    },
+  ] as const)("retries a usage-limit continuation the provider refuses with $name", (row) =>
+    Effect.gen(function* () {
+      const scenario = row.key;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const events = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`refused-resume:${scenario}`);
+      const projectId = ProjectId.make(`refused-resume:project:${scenario}`);
+      yield* seedProject({
+        projectId,
+        title: "Refused resume project",
+        workspaceRoot: process.cwd(),
+        defaultModelSelection: modelSelection,
+        createdAt: DateTime.formatIso(yield* DateTime.now),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`refused-resume:create:${scenario}`),
+        threadId,
+        projectId,
+        title: "Limited thread",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`refused-resume:message:${scenario}`),
+        threadId,
+        messageId: MessageId.make(`refused-resume:message:${scenario}`),
+        text: "Work on this.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const failRun = (run: OrchestrationV2Run, resetAt: string | null) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`refused-resume:run:${run.id}`),
+                type: "run.updated",
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+              },
+              {
+                id: EventId.make(`refused-resume:error:${run.id}`),
+                type: "turn-item.updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`refused-resume:error:${run.id}`),
+                  type: "error",
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 2,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Plan limit reached.",
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                    resetAt,
+                  },
+                },
+              },
+            ],
+          });
+        });
+      const candidate = (autoResume: boolean) =>
+        Effect.gen(function* () {
+          return (yield* projections.getLimitRecoveryCandidates({
+            now: yield* DateTime.now,
+            autoResume,
+            snooze: row.manualSnooze,
+          })).find((thread) => thread.id === threadId);
+        });
+      // One recovery worker sweep at the current test time; `beforeAct` commits after selection.
+      const sweep = (
+        beforeAct: Effect.Effect<void, Orchestrator.OrchestratorV2Error> = Effect.void,
+      ) =>
+        Effect.gen(function* () {
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const thread = yield* candidate(row.autoResume);
+          const command =
+            thread === undefined
+              ? null
+              : limitRecoveryCommand(thread, row.autoResume, now, row.manualSnooze);
+          yield* beforeAct;
+          if (command?.type === "thread.metadata.update" && command.limitRecovery != null) {
+            yield* orchestrator.autoArmLimitRecovery({
+              commandId: command.commandId,
+              threadId,
+              limitRecovery: command.limitRecovery,
+            });
+          } else if (command !== null) {
+            yield* orchestrator.dispatch(command);
+          }
+        });
+      const continuationOf = (runId: RunId) =>
+        orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map((projection) =>
+              projection.runs.find((run) => run.usageLimitContinuationOfRunId === runId),
+            ),
+          );
+      const advanceTo = (atMs: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust(`${atMs - DateTime.toEpochMillis(yield* DateTime.now)} millis`);
+        });
+      // Nothing continues `runId` one tick before `atMs`; a sweep at `atMs` does.
+      const continuesAt = (runId: RunId, atMs: number) =>
+        Effect.gen(function* () {
+          yield* advanceTo(atMs - 1);
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(runId), "retried before its deadline");
+          yield* advanceTo(atMs);
+          yield* sweep();
+          const continuation = yield* continuationOf(runId);
+          assert.isDefined(continuation, "not retried at its deadline");
+          return continuation!;
+        });
+
+      const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
+      yield* failRun(source, resetAt);
+      if (!row.autoResume) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`refused-resume:resume-at-reset:${scenario}`),
+          threadId,
+          limitRecovery: { runId: source.id, resetAt, autoResume: true },
+        });
+      }
+      yield* sweep();
+      let refused = yield* continuesAt(source.id, Date.parse(resetAt));
+
+      // Three refusals in a row retry after 2, 5 and 15 minutes; the fourth gives up.
+      for (const minutes of [2, 5, 15, null]) {
+        yield* TestClock.adjust("6 seconds");
+        // Codex reports no reset; a probe can report the window that just expired.
+        yield* failRun(refused, row.reset === "none" ? null : resetAt);
+        let retryAt = DateTime.toEpochMillis(yield* DateTime.now) + (minutes ?? 0) * 60_000;
+        if (row.manualSnooze && minutes === 2) {
+          const snoozedUntil = retryAt + 60 * 60_000;
+          yield* sweep(
+            orchestrator
+              .dispatch({
+                type: "thread.snooze",
+                commandId: CommandId.make(`refused-resume:manual-snooze:${scenario}`),
+                threadId,
+                snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(snoozedUntil)),
+              })
+              .pipe(Effect.asVoid),
+          );
+          const { thread } = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(thread.limitRecovery?.runId, refused.id);
+          assert.equal(DateTime.toEpochMillis(thread.snoozedUntil!), snoozedUntil);
+          yield* advanceTo(retryAt);
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(refused.id), "retried during a manual snooze");
+          retryAt = snoozedUntil;
+        } else {
+          yield* sweep();
+        }
+        if (minutes === null) {
+          assert.notStrictEqual(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.runId,
+            refused.id,
+          );
+          yield* TestClock.adjust("20 minutes");
+          assert.isUndefined(yield* candidate(true), "a gave-up thread stays a candidate");
+          assert.isUndefined(yield* candidate(false), "a gave-up thread stays a candidate");
+          yield* sweep();
+          assert.isUndefined(yield* continuationOf(refused.id));
+        } else {
+          refused = yield* continuesAt(refused.id, retryAt);
+        }
       }
     }),
   );
