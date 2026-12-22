@@ -6,6 +6,7 @@ import {
   ServerConfig,
   ThreadId,
   WS_METHODS,
+  type ExecutionEnvironmentCapabilities,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem as OrchestrationV2ShellStreamItemType,
   type OrchestrationV2ThreadShell,
@@ -451,8 +452,12 @@ export const Shell = {
       shellThreadFamilies: true,
       shellOlderSettled: true,
     },
+    capabilities?: Partial<ExecutionEnvironmentCapabilities>,
   ): HostRef {
-    return Shell.box(id, { capabilities: FAMILY_CAPABILITIES, serverConfig });
+    return Shell.box(id, {
+      capabilities: { ...FAMILY_CAPABILITIES, ...capabilities },
+      serverConfig,
+    });
   },
 
   seedCache(

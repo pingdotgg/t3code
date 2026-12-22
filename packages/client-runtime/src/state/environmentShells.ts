@@ -537,10 +537,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     pendingLinkIds?: ReadonlySet<ThreadId>,
     session?: RpcSession,
     allowThroughSequence = false,
+    fromHttp = pendingLinkIds !== undefined,
   ) {
     const initial = yield* SubscriptionRef.get(state);
-    // No socket has confirmed an HTTP snapshot, so it never makes the shell live.
-    const fromHttp = pendingLinkIds !== undefined;
+    // No socket has confirmed rows that came over HTTP, so they never make the shell live.
     const disconnected = initial.status === "empty" || initial.status === "cached";
     let waiting = yield* Ref.get(awaitingCompletion);
     let next = initial;
@@ -598,7 +598,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...next,
           removedAt: removedAt ?? next.removedAt,
           snapshot: Option.some(applied.snapshot),
-          status: waiting ? "synchronizing" : "live",
+          status:
+            fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
           error: Option.none(),
         };
       }
@@ -1004,6 +1005,54 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         Effect.flatMap((prepared) => useEarlyLoad(Option.getOrNull(prepared))),
       ),
     ),
+    Effect.forkScoped,
+  );
+
+  // Opening a socket takes several round trips after the connection is prepared. HTTP can say what
+  // changed after the held rows in one, so they are current sooner. The socket still replays from
+  // the old cursor, and rows at or below the new one are skipped.
+  const loadEarlyChanges = Effect.fn("EnvironmentShellState.loadEarlyChanges")(function* (
+    prepared: PreparedConnection,
+  ) {
+    const identity = descriptorShellIdentity(prepared.descriptor);
+    const held = yield* SubscriptionRef.get(state);
+    const heldOrigin = yield* Ref.get(origin);
+    // An open socket answers for itself. The shell's own status can still read "live" here, from
+    // the session this connection replaces.
+    if (
+      identity === null ||
+      prepared.descriptor?.capabilities.shellChanges !== true ||
+      Option.isSome(yield* SubscriptionRef.get(supervisor.session)) ||
+      Option.isNone(held.snapshot) ||
+      !canResumeFrom(heldOrigin, identity, yield* Clock.currentTimeMillis)
+    ) {
+      return;
+    }
+    const changes = yield* snapshotLoader.loadChanges(prepared, {
+      after: held.snapshot.value.snapshotSequence,
+      omitIdleSubagents: identity.omitIdleSubagents,
+      omitOlderSettled: identity.omitOlderSettled,
+    });
+    if (changes.length === 0) return;
+    yield* snapshotWriteLock.withPermit(
+      Effect.gen(function* () {
+        // A reload that landed meanwhile has newer rows than these changes were asked for.
+        if ((yield* Ref.get(origin)) !== heldOrigin) return;
+        yield* applyLocked(changes, identity, undefined, undefined, false, true);
+      }),
+    );
+  });
+  yield* SubscriptionRef.changes(supervisor.prepared).pipe(
+    Stream.changesWith(
+      (left, right) =>
+        Option.isSome(left) && Option.isSome(right) && sameConnection(left.value, right.value),
+    ),
+    Stream.switchMap((prepared) =>
+      Option.isSome(prepared)
+        ? Stream.fromEffectDrain(loadEarlyChanges(prepared.value))
+        : Stream.empty,
+    ),
+    Stream.runDrain,
     Effect.forkScoped,
   );
 
