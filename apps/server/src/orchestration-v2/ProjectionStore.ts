@@ -463,7 +463,8 @@ const HANDOFF_TOOL_ITEM_TYPES: ReadonlySet<string> = new Set([
 ] satisfies ReadonlyArray<(typeof HANDOFF_HISTORY_ITEM_TYPES)[number]>);
 
 // A handoff holds at most 64 KB and a message's IDs and labels alone cost over 250 bytes, so the
-// newest rows of one type fill it. Reading older ones loads gigabytes in a long thread.
+// newest rows of one type can fill it. An older row could at best use leftover bytes, and reading
+// them all loads gigabytes in a long thread.
 const HANDOFF_TOOL_ITEMS_READ = 256;
 
 /** The tool rows of `rows` (oldest first) that are too old to fit in a handoff. */
