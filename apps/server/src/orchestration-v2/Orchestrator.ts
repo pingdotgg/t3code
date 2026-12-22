@@ -15943,11 +15943,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.worktreePath === thread.worktreePath) return;
     const now = yield* DateTime.now;
     for (const run of runs) {
-      if (
-        run.status !== "cancelled" &&
-        (run.status !== "failed" || run.restartContinuationOfRunId === undefined)
-      )
-        continue;
       // Also covers a failed start whose retry is not queued yet.
       if (!(yield* restartBlocksAutoSettlement(run).pipe(mapDispatchError(command)))) continue;
       yield* markStoppedRun({
