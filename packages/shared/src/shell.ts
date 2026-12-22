@@ -1294,6 +1294,9 @@ export const GIT_BASH_LAUNCHER_NOTE =
   "For Git Bash on Windows; any other system runs the next t3 on PATH.";
 
 export const isGitBashLauncher = Effect.fn("shell.isGitBashLauncher")(function* (file: string) {
+  // Only WSL imports the Windows PATH, so no other system reads a file for this.
+  const environment = yield* HostProcess.Environment;
+  if (!environment.WSL_DISTRO_NAME && !environment.WSL_INTEROP) return false;
   const fileSystem = yield* FileSystem.FileSystem;
   // Stat first so a runtime binary is never read whole.
   const info = yield* fileSystem.stat(file).pipe(Effect.option);

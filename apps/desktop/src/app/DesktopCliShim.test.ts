@@ -180,17 +180,19 @@ describe("renderCliShim", () => {
     };
     const shim = writeShim(root, target);
     const other = NodePath.dirname(writeShim(NodePath.join(root, "other"), target));
-    const system = "/usr/bin:/bin";
-    const windowsOnly = run(shim, [], { PATH: `${NodePath.dirname(shim)}:${other}:${system}` });
+    // No /usr/bin or /bin: the hand-off may rely on nothing but the shell.
+    const windowsOnly = run(shim, [], { PATH: `${NodePath.dirname(shim)}:${other}` });
     expect(windowsOnly.status).toBe(127);
-    expect(windowsOnly.stderr).toContain("no t3 for this system is on PATH");
+    expect(windowsOnly.stderr).toBe(
+      "t3: this command runs on Windows, and no t3 for this system is on PATH.\n",
+    );
 
     // An empty last PATH entry is the current folder.
     writeExecutable(NodePath.join(root, "cwd", "t3"), REPORTER);
     const result = NodeChildProcess.spawnSync(shim, ["a b"], {
       cwd: NodePath.join(root, "cwd"),
       encoding: "utf8",
-      env: { PATH: `${NodePath.dirname(shim)}:${other}:${system}:`, T3CODE_HOME: "/mine" },
+      env: { PATH: `${NodePath.dirname(shim)}:${other}:`, T3CODE_HOME: "/mine" },
     });
     expect(result.status).toBe(3);
     expect(result.stdout).toBe("node= cli= home=/mine appimage=\na b\n");

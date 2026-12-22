@@ -83,18 +83,21 @@ export const renderCliShim = (input: {
       ? [
           // WSL searches the Windows PATH too and cannot run this file's Windows path, so it runs
           // the t3 this file hides. An empty PATH entry, the last one included, is the current folder.
-          '  case "$(uname -s 2>/dev/null)" in',
-          "    MINGW* | MSYS* | CYGWIN*) ;;",
+          // Shell builtins only: the caller's PATH may hold no head, grep or uname.
+          '  case "${OSTYPE:-}" in',
+          "    msys* | cygwin*) ;;",
           "    *)",
           "      rest=$PATH:",
           '      while [ -n "$rest" ]; do',
           "        next=${rest%%:*}",
           "        rest=${rest#*:}",
           "        next=${next:-.}/t3",
+          '        if [ -f "$next" ] && [ -x "$next" ] && [ ! "$next" -ef "$0" ]; then',
           // Never another Git Bash launcher: two of them would hand off to each other forever. The
           // note tells them from the WSL launcher, which shares MARKER and does run on Linux.
-          `        if [ -f "$next" ] && [ -x "$next" ] && ! head -c 256 "$next" 2>/dev/null | grep -qF ${shellWord(GIT_BASH_LAUNCHER_NOTE)}; then`,
-          '          exec "$next" "$@"',
+          "          note=",
+          '          { IFS= read -r note && IFS= read -r note && IFS= read -r note; } <"$next" 2>/dev/null',
+          `          [ "$note" = ${shellWord(`# ${GIT_BASH_LAUNCHER_NOTE}`)} ] || exec "$next" "$@"`,
           "        fi",
           "      done",
           '      echo "t3: this command runs on Windows, and no t3 for this system is on PATH." >&2',
@@ -199,65 +202,78 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
+const write = Effect.fn("desktop.cliShim.write")(
+  function* (file: string, content: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const { path } = yield* DesktopEnvironment.DesktopEnvironment;
+    const existing = yield* fs.readFileString(file).pipe(Effect.option);
+    if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
+      yield* logWarning("leaving a t3 launcher the app did not write", { shimPath: file });
+      return Option.none<string>();
+    }
+    if (Option.getOrUndefined(existing) !== content) {
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      // Unique per call: backend startup and the first-launch command install can race here.
+      const staging = `${file}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+      yield* fs.writeFileString(staging, content, { mode: 0o755 });
+      yield* fs.rename(staging, file);
+      yield* logInfo("installed t3 launcher", { shimPath: file });
+    }
+    return Option.some(file);
+  },
+  (effect, file) =>
+    effect.pipe(
+      Effect.catchCause((cause) =>
+        logWarning("could not install t3 launcher", {
+          shimPath: file,
+          cause: Cause.pretty(cause),
+        }).pipe(Effect.as(Option.none<string>())),
+      ),
+    ),
+);
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
-  const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
-  const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
   const entry = path.join(environment.serverRoot, SERVER_ENTRY);
-  const app = { executable: process.execPath, entry };
-  const target: CliShimTarget = windows
-    ? { kind: "windows", ...app }
-    : Option.match(environment.appImagePath, {
-        onSome: (appImage) => ({
-          kind: "appimage" as const,
-          appImage,
-          executableName: path.basename(process.execPath),
-        }),
-        onNone: () => ({ kind: "direct" as const, ...app }),
-      });
-
-  const write = Effect.fn("desktop.cliShim.write")(
-    function* (file: string, content: string) {
-      const existing = yield* fs.readFileString(file).pipe(Effect.option);
-      if (Option.isSome(existing) && !existing.value.includes(MARKER)) {
-        yield* logWarning("leaving a t3 launcher the app did not write", { shimPath: file });
-        return Option.none<string>();
-      }
-      if (Option.getOrUndefined(existing) !== content) {
-        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        // Unique per call: backend startup and the first-launch command install can race here.
-        const staging = `${file}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
-        yield* fs.writeFileString(staging, content, { mode: 0o755 });
-        yield* fs.rename(staging, file);
-        yield* logInfo("installed t3 launcher", { shimPath: file });
-      }
-      return Option.some(file);
-    },
-    (effect, file) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          logWarning("could not install t3 launcher", {
-            shimPath: file,
-            cause: Cause.pretty(cause),
-          }).pipe(Effect.as(Option.none<string>())),
-        ),
-      ),
-  );
-
-  const t3Home = environment.baseDir;
-  return yield* Effect.gen(function* () {
-    const installed = yield* write(shimPath, renderCliShim({ target, shimPath, t3Home }));
-    // Git Bash looks for `t3` and `t3.exe`, never `t3.cmd`. Its launcher names t3.cmd as the CLI
-    // path, so it is written only beside a t3.cmd the app owns.
-    if (windows && Option.isSome(installed)) {
-      yield* write(
-        path.join(path.dirname(shimPath), "t3"),
-        renderCliShim({ target: { kind: "git-bash", ...app }, shimPath, t3Home }),
-      );
-    }
-    return installed;
-  }).pipe(Effect.withSpan("desktop.cliShim.install"));
+  const target: CliShimTarget =
+    environment.platform === "win32"
+      ? { kind: "windows", executable: process.execPath, entry }
+      : Option.match(environment.appImagePath, {
+          onSome: (appImage) => ({
+            kind: "appimage" as const,
+            appImage,
+            executableName: path.basename(process.execPath),
+          }),
+          onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
+        });
+  return yield* write(
+    shimPath,
+    renderCliShim({ target, shimPath, t3Home: environment.baseDir }),
+  ).pipe(Effect.withSpan("desktop.cliShim.install"));
 });
+
+/**
+ * Git Bash looks for `t3` and `t3.exe`, never `t3.cmd`. Apart from `install`, which app start and
+ * every backend start wait for: this runs beside app start and when Settings installs the command.
+ */
+export const installGitBashLauncher = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  if (!environment.isPackaged || environment.platform !== "win32") return;
+  const path = environment.path;
+  const shimPath = launcherPath(environment);
+  yield* write(
+    path.join(path.dirname(shimPath), "t3"),
+    renderCliShim({
+      target: {
+        kind: "git-bash",
+        executable: process.execPath,
+        entry: path.join(environment.serverRoot, SERVER_ENTRY),
+      },
+      shimPath,
+      t3Home: environment.baseDir,
+    }),
+  );
+}).pipe(Effect.withSpan("desktop.cliShim.installGitBashLauncher"));

@@ -337,6 +337,9 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
     ),
   );
 
+  // Not awaited: only Git Bash users need it, and nothing at startup reads it.
+  yield* Effect.forkScoped(DesktopCliShim.installGitBashLauncher);
+
   if (!settings.localEnvironmentEnabled) {
     // The backend config refreshes the launcher when the local environment runs; an update may move the app.
     yield* DesktopCliShim.install;

@@ -558,14 +558,14 @@ export const make = Effect.gen(function* () {
   );
 
   const ensureLauncher = DesktopCliShim.install.pipe(
-    Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    Effect.provideService(FileSystem.FileSystem, fs),
     Effect.flatMap(
       Option.match({
         onNone: () => Effect.fail(fail(`Could not set up the t3 launcher at ${launcher}.`)),
-        onSome: () => Effect.void,
+        onSome: () => DesktopCliShim.installGitBashLauncher,
       }),
     ),
+    Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+    Effect.provideService(FileSystem.FileSystem, fs),
   );
 
   const install: DesktopCliCommand["Service"]["install"] = Effect.gen(function* () {

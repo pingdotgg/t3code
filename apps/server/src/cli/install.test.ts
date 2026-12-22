@@ -96,10 +96,16 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         `#!/bin/sh\n# ${GIT_BASH_LAUNCHER_NOTE}\n`,
         { mode: 0o755 },
       );
-      const behindWindows = yield* provide(installCli(), { PATH: `${windowsBin}:/usr/bin` });
+      const wsl = { WSL_DISTRO_NAME: "Ubuntu" };
+      const behindWindows = yield* provide(installCli(), {
+        ...wsl,
+        PATH: `${windowsBin}:/usr/bin`,
+      });
       assert.isUndefined(behindWindows.shadowedBy);
       assert.isDefined(behindWindows.pathCommand);
-      assertShadowed(yield* provide(installCli(), { PATH: `${windowsBin}:${otherBin}:${binDir}` }));
+      assertShadowed(
+        yield* provide(installCli(), { ...wsl, PATH: `${windowsBin}:${otherBin}:${binDir}` }),
+      );
       // An empty PATH is not the working directory.
       const offPath = yield* installIn(otherBin, "");
       assert.isUndefined(offPath.shadowedBy);
@@ -417,7 +423,9 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
         `#!/bin/sh\n# ${GIT_BASH_LAUNCHER_NOTE}\n`,
       );
       yield* fs.chmod(path.join(nonExecBin, "t3"), 0o755);
-      assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
+      assert.isFalse(
+        yield* offer(undefined, { env: { PATH: nonExecBin, WSL_DISTRO_NAME: "Ubuntu" } }),
+      );
       assert.equal(asked, 3);
       asked = 0;
 
