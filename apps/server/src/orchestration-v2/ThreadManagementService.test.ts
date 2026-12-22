@@ -828,16 +828,31 @@ it.effect(
       });
       const named = yield* wait;
       yield* sink.write({ events: wakes.map((wake) => reply(wake, "  ")) });
-      const unscoped = yield* threads.waitForThread({
+      const waitUnscoped = threads.waitForThread({
         threadId: thread.id,
         projectId: thread.projectId,
         untilDelegatedWorkSettled: true,
         timeoutMs: 1000,
       });
+      const unscoped = yield* waitUnscoped;
       expect([named.resultRun?.id, unscoped.resultRun?.id]).toEqual([
         continuation.id,
         continuation.id,
       ]);
+
+      // A question steered into the last wake went unanswered; FINAL is not its answer.
+      yield* sink.write({
+        events: [
+          messageUpdatedEvent(
+            "steer",
+            makeMessage(thread.id, MessageId.make("steer"), now, {
+              role: "user",
+              runId: RunId.make("wake-2"),
+            }),
+          ),
+        ],
+      });
+      expect((yield* waitUnscoped).resultRun?.id).toBe("wake-2");
     }).pipe(Effect.provide(makeLayer())),
 );
 
