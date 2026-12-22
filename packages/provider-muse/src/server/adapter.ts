@@ -779,33 +779,39 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         } else {
           turnItem = { ...base, ...museToolPresentation(item, status) };
         }
-        yield* emit({
-          type: "node.updated",
-          driver: MUSE_PROVIDER,
-          node: {
-            id: base.nodeId,
-            threadId: base.threadId,
-            runId: base.runId,
-            parentNodeId: turn.input.rootNodeId,
-            rootNodeId: turn.input.rootNodeId,
-            kind:
-              item.kind === "agentMessage"
-                ? "assistant_message"
-                : item.kind === "reasoning"
-                  ? "reasoning"
-                  : "tool_call",
-            status,
-            countsForRun: false,
-            providerThreadId: base.providerThreadId,
-            providerTurnId: base.providerTurnId,
-            nativeItemRef: base.nativeItemRef,
-            runtimeRequestId: null,
-            checkpointScopeId: null,
-            startedAt: base.startedAt,
-            completedAt: base.completedAt,
-          },
-        });
-        yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
+        const node: OrchestrationV2ExecutionNode = {
+          id: base.nodeId,
+          threadId: base.threadId,
+          runId: base.runId,
+          parentNodeId: turn.input.rootNodeId,
+          rootNodeId: turn.input.rootNodeId,
+          kind:
+            item.kind === "agentMessage"
+              ? "assistant_message"
+              : item.kind === "reasoning"
+                ? "reasoning"
+                : "tool_call",
+          status,
+          countsForRun: false,
+          providerThreadId: base.providerThreadId,
+          providerTurnId: base.providerTurnId,
+          nativeItemRef: base.nativeItemRef,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: base.startedAt,
+          completedAt: base.completedAt,
+        };
+        if (node.kind === "tool_call") {
+          yield* emit({
+            type: "turn_item.updated",
+            driver: MUSE_PROVIDER,
+            toolNode: node,
+            turnItem,
+          });
+        } else {
+          yield* emit({ type: "node.updated", driver: MUSE_PROVIDER, node });
+          yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
+        }
         if (item.kind === "workflow") yield* publishWorkflowAgents(turn, item, base, status);
       });
       const publishWorkflowAgents = Effect.fnUntraced(function* (

@@ -1811,13 +1811,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               };
           }
           yield* emitProviderEvent({
-            type: "node.updated",
-            driver: CursorAgentSdk.CURSOR_PROVIDER,
-            node,
-          });
-          yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CursorAgentSdk.CURSOR_PROVIDER,
+            toolNode: node,
             turnItem,
           });
         });

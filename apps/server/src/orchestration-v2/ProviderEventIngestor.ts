@@ -4,6 +4,7 @@ import {
   isOrchestrationV2WorkActive,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
+  type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -623,6 +624,26 @@ export const layer: Layer.Layer<
       return events;
     });
 
+    // Node and item normalization share the per-event ingestion span.
+    const normalizeNode = Effect.fnUntraced(function* (
+      input: ProviderEventIngestInput,
+      node: OrchestrationV2ExecutionNode,
+      compareAtCommit: boolean,
+    ) {
+      // Adapters send an unchanged node again with each text delta. Compare with the
+      // stored node, not the last one sent, because the server also writes nodes.
+      if (!compareAtCommit && (yield* projections.isNodeStored(node))) return [];
+      return [
+        yield* makeDomainEvent(input, {
+          type: "node.updated",
+          threadId: node.threadId,
+          payload: node,
+          runId: node.runId,
+          nodeId: node.id,
+        }),
+      ];
+    });
+
     const normalize: (
       input: ProviderEventIngestInput,
       compareAtCommit?: boolean,
@@ -737,19 +758,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "node.updated":
-              // Adapters send an unchanged node again with each text delta. Compare with the
-              // stored node, not the last one sent, because the server also writes nodes.
-              if (!compareAtCommit && (yield* projections.isNodeStored(input.event.node)))
-                return [];
-              return [
-                yield* makeDomainEvent(input, {
-                  type: "node.updated",
-                  threadId: input.event.node.threadId,
-                  payload: input.event.node,
-                  runId: input.event.node.runId,
-                  nodeId: input.event.node.id,
-                }),
-              ];
+              return yield* normalizeNode(input, input.event.node, compareAtCommit);
             case "subagent.updated":
               return [
                 yield* makeDomainEvent(input, {
@@ -803,6 +812,9 @@ export const layer: Layer.Layer<
                 if (toolItems.size > 4096) toolItems.delete(toolItems.keys().next().value!);
               }
               return [
+                ...(input.event.toolNode === undefined
+                  ? []
+                  : yield* normalizeNode(input, input.event.toolNode, compareAtCommit)),
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: input.event.turnItem.threadId,
@@ -986,8 +998,8 @@ export const layer: Layer.Layer<
         Effect.fnUntraced(
           function* (input) {
             const compareAtCommit =
-              input.event.type === "node.updated" &&
-              input.event.node.kind === "tool_call" &&
+              ((input.event.type === "node.updated" && input.event.node.kind === "tool_call") ||
+                (input.event.type === "turn_item.updated" && input.event.toolNode !== undefined)) &&
               input.commandId === undefined &&
               input.writeIfRunCurrent === undefined &&
               input.writeIfProviderThreadOwner === undefined;

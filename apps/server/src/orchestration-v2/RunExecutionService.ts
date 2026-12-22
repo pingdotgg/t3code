@@ -2348,6 +2348,24 @@ export const layer: Layer.Layer<
               event.type === "idle_flush"
                 ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
+                    if (event.type === "turn_item.updated" && event.toolNode !== undefined) {
+                      const { toolNode, ...item } = event;
+                      const node = yield* routeEvent({
+                        type: "node.updated",
+                        driver: event.driver,
+                        node: toolNode,
+                      });
+                      // A resumed run can inherit the item without owning its original node.
+                      const routed = yield* routeEvent(node.accepted ? event : item);
+                      if (node.accepted && routed.accepted) {
+                        yield* ingestEvent(routed);
+                        yield* trackChildLifecycle(node.event, true);
+                      } else {
+                        yield* ingestEvent(node);
+                        yield* ingestEvent(routed);
+                      }
+                      return;
+                    }
                     yield* ingestEvent(yield* routeEvent(event));
                   }),
             Effect.gen(function* () {
@@ -2365,6 +2383,7 @@ export const layer: Layer.Layer<
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
               if (event.type === "turn_item.updated") {
+                if (event.toolNode !== undefined) return false;
                 if (
                   processBoundToolCallTypes.has(event.turnItem.type) &&
                   (isSettledTurnItemStatus(event.turnItem.status) ||

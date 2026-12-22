@@ -525,6 +525,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
       Story.runningTurn(t1, "start server"),
       Story.emit(Provider.commandItem(t1, { id: "cmd:dev-server", command: "vp dev" })),
       Story.when(Thread.queue(t1, "next task")),
+      Story.projection(t1, (p) => {
+        const cmd = p.turnItems.find((item) => item.id === "cmd:dev-server");
+        assert.equal(p.nodes.find((node) => node.id === cmd?.nodeId)?.kind, "tool_call");
+      }),
 
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
