@@ -250,8 +250,6 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
      * and queued ones run there.
      */
     idle: Schema.optionalKey(Schema.Literal(true)),
-    /** Auto stops the running turn for it; dropped when that turn ends any other way. */
-    midTurn: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),
@@ -285,6 +283,10 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
   }),
 ]);
 export type OrchestrationV2ThreadHandoff = typeof OrchestrationV2ThreadHandoff.Type;
+export type OrchestrationV2PendingThreadHandoff = Extract<
+  OrchestrationV2ThreadHandoff,
+  { readonly state: "pending" }
+>;
 
 export const OrchestrationV2NativeRefStrength = Schema.Literals(["strong", "weak", "none"]);
 export type OrchestrationV2NativeRefStrength = typeof OrchestrationV2NativeRefStrength.Type;
