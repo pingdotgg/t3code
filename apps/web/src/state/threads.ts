@@ -9,17 +9,24 @@ import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
   createEnvironmentThreadStateAtoms,
+  startIdleThreadPageSaver,
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
+import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
 
 import { environmentCatalog } from "../connection/catalog";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
@@ -37,7 +44,6 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  environmentShell.statusAtom,
   environmentShell.commandHistoryAtom,
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -45,6 +51,38 @@ export const environmentThreadStateAtom = environmentThreads.stateAtom;
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the composer and the thread's queue.
+export const startComposerTurn: typeof threadEnvironment.startTurn = {
+  label: threadEnvironment.startTurn.label,
+  run: (registry, target) => {
+    const dispatch = threadEnvironment.startTurn.run(registry, target);
+    const { environmentId, input } = target;
+    if (input.bootstrap) return dispatch;
+    const runEnded = AtomRegistry.toStream(
+      registry,
+      environmentThreadDetails.stateAtom({ environmentId, threadId: input.threadId }),
+    ).pipe(
+      Stream.filter((state) =>
+        Option.exists(state.data, (thread) =>
+          thread.runs.some(
+            (run) => run.userMessageId === input.message.messageId && run.completedAt !== null,
+          ),
+        ),
+      ),
+      Stream.runHead,
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.never,
+          onSome: ({ sequence }) => Effect.succeed({ sequence }),
+        }),
+      ),
+    );
+    return Effect.raceFirst(dispatch, runEnded);
+  },
+};
+
 export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
@@ -74,6 +112,22 @@ export function useEnvironmentThread(
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
+}
+
+/** Whether another thread on this thread's shared checkout linked the branch pull request. */
+export function useBranchPullRequestLinkedElsewhere(
+  environmentId: EnvironmentId,
+  thread: Pick<EnvironmentThreadShell, "projectId" | "worktreePath" | "pullRequests"> | null,
+  pr: { readonly url: string; readonly number: number } | null | undefined,
+): boolean {
+  return useAtomValue(
+    threadEnvironment.snapshotAtom(environmentId),
+    (snapshot) =>
+      snapshot !== null &&
+      thread !== null &&
+      pr != null &&
+      isBranchPullRequestLinkedElsewhere(snapshot.threads, thread, pr),
+  );
 }
 
 const isRunning = (status: string) =>
@@ -175,3 +229,17 @@ export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });
+
+/** Saves each listed thread's latest page as it stops working, whatever screen shows. */
+export const installIdleThreadPages = () =>
+  startIdleThreadPageSaver({
+    registry: appAtomRegistry,
+    threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
+    save: ({ environmentId, threadId }) =>
+      void runAtomCommand(
+        appAtomRegistry,
+        threadEnvironment.saveLatestPage,
+        { environmentId, input: { threadId } },
+        { reportFailure: false },
+      ),
+  });

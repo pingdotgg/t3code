@@ -110,11 +110,12 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal },
+  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
@@ -139,10 +140,13 @@ export type VoiceInputControllerDependencies = {
       ) => Promise<string> | null)
     | undefined;
   readonly onPostProcessingError?: (error: unknown) => void;
+  /** An editor with uncommitted input can defer the final draft read until that input settles. */
+  readonly waitForDraft?: (signal: AbortSignal) => Promise<void> | undefined;
   readonly readDraft: () => VoiceDraftSnapshot | null;
   readonly commitDraft: (
     text: string,
-    selection: { readonly start: number; readonly end: number },
+    selection: VoiceDraftSnapshot["selection"],
+    rebase?: (draft: VoiceDraftSnapshot, edit?: "paste") => TranscriptCommitResult,
   ) => void;
   /** Fires before returning to idle, only after a recording or transcript reached the draft. */
   readonly onDraftCommitted?: () => void;
@@ -189,6 +193,7 @@ export function resolveTranscriptCommit(
   current: VoiceDraftSnapshot | null,
   transcript: string,
   locale: string,
+  edit?: "paste",
 ): TranscriptCommitResult {
   if (!current || current.ownerKey !== captured.ownerKey) {
     return { kind: "stale" };
@@ -203,44 +208,63 @@ export function resolveTranscriptCommit(
   // An edit made while recording (a citation, a paste) is never replaced. The edit's position is
   // ambiguous over repeated text, so insert after the selection under both extreme alignments.
   const unchanged = text === captured.text;
+  // A select-all is usually left over from copying the draft, not a request to replace it.
+  const coversDraft = ({ start, end }: VoiceDraftSnapshot["selection"]) =>
+    text.length > 0 && start === 0 && end === text.length;
+  const keepsDraft = unchanged && coversDraft(captured.selection);
+  // Leave the transcript with the caret after it, unless a native paste still targets the selection.
+  const selection =
+    keepsDraft && !edit && coversDraft(current.selection)
+      ? { start: text.length, end: text.length }
+      : current.selection;
   const end = unchanged
     ? captured.selection.end
     : Math.max(
         mapPosition(captured.text, text, captured.selection.end, false),
         mapPosition(captured.text, text, captured.selection.end, true),
       );
-  const start = unchanged ? captured.selection.start : end;
+  const start = unchanged && !keepsDraft ? captured.selection.start : end;
+  const pasteSpansStart = edit === "paste" && selection.start < start && selection.end > start;
   const isEmptySelection = start === end;
   const language = locale.split(/[-_]/)[0]!.toLowerCase();
   let insertion = replacement;
   if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
     // Auto has no resolved locale: space known word-separated scripts without changing CJK.
-    // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear.
-    let leftBase = start;
+    // Bengali and Devanagari vowel signs also match \p{M}; (?!\p{M}) keeps the base match linear,
+    // and (?!\p{Pd}) keeps a Hebrew maqaf (a dash, not a word end) joined to the next word.
+    const caret = pasteSpansStart ? selection.end : start;
+    let leftBase = caret;
     while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
-    const left = text.slice(Math.max(0, leftBase - 2), start);
-    const right = text.slice(start, start + 2);
+    const left = text.slice(Math.max(0, leftBase - 3), caret);
+    const right = text.slice(caret, caret + 3);
     const leftEdge = auto
-      ? /(?:(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
+      ? /(?:(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9]\p{M}*|[.!?,:;)\]}'"।॥؟،؛۔])$/u
       : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"।॥؟،؛۔])$/u;
     const rightEdge = auto
-      ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
+      ? /^(?:[([{'"]|(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}0-9])/u
       : /^[\p{L}\p{M}\p{N}([{'"]/u;
     // Curly quotes and guillemets point either way across languages (»…« in German, ”…” in
     // Swedish), so a mark closes when it hugs the text before it and opens when it hugs the text after.
-    const closesQuote = /[^\s\p{Ps}\p{Pi}][“”«»‹›…]$/u;
-    const opensQuote = /^[“”«»‹›][\p{L}\p{N}]/u;
+    // French spaces « and » from their word, so a no-break space still hugs, and in French any space does.
+    // A French « or ‹ before the caret always opens, so the dictated word is spaced from it.
+    const french = language === "fr";
+    const closesQuote = french
+      ? /(?:[^\s\p{Ps}\p{Pi}](?:[“”»›…]|\p{Zs}[»›])|[«‹])$/u
+      : /[^\s\p{Ps}\p{Pi}](?:[“”«»‹›…]|[\u00A0\u202F][»›])$/u;
+    const opensQuote = french
+      ? /^(?:[“”«»‹›„]|[«‹]\p{Zs})[\p{L}\p{N}]/u
+      : /^(?:[“”«»‹›„]|[«‹][\u00A0\u202F])[\p{L}\p{N}]/u;
     const leftNeedsBoundary =
       (!auto ||
-        /^(?!\p{P})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
+        /^(?!\p{P})[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]/u.test(
           replacement,
         )) &&
       (leftEdge.test(left) || (closesQuote.test(left) && !/^\p{P}/u.test(replacement))) &&
       (!right || /^\s/.test(right));
     const rightNeedsBoundary =
       (!auto ||
-        /(?!\p{M})[\p{Script=Latin}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
+        /(?![\p{M}\p{Pd}])[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{Script=Hebrew}\p{Script=Hangul}\p{Script=Bengali}\p{Script=Devanagari}\p{Script=Arabic}\p{N}]\p{M}*$/u.test(
           replacement,
         )) &&
       (rightEdge.test(right) || opensQuote.test(right)) &&
@@ -248,11 +272,29 @@ export function resolveTranscriptCommit(
     insertion = `${leftNeedsBoundary ? " " : ""}${replacement}${rightNeedsBoundary ? " " : ""}`;
   }
 
+  // A native paste still needs to replace its whole selection. Keep the selected
+  // letters together immediately before the transcript until the paste succeeds.
+  if (pasteSpansStart) {
+    const tail = text.slice(end, selection.end);
+    return {
+      kind: "commit",
+      text: text.slice(0, start) + tail + insertion + text.slice(Math.max(end, selection.end)),
+      selection: { start: selection.start, end: start + tail.length },
+    };
+  }
   const result = replaceTextRange(text, start, end, insertion);
+  // A selection's end is exclusive. Never expand it across the transcript, or the next paste
+  // can erase the spoken words. A range split by the insertion becomes a caret after it.
+  const after = (position: number) => result.cursor + Math.max(0, position - end);
   return {
     kind: "commit",
     text: result.text,
-    selection: { start: result.cursor, end: result.cursor },
+    selection:
+      selection.start >= start
+        ? { start: after(selection.start), end: after(selection.end) }
+        : selection.end <= start
+          ? selection
+          : { start: result.cursor, end: result.cursor },
   };
 }
 
@@ -615,9 +657,18 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let pendingRelease: Promise<void> | undefined;
     try {
+      let durationMillis: number | undefined;
+      if (this.recordingHandler && !alreadyStopped) {
+        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+        try {
+          durationMillis = this.dependencies.recordingDurationMillis?.();
+        } catch {}
+      }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
+      else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -629,6 +680,7 @@ export class VoiceInputController {
           return;
         }
         const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
@@ -714,6 +766,11 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      const pendingInput = transcript.trim() ? this.dependencies.waitForDraft?.(signal) : undefined;
+      if (pendingInput) {
+        await pendingInput;
+        if (!this.isCurrent(operationToken)) return;
+      }
       const result = resolveTranscriptCommit(
         capturedDraft,
         this.dependencies.readDraft(),
@@ -733,7 +790,10 @@ export class VoiceInputController {
         return;
       }
 
-      this.dependencies.commitDraft(result.text, result.selection);
+      const { locale } = transcription;
+      this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
+        resolveTranscriptCommit(capturedDraft, draft, transcript, locale, edit),
+      );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
     } catch (error) {
@@ -746,7 +806,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(pendingRelease);
     }
   }
 
@@ -757,8 +817,9 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
+    if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);

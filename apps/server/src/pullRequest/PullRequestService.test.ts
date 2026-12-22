@@ -1,13 +1,18 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import type {
   OrchestrationProjectShell,
   PullRequestReviewCapabilities,
@@ -16,6 +21,10 @@ import type {
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
+import { driver as bitbucketDriver } from "@t3tools/source-control-bitbucket/server/driver";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import {
   fakePullRequestProvider,
   fakeSourceControlProvider,
@@ -380,6 +389,101 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
+
+it.effect("reads each repository as the account its scope names", () =>
+  Effect.gen(function* () {
+    const viewerAsked: Array<string | undefined> = [];
+    const searches: Array<{ readonly viewer: string; readonly repositories: string }> = [];
+    const statsAsked: Array<ReadonlyArray<string>> = [];
+    // Two tokens belong to the personal login; they must still use separate batches.
+    const accountOf = (repository: string | undefined) =>
+      repository === "acme/web" || repository === "acme-labs/api" ? "work" : "personal";
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme-labs/api" }),
+        project({ id: "p3", title: "docs", workspaceRoot: "/c", repository: "acme/docs" }),
+        project({ id: "p4", title: "blog", workspaceRoot: "/d", repository: "me/blog" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          // The host's own account is the empty scope.
+          credentialScope: ({ repository }) =>
+            Effect.succeed(
+              repository === "acme/docs"
+                ? "docs-token"
+                : accountOf(repository) === "work"
+                  ? "work"
+                  : "",
+            ),
+          getViewer: (input) =>
+            Effect.sync(() => {
+              viewerAsked.push(input.repository);
+              return accountOf(input.repository);
+            }),
+          listChangeRequestsAcross: (input) =>
+            Effect.sync(() => {
+              searches.push({
+                viewer: input.viewer,
+                repositories: input.repositories.toSorted().join(","),
+              });
+              return {
+                items: input.repositories.map((repository, index) => ({
+                  ...batchedChangeRequest(index + 1, repository, "2026-07-02T00:00:00Z"),
+                  author: { login: accountOf(repository), name: null, avatarUrl: null },
+                })),
+                truncated: false,
+              };
+            }),
+          listChangeRequestStats: (input) =>
+            Effect.sync(() => {
+              statsAsked.push(input.changeRequests.map((entry) => entry.repository));
+              return [];
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open", involvement: "all" });
+    assert.strictEqual(viewerAsked.length, 3);
+    // Each account's repositories share one search, whoever owns them.
+    assert.deepStrictEqual(
+      searches.toSorted((left, right) => left.viewer.localeCompare(right.viewer)),
+      [
+        { viewer: "personal", repositories: "acme/docs" },
+        { viewer: "personal", repositories: "me/blog" },
+        { viewer: "work", repositories: "acme-labs/api,acme/web" },
+      ],
+    );
+    // Every row names who it was read as, so each is "authored" by its own account.
+    assert.deepStrictEqual(
+      result.entries
+        .map((entry) => `${entry.repository} ${entry.viewer} ${entry.author?.login}`)
+        .toSorted(),
+      [
+        "acme-labs/api work work",
+        "acme/docs personal personal",
+        "acme/web work work",
+        "me/blog personal personal",
+      ],
+    );
+    assert.strictEqual(result.providers.length, 1);
+    assert.strictEqual(result.providers[0]?.configured, true);
+
+    yield* service.listStats({
+      refs: result.entries.map(({ projectId, repository, number }) => ({
+        projectId,
+        repository,
+        number,
+      })),
+    });
+    assert.deepStrictEqual(statsAsked.map((repositories) => repositories.toSorted()).toSorted(), [
+      ["acme-labs/api", "acme/web"],
+      ["acme/docs"],
+      ["me/blog"],
+    ]);
+  }),
+);
 
 it.effect("reads nothing from a host with no implementation, but reports it", () =>
   Effect.gen(function* () {
@@ -821,7 +925,11 @@ it.effect("routing verifies the current account on the requested host without ca
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
           getRoutingIdentity: (input) => {
-            assert.deepStrictEqual(input, { cwd: "/a", host: "github.example.test" });
+            assert.deepStrictEqual(input, {
+              cwd: "/a",
+              host: "github.example.test",
+              repository: "acme/web",
+            });
             return Effect.succeed({
               viewer,
               accountId: viewer === "first-account" ? "123" : "456",
@@ -993,42 +1101,65 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
-it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
-  Effect.gen(function* () {
-    const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
-    const pinned: Array<string | undefined> = [];
-    const reviewed: Array<string | undefined> = [];
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
-          getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
-          runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
-          submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
-        }),
-      ],
-    });
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
-    const unseen = yield* Effect.flip(
-      service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(unseen.message, head);
-    yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
-    assert.deepStrictEqual(reviewed, [head]);
-    const refused = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(refused.message, head);
-    const tooShort = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
-    );
-    assert.include(tooShort.message, head);
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
-    assert.deepStrictEqual(pinned, [head, head]);
-  }),
+it.effect.each([
+  { source: "the permission read", withPermissions: true },
+  { source: "a read of the change request", withPermissions: false },
+])(
+  "refuses a merge or review whose head moved past expectedHeadSha and pins the host, from $source",
+  ({ withPermissions }) =>
+    Effect.gen(function* () {
+      const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+      const pinned: Array<string | undefined> = [];
+      const reviewed: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            // The other read of the head dies as unused.
+            ...(withPermissions
+              ? {
+                  getViewerPermissions: () =>
+                    Effect.succeed({
+                      actions: ["merge"],
+                      comment: true,
+                      resolve: true,
+                      verdicts: ["approve"],
+                      requestReviewers: true,
+                      headSha: head,
+                    }),
+                }
+              : {
+                  getChangeRequest: () =>
+                    Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
+                }),
+            getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
+            runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+            submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
+      const unseen = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(unseen.message, head);
+      yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
+      assert.deepStrictEqual(reviewed, [head]);
+      const refused = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(refused.message, head);
+      const tooShort = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
+      );
+      assert.include(tooShort.message, head);
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
+      assert.deepStrictEqual(pinned, [head, head]);
+    }),
 );
 
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
@@ -1235,12 +1366,22 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
+    const headSha = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
     const service = yield* makeService({
       projects: [
         project({ id: "p1", title: "cloud", workspaceRoot: "/cloud", repository: "acme/web" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewerPermissions: () =>
+            Effect.succeed({
+              actions: ["close", "merge"],
+              comment: true,
+              resolve: true,
+              verdicts: [],
+              requestReviewers: true,
+              headSha,
+            }),
           listChangeRequests: () =>
             Effect.sync(() => {
               listCalls += 1;
@@ -1268,13 +1409,13 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
     const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
-    yield* service.runAction({
-      projectId: "p1" as ProjectId,
-      repository: "acme/web",
-      number: 1,
-      action: "close",
-    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* service.runAction({ ...reference, action: "close" });
+    const pinned = yield* Effect.flip(
+      service.runAction({ ...reference, action: "merge", expectedHeadSha: headSha }),
+    );
 
+    assert.include(pinned.message, "paused due to a rate limit");
     assert.lengthOf(scoped.errors, 1);
     assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
@@ -1334,9 +1475,14 @@ it.effect("routes a hosted reference to another repository through a project on 
   Effect.gen(function* () {
     const seen: Array<{ cwd: string; repository: string; host: string }> = [];
     let projectReads = 0;
+    let failNextRead = false;
     const service = yield* makeService({
       onProjectRead: () => {
         projectReads += 1;
+        if (failNextRead) {
+          failNextRead = false;
+          throw new Error("transient project read failure");
+        }
       },
       projects: [
         project({ id: "frontend", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
@@ -1373,6 +1519,14 @@ it.effect("routes a hosted reference to another repository through a project on 
     assert.strictEqual(projectReads, readsPerReference + 2);
     yield* read(11);
     assert.strictEqual(projectReads, readsPerReference * 2 + 2);
+
+    // A failed read is not replayed to later lookups in the same sweep.
+    const recovered = yield* service.withSharedProjectReads(
+      Effect.sync(() => {
+        failNextRead = true;
+      }).pipe(Effect.andThen(Effect.exit(read(12))), Effect.andThen(read(13))),
+    );
+    assert.strictEqual(recovered.number, 7);
   }),
 );
 
@@ -1507,6 +1661,7 @@ it.effect("a listing narrowed to some projects is its own cache entry", () =>
 it.effect("a finished turn leaves another project's cached listing in place", () =>
   Effect.gen(function* () {
     const reads: string[] = [];
+    let forgotten = 0;
     const service = yield* makeService({
       projects: [
         project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
@@ -1518,6 +1673,7 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
             reads.push(repository);
             return Effect.succeed({ items: [], truncated: false, continues: false });
           },
+          forgetListedChangeRequests: Effect.sync(() => void forgotten++),
         }),
       ],
     });
@@ -1535,6 +1691,11 @@ it.effect("a finished turn leaves another project's cached listing in place", ()
     yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
     yield* service.list(everyListing);
     assert.deepStrictEqual(reads.toSorted(), ["acme/api", "acme/web"]);
+
+    // Only somebody who refreshes makes the provider ask for rows again that did not move.
+    assert.strictEqual(forgotten, 0);
+    yield* service.invalidate({});
+    assert.strictEqual(forgotten, 1);
   }),
 );
 
@@ -2104,6 +2265,31 @@ it.effect("deduplicates routed PR reports without dropping draft changes", () =>
   }),
 );
 
+it.effect("shares artifact reads only for the same page and revision", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestArtifacts: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { items: [], hasNextPage: false };
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1, page: 1 };
+    yield* Effect.all([service.artifacts(ref), service.artifacts(ref)], { concurrency: 2 });
+    yield* service.artifacts(ref);
+    expect(reads).toBe(1);
+    yield* service.artifacts({ ...ref, page: 2 });
+    yield* service.artifacts({ ...ref, headSha: "a".repeat(40) });
+    expect(reads).toBe(3);
+  }),
+);
+
 it.effect("preserves check observation time on cache hits and advances it on refresh", () =>
   Effect.gen(function* () {
     let reads = 0;
@@ -2129,6 +2315,68 @@ it.effect("preserves check observation time on cache hits and advances it on ref
     yield* TestClock.adjust("15 seconds");
     expect(yield* service.checks(reference)).toMatchObject({ observedAt: 17_000 });
     expect(reads).toBe(2);
+  }),
+);
+
+it.effect("takes the checks of a detail read that runs, unless it fails or is too old", () =>
+  Effect.gen(function* () {
+    let checksReads = 0;
+    let failing = false;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const check = { name: "Test", status: "success" as const, description: null, url: null };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  failing
+                    ? Effect.fail(requestFailed)
+                    : Effect.succeed({ ...hostedChangeRequest("Body"), checks: [check] }),
+                ),
+              ),
+            ),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    const startDetail = Effect.gen(function* () {
+      yield* Effect.forkChild(Effect.exit(service.detail({ ...reference, allowStale: false })));
+      yield* TestClock.adjust("500 millis");
+    });
+    const checksMeanwhile = Effect.gen(function* () {
+      yield* startDetail;
+      const checks = yield* Effect.forkChild(service.checks(reference));
+      yield* TestClock.adjust("500 millis");
+      return yield* Fiber.join(checks);
+    });
+
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
+    // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
+    yield* TestClock.adjust("14400 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
+
+    yield* service.invalidate({ reference });
+    failing = true;
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
+
+    yield* service.invalidate({ reference });
+    yield* startDetail;
+    yield* service.invalidate({ reference });
+    yield* service.checks(reference);
+    expect(checksReads).toBe(3);
   }),
 );
 
@@ -2513,6 +2761,114 @@ it.effect("does not reuse an expired revision when the host omits a newly viewed
     yield* service.invalidate({ reference });
     assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
       { path: "alpha.ts", state: "viewed" },
+    ]);
+  }),
+);
+
+const makePartialViewedFixture = (omitted: ReadonlySet<string> = new Set()) =>
+  Effect.gen(function* () {
+    const revisions = new Map([
+      ["a.ts", "rev-a1"],
+      ["b.ts", "rev-b1"],
+    ]);
+    let apiCalls = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "on gitlab",
+          workspaceRoot: "/a",
+          repository: "group/project",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ],
+      providers: [
+        {
+          ...environmentViewedProvider(revisions, omitted),
+          getFileRevisions: (input) =>
+            Effect.sync(() => {
+              apiCalls += 1;
+              return {
+                revisions: new Map(
+                  input.paths.flatMap((filePath) =>
+                    omitted.has(filePath)
+                      ? []
+                      : [[filePath, revisions.get(filePath) ?? ""] as const],
+                  ),
+                ),
+              };
+            }),
+        },
+      ],
+    });
+    const reference = GITLAB_REFERENCE;
+    const flushRefresh = Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow));
+    const readFilesViewed = () =>
+      service.invalidate({ reference, filesViewedOnly: true }).pipe(
+        Effect.andThen(service.filesViewed(reference)),
+        Effect.tap(() => flushRefresh),
+      );
+    return { service, reference, revisions, readFilesViewed, calls: () => apiCalls };
+  });
+
+it.effect("stops refetching viewed-file revisions after unticking on a partial provider", () =>
+  Effect.gen(function* () {
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture();
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    yield* TestClock.adjust("5 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: false }] });
+    assert.strictEqual(calls(), 2);
+
+    yield* TestClock.adjust("50 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    for (let i = 0; i < 5; i += 1) {
+      yield* TestClock.adjust("5 seconds");
+      yield* readFilesViewed();
+    }
+    assert.strictEqual(calls(), 3);
+
+    revisions.set("a.ts", "rev-a2");
+    yield* TestClock.adjust("36 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual((yield* readFilesViewed()).files, [
+      { path: "a.ts", state: "dismissed" },
+    ]);
+  }),
+);
+
+it.effect("keeps retrying a still-ticked file omitted by a partial revision refresh", () =>
+  Effect.gen(function* () {
+    const omitted = new Set<string>();
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture(omitted);
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    assert.strictEqual(calls(), 2);
+
+    omitted.add("b.ts");
+    yield* TestClock.adjust("55 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    omitted.clear();
+    revisions.set("b.ts", "rev-b2");
+    yield* TestClock.adjust("10 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+
+    yield* TestClock.adjust("10 seconds");
+    const afterRefresh = yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual(afterRefresh.files, [
+      { path: "a.ts", state: "viewed" },
+      { path: "b.ts", state: "dismissed" },
     ]);
   }),
 );
@@ -3991,4 +4347,89 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect("pauses anonymous Bitbucket reads and resumes background reads after connecting", () =>
+  Effect.gen(function* () {
+    const provider = SourceControlProviderKind.make("bitbucket");
+    const host = "bitbucket.org";
+    const detail =
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    const rateLimits = yield* SourceControlRateLimit.make;
+    const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
+    const authorizations: Array<string | undefined> = [];
+    const { pullRequests } = yield* bitbucketDriver.make.pipe(
+      Effect.provideService(SourceControlRateLimit.SourceControlRateLimit, rateLimits),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.sync(() => {
+            const authorization = request.headers.authorization;
+            authorizations.push(authorization);
+            const response =
+              authorization === undefined
+                ? new Response(null, { status: 429, headers: { "retry-after": "60" } })
+                : url.pathname.endsWith("/user")
+                  ? Response.json({ nickname: "bitbucket-user" })
+                  : Response.json({ values: [] });
+            return HttpClientResponse.fromWeb(request, response);
+          }),
+        ),
+      ),
+    );
+    assert.isNotNull(pullRequests);
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/repo",
+          repository: "acme/web",
+          provider: "bitbucket",
+          host,
+        }),
+      ],
+      providers: [pullRequests],
+      rateLimits,
+    });
+    const unauthenticated = {
+      _tag: "PullRequestUnavailableError",
+      reason: "cli-unauthenticated",
+      provider,
+      requirement: detail,
+    };
+
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject(unauthenticated);
+    expect(
+      yield* Effect.flip(
+        service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
+      ),
+    ).toMatchObject(unauthenticated);
+    expect(authorizations).toEqual([undefined]);
+    expect(yield* rateLimits.check({ provider, host })).toBe(0);
+
+    yield* settings.update({
+      sourceControlHosts: { bitbucket: { accessToken: "saved-access-token" } },
+    });
+    expect(yield* service.list({ state: "open" })).toMatchObject({
+      viewers: { [host]: "bitbucket-user" },
+      errors: [],
+    });
+    expect(authorizations).toEqual([
+      undefined,
+      "Bearer saved-access-token",
+      "Bearer saved-access-token",
+    ]);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        TestSourceControlHost.layer(),
+        NodeServices.layer,
+        NodeCrypto.layer,
+        FeatureFlags.layerTest(),
+        ConfigProvider.layer(ConfigProvider.fromUnknown({})),
+      ),
+    ),
+  ),
 );

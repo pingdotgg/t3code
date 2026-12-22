@@ -33,15 +33,24 @@ import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
 import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  settingsConfigPendingAtom,
+  type SettingsTarget,
+  settingsTargetsAtom,
+} from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
   const targets = useAtomValue(settingsTargetsAtom);
+  const configPending = useAtomValue(settingsConfigPendingAtom);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   return (
-    <SettingsPage>
-      {targets.length === 0 ? <Note>{m(msg("Select a connected environment."))}</Note> : null}
+    <SettingsPage lazy>
+      {targets.length === 0 ? (
+        <Note>
+          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+        </Note>
+      ) : null}
       {targets.map((target) => (
         <EnvironmentProviders
           key={target.environmentId}

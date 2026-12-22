@@ -6,6 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
+  McpServerName,
   type ModelSelection,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2TurnItem,
@@ -53,12 +54,15 @@ import {
   registerMistralVibeAcpExtensions,
 } from "@t3tools/provider-acp-registry/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { t3AcpPromptWithInstructions } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -75,6 +79,9 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as Sink from "effect/Sink";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -333,6 +340,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterOptions["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
@@ -400,6 +408,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -528,7 +537,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/a.ts", oldText: "a\nb\nc\n", newText: "a\nB\nc\n" },
         { type: "diff", path: "/repo/same.ts", oldText: "x\n", newText: "x\n" },
       ]),
-      "--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- /repo/a.ts\n+++ /repo/a.ts\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n',
     );
     assert.equal(
       acpToolCallDiffPatch([
@@ -543,7 +552,7 @@ describe("acpToolCallDiffPatch", () => {
         { type: "diff", path: "/repo/new.txt", oldText: null, newText: "hello\n" },
         patch("modify", "/repo/a.ts", "@@ -1 +1 @@\n-a\n+A\n"),
       ]),
-      'diff --git "a//repo/new.txt" "b//repo/new.txt"\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
+      'diff --git "a//repo/new.txt" "b//repo/new.txt"\nnew file mode 100644\n--- /dev/null\n+++ /repo/new.txt\n@@ -0,0 +1,1 @@\n+hello\n\ndiff --git "a//repo/a.ts" "b//repo/a.ts"\n--- "a//repo/a.ts"\n+++ "b//repo/a.ts"\n@@ -1 +1 @@\n-a\n+A\n',
     );
   });
 });
@@ -558,7 +567,7 @@ describe("AcpAdapter", () => {
       ];
       const acp = yield* openAcpHarness({
         continuation: true,
-        flavor: { reportsPerTurnPromptUsage: true, enablePostSettleContinuation: true },
+        flavor: { enablePostSettleContinuation: true },
         runtime: {
           onPrompt: () => {
             const usage = usages[promptOrdinal++];
@@ -602,6 +611,61 @@ describe("AcpAdapter", () => {
       });
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "marks steered turn usage partial when only some prompts in the turn report usage",
+    () =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerSent = yield* Deferred.make<void>();
+        const releaseSteer = yield* Deferred.make<void>();
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          flavor: { steersWithPrompt: () => true, steerPromptMeta: { agent: { steer: true } } },
+          runtime: {
+            onPrompt: Effect.fn("steerUsage.onPrompt")(function* (payload) {
+              promptOrdinal += 1;
+              if (promptOrdinal === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                return yield* Deferred.await(firstGate);
+              }
+              if (payload._meta !== undefined) {
+                yield* Deferred.succeed(steerSent, undefined);
+                yield* Deferred.await(releaseSteer);
+                yield* Deferred.succeed(firstGate, {
+                  stopReason: "cancelled",
+                  usage: { inputTokens: 400, outputTokens: 25, totalTokens: 425 },
+                });
+                return END_TURN;
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(firstStarted);
+        yield* turn.steer("Finish");
+        yield* Deferred.await(steerSent);
+        yield* Deferred.succeed(releaseSteer, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const id = yield* turn.providerTurnId;
+        assert.deepEqual(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null,
+          {
+            usageScope: "main_agent",
+            usageStatus: "partial",
+            hasSubagents: false,
+            inputTokens: 400,
+            outputTokens: 25,
+          },
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
@@ -962,7 +1026,7 @@ describe("AcpAdapter", () => {
         assert.equal(wsCmd.prompt, "  /repro-skill");
         assert.equal(wsCmd.textBlockCount, 1);
 
-        const firstDef = yield* runTurn("First default request.");
+        const firstDef = yield* runTurn("/src/app.ts crashes on startup.");
         assert.equal(firstDef.textBlockCount, 2);
         assert.include(firstDef.prompt, "T3 Code interaction mode: Default");
         assert.notInclude(firstDef.prompt, "## T3 Code browser");
@@ -1491,6 +1555,85 @@ describe("AcpAdapter", () => {
         ],
       );
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  // The agent declines a model change it must confirm and keeps reporting its own model.
+  it.effect("reports a model the agent kept so a declined change is not replayed", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-declined-model");
+      const modelOption = selectOpt("model", "Agent", "model", "agent", [
+        ["agent", "Current"],
+        ["beta", "Beta"],
+      ]);
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: { instanceId, model: "agent" },
+        runtime: {
+          configOptions: [modelOption],
+          onSetConfigOption: () => Effect.succeed({ configOptions: [modelOption] }),
+          onPrompt: Effect.fn("declinedModel.onPrompt")(function* (_p, _o, ctrl) {
+            yield* ctrl.emitSessionUpdate({
+              sessionUpdate: "config_option_update",
+              configOptions: [modelOption],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      yield* acp.thread.turn("first", { modelSelection: { instanceId, model: "agent" } });
+      yield* acp.thread.turn("second", { modelSelection: { instanceId, model: "beta" } });
+      assert.deepStrictEqual(
+        acp.eventsOf("thread_model_selection.updated").map((e) => e.modelChange),
+        [{ from: "beta", to: "agent" }],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "names the session's effort in the runtime notes and resends them when it changes",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-effort");
+        const pick = (value: string): ModelSelection => ({
+          instanceId,
+          model: "default",
+          options: [{ id: "effort", value }],
+        });
+        const prompts: Array<string> = [];
+        const acp = yield* openAcpHarness({
+          instanceId,
+          modelSelection: pick("high"),
+          runtime: {
+            configOptions: [
+              selectOpt("thinking", "Thinking", "thinking", "on", [
+                ["on", "On"],
+                ["off", "Off"],
+              ]),
+              selectOpt("effort", "Effort", "thought_level", "medium", [
+                ["auto", "Auto"],
+                ["medium", "Medium"],
+                ["high", "High"],
+              ]),
+            ],
+            onPrompt: (payload) =>
+              Effect.sync(() => {
+                prompts.push(promptText(payload));
+                return END_TURN;
+              }),
+          },
+        });
+        for (const value of ["high", "high", "medium", "auto"]) {
+          yield* acp.thread.turn("next", { modelSelection: pick(value) });
+        }
+        assert.deepEqual(
+          prompts.map((text) =>
+            text.includes("<runtime_info>")
+              ? (/with (\S+) reasoning effort/.exec(text)?.[1] ?? "unnamed")
+              : undefined,
+          ),
+          ["high", undefined, "medium", "unnamed"],
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   type ScriptedTextStep = EffectAcpSchema.SessionUpdate | { readonly advance: Duration.Input };
@@ -2229,7 +2372,17 @@ describe("AcpAdapter", () => {
   it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const automated = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: false,
+      });
+      assert.isUndefined(
+        automated.runtimeInputs[0]?.clientCapabilities?.session?.promptSuggestions,
+      );
+      const acp = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: true,
+      });
       const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
         acp.controller().emitSessionUpdate({
           sessionUpdate: "prompt_suggestions_update",
@@ -2251,6 +2404,9 @@ describe("AcpAdapter", () => {
         text: "add tests for subtract",
       });
       yield* suggest([]);
+      yield* acp.thread.turn("Check the logs.", { createdBy: "agent", creationSource: "mcp" });
+      yield* suggest([{ type: "text", text: "show the logs" }]);
+      yield* acp.thread.turn("What's next?");
       yield* Ref.set(enabled, false);
       yield* suggest([{ type: "text", text: "run the tests" }]);
       // The next turn's terminal drains the suggestions queued before it.
@@ -2565,6 +2721,13 @@ describe("AcpAdapter", () => {
               u.term("standalone-terminal", { exitStatus: { exitCode: 0 } }),
               u.state("requires_action"),
               u.state("running"),
+              u.done("ambiguous-diff", {
+                kind: "edit",
+                locations: [{ path: "/workspace/existing.ts" }, { path: "/workspace/added.ts" }],
+                content: [
+                  { type: "diff", path: "/workspace/added.ts", oldText: null, newText: "new" },
+                ],
+              }),
               u.done("structured-diff", {
                 title: "Edit files",
                 kind: "edit",
@@ -2640,6 +2803,17 @@ describe("AcpAdapter", () => {
                 rawInput: { command: "cat probe.txt" },
                 rawOutput: { commandLine: "cat probe.txt", exitCode: 0, combinedOutput: "after\n" },
               }),
+              u.done("codex-shell-streams", {
+                title: "Run npm test",
+                kind: "execute",
+                rawInput: { command: "npm test" },
+                rawOutput: {
+                  stdout: "compiled 3 files\n",
+                  stderr: "error TS2304: Cannot find name 'x'\n",
+                  aggregated_output: "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+                  exit_code: 2,
+                },
+              }),
               u.done("antigravity-web-search", {
                 title: "Web search",
                 kind: "search",
@@ -2661,6 +2835,16 @@ describe("AcpAdapter", () => {
               }),
               u.tcc("antigravity-web-search-streamed", " (updated)"),
               u.done("antigravity-web-search-streamed"),
+              u.done("content-shell", {
+                title: "Run false",
+                kind: "execute",
+                status: "failed",
+                rawInput: { command: "false" },
+                rawOutput: { exit_code: 1 },
+                content: [
+                  { type: "content", content: { type: "text", text: "boom: permission denied" } },
+                ],
+              }),
               u.compact("compact-1", "in_progress"),
               {
                 sessionUpdate: "compaction_summary_chunk",
@@ -2710,8 +2894,13 @@ describe("AcpAdapter", () => {
       const cmds = items.flatMap((i) =>
         i.type === "command_execution" ? [[i.input, i.output]] : [],
       );
+      assert.deepInclude(cmds, ["false", "boom: permission denied"]);
       assert.deepInclude(cmds, ["printf proof", "proof"]);
       assert.deepInclude(cmds, ["cat probe.txt", "after\n"]);
+      assert.deepInclude(cmds, [
+        "npm test",
+        "compiled 3 files\nerror TS2304: Cannot find name 'x'\n",
+      ]);
       assert.isTrue(items.some((i) => i.title === "Action required" && i.status === "waiting"));
       assert.isTrue(
         items.some(
@@ -2721,6 +2910,12 @@ describe("AcpAdapter", () => {
             i.changes[0]?.oldPath === "/workspace/old.ts",
         ),
       );
+
+      const ambiguous = items.find(
+        (item) => item.type === "file_change" && item.fileName === "/workspace/existing.ts",
+      );
+      assert.ok(ambiguous?.type === "file_change");
+      assert.isUndefined(ambiguous.operation);
 
       for (const [id, , expected] of readCases) {
         const i = items.findLast(
@@ -2804,6 +2999,7 @@ describe("AcpAdapter", () => {
       assert.deepEqual(fetchItem?.type === "web_search" ? fetchItem.results : null, [
         { url: "https://t3.codes", snippet: "T3 Code page" },
       ]);
+      assert.equal(fetchItem?.title, "Fetch: https://t3.codes");
 
       const completedCompaction = items.find(
         (i) =>
@@ -2886,6 +3082,129 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
+    Effect.gen(function* () {
+      const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        runtime: {
+          sessionId: "persisted-session",
+          // agy 1.6 replays T3's whole prompt envelope as one user_message_chunk on session/load.
+          onStart: Effect.fn("longReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+            const envelope = t3AcpPromptWithInstructions({
+              prompt,
+              state: {
+                interactionMode: "default",
+                hasT3Mcp: false,
+                hasDeviceTools: false,
+                hasBrowserTools: false,
+              },
+            });
+            yield* ctrl.emitSessionUpdate(u.user(envelope), target, { isReplay: true });
+            yield* ctrl.emitSessionUpdate(u.msg("three", "step-1"), target, { isReplay: true });
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+        },
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.deepEqual(
+        loaded.messages.map((m) => `${m.role}:${m.text}`),
+        [`user:${prompt.slice(0, 65_536)}`, "assistant:three"],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("unwraps long T3 prompts replayed in chunks and echoed live", () =>
+    Effect.gen(function* () {
+      const state = {
+        interactionMode: "default",
+        hasT3Mcp: false,
+        hasDeviceTools: false,
+        hasBrowserTools: false,
+      } as const;
+      const prompt = `${"x".repeat(79_997)}END`;
+      const envelope = t3AcpPromptWithInstructions({ prompt, state });
+      const runtimeBlock = `\n${buildRuntimeInstructions({ harness: "acp", model: "default" })}`;
+      const replayed = (chunks: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const acp = yield* openAcpHarness({
+            initialNativeThreadId: "persisted-session",
+            runtime: {
+              sessionId: "persisted-session",
+              onStart: Effect.fn("splitReplay.onStart")(function* (ctrl) {
+                const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+                for (const chunk of chunks) {
+                  yield* ctrl.emitSessionUpdate(u.user(chunk, "user-1"), target, {
+                    isReplay: true,
+                  });
+                }
+                return acpStartResult(target);
+              }),
+              onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+            },
+          });
+          const loaded = yield* acp.harness.session.readThreadSnapshot({
+            providerThread: acp.thread.currentProviderThread(),
+          });
+          return loaded.messages.map((m) => m.text);
+        });
+
+      // A model change can resend just the runtime block after a plain follow-up.
+      const followUp = prompt.slice(0, 65_000);
+      assert.deepEqual(yield* replayed([`${followUp}${runtimeBlock}`]), [followUp]);
+      assert.deepEqual(yield* replayed(["Continue.", runtimeBlock.trimStart()]), ["Continue."]);
+      // Each chunk is cut on its own: only the runtime text goes, not the user's tail.
+      const splitFollowUp = `${"a".repeat(15_000)}${"b".repeat(64_997)}END`;
+      assert.deepEqual(
+        yield* replayed([
+          splitFollowUp.slice(0, 15_000),
+          `${splitFollowUp.slice(15_000)}${runtimeBlock}`,
+        ]),
+        [splitFollowUp],
+      );
+      // A quote whose closing tag lands on the cut is judged by the uncut text, which goes on.
+      const block = runtimeBlock.trimStart();
+      const quoted = `${"z".repeat(65_536 - block.length)}${block} Why?`;
+      assert.deepEqual(yield* replayed([quoted]), [quoted.slice(0, 65_536)]);
+
+      // The cut only removes trailing runtime instructions: the whole request stays.
+      const tailSplit = envelope.length - 65_000;
+      assert.deepEqual(
+        yield* replayed([
+          envelope.slice(0, tailSplit),
+          `${envelope.slice(tailSplit)}${runtimeBlock}`,
+        ]),
+        [prompt],
+      );
+      // The cut removes the closing tag: the uncut text recovers the request.
+      assert.deepEqual(yield* replayed([envelope, runtimeBlock]), [prompt.slice(0, 65_536)]);
+      assert.deepEqual(yield* replayed([envelope.slice(0, 10), envelope.slice(10)]), [
+        prompt.slice(0, 65_536),
+      ]);
+
+      const live = yield* openAcpHarness({
+        runtime: {
+          onPrompt: Effect.fn("longEcho.onPrompt")(function* (_p, _o, ctrl) {
+            yield* emit(ctrl, {
+              sessionUpdate: "user_message",
+              messageId: "user-1",
+              content: [{ type: "text", text: `${envelope}${runtimeBlock}` }],
+            });
+            return END_TURN;
+          }),
+        },
+      });
+      yield* live.thread.turn("go");
+      const echoed = live.items().filter((i) => i.type === "user_message");
+      assert.isAbove(echoed.length, 0);
+      assert.isTrue(echoed.every((i) => i.text === prompt.slice(0, 65_536)));
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("loads the persisted ACP session during startup and reports restart support", () =>
     Effect.gen(function* () {
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2953,6 +3272,20 @@ describe("AcpAdapter", () => {
         nonResumable.thread.currentProviderThread().nativeThreadRef?.nativeId,
         "fresh-session",
       );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("passes the flavor's idle timeout to the session runtime", () =>
+    Effect.gen(function* () {
+      const defaults = yield* openAcpHarness();
+      assert.isUndefined(defaults.harness.session.idleTimeoutMs);
+
+      const configured = yield* openAcpHarness({
+        instanceId: ProviderInstanceId.make("acp-idle-timeout"),
+        threadId: ThreadId.make("thread-acp-idle-timeout"),
+        flavor: { idleTimeoutMs: 30 * 60_000 },
+      });
+      assert.equal(configured.harness.session.idleTimeoutMs, 30 * 60_000);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -4170,6 +4503,7 @@ describe("AcpAdapter", () => {
       const callbacks = yield* Queue.unbounded<void>();
       let reportForegroundWork: AcpAdapterExtensionContext["reportForegroundWork"] | undefined;
       const acp = yield* openAcpHarness({
+        runtimeMode: "approval-required",
         flavor: {
           registerExtensions: (ctx) =>
             Effect.sync(() => void (reportForegroundWork = ctx.reportForegroundWork)),
@@ -4193,6 +4527,22 @@ describe("AcpAdapter", () => {
       const t1 = yield* acp.thread.startTurn("turn 1");
       const firstPrompt = yield* Queue.take(prompts);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "running" });
+      // The open turn's own prompt is foreground work; counting it blocks an in-turn worktree handoff.
+      assert.isFalse(yield* pendingWork);
+      // An unanswered approval still holds the session: releasing it would cancel the approval.
+      const approval = yield* acp
+        .controller()
+        .requestPermission({
+          sessionId: SESSION_ID,
+          toolCall: { toolCallId: "root-command", title: "Run tests", kind: "execute" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        })
+        .pipe(Effect.forkScoped);
+      const request = yield* t1.awaitRequest((r) => r.status === "pending");
+      assert.isTrue(yield* pendingWork);
+      yield* t1.respond({ requestId: request.id, decision: "accept" });
+      yield* Fiber.join(approval);
+      assert.isFalse(yield* pendingWork);
       yield* reportForegroundWork!({ sessionId: SESSION_ID, state: "idle" });
       assert.equal((yield* t1.awaitTerminal()).status, "completed");
       assert.isTrue(yield* pendingWork);
@@ -4772,7 +5122,8 @@ describe("AcpAdapter", () => {
         assert.notInclude(slash.prompt, "external_mcp_app_item-1");
 
         assert.include(
-          (yield* runTurn("What did the app report?", "Created Jira issue PROJ-42")).prompt,
+          (yield* runTurn("  /tmp/build.log shows a failure.", "Created Jira issue PROJ-42"))
+            .prompt,
           tag("Created Jira issue PROJ-42"),
         );
         assert.notInclude(
@@ -4803,6 +5154,67 @@ describe("AcpAdapter", () => {
         assert.isAbove(acp.spawnCount(), 1);
         assert.include(postRestart.prompt, tag("Updated Jira issue PROJ-43"));
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("converts M4A into a PCM16 WAV before sending an ACP audio block", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const host = yield* ProviderHost.ProviderHost;
+      const acp = yield* openAcpHarness({
+        runtime: {
+          initializeResult: acpInit({ agentCapabilities: { promptCapabilities: { audio: true } } }),
+        },
+      });
+      const bytes = Buffer.alloc(64);
+      bytes.write("ftypM4A ", 4);
+      const file = {
+        type: "file",
+        id: "aac",
+        name: "voice.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: bytes.length,
+      } as const;
+      const path = host.resolveAttachmentPath(file);
+      if (path === null) return assert.fail("expected a recording path");
+      yield* fs.writeFile(path, bytes);
+      yield* acp.thread.turn("Listen", { attachments: [file] });
+      const block = acp
+        .controller()
+        .prompts()[0]
+        ?.prompt.find((item) => item.type === "audio");
+      assert.equal(block?.mimeType, "audio/wav");
+      const wav = Buffer.from(block!.data, "base64");
+      assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+      assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+      assert.equal(wav.readUInt32LE(24), 16000);
+      assert.deepEqual([...wav.subarray(44)], [42, 0]);
+    }).pipe(
+      Effect.provideService(SpawnExecutableResolution, (command) =>
+        command === "ffmpeg" ? "/ffmpeg" : undefined,
+      ),
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(Uint8Array.of(42, 0)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      ),
+      Effect.provide(layerTest),
+    ),
   );
 
   it.effect.each([false, true])("negotiates WAV audio separately from images (%s)", (audio) =>
@@ -5036,7 +5448,7 @@ describe("AcpAdapter", () => {
           Exit.isFailure(yield* Effect.exit(t1.steer("Failed", { appContext: ctx("Note B") }))),
         );
         assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
-        yield* t1.steer("Retry Note B", { appContext: ctx("Note B") });
+        yield* t1.steer("/src/other.ts too", { appContext: ctx("Note B") });
         assert.include(steeredTexts.at(-1) ?? "", tag("Note B"));
         yield* t1.steer("After Note B", { appContext: ctx("Note B") });
         assert.equal(steeredTexts.at(-1), "After Note B");
@@ -5083,5 +5495,75 @@ describe("AcpAdapter", () => {
         yield* acp.thread.turn("Start native turn 4", { appContext: ctx("Note D") });
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("looks up each stdio MCP command once per session open, not for terminal env", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-mcp-paths");
+      const threadId = ThreadId.make("thread-acp-mcp-paths");
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-acp-mcp-paths"),
+        threadId,
+        providerSessionId: "mcp-session-acp-mcp-paths",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer paths-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: McpServerName.make("srv-1"),
+              transport: { type: "stdio", command: "srv1-bin", args: [], env: [] },
+            },
+            {
+              name: McpServerName.make("srv-missing"),
+              transport: { type: "stdio", command: "missing-bin", args: [], env: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "two-stdio-servers",
+        },
+      });
+      let lookups = 0;
+      const opened = yield* openAcpHarness({
+        instanceId,
+        threadId,
+        clientTerminals: {},
+      }).pipe(
+        Effect.provideService(SpawnExecutableResolution, (command) => {
+          lookups += 1;
+          return command === "missing-bin" ? undefined : `/resolved/${command}`;
+        }),
+      );
+
+      assert.equal(lookups, 2);
+      assert.deepEqual(
+        opened.runtimeInputs[0]?.mcpServers?.flatMap((server) =>
+          "command" in server && server.name !== "t3-code" ? [server.command] : [],
+        ),
+        ["/resolved/srv1-bin", "missing-bin"],
+      );
+      const controller = opened.controller();
+      const terminal = yield* controller.createTerminal({
+        sessionId: SESSION_ID,
+        command: process.execPath,
+        args: [
+          "-e",
+          "process.stdout.write(`${process.env.T3CODE_THREAD_ID}|${process.env.T3_ACP_MCP_AUTHORIZATION}`)",
+        ],
+      });
+      yield* controller.terminalWaitForExit({
+        sessionId: SESSION_ID,
+        terminalId: terminal.terminalId,
+      });
+      assert.equal(
+        (yield* controller.terminalOutput({
+          sessionId: SESSION_ID,
+          terminalId: terminal.terminalId,
+        })).output,
+        `${threadId}|Bearer paths-token`,
+      );
+    }).pipe(Effect.provide(layerTest)),
   );
 });

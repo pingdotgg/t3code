@@ -89,7 +89,7 @@ export const sourceControlMediaResponse = Effect.fn(
   let repository = asset.repository;
   if (repository === undefined) {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
-    const identity = yield* identities.resolve(asset.cwd);
+    const identity = yield* identities.resolve(asset.cwd).pipe(Effect.orElseSucceed(() => null));
     if (identity?.provider === media.definition.kind && identity.owner && identity.name) {
       repository = `${identity.owner}/${identity.name}`;
     }
@@ -99,7 +99,8 @@ export const sourceControlMediaResponse = Effect.fn(
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
   });
-  if (response === null) return HttpServerResponse.empty({ status: 502, headers });
+  // Where the server holds no credential for it, the client loads the URL as it would unproxied.
+  if (response === null) return HttpServerResponse.redirect(asset.url, { status: 302, headers });
   // It carries none of the upstream entity headers: a `content-length` with no body behind it
   // holds the connection open until the browser gives up on it.
   if (response.status >= 400) {
