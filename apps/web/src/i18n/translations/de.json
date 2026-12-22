@@ -3196,6 +3196,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "2aabcddd7a2b2a6b": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB über T3 Connect. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
+  "41bbc658cf19dbe0": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB für diese Verbindung. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
   "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",
   "7a852a806bf97a90": "Diese Umgebung war mit diesem Konto über T3 Connect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
