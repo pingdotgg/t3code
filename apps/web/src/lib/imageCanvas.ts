@@ -84,41 +84,89 @@ function iccProfileBytesAreDisplayP3(profile: Uint8Array): boolean {
   );
 }
 
+const PNG_CICP_PRIMARIES = new Set([1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 22]);
+const PNG_CICP_TRANSFERS = new Set([1, 4, 5, 6, 7, 8, 11, 13, 14, 15, 16, 17, 18]);
+
+function pngCicpIsSupported(bytes: Uint8Array, data: number): boolean {
+  return (
+    PNG_CICP_PRIMARIES.has(bytes[data]!) &&
+    PNG_CICP_TRANSFERS.has(bytes[data + 1]!) &&
+    bytes[data + 2] === 0 &&
+    bytes[data + 3] === 1
+  );
+}
+
 async function pngIsDisplayP3(bytes: Uint8Array<ArrayBuffer>, view: DataView): Promise<boolean> {
+  // PNG Third Edition gives a valid pre-PLTE cICP chunk precedence over iCCP regardless of order.
+  let sawPlte = false;
+  let sawCicp = false;
+  let sawIccp = false;
+  let iccpRange: readonly [number, number] | null = null;
   for (let offset = 8; offset + 8 <= bytes.length;) {
     const length = view.getUint32(offset);
     const type = view.getUint32(offset + 4);
     const data = offset + 8;
-    if (type === 0x49444154 || data + length > bytes.length) return false;
-    if (type === 0x63494350) return length >= 1 && bytes[data] === 12;
-    if (type === 0x69434350) {
+    if (type === 0x49444154 || data + length > bytes.length) break;
+    if (type === 0x504c5445) {
+      sawPlte = true;
+    } else if (type === 0x63494350 && !sawPlte && !sawCicp && length === 4) {
+      sawCicp = true;
+      if (pngCicpIsSupported(bytes, data)) return bytes[data] === 12;
+    } else if (type === 0x69434350 && !sawIccp) {
+      sawIccp = true;
       const nameEnd = bytes.subarray(data, data + Math.min(length, 80)).indexOf(0);
-      if (nameEnd < 0) return false;
-      const profile = await inflateIccProfile(bytes.slice(data + nameEnd + 2, data + length));
-      return profile !== null && iccProfileBytesAreDisplayP3(profile);
+      if (nameEnd > 0 && nameEnd + 2 <= length && bytes[data + nameEnd + 1] === 0) {
+        iccpRange = [data + nameEnd + 2, data + length];
+      }
     }
     offset = data + length + 4;
   }
-  return false;
+  if (!iccpRange) return false;
+  const profile = await inflateIccProfile(bytes.slice(iccpRange[0], iccpRange[1]));
+  return profile !== null && iccProfileBytesAreDisplayP3(profile);
 }
 
 const JPEG_ICC_SIGNATURE = "ICC_PROFILE\0";
 
 function jpegIsDisplayP3(bytes: Uint8Array, view: DataView): boolean {
   const segments: Uint8Array[] = [];
-  for (let offset = 2; offset + 4 <= bytes.length && bytes[offset] === 0xff;) {
+  let count = 0;
+  let found = 0;
+  for (let offset = 2; offset + 2 <= bytes.length && bytes[offset] === 0xff;) {
     const marker = bytes[offset + 1]!;
+    if (marker === 0xff) {
+      offset += 1;
+      continue;
+    }
     if (marker === 0xda || marker === 0xd9) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+      offset += 2;
+      continue;
+    }
+    if (offset + 4 > bytes.length) break;
     const length = view.getUint16(offset + 2);
     const end = offset + 2 + length;
     if (length < 2 || end > bytes.length) break;
     const signature = String.fromCharCode(...bytes.subarray(offset + 4, offset + 16));
-    if (marker === 0xe2 && signature === JPEG_ICC_SIGNATURE) {
-      segments.push(bytes.subarray(offset + 18, end));
+    if (marker === 0xe2 && end > offset + 18 && signature === JPEG_ICC_SIGNATURE) {
+      // ICC.1 Annex B.4 allows chunks in any order; place each by its 1-based sequence number.
+      const sequence = bytes[offset + 16]!;
+      const total = bytes[offset + 17]!;
+      if (
+        sequence >= 1 &&
+        sequence <= total &&
+        (count === 0 || total === count) &&
+        !segments[sequence - 1]
+      ) {
+        count = total;
+        segments[sequence - 1] = bytes.subarray(offset + 18, end);
+        found += 1;
+        if (found === count) break;
+      }
     }
     offset = end;
   }
-  if (segments.length === 0) return false;
+  if (count === 0 || found < count) return false;
   const profile = new Uint8Array(segments.reduce((total, segment) => total + segment.length, 0));
   let offset = 0;
   for (const segment of segments) {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- main-module detection compares realpathSync of argv[1] at import time, before any runtime exists
 import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 

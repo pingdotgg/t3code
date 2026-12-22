@@ -23,19 +23,19 @@ export function FilePasswordPrompt(props: {
       <View className="w-full max-w-sm gap-3">
         <Text accessibilityLiveRegion="polite" className="text-center text-foreground">
           {props.incorrect
-            ? gt("Incorrect password. Try again.")
-            : gt("This file requires a password.")}
+            ? gt`Incorrect password. Try again.`
+            : gt`This file requires a password.`}
         </Text>
         <SecretTextInput
-          accessibilityLabel={gt("File password")}
-          placeholder={gt("File password")}
+          accessibilityLabel={gt`File password`}
+          placeholder={gt`File password`}
           value={password}
           editable
           onChangeText={setPassword}
           onSubmitEditing={submit}
         />
         <Button
-          label={gt("Unlock")}
+          label={gt`Unlock`}
           disabled={password.length === 0}
           onPress={() => submit(password)}
         />
