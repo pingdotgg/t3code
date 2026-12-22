@@ -227,8 +227,8 @@ export function planPullRequestActivityRead(input: {
       marker,
       attempt: {
         key: input.key,
-        updatedAt,
-        baselineUpdatedAt: attemptMatches ? attempt.baselineUpdatedAt : activity.updatedAt,
+        updatedAt: attempt?.updatedAt ?? updatedAt,
+        baselineUpdatedAt: attempt?.baselineUpdatedAt ?? activity.updatedAt,
         pendingObserved: true,
       },
       refresh: false,
@@ -241,6 +241,21 @@ export function planPullRequestActivityRead(input: {
         return { marker: { key: input.key, updatedAt }, attempt: null, refresh: false };
       }
       return { marker, attempt, refresh: false };
+    }
+    if (
+      attempt !== null &&
+      (attempt.pendingObserved || activity.updatedAt !== attempt.baselineUpdatedAt)
+    ) {
+      return {
+        marker: { key: input.key, updatedAt: attempt.updatedAt },
+        attempt: {
+          key: input.key,
+          updatedAt,
+          baselineUpdatedAt: activity.updatedAt,
+          pendingObserved: false,
+        },
+        refresh: true,
+      };
     }
     if (marker === null) {
       return { marker: { key: input.key, updatedAt }, attempt: null, refresh: false };
@@ -259,8 +274,17 @@ export function planPullRequestActivityRead(input: {
   if (attemptMatches) {
     return { marker, attempt, refresh: false };
   }
-  if (marker === null) {
-    return { marker: null, attempt: null, refresh: false };
+  if (marker === null && attempt === null) {
+    return {
+      marker: null,
+      attempt: {
+        key: input.key,
+        updatedAt,
+        baselineUpdatedAt: activity.updatedAt,
+        pendingObserved: false,
+      },
+      refresh: false,
+    };
   }
   return {
     marker,

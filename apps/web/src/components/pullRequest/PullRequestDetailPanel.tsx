@@ -943,7 +943,8 @@ export function PullRequestDetailPanel({
   }, [activityRevalidations]);
   useLiveRefresh(
     () => {
-      if (!detailQuery.isPending) detailQuery.refresh();
+      if (detailQuery.isPending) return false;
+      detailQuery.refresh();
     },
     { key: `pull-request:${environmentId}:${pullRequestKey}` },
   );

@@ -1328,6 +1328,146 @@ describe("planPullRequestActivityRead", () => {
     });
     expect(hidden).toEqual({ marker, attempt: null, refresh: false });
   });
+
+  it("refreshes a newer revision that arrives while an earlier activity read is pending", () => {
+    const revA = "2026-12-01T00:00:00Z";
+    const revB = "2026-12-01T01:00:00Z";
+    const revC = "2026-12-01T02:00:00Z";
+    const startB = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revB,
+      marker: { key, updatedAt: revA },
+      attempt: null,
+      activity: settled,
+    });
+    const pendingB = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revB,
+      marker: startB.marker,
+      attempt: startB.attempt,
+      activity: { ...settled, isPending: true, updatedAt: 100 },
+    });
+    const revCArrives = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revC,
+      marker: pendingB.marker,
+      attempt: pendingB.attempt,
+      activity: { ...settled, isPending: true, updatedAt: 150 },
+    });
+    expect(revCArrives.attempt).toEqual({
+      key,
+      updatedAt: revB,
+      baselineUpdatedAt: 100,
+      pendingObserved: true,
+    });
+    expect(revCArrives.refresh).toBe(false);
+
+    const revBSettles = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revC,
+      marker: revCArrives.marker,
+      attempt: revCArrives.attempt,
+      activity: { ...settled, updatedAt: 200 },
+    });
+    expect(revBSettles).toEqual({
+      marker: { key, updatedAt: revB },
+      attempt: {
+        key,
+        updatedAt: revC,
+        baselineUpdatedAt: 200,
+        pendingObserved: false,
+      },
+      refresh: true,
+    });
+
+    // Same ordering when no prior read marker existed yet.
+    const coldRevB = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revB,
+      marker: null,
+      attempt: null,
+      activity: { isPending: true, isSuccess: false, hasData: false, updatedAt: 0 },
+    });
+    const coldRevC = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revC,
+      marker: coldRevB.marker,
+      attempt: coldRevB.attempt,
+      activity: { isPending: true, isSuccess: false, hasData: false, updatedAt: 0 },
+    });
+    const coldBSettles = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: revC,
+      marker: coldRevC.marker,
+      attempt: coldRevC.attempt,
+      activity: { ...settled, updatedAt: 200 },
+    });
+    expect(coldBSettles).toEqual({
+      marker: { key, updatedAt: revB },
+      attempt: {
+        key,
+        updatedAt: revC,
+        baselineUpdatedAt: 200,
+        pendingObserved: false,
+      },
+      refresh: true,
+    });
+  });
+
+  it("retains the initial revision when activity has never loaded and refreshes the next revision", () => {
+    const rev1 = "2026-12-01T00:00:00Z";
+    const rev2 = "2026-12-01T01:00:00Z";
+    const failure = {
+      isPending: false,
+      isSuccess: false,
+      hasData: false,
+      updatedAt: 0,
+    };
+    const initial = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev1,
+      marker: null,
+      attempt: null,
+      activity: failure,
+    });
+    expect(initial).toEqual({
+      marker: null,
+      attempt: { key, updatedAt: rev1, baselineUpdatedAt: 0, pendingObserved: false },
+      refresh: false,
+    });
+
+    const unchanged = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev1,
+      marker: initial.marker,
+      attempt: initial.attempt,
+      activity: failure,
+    });
+    expect(unchanged).toEqual({ marker: null, attempt: initial.attempt, refresh: false });
+
+    const nextRevision = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: rev2,
+      marker: unchanged.marker,
+      attempt: unchanged.attempt,
+      activity: failure,
+    });
+    expect(nextRevision).toEqual({
+      marker: null,
+      attempt: { key, updatedAt: rev2, baselineUpdatedAt: 0, pendingObserved: false },
+      refresh: true,
+    });
+  });
 });
 
 describe("shouldRefreshPullRequestActivityRead", () => {
