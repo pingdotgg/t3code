@@ -1608,6 +1608,25 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "    (my_app 0.1.0) lib/my dir/x.ex:3: MyApp.run/0",
+      ["lib/my dir/x.ex:3", "lib/my", "dir/x.ex:3"],
+    ],
+    // The closing parenthesis may belong to a folder's name instead.
+    [
+      "(see 1) My Project/src.ts:3",
+      ["1) My Project/src.ts:3", "My Project/src.ts:3", "Project/src.ts:3"],
+    ],
+  ])("offers the spaced paths around leading parentheses in %j", (line, inner) => {
+    expect(innerTexts(extractTerminalLinks(line)[0]!)).toEqual(inner);
+  });
+
+  it("offers few paths to look up on a row of parenthesised groups", () => {
+    const [link] = extractTerminalLinks(`${"() ".repeat(1000)}lib/my dir/x.ex:3`);
+    expect(innerTexts(link!).length).toBeLessThan(5);
+  });
+
+  it.each([
     ["deploy.sh:2: command not found: foo_missing_cmd", "deploy.sh:2"],
     ["build.zsh:2: parse error near `\\n'", "build.zsh:2"],
     ["setup.bash:2: command not found: foo_missing_cmd", "setup.bash:2"],
