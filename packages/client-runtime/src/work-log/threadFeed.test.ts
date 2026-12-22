@@ -450,6 +450,70 @@ it("folds settled subagent wakes into the response that launched them", () => {
   expect(rows.some((row) => row.id.includes("final"))).toBe(true);
 });
 
+it("keeps a long answer visible when a delegated task wakes the run after it", () => {
+  const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
+  const inRun = (run: string, item: OrchestrationV2TurnItem) => ({
+    ...item,
+    runId: RunId.make(run),
+  });
+  const reply = (id: string, run: string, second: number, ordinal: number, text: string) =>
+    inRun(run, {
+      ...assistantMessage(at(second)),
+      ...base(id, at(second), ordinal),
+      messageId: MessageId.make(id),
+      text,
+    });
+  const work = (id: string, second: number, ordinal: number) =>
+    inRun("wake", { ...command(at(second)), ...base(id, at(second), ordinal) });
+  const feed = buildThreadFeed(
+    [
+      userMessage(at(1)),
+      command(at(2)),
+      {
+        ...base("child-review", at(2), 2),
+        type: "subagent",
+        subagentId: NodeId.make("review"),
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        childThreadId: ThreadId.make("thread-review"),
+        prompt: "review",
+        result: null,
+      } satisfies OrchestrationV2TurnItem,
+      reply(
+        "summary",
+        "run-1",
+        3,
+        3,
+        "### What changes for US tenants\n\n- Calling hours now have a default window.\n- Launches refuse to start without a valid timezone.\n- Sports drops the old regional copy.",
+      ),
+      inRun("wake", {
+        ...base("review-done", at(10), 4),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("review")] },
+        outcome: "completed",
+        summary: "Subagent finished",
+      }),
+      work("check-size", 11, 5),
+      work("read-logs", 12, 6),
+      reply("status", "wake", 13, 7, "The review approved the PR. Checking the test logs now."),
+    ].map((item, index) => projected(item, index)),
+  );
+  const ids = deriveThreadFeedPresentation(
+    feed,
+    {
+      runId: RunId.make("wake"),
+      status: "completed",
+      startedAt: at(10),
+      completedAt: at(13),
+    },
+    new Set(),
+  ).map((entry) => entry.id);
+  expect(ids.some((id) => id.includes("summary"))).toBe(true);
+  expect(ids.some((id) => id.includes("status"))).toBe(true);
+  expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
+});
+
 it.each(["/compact", "Continue"])(
   "keeps a completed compaction divider visible while other settled work folds for %s",
   (promptText) => {
@@ -529,6 +593,56 @@ it("keeps only the latest compaction divider visible when a turn that compacted 
   expect(compactionsIn(collapsed)).toEqual([90_000]);
   expect(compactionsIn(deriveThreadFeedPresentation(feed, latestRun, new Set([runId])))).toEqual([
     100_000, 90_000,
+  ]);
+});
+
+it("collapses adjacent non-failed compaction rows in the same run", () => {
+  const compact = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+    projected(
+      {
+        ...base(id, "2026-06-20T00:00:03.000Z", ordinal),
+        type: "compaction" as const,
+        driver: ProviderDriverKind.make("claude"),
+        status,
+      },
+      ordinal,
+    );
+  const run = {
+    runId,
+    status: "running" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: null,
+  };
+  const statuses = (items: Parameters<typeof buildThreadFeed>[0], zen = false) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), ...items]),
+      run,
+      new Set(),
+      new Set(),
+      run.startedAt,
+      false,
+      undefined,
+      zen ? { toolCallVisibility: "zen", revealedMessageId: null } : undefined,
+    ).flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities.flatMap(({ projectedItem: { item } }) =>
+            item.type === "compaction" ? [item.status] : [],
+          )
+        : [],
+    );
+
+  expect(statuses([compact("c1", 1, "completed"), compact("c2", 2, "running")])).toEqual([
+    "running",
+  ]);
+  expect(
+    statuses(
+      [compact("c1", 1, "completed"), projected(command(), 2), compact("c2", 3, "running")],
+      true,
+    ),
+  ).toEqual(["running"]);
+  expect(statuses([compact("c1", 1, "failed"), compact("c2", 2, "running")])).toEqual([
+    "failed",
+    "running",
   ]);
 });
 
@@ -1098,6 +1212,30 @@ describe("buildThreadFeed", () => {
       expect(activity.getFullDetail()).toContain(threadId);
     },
   );
+
+  it("labels a retry row by its attempt and outcome instead of its stale message", () => {
+    const message = "You've used today's free messages.";
+    const activityFor = (status: "running" | "completed") =>
+      buildThreadFeed([
+        projected(
+          {
+            ...base("item-retry", "2026-06-20T00:00:03.000Z", 2),
+            type: "error",
+            status,
+            title: status === "running" ? "Provider retry" : "Provider recovered",
+            failure: { class: "usage_limit", message, code: null, retryable: true },
+            retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+          },
+          0,
+        ),
+      ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))[0]!;
+
+    const running = activityFor("running");
+    expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    const recovered = activityFor("completed");
+    expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
+  });
 
   it("names the fold that hides a progress message, with or without a run", () => {
     const middle = {
@@ -1854,7 +1992,7 @@ describe("buildThreadFeed", () => {
       );
     const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
       const row = rows.find((entry) => entry.type === "thinking");
-      return row?.type === "thinking" ? row.label : undefined;
+      return row?.type === "thinking" && row.waitingOnSubagents ? row.label : undefined;
     };
     expect(present([]).map((row) => row.type)).toEqual(["message", "activity-group", "run-fold"]);
     expect(thinkingLabel(present([], "zen"))).toBe("Waiting on 2 subagents");
