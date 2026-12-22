@@ -485,8 +485,11 @@ export default function DiffPanel({
     requestedRepositoryPath !== activeCwd &&
     savedGitRepository === undefined;
   const repositoryPartial = repositoriesData?.truncated === true;
+  // Drafts have no projection. A saved thread can also list repositories changed by a turn.
+  const waitingForRepositoryStructure = threadRef !== null && retainedRepositoryStructure === null;
   const repositoryMissing =
     repositoryUnavailable &&
+    !waitingForRepositoryStructure &&
     repositoriesQuery.isSuccess &&
     !repositoriesQuery.isPending &&
     !repositoryPartial &&
@@ -905,7 +908,9 @@ export default function DiffPanel({
       ? checkpointDiffData
       : preview;
   const isLoadingSelectedPatch =
-    (isGitSelection && repositoryPending) ||
+    (isGitSelection &&
+      (repositoryPending ||
+        (repositoryUnresolved && waitingForRepositoryStructure && !repositoryNotice))) ||
     (selectedPatchQuery.isPending &&
       (selectedPatchData === null ||
         (isGitSelection &&
