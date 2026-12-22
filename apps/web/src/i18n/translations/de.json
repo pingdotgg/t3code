@@ -23895,7 +23895,7 @@
   "baef6ea15dbe8221": "Der Thread konnte nicht an diesen Rechner angeheftet werden",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": [["environment"], " für die automatische Rechnerauswahl verwenden"],
-  "a0c7af8a419328b4": "Neue Threads in gemeinsamen Projekten starten auf dem Rechner mit der meisten freien CPU und dem meisten freien Speicher, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
+  "371d0d8dee69802d": "Neue Threads in gemeinsamen Projekten werden nach Größe, freier CPU, freiem Speicher und den bereits laufenden Threads auf die Rechner verteilt, gewichtet nach der Präferenz jedes Rechners. Schaltest du einen Rechner aus, ist er nur noch manuell wählbar, und die Threads, die Auto dort gestartet hat, ziehen auf einen anderen Rechner um; Threads, die du selbst dort gestartet hast, bleiben.",
   "b34bb790e2673ed6": "Profil",
   "9da6536d88c81f79": "Profil hinzufügen",
   "f22bb8631f47ffde": "Die ausgewählten Umgebungen haben unterschiedliche Profile. Beim Speichern werden alle durch die hier gezeigten Profile ersetzt.",
