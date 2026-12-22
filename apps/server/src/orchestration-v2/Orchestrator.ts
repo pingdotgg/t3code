@@ -142,6 +142,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -19403,6 +19404,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  // Caps crash loops when a client resends a message whose planning kills the server.
+  const MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS = 3;
+  const withScopedCommandMetrics = <A, E, R, Args extends ReadonlyArray<unknown>>(
+    effect: Effect.Effect<A, E, R | Scope.Scope>,
+    command: DispatchCommand,
+    ..._rest: Args
+  ) => withCommandMetrics(Effect.scoped(effect), command);
+
   /**
    * `cascadeIds` are the live threads a command cascades to, read under their locks: side chats and
    * subagents for a delete, side chats for an archive or unarchive.
@@ -19412,7 +19421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
-  ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+  ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error, Scope.Scope> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
       command.type === "message.dispatch" ||
@@ -19440,6 +19449,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    if (command.type === "message.dispatch") {
+      const startedAt = yield* DateTime.now;
+      const attemptCount = yield* commandReceipts
+        .recordDispatchAttempt({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          commandType: command.type,
+          updatedAt: startedAt,
+        })
+        .pipe(mapDispatchError(command));
+      // Cleared on any normal exit; only a process crash leaves the count for the next restart.
+      yield* Effect.addFinalizer(() =>
+        commandReceipts.clearDispatchAttempt(command.commandId).pipe(Effect.ignore),
+      );
+      if (attemptCount > MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS) {
+        const detail =
+          "This message could not be sent because processing it repeatedly crashed the server.";
+        yield* Effect.logWarning("Rejecting message dispatch after repeated server crashes", {
+          commandId: command.commandId,
+          threadId: command.threadId,
+          commandType: command.type,
+          attemptCount,
+        });
+        const receipt = yield* eventSink
+          .commitRejectedCommand({
+            commandId: command.commandId,
+            threadId: command.threadId,
+            commandType: command.type,
+            rejectedAt: startedAt,
+            error: detail,
+          })
+          .pipe(mapDispatchError(command));
+        return yield* replayCommandReceipt(command, receipt);
+      }
+      yield* attemptCount > 1
+        ? Effect.logWarning("Retrying message dispatch after interrupted attempt", {
+            commandId: command.commandId,
+            threadId: command.threadId,
+            commandType: command.type,
+            attemptCount,
+          })
+        : Effect.logInfo("Starting message dispatch", {
+            commandId: command.commandId,
+            threadId: command.threadId,
+            commandType: command.type,
+          });
     }
 
     // Recheck under the lock; the user may have raised modes since sender preflight.
@@ -19770,7 +19827,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       storedEvents: committed.storedEvents,
       ...(committed.committed ? {} : { replayed: true as const }),
     } satisfies OrchestratorV2DispatchResult;
-  }, withCommandMetrics);
+  }, withScopedCommandMetrics);
 
   // Before releasing the thread lock, an accepted Stop must invalidate waiting retries, and a
   // committed move must drop the launch failure of the workspace it left.

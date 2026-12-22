@@ -47,6 +47,17 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
       Option.Option<OrchestrationCommandReceipt>,
       OrchestrationCommandReceiptRepositoryError
     >;
+
+    readonly recordDispatchAttempt: (input: {
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: string;
+      readonly updatedAt: IsoDateTime;
+    }) => Effect.Effect<number, OrchestrationCommandReceiptRepositoryError>;
+
+    readonly clearDispatchAttempt: (
+      input: GetByCommandIdInput,
+    ) => Effect.Effect<void, OrchestrationCommandReceiptRepositoryError>;
   }
 >()("t3/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
 
@@ -156,10 +167,41 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
+  const recordDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["recordDispatchAttempt"] =
+    (input) =>
+      sql<{ readonly attempt_count: number }>`
+        INSERT INTO orchestration_command_dispatch_attempts (
+          command_id, thread_id, command_type, attempt_count, updated_at
+        )
+        VALUES (${input.commandId}, ${input.threadId}, ${input.commandType}, 1, ${input.updatedAt})
+        ON CONFLICT(command_id) DO UPDATE SET
+          attempt_count = attempt_count + 1,
+          updated_at = excluded.updated_at
+        RETURNING attempt_count
+      `.pipe(
+        Effect.map((rows) => rows[0]?.attempt_count ?? 1),
+        Effect.mapError(
+          toPersistenceSqlError(
+            "OrchestrationCommandReceiptRepository.recordDispatchAttempt:query",
+          ),
+        ),
+      );
+
+  const clearDispatchAttempt: OrchestrationCommandReceiptRepository["Service"]["clearDispatchAttempt"] =
+    (input) =>
+      sql`DELETE FROM orchestration_command_dispatch_attempts WHERE command_id = ${input.commandId}`.pipe(
+        Effect.asVoid,
+        Effect.mapError(
+          toPersistenceSqlError("OrchestrationCommandReceiptRepository.clearDispatchAttempt:query"),
+        ),
+      );
+
   return {
     insertIfAbsent,
     upsert,
     getByCommandId,
+    recordDispatchAttempt,
+    clearDispatchAttempt,
   } satisfies OrchestrationCommandReceiptRepository["Service"];
 });
 
