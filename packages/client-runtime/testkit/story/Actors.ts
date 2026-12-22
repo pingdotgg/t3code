@@ -204,6 +204,13 @@ export const Relay = {
     );
   },
 
+  /** What the app does on a start where nobody is signed in. */
+  startSignedOut(): StoryStep {
+    return doStep("start without a cloud account", (state) =>
+      state.registry().removeRelayEnvironments({ keepRemovals: true }),
+    );
+  },
+
   refreshDiscovery(): StoryStep {
     return doStep("refresh relay discovery", (state) => state.discovery().refresh);
   },

@@ -66,6 +66,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** Nobody asked for this pairing: an environment saved or removed on this device stays as it is. */
+  readonly adopt?: boolean;
 }
 
 export interface SshConnectionInput {
@@ -241,7 +243,8 @@ const registerPairingConnection = Effect.fn(
   const registration = yield* preparePairingRegistration(input);
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
-  if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+  const adopt = input.adopt === true ? { adopt: "linked" as const } : {};
+  if (!(yield* registry.register(registration, { knownAddressOnly, ...adopt }))) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);

@@ -94,7 +94,9 @@ export class ConnectionRegistrationStore extends Context.Service<
       environmentId: EnvironmentId,
       enabled: boolean,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
-    readonly forgetRemoved: Effect.Effect<void, ConnectionPersistenceError>;
+    readonly forgetRemoved: (
+      except: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setPinned: (
       environmentId: EnvironmentId,
       pinned: boolean,

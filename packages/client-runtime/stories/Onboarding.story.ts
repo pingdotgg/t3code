@@ -55,6 +55,47 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
     },
   );
 
+  it.effect("connects to the environments a paired one links to, except those removed here", () => {
+    const paired = Story.Host.define("env-paired", {
+      label: "Paired",
+      httpBaseUrl: "https://paired.example.test",
+    });
+    const fullAccess = Story.Host.define("env-linked-full", {
+      label: "Linked",
+      httpBaseUrl: "https://linked.example.test",
+    });
+    const limited = Story.Host.define("env-linked-limited", {
+      label: "Limited",
+      httpBaseUrl: "https://limited.example.test",
+    });
+
+    return Story.make({
+      name: "linked-environments-adoption",
+      hosts: [paired, fullAccess, limited],
+    })(
+      Onboarding.linkEnvironments(paired, [
+        { host: fullAccess, access: "full-access" },
+        { host: limited, access: "auto" },
+      ]),
+      Story.Client.pair(paired),
+      Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+      Story.advance("1 minute"),
+      Story.Client.awaitConnected(fullAccess),
+      Onboarding.expectTokenExchangeRequest(fullAccess, {
+        subjectToken: "linked-code-env-linked-full",
+      }),
+      Connection.expectEntry(limited, { present: false }),
+
+      Story.Client.remove(fullAccess),
+      Story.Client.restart(),
+      Story.Relay.startSignedOut(),
+      Story.Client.awaitConnected(paired, { minGeneration: 1 }),
+      Story.advance("1 minute"),
+      Story.settle(12),
+      Connection.expectEntry(fullAccess, { present: false }),
+    );
+  });
+
   it.effect(
     "blocks pairing for protocol-incompatible, hijacked, or 401-rejected hosts while allowing self-updatable outdated hosts",
     () => {

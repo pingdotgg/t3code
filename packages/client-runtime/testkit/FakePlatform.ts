@@ -319,9 +319,10 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (enabled) disabledEnvs.delete(environmentId);
               else disabledEnvs.add(environmentId);
             }),
-          forgetRemoved: Effect.sync(() => {
-            removedEnvs.clear();
-          }),
+          forgetRemoved: (except) =>
+            Effect.sync(() => {
+              for (const id of removedEnvs) if (!except.includes(id)) removedEnvs.delete(id);
+            }),
           setPinned: (environmentId, pinned) =>
             Effect.sync(() => {
               if (pinned) pinnedEnvs.add(environmentId);
