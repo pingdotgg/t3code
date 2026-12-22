@@ -2709,9 +2709,16 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
   );
 
   it.effect.each([
-    { card: "an approval", toolName: "Bash", toolInput: { command: "echo probe" } },
+    { card: "an approval", run: "its run", toolName: "Bash", toolInput: { command: "echo probe" } },
+    {
+      card: "an approval",
+      run: "a user's run that starts first",
+      toolName: "Bash",
+      toolInput: { command: "echo probe" },
+    },
     {
       card: "a question",
+      run: "its run",
       toolName: "AskUserQuestion",
       toolInput: {
         questions: [
@@ -2727,7 +2734,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         ],
       },
     },
-  ])("asks for $card in the run of a turn Claude started on its own", ({ toolName, toolInput }) =>
+  ])("a turn Claude started on its own asks for $card in $run", ({ run, toolName, toolInput }) =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
       yield* h.startTurn("Start the build.");
@@ -2744,12 +2751,23 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         .requestToolPermission({ toolName, toolInput, toolUseID })
         .pipe(Effect.forkScoped);
       yield* h.awaitContinuation(1);
-      yield* h.startWakeTurn(undefined, { attemptId: RunAttemptId.make("attempt-wake") });
+      const attemptId = RunAttemptId.make("attempt-next");
+      if (run === "its run") yield* h.startWakeTurn(undefined, { attemptId });
+      else yield* h.startTurn("And the tests?", { attemptId });
       const request = yield* Effect.raceFirst(
         h.harness.awaitRequest(),
         Fiber.join(answer).pipe(Effect.map((refused) => assert.fail(JSON.stringify(refused)))),
       );
-      assert.equal(request.providerTurnId, h.lastProviderTurn().id);
+      const turn = h.lastProviderTurn();
+      assert.equal(request.providerTurnId, turn.id);
+      // T3 stores a turn's request only after it knows the turn.
+      const events = h.harness.events();
+      assert.isBelow(
+        events.findIndex(
+          (e) => e.type === "provider_turn.updated" && e.providerTurn.id === turn.id,
+        ),
+        events.findIndex((e) => e.type === "runtime_request.updated"),
+      );
       yield* h.runtime.respondToRuntimeRequest({
         requestId: request.id,
         ...(toolName === "Bash"

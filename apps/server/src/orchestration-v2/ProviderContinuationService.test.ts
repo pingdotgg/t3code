@@ -610,7 +610,11 @@ describe("ProviderContinuationService", () => {
         const statuses = orchestrator
           .getThreadProjection(threadId)
           .pipe(Effect.map(({ runs }) => runs.map((run) => run.status)));
-        while ((yield* statuses)[1] === "queued") yield* requests.settled!(threadId)!;
+        while (true) {
+          const nextRun = requests.settled!(threadId)!;
+          if ((yield* statuses)[1] !== "queued") break;
+          yield* nextRun;
+        }
         assert.deepEqual(yield* statuses, ["completed", "starting", "queued"]);
       }).pipe(Effect.provide(harnessLayer("continuation-queued-wake")), Effect.scoped),
   );

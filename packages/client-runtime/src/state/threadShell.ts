@@ -14,6 +14,7 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
+import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
@@ -179,14 +180,8 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
   ) {
     return null;
   }
-  const request = requestOf(thread);
-  // A link card still asks the user after the run that posted it ends. So does a background agent
-  // that waits for an approval.
-  const outlivesRun =
-    thread.pendingRuntimeRequest?.userOnly === true ||
-    (request === "approval" && (thread.runningSubagentCount ?? 0) > 0);
   return (
-    (isChildRunLive(thread) || outlivesRun ? request : null) ??
+    (isChildRunLive(thread) || requestOutlivesRun(thread) ? requestOf(thread) : null) ??
     (waitsOnUser(thread) ? "user_input" : null)
   );
 }
