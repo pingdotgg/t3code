@@ -55,12 +55,50 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
   return prefix ? `${prefix}/${branch}` : branch;
 }
 
+const BRANCH_FROM_TITLE_MAX_LENGTH = 40;
+
+/** Names a branch after a title, cut after a whole word. Null when the title has letters that the name would lose. */
+export function branchNameFromTitle(title: string): string | null {
+  const letters = foldLatinDiacritics(title).toLowerCase().match(/\p{L}/gu);
+  if (!letters?.every((letter) => /[a-z]/.test(letter))) return null;
+  const name = sanitizeBranchFragment(title).replaceAll("/", "-");
+  if (name.length <= BRANCH_FROM_TITLE_MAX_LENGTH) return name;
+  return name
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH + 1)
+    .replace(/-[^-]*$/, "")
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH);
+}
+
 export function sanitizeFeatureBranchName(raw: string): string {
   const sanitized = sanitizeBranchFragment(raw);
   return sanitized.includes("/") ? sanitized : `feature/${sanitized}`;
 }
 
 const AUTO_FEATURE_BRANCH_FALLBACK = "feature/update";
+
+// `base-N` is taken by any ref nested under it, so index those parents once instead of rescanning per suffix.
+function nestedRefParentsUnder(refNames: ReadonlySet<string>, base: string): Set<string> {
+  const parents = new Set<string>();
+  for (const refName of refNames) {
+    if (!refName.startsWith(base)) continue;
+    const slash = refName.indexOf("/", base.length);
+    if (slash !== -1) parents.add(refName.slice(0, slash));
+  }
+  return parents;
+}
+
+export function resolveBranchNameSuffix(
+  existingRefs: ReadonlySet<string>,
+  base: string,
+  isLeaf = true,
+): string {
+  const nestedParents = isLeaf ? nestedRefParentsUnder(existingRefs, base) : undefined;
+  let candidate = base;
+  for (let suffix = 2; existingRefs.has(candidate) || nestedParents?.has(candidate); suffix++) {
+    candidate = `${base}-${suffix}`;
+  }
+  return candidate;
+}
 
 export function resolveAutoFeatureBranchName(
   existingBranchNames: readonly string[],
@@ -70,24 +108,13 @@ export function resolveAutoFeatureBranchName(
   const resolvedBase = sanitizeFeatureBranchName(
     preferred && preferred.length > 0 ? preferred : AUTO_FEATURE_BRANCH_FALLBACK,
   );
-  const existingNames = existingBranchNames.map((refName) => refName.toLowerCase());
-  const existingRefs = new Set(existingNames);
+  const existingRefs = new Set(existingBranchNames.map((refName) => refName.toLowerCase()));
   const parts = resolvedBase.split("/");
   let resolved = "";
 
   for (const [index, part] of parts.entries()) {
     const base = resolved ? `${resolved}/${part}` : part;
-    let candidate = base;
-    let suffix = 2;
-    while (
-      existingRefs.has(candidate) ||
-      (index === parts.length - 1 &&
-        existingNames.some((refName) => refName.startsWith(`${candidate}/`)))
-    ) {
-      candidate = `${base}-${suffix}`;
-      suffix += 1;
-    }
-    resolved = candidate;
+    resolved = resolveBranchNameSuffix(existingRefs, base, index === parts.length - 1);
   }
 
   return resolved;
@@ -265,13 +292,24 @@ function* gitConfigLines(configText: string) {
   if (pending.length > 0 && !quoted) yield pending;
 }
 
+// Mirrors Git's parse_value: unquoted whitespace is dropped at the edges and written as one
+// space per character between other characters, which includes `""` and escapes.
 function parseGitConfigValue(raw: string): string {
   let out = "";
+  let pendingSpaces = 0;
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
+    if (!quoted && GIT_WHITESPACE.has(char)) {
+      if (out.length > 0) pendingSpaces += 1;
+      continue;
+    }
+    if (!quoted && (char === "#" || char === ";")) break;
+    out += " ".repeat(pendingSpaces);
+    pendingSpaces = 0;
     if (char === "\\" && index + 1 < raw.length) {
-      out += raw[index + 1];
+      const escape = raw[index + 1]!;
+      out += escape === "t" ? "\t" : escape === "n" ? "\n" : escape === "b" ? "\b" : escape;
       index += 1;
       continue;
     }
@@ -279,27 +317,26 @@ function parseGitConfigValue(raw: string): string {
       quoted = !quoted;
       continue;
     }
-    if (!quoted && (char === "#" || char === ";")) break;
     out += char;
   }
-  return trimGitWhitespace(out);
+  return out;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-function trimGitWhitespace(value: string, side: "both" | "start" = "both"): string {
+// Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
+function trimGitWhitespaceStart(value: string): string {
   let start = 0;
-  let end = value.length;
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-  if (side === "start") return value.slice(start);
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
-  return value.slice(start, end);
+  while (start < value.length && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  return value.slice(start);
 }
 
 const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
-  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(value);
+  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(
+    trimGitWhitespaceStart(value),
+  );
   if (numeric === null) return false;
   const digits = numeric[2]!;
   const magnitude = digits.startsWith("0x")
@@ -318,13 +355,13 @@ export function isBareGitConfig(configText: string): boolean {
   for (const rawLine of gitConfigLines(configText)) {
     let line = rawLine.trim();
     // Git accepts the first setting on the section header's own line.
-    const header = /^\[\s*([^\]]*?)\s*\](.*)$/.exec(line);
+    const header = /^\[\s*([^\]]*?)\s*\](.*)$/s.exec(line);
     if (header !== null) {
       inCore = header[1]!.toLowerCase() === "core";
       line = header[2]!.trim();
     }
     if (!inCore) continue;
-    const match = /^bare\s*(?:=(.*)|[#;].*)?$/i.exec(line);
+    const match = /^bare\s*(?:=(.*)|[#;].*)?$/is.exec(line);
     if (match === null) continue;
     const value = match[1] === undefined ? "true" : parseGitConfigValue(match[1]).toLowerCase();
     bare = isTrueGitConfigValue(value);
@@ -336,14 +373,14 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
   const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine, "start");
+    let line = trimGitWhitespaceStart(rawLine);
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
     const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!, "start");
+      line = trimGitWhitespaceStart(header[3]!);
     } else if (line.startsWith("[")) {
       section = null;
       continue;
@@ -360,7 +397,9 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
       if (url.length > 0) fetchUrls.set(section, url);
     }
   }
-  return fetchUrls.get("origin") ?? fetchUrls.values().next().value ?? null;
+  const url = fetchUrls.get("origin") ?? fetchUrls.values().next().value;
+  // Git keeps a whitespace-only URL, but it names no repository and would key unrelated projects alike.
+  return url === undefined || trimGitWhitespaceStart(url).length === 0 ? null : url;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
@@ -368,13 +407,30 @@ function foldRefSearchText(value: string): string {
   return value.toLowerCase().replace(/ς/g, "σ");
 }
 
+export function refSearchMatches(name: string, query: string): boolean {
+  return refSearchMatcher(query)(name);
+}
+
+const ASCII_TEXT = /^[\x00-\x7f]*$/;
+
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
 // literal match (`café` in `café` + U+0327), so both comparisons count.
-export function refSearchMatches(name: string, query: string): boolean {
-  return (
-    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
-    foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
-  );
+export function refSearchMatcher(query: string): (name: string) => boolean {
+  const literal = foldRefSearchText(query);
+  const decomposed = foldRefSearchText(query.normalize("NFD"));
+  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
+  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  return (name) => {
+    if (ASCII_TEXT.test(name)) {
+      if (asciiFolds.length === 0) return false;
+      const lower = name.toLowerCase();
+      return asciiFolds.some((fold) => lower.includes(fold));
+    }
+    return (
+      foldRefSearchText(name).includes(literal) ||
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+    );
+  };
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
@@ -391,14 +447,17 @@ export function dedupeRemoteBranchesWithLocalMatches(
     ),
   );
 
-  return refs.filter((refName) => {
-    if (!refName.isRemote || refName.remoteName !== "origin") {
-      return true;
-    }
+  return refs.filter((refName) => !isOriginRefShadowedByLocal(refName, localBranchNames));
+}
 
-    const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
-    return localBranchName.length === 0 || !localBranchNames.has(localBranchName);
-  });
+// A checkout of origin's short name resolves to the local branch, so the remote ref is hidden.
+export function isOriginRefShadowedByLocal(
+  refName: VcsRef,
+  localBranchNames: ReadonlySet<string>,
+): boolean {
+  if (!refName.isRemote || refName.remoteName !== "origin") return false;
+  const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
+  return localBranchName.length > 0 && localBranchNames.has(localBranchName);
 }
 
 const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {

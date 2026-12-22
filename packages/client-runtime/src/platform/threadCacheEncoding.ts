@@ -49,9 +49,35 @@ class InvalidThreadCache extends Schema.TaggedError<InvalidThreadCache>()(
   {},
 ) {}
 
+// The forward-compatible item arrays validate every decoded row a second time after dropping
+// unknown tags. Rows that are all known decode in one pass; otherwise the original codec runs.
+const KnownItemsFirstProjection = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
+  ...fields,
+  turnItems: Schema.Union([Schema.Array(OrchestrationV2TurnItemJson), fields.turnItems]),
+  visibleTurnItems: Schema.Union([
+    Schema.Array(OrchestrationV2ProjectedTurnItemJson),
+    fields.visibleTurnItems,
+  ]),
+}));
+
 const decodeCompatible = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
-    Schema.Union([StoredCompactThreadSnapshot, StoredOrchestrationThreadSnapshot]),
+    Schema.Union([
+      StoredCompactThreadSnapshot.mapFields((fields) => ({
+        ...fields,
+        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+          ...snapshotFields,
+          projection: KnownItemsFirstProjection,
+        })),
+      })),
+      StoredOrchestrationThreadSnapshot.mapFields((fields) => ({
+        ...fields,
+        snapshot: fields.snapshot.mapFields((snapshotFields) => ({
+          ...snapshotFields,
+          projection: KnownItemsFirstProjection,
+        })),
+      })),
+    ]),
   ),
 );
 
@@ -110,6 +136,19 @@ type Projection = StoredThread["snapshot"]["projection"];
 interface EncodedRow {
   readonly encoded: unknown;
   readonly length: number;
+}
+
+/**
+ * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
+ * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
+ * the first match is that field. A record with no readable sequence is not older: a reader
+ * discards it.
+ */
+export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+  if (raw === undefined) return true;
+  if (typeof raw !== "string") return false;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
+  return stored !== null && Number(stored[1]) < sequence;
 }
 
 /**

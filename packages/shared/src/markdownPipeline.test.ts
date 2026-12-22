@@ -158,6 +158,11 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         "https://x.com/a_ https://x.com/b_",
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
+      [
+        "\uFEFFSee https://example.com/a_ and www.example.com/b~",
+        `See ${link("https://example.com/a_")} and ${link("www.example.com/b~")}`,
+      ],
+      ["\uFEFF\uFEFFSee https://example.com/a_", `\uFEFFSee ${link("https://example.com/a_")}`],
     ] as const) {
       expect(shape(processor.runSync(processor.parse(markdown), markdown) as Root), markdown).toBe(
         expected,
@@ -721,6 +726,23 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
   },
 );
 
+it.each([
+  ["/tmp/plan.v2（中文）.md:12，说明", "/tmp/plan.v2（中文）.md:12", "，说明"],
+  ["/tmp/plan（附（中文））.md", "/tmp/plan（附（中文））.md", ""],
+  ["/tmp/plan.md（已更新）", "/tmp/plan.md", "（已更新）"],
+  ["/tmp/plan.md（未闭合.md:12", "/tmp/plan.md", "（未闭合.md:12"],
+  ["/tmp/plan（中文）.md—the latest", "/tmp/plan（中文）.md", "—the latest"],
+  ["/tmp/plan（中文）.v2（草稿）.md:3，说明", "/tmp/plan（中文）.v2（草稿）.md:3", "，说明"],
+] as const)("links the file and leaves ordinary prose for %s", (source, url, suffix) => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const root = processor.runSync(processor.parse(source), source) as Root;
+  const paragraph = root.children[0];
+  if (paragraph?.type !== "paragraph") throw new Error("Expected a paragraph");
+  const [first, ...rest] = paragraph.children;
+  expect(first).toMatchObject({ type: "link", url });
+  expect(rest).toEqual(suffix ? [expect.objectContaining({ type: "text", value: suffix })] : []);
+});
+
 it("links each of two absolute paths joined by punctuation without a space", () => {
   const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
   const links = (markdown: string) => {
@@ -767,4 +789,26 @@ it("keys image sources by the host path the renderer loads", () => {
     "/tmp/a&b.png",
     "/abs/five&six.webp",
   ]);
+});
+
+it("keeps fence meta on code blocks nested in block containers", () => {
+  const processor = unified().use(remarkParse).use(CHAT_MARKDOWN_REMARK_PLUGINS);
+  const markdown = [
+    "- item",
+    "",
+    "  ```ts title=a.ts",
+    "  a",
+    "  ```",
+    "",
+    "> ```ts title=b.ts",
+    "> b",
+    "> ```",
+  ].join("\n");
+  const metas: unknown[] = [];
+  const visit = (node: Root | RootContent) => {
+    if (node.type === "code") metas.push(node.data?.hProperties?.dataCodeMeta);
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(processor.runSync(processor.parse(markdown), markdown) as Root);
+  expect(metas).toEqual(["title=a.ts", "title=b.ts"]);
 });
