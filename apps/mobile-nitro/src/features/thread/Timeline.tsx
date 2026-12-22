@@ -69,6 +69,7 @@ import {
   replaceComposerContextReferences,
   THREAD_GROUP_CONTEXT_KIND,
 } from "@t3tools/shared/composerContextReferences";
+import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -959,6 +960,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   );
   const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
+  const shownText = useMemo(() => blankCodexQuestionFences(text), [text]);
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
   if (!hasText && attachments.length === 0) return null;
@@ -968,7 +970,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
-          text={text}
+          text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}

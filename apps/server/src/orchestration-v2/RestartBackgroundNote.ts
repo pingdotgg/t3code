@@ -48,6 +48,7 @@ export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
   resumeId?: string,
 ): Work | undefined {
+  const owner = item.runId === null ? {} : { runId: item.runId };
   switch (item.type) {
     case "subagent": {
       const nativeId =
@@ -68,6 +69,7 @@ export function cancelledTurnItemWork(
           item.origin === "provider_native" && resumeId !== undefined
             ? `resume:${item.driver}:${resumeId}`
             : item.id,
+        ...owner,
       };
     }
     case "command_execution":
@@ -76,6 +78,7 @@ export function cancelledTurnItemWork(
         label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
         id: item.id,
         ...(item.completionWake === "always" ? { awaited: true as const } : {}),
+        ...owner,
       };
     case "dynamic_tool": {
       const monitor =
@@ -86,6 +89,7 @@ export function cancelledTurnItemWork(
         kind: monitor ? "monitor" : "task",
         label: compactLabel(item.title) ?? compactLabel(item.toolName) ?? "background tool",
         id: item.id,
+        ...owner,
       };
     }
     default:
@@ -121,11 +125,13 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
 }
 
 export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
+  const owner = task.runId === undefined ? {} : { runId: task.runId };
   if (task.parentTaskId !== undefined) {
     return {
       kind: "subagent",
       label: labelWithId(task.description, "background task", ` (subagent ${task.parentTaskId})`),
       id: task.parentTaskId,
+      ...owner,
     };
   }
   const kind = restartWorkKind(task);
@@ -138,6 +144,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
       ) ?? "background task",
     id: task.taskId,
     ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...owner,
   };
 }
 
@@ -367,6 +374,19 @@ function isNoteSource(
  */
 export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
+}
+
+/**
+ * Lost work is recorded on the latest run, whose continuation restarts it. This tells whether that
+ * continuation restarts awaited work of the given runs, so their wait stays open for it.
+ */
+export function carriesAwaitedWorkOf(
+  source: Pick<OrchestrationV2Run, "restartCancelledBackgroundWork">,
+  owns: (runId: RunId) => boolean,
+): boolean {
+  return (source.restartCancelledBackgroundWork ?? []).some(
+    (work) => work.runId !== undefined && isAwaitedWork(work) && owns(work.runId),
+  );
 }
 
 export function runOutcome(
