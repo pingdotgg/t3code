@@ -15,6 +15,7 @@ import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2Command,
+  OrchestrationV2GetThreadTitlesInput,
   OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderDriverKind,
@@ -63,10 +64,12 @@ import {
 } from "../src/operations/commands.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../src/state/orchestrationV2TestFixtures.ts";
 import { createIssueEnvironmentAtoms } from "../src/state/issues.ts";
+import { createOrchestrationEnvironmentAtoms } from "../src/state/orchestration.ts";
 import { createLinkedPullRequestSummaryAtomFamily } from "../src/state/pullRequests.ts";
 import { createReviewEnvironmentAtoms } from "../src/state/review.ts";
 import { environmentSessionGenerationAtom } from "../src/state/runtime.ts";
 import { createServerEnvironmentAtoms } from "../src/state/server.ts";
+import { makeThreadOpenLedger } from "../src/state/threadSearch.ts";
 import { createThreadVisitTracker } from "../src/state/threadVisits.ts";
 
 interface ClientWireEfficiencyMetric {
@@ -91,6 +94,7 @@ const CLIENT_WIRE_CEILINGS = {
   "thread-visit-dispatches-per-60s-stream": 7,
   "pr-unrelated-refresh-refetches": 0,
   "gitlab-linked-issue-reads": 2,
+  "thread-link-lookups-per-message": 1,
 } as const;
 
 const CLIENT_WIRE_REPORT_PATH_ENV = "T3CODE_CLIENT_WIRE_BENCHMARK_REPORT_PATH";
@@ -118,6 +122,7 @@ const decodePullRequestSubscribeRefreshesInput = Schema.decodeUnknownSync(
 const encodePullRequestRefreshSignal = Schema.encodeSync(PullRequestRefreshSignal);
 const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
 const encodeIssueSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
+const decodeThreadLinkLookup = Schema.decodeUnknownSync(OrchestrationV2GetThreadTitlesInput);
 
 const makeWireHost = (
   capabilities: {
@@ -762,6 +767,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
       const dispatches: Array<VisitThreadInput> = [];
       const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
       const tracker = createThreadVisitTracker({
+        threadOpens: makeThreadOpenLedger(),
         threadShellAtom: () => shellAtom,
         sessionGenerationAtom: () => sessionGenerationAtom,
         visit: {
@@ -1053,6 +1059,75 @@ const measureGitLabLinkedIssueReads = Effect.fn("WireEfficiency.measureGitLabLin
   },
 );
 
+// 9. Title lookups for one message's thread links and a row that names a thread. With a request per
+// link, a phone parses the whole message again for every answer.
+const measureThreadLinkLookups = Effect.fn("WireEfficiency.measureThreadLinkLookups")(function* () {
+  const host = makeWireHost();
+  let lookups = 0;
+
+  yield* Story.make({ name: "wire-thread-link-lookups", hosts: [host] })(
+    Story.Host.configure(host, "answer lookups for every thread but a deleted one", (h) => {
+      h.serverConfig = { ...h.serverConfig, threadLinkMetadata: true };
+      const title = (id: ThreadId) => `Title of ${id}`;
+      for (const [method, found] of [
+        [ORCHESTRATION_V2_WS_METHODS.getThreadTitles, title],
+        [
+          ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+          (id: ThreadId) => ({ title: title(id), projectId: PROJECT_ID }),
+        ],
+      ] as const) {
+        h.setRpcHandler(method, ({ socket, request }) =>
+          Effect.sync(() => {
+            lookups += 1;
+            const { threadIds } = decodeThreadLinkLookup(request.payload);
+            socket.sendExitSuccess(
+              request.id,
+              Object.fromEntries(
+                threadIds.filter((id) => id !== "deleted").map((id) => [id, found(id)]),
+              ),
+            );
+          }),
+        );
+      }
+    }),
+    Story.Client.registerBearer(host, { bearerToken: "wire-token" }),
+    Story.Client.awaitConnected(host, { minGeneration: 1 }),
+    Story.do("mount the lookups of 20 links and of a row that names a thread", (state) =>
+      Effect.gen(function* () {
+        const runtime = Atom.runtime(state.runtimeLayer());
+        const { threadLinkMetadata, threadTitles } = createOrchestrationEnvironmentAtoms(runtime);
+        const lookup = (id: string) =>
+          readAtomValue(
+            state.atomRegistry,
+            threadLinkMetadata({
+              environmentId: ENV_ID,
+              input: { threadIds: [ThreadId.make(id)] },
+            }),
+          );
+        const ids = Array.from({ length: 19 }, (_, index) => `linked-${index}`);
+        const row = threadTitles({
+          environmentId: ENV_ID,
+          input: { threadIds: [ThreadId.make("read-by-agent")] },
+        });
+        const [answers, rowTitles] = yield* Effect.all(
+          [
+            Effect.forEach([...ids, "deleted"], lookup, { concurrency: "unbounded" }),
+            readAtomValue(state.atomRegistry, row),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(answers).toEqual([
+          ...ids.map((id) => ({ [id]: { title: `Title of ${id}`, projectId: PROJECT_ID } })),
+          {},
+        ]);
+        expect(rowTitles).toEqual({ "read-by-agent": "Title of read-by-agent" });
+      }),
+    ),
+  );
+
+  return lookups;
+});
+
 describe("client wire efficiency benchmark", () => {
   it.effect("measures client wire efficiency metrics and enforces regression ceilings", () =>
     Effect.gen(function* () {
@@ -1063,6 +1138,7 @@ describe("client wire efficiency benchmark", () => {
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches();
       const gitLabLinkedIssueReads = yield* measureGitLabLinkedIssueReads();
+      const threadLinkLookups = yield* measureThreadLinkLookups();
 
       const metrics: ReadonlyArray<ClientWireEfficiencyMetric> = [
         {
@@ -1120,6 +1196,13 @@ describe("client wire efficiency benchmark", () => {
           unit: "count",
           observed: gitLabLinkedIssueReads,
           ceiling: CLIENT_WIRE_CEILINGS["gitlab-linked-issue-reads"],
+        },
+        {
+          id: "thread-link-lookups-per-message",
+          label: "Title requests for 20 thread links in one message and one row",
+          unit: "count",
+          observed: threadLinkLookups,
+          ceiling: CLIENT_WIRE_CEILINGS["thread-link-lookups-per-message"],
         },
       ];
 

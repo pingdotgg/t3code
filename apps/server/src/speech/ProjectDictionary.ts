@@ -198,8 +198,8 @@ const make = Effect.gen(function* () {
     if (sourceDigest === previous.sourceDigest) return;
     // Reserve the attempt before calling the model so failures and restarts respect the limit.
     const attemptedAt = yield* Clock.currentTimeMillis;
-    const reserved = yield* settings.modifyProjectSettings(projectId, (entry) =>
-      entry.speechProjectWordLearning?.attemptedAt === previous.attemptedAt
+    const reserved = yield* settings.updateProjectSettingsOverrides(projectId, (entry) =>
+      entry?.speechProjectWordLearning?.attemptedAt === previous.attemptedAt
         ? { ...entry, speechProjectWordLearning: { ...previous, attemptedAt } }
         : entry,
     );
@@ -209,9 +209,9 @@ const make = Effect.gen(function* () {
     )
       return;
     const terms = yield* generate(projectId, sources);
-    yield* settings.modifyProjectSettings(projectId, (entry) => {
+    yield* settings.updateProjectSettingsOverrides(projectId, (entry) => {
       if (
-        entry.speechProjectWordLearning?.attemptedAt !== attemptedAt ||
+        entry?.speechProjectWordLearning?.attemptedAt !== attemptedAt ||
         !entry.speechProjectCustomWords
       )
         return entry;

@@ -87,7 +87,7 @@ it.effect(
       const manual = { term: "Supabase", aliases: ["Superbase"] };
       yield* fs.writeFileString(readme, "Use Vercel, Supabase and Superbase");
       duringGeneration = settings
-        .modifyProjectSettings(projectId, (entry) => ({
+        .updateProjectSettingsOverrides(projectId, (entry) => ({
           ...entry,
           speechProjectCustomWords: [manual],
         }))

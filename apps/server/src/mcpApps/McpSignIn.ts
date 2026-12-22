@@ -23,6 +23,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -143,12 +144,14 @@ const make = Effect.gen(function* () {
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const signedIn = Effect.fn("McpSignIn.signedIn")(
-    function* (server: string, target?: ProviderMcpSignInStartInput) {
+    function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
       yield* mcpSessions.clearStartupFailures(
         (entry) =>
           entry.name === server &&
-          (target === undefined
-            ? entry.definedBy === "settings"
+          (!("threadId" in target)
+            ? target.projectId === undefined
+              ? entry.definedBy === "settings"
+              : entry.definedBy === "project" && entry.projectId === target.projectId
             : entry.signIn?.threadId === target.threadId &&
               entry.signIn.providerThreadId === target.providerThreadId),
       );
@@ -173,6 +176,7 @@ const make = Effect.gen(function* () {
    * stores a new entry, so a completion clears only its own, never a newer attempt's.
    */
   const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
+  const startLocks = yield* KeyedLock.make<string>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -324,7 +328,6 @@ const make = Effect.gen(function* () {
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
-      owners.delete(key);
       const target = yield* gatewayTarget(input);
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
@@ -342,11 +345,11 @@ const make = Effect.gen(function* () {
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
-      owners.set(key, { owner: "agent" });
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
       });
+      owners.set(key, { owner: "agent" });
       if (authorizationUrl === null) yield* signedIn(input.server, input);
       return {
         authorizationUrl,
@@ -354,9 +357,9 @@ const make = Effect.gen(function* () {
       };
     },
     (effect, input) =>
-      effect.pipe(
-        Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`)),
-      ),
+      startLocks
+        .withLock(ownerKey(input), effect)
+        .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
   );
 
   /**
@@ -409,10 +412,13 @@ const make = Effect.gen(function* () {
     function* (input: ProviderMcpSignInCompleteInput) {
       const key = ownerKey(input);
       const attempt = owners.get(key);
+      if (attempt === undefined) {
+        return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
+      }
       const forget = () => {
         if (owners.get(key) === attempt) owners.delete(key);
       };
-      if (attempt?.owner === "t3") {
+      if (attempt.owner === "t3") {
         // Labs, the provider instance and the server must all still route through T3.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
@@ -585,13 +591,14 @@ const make = Effect.gen(function* () {
             signIn:
               signIn === "signedIn" && stillHolds
                 ? ("signed-in" as const)
-                : signIn === "signedIn"
+                : signIn === "signedIn" || signIn === "signedOut"
                   ? ("signed-out" as const)
-                  : signIn === "signedOut"
-                    ? ("signed-out" as const)
-                    : signIn === "unreachable"
-                      ? ("unreachable" as const)
-                      : ("no-sign-in" as const),
+                  : signIn === "unreachable" || signIn === "untrustedCertificate"
+                    ? ("unreachable" as const)
+                    : ("no-sign-in" as const),
+            ...(signIn === "untrustedCertificate"
+              ? { unreachableReason: "untrusted-certificate" as const }
+              : {}),
           };
         }),
       { concurrency: 4 },
@@ -634,7 +641,7 @@ const make = Effect.gen(function* () {
     yield* client
       .complete(server, input.callbackUrl)
       .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-    yield* signedIn(input.server);
+    yield* signedIn(input.server, input);
     // Live sessions offered the server connect it now, as after a thread's own sign-in. Each is
     // best effort: one that can't still picks the sign-in up when it next opens.
     if (Option.isSome(gateway)) {

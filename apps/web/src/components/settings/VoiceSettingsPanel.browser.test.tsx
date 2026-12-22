@@ -4,12 +4,15 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import type * as Effect from "effect/Effect";
 import {
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProjectId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
+  type ServerSettings,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
@@ -22,36 +25,32 @@ import {
   useEnvironmentSpeechInput,
   useVoiceTranscriptionDestination,
 } from "../../speech/useEnvironmentSpeechInput";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
 import { toastManager } from "../ui/toast";
-import { SettingsScopeProvider } from "./SettingsScopeContext";
+import {
+  SettingsScopeProvider,
+  useOptionalSettingsScope,
+  useSettingsScope,
+} from "./SettingsScopeContext";
+import { useClearScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { VoiceSettingsPanel } from "./VoiceSettingsPanel";
 
 vi.mock(import("../../speech/useEnvironmentSpeechInput"), { spy: true });
 vi.mock(import("../../state/session"), { spy: true });
+vi.mock(import("./SettingsScopeContext"), { spy: true });
+vi.mock(import("./useScopedSettings"), { spy: true });
 
 // The real connection runtime authorizes relay requests with a signed-in cloud session.
 vi.mock("../../connection/runtime", async () => {
-  const [{ ManagedRelay }, rpc, { Atom }, Context, Effect, Layer] = await Promise.all([
-    import("@t3tools/client-runtime/relay"),
-    import("@t3tools/client-runtime/rpc"),
-    import("effect/reactivity"),
-    import("effect/Context"),
-    import("effect/Effect"),
-    import("effect/Layer"),
-  ]);
-  type AuthorizedHttp =
-    import("@t3tools/client-runtime/authorization").AuthorizedRemoteHttpEnvironment;
-  // Services resolve by key, and client-runtime does not export this one.
-  class RemoteEnvironmentAuthorization extends Context.Service<
-    RemoteEnvironmentAuthorization,
-    {
-      readonly authorizeDpopHttp: (input: {
-        readonly expectedEnvironmentId: AuthorizedHttp["environmentId"];
-      }) => Effect.Effect<AuthorizedHttp>;
-    }
-    // oxlint-disable-next-line effecttsgo/deterministic-keys -- the key must equal client-runtime's unexported service key so this fake resolves in its place
-  >()("@t3tools/client-runtime/authorization/service/RemoteEnvironmentAuthorization") {}
+  const [{ ManagedRelay }, rpc, { RemoteEnvironmentAuthorization }, { Atom }, Effect, Layer] =
+    await Promise.all([
+      import("@t3tools/client-runtime/relay"),
+      import("@t3tools/client-runtime/rpc"),
+      import("@t3tools/client-runtime/authorization"),
+      import("effect/reactivity"),
+      import("effect/Effect"),
+      import("effect/Layer"),
+    ]);
   return {
     connectionAtomRuntime: Atom.runtime(
       Layer.mergeAll(
@@ -60,7 +59,7 @@ vi.mock("../../connection/runtime", async () => {
           thumbprint: Effect.succeed("thumbprint"),
           createProof: () => Effect.succeed("proof"),
         }),
-        Layer.succeed(RemoteEnvironmentAuthorization, {
+        Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization, {
           authorizeDpopHttp: ({ expectedEnvironmentId }) =>
             Effect.succeed({
               environmentId: expectedEnvironmentId,
@@ -717,4 +716,138 @@ it("records from the first connected microphone in the saved order", async () =>
   await expect
     .element(screen.getByRole("button", { name: "Forget System default" }))
     .not.toBeInTheDocument();
+});
+
+it("keeps device-only voice preferences read-only while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  for (const locator of [
+    screen.getByRole("switch", { name: "Clean up transcripts" }),
+    screen.getByRole("textbox", { name: "Add a word or phrase to the dictionary" }),
+    screen.getByRole("combobox", { name: "Read-aloud provider" }),
+  ])
+    expect(locator.element().closest("[inert]")).not.toBeNull();
+});
+
+it("keeps Refresh microphones live while a project is selected", async () => {
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    return { ...context, scope: { ...context.scope, kind: "project" } as typeof context.scope };
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const refresh = screen.getByRole("button", { name: "Refresh microphones" });
+  await expect.element(refresh).toBeInTheDocument();
+  expect(refresh.element().closest("[inert]")).toBeNull();
+});
+
+it("disables project word learning even when another device enables it mid-discovery", async () => {
+  const environmentId = EnvironmentId.make("voice-learn-env");
+  const projectId = ProjectId.make("voice-learn-project");
+  const target = new PrimaryConnectionTarget({
+    environmentId,
+    label: "Local",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared: PreparedConnection = {
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+  };
+  let settings: ServerSettings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    speechProjectCustomWords: [{ term: "Supabase", aliases: ["Superbase"] }],
+  };
+  const update = vi.fn();
+  const clear = vi.fn();
+  const discoveryStarted = deferred<AbortSignal | undefined>();
+  const discoveryResponse = deferred<Response>();
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/project-words") {
+      discoveryStarted.resolve(
+        init?.signal ?? (input instanceof Request ? input.signal : undefined),
+      );
+      return discoveryResponse.promise;
+    }
+    return fetch(input, init);
+  });
+  using _prepared = vi
+    .mocked(usePreparedConnection)
+    .mockImplementation(() => Option.some(prepared));
+  using _perms = vi.mocked(useEnvironmentScope).mockImplementation(() => true);
+  using _update = vi.mocked(useUpdateScopedSettings).mockImplementation(() => update);
+  using _clear = vi.mocked(useClearScopedSettings).mockImplementation(() => clear);
+  const makeScope = () =>
+    ({
+      scope: {
+        kind: "checkout" as const,
+        label: "Harbour / Local",
+        members: [{ environmentId, projectId, physicalProjectKey: "k", workspaceRoot: "/repo" }],
+        environmentIds: [environmentId],
+      },
+      groups: [],
+      search: {},
+      environments: [],
+      connectedEnvironments: [],
+      environment: null,
+      configPending: false,
+      targets: [{ environmentId, projectId, settings, sources: {} }],
+      target: { environmentId, projectId, settings, sources: {} },
+      singleEnvironment: false,
+      deviceOnly: false,
+      selectScope: () => {},
+    }) as unknown as ReturnType<typeof useSettingsScope>;
+  using _scope = vi.mocked(useSettingsScope).mockImplementation(makeScope);
+  using _optScope = vi.mocked(useOptionalSettingsScope).mockImplementation(makeScope);
+
+  const panel = () => <VoiceSettingsPanel />;
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const toggle = screen.getByRole("switch", { name: "Learn words from project" });
+  await expect.element(toggle).not.toBeChecked();
+
+  // Start discovery on this device; request stays in flight.
+  toggle.element().focus();
+  await userEvent.keyboard(" ");
+  const signal = await discoveryStarted.promise;
+  await expect.element(toggle).toBeChecked();
+
+  // Another device enables learning and persists learned words while this request is in flight.
+  settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    speechProjectCustomWords: [
+      { term: "Supabase", aliases: ["Superbase"] },
+      { term: "Vercel", aliases: [], learned: true },
+    ],
+    speechProjectWordLearning: { sourceDigest: "0123456789abcdef", attemptedAt: 100 },
+  };
+  await screen.rerender(panel());
+
+  // Turning learning off must abort the in-flight request AND remove the learned words/flag.
+  toggle.element().focus();
+  await userEvent.keyboard(" ");
+  expect(signal?.aborted).toBe(true);
+  expect(update).toHaveBeenCalledWith({
+    speechProjectCustomWords: [{ term: "Supabase", aliases: ["Superbase"] }],
+    speechProjectWordLearning: null,
+  });
+  expect(clear).not.toHaveBeenCalled();
+  discoveryResponse.resolve(
+    Response.json({ terms: [], learning: { sourceDigest: "0123456789abcdef", attemptedAt: 200 } }),
+  );
 });

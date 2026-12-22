@@ -205,4 +205,14 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
   });
+
+  it("requires a single-member project or checkout scope for learning project words", () => {
+    const scope = getSettingsSearchTargetScope("speech-learn-words")!.scope;
+    expect(scope).toBe("checkout");
+    expect(isSettingsSearchScopeAvailable(scope, "all", 0)).toBe(false);
+    expect(isSettingsSearchScopeAvailable(scope, "environment", 0)).toBe(false);
+    expect(isSettingsSearchScopeAvailable(scope, "project", 2)).toBe(false);
+    expect(isSettingsSearchScopeAvailable(scope, "project", 1)).toBe(true);
+    expect(isSettingsSearchScopeAvailable(scope, "checkout", 1)).toBe(true);
+  });
 });
