@@ -27,7 +27,9 @@ import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import { baseDirFlag } from "./config.ts";
+import * as WindowsDesktopApp from "./windowsDesktopApp.ts";
 
 const CLI_RESPONSE_TIMEOUT_MS = 17_000;
 const SOCKET_RETRY_MS = 200;
@@ -82,6 +84,34 @@ export class DesktopAppRequestFailedError extends Schema.TaggedError<DesktopAppR
 
 function isDesktopPlatform(platform: NodeJS.Platform): platform is DesktopAppActivationPlatform {
   return platform === "darwin" || platform === "linux" || platform === "win32";
+}
+
+/** Nothing accepted the connection, so the request was never sent. */
+function isNotListening(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    (error.code === "ENOENT" || error.code === "ECONNREFUSED")
+  );
+}
+
+function parseDesktopAppActivationResponse(
+  line: string,
+  requestId: string,
+): DesktopAppActivationResponse {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    throw new Error("The desktop app response is not valid JSON.");
+  }
+  if (!isDesktopAppActivationResponse(parsed)) {
+    throw new Error("The desktop app response is invalid.");
+  }
+  if (parsed.requestId !== requestId) {
+    throw new Error("The desktop app response did not match this request.");
+  }
+  return parsed;
 }
 
 async function sendDesktopAppActivationRequest(
@@ -164,31 +194,18 @@ async function sendDesktopAppActivationRequest(
       const newline = buffer.indexOf("\n");
       if (newline === -1) return;
 
-      let parsed: unknown;
       try {
-        parsed = JSON.parse(buffer.slice(0, newline));
-      } catch {
-        finish({
-          type: "failure",
-          error: new Error("The desktop app response is not valid JSON."),
-        });
-        return;
+        const response = parseDesktopAppActivationResponse(
+          buffer.slice(0, newline),
+          input.request.requestId,
+        );
+        finish({ type: "success", response });
+      } catch (error) {
+        finish({ type: "failure", error: error as Error });
       }
-      if (!isDesktopAppActivationResponse(parsed)) {
-        finish({ type: "failure", error: new Error("The desktop app response is invalid.") });
-        return;
-      }
-      if (parsed.requestId !== input.request.requestId) {
-        finish({
-          type: "failure",
-          error: new Error("The desktop app response did not match this request."),
-        });
-        return;
-      }
-      finish({ type: "success", response: parsed });
     });
-    socket.once("error", (error: NodeJS.ErrnoException) => {
-      if (!settled && !connected && (error.code === "ENOENT" || error.code === "ECONNREFUSED")) {
+    socket.once("error", (error) => {
+      if (!settled && !connected && isNotListening(error)) {
         settled = true;
         clearTimeout(timeout);
         socket.destroy();
@@ -207,6 +224,7 @@ const appEnvironment = Config.all({
   t3Home: Config.String("T3CODE_HOME").pipe(Config.option, Config.map(Option.getOrUndefined)),
   sshConnection: Config.String("SSH_CONNECTION").pipe(Config.option),
   sshTty: Config.String("SSH_TTY").pipe(Config.option),
+  wslDistro: Config.String("WSL_DISTRO_NAME").pipe(Config.option),
 });
 
 const runAppCommand = Effect.fn("cli.app")(function* (flags: {
@@ -250,6 +268,29 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
   const address = resolveAddress("userdata");
   const fallbackAddress = allowDevFallback ? resolveAddress("dev") : undefined;
 
+  const localAddresses =
+    fallbackAddress === undefined ? [address.address] : [address.address, fallbackAddress.address];
+  const unreachable = (candidateAddresses: ReadonlyArray<string>, cause: unknown) =>
+    new DesktopAppUnreachableError({ candidateAddresses, requestId, workspaceRoot, cause });
+
+  const sendToWindows = Effect.fn("cli.app.sendToWindows")(function* (
+    wslDistro: string,
+    localError: DesktopAppUnreachableError,
+  ) {
+    const pipes = yield* WindowsDesktopApp.resolvePipes().pipe(
+      Effect.mapError((cause) => unreachable(localAddresses, cause)),
+    );
+    const candidateAddresses = [...localAddresses, ...pipes];
+    const reply = yield* WindowsDesktopApp.send(pipes, { ...request, wslDistro }).pipe(
+      Effect.mapError((cause) => unreachable(candidateAddresses, cause)),
+    );
+    if (reply === "") return yield* unreachable(candidateAddresses, localError.cause);
+    return yield* Effect.try({
+      try: () => parseDesktopAppActivationResponse(reply, requestId),
+      catch: (cause) => unreachable(candidateAddresses, cause),
+    });
+  }, Effect.provide(ProcessRunner.layer));
+
   const response = yield* Effect.tryPromise({
     try: () =>
       sendDesktopAppActivationRequest({
@@ -258,17 +299,18 @@ const runAppCommand = Effect.fn("cli.app")(function* (flags: {
         ...(fallbackAddress === undefined ? {} : { fallbackAddress }),
         request,
       }),
-    catch: (cause) =>
-      new DesktopAppUnreachableError({
-        candidateAddresses:
-          fallbackAddress === undefined
-            ? [address.address]
-            : [address.address, fallbackAddress.address],
-        requestId: request.requestId,
-        workspaceRoot,
-        cause,
-      }),
-  });
+    catch: (cause) => unreachable(localAddresses, cause),
+  }).pipe(
+    Effect.catchTags({
+      DesktopAppUnreachableError: (error) =>
+        // --base-dir picks an app by a home in this distro, which no Windows app uses.
+        Option.isSome(environment.wslDistro) &&
+        Option.isNone(flags.baseDir) &&
+        isNotListening(error.cause)
+          ? sendToWindows(environment.wslDistro.value, error)
+          : Effect.fail(error),
+    }),
+  );
   if (!response.ok) {
     return yield* new DesktopAppRequestFailedError({
       code: response.code,

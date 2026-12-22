@@ -18,6 +18,7 @@ export interface DesktopAppActivationProject {
 export interface DesktopAppActivationTarget {
   readonly environmentId: EnvironmentId;
   readonly platform: ExecutionEnvironmentPlatformOs;
+  readonly wslDistro: string | null;
 }
 
 export interface DesktopAppActivationDependencies {
@@ -73,6 +74,18 @@ export async function handleDesktopAppActivationRequest(
       request.requestId,
       "platform-mismatch",
       `The command path is for ${requestPlatform}, but the desktop app's primary environment uses ${target.platform}. Cross-platform path mapping is not supported.`,
+    );
+  }
+
+  // Every distro has its own files, so the same path elsewhere is another folder.
+  if (
+    request.wslDistro !== undefined &&
+    request.wslDistro.toLowerCase() !== target.wslDistro?.toLowerCase()
+  ) {
+    return failure(
+      request.requestId,
+      "platform-mismatch",
+      `The command ran in the WSL distro ${request.wslDistro}, but the desktop app's primary environment runs in ${target.wslDistro ?? "another one"}.`,
     );
   }
 
