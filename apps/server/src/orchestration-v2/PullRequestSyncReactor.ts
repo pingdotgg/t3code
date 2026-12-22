@@ -84,9 +84,11 @@ const PUSH_COMMAND = new RegExp(
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
-// Only unwrap a single quoted shell word. A command after it belongs to the outer shell.
+// Only unwrap a single quoted shell word. A command after it belongs to the outer shell. A doubled
+// quote is an escape when the outer shell is PowerShell, so it does not start another piece. Codex
+// writes one itself only before a `^`.
 const POWERSHELL_WRAPPER =
-  /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"|'[^']*')+)\s*$/iu;
+  /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"(?!")|'[^']*'(?!'(?!\^)))+)\s*$/iu;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -108,8 +110,10 @@ function shellScript(input: string): string {
   ).join("");
   if (posix !== undefined) return script;
   // PowerShell backslashes are literal. Leave scripts with PowerShell-specific quoting, escapes,
-  // here-strings or block comments opaque to the POSIX scanner.
-  return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n/u.test(script) ? input : script.replaceAll("\\", "\\\\");
+  // here-strings, block comments or `--%` arguments opaque to the POSIX scanner.
+  return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n|(?:^|\s)--%/u.test(script)
+    ? input
+    : script.replaceAll("\\", "\\\\");
 }
 
 function heredocOpener(script: string, at: number) {
