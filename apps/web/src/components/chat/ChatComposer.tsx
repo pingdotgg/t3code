@@ -1285,6 +1285,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
+    failedProviderEntry,
     selectedInstanceId,
     selectedProvider,
     selectedProviderModels,
@@ -1313,6 +1314,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     selectedProviderEntry === undefined && multipleModelSelections === null;
   const providerCatalogPending = noProviderAvailable && !providerCatalogKnown;
   const showProviderUnavailable = noProviderAvailable && !providerCatalogPending;
+  // A provider that is on but failed to start is named; "Enable a provider" would be wrong.
+  const failedProviderNotice =
+    showProviderUnavailable && failedProviderEntry
+      ? m(msg`${{ provider: failedProviderEntry.displayName }} provider is unavailable.`)
+      : null;
   const providerSetupInstanceId = noProviderAvailable
     ? (unavailableProviderInstanceId ??
       (lockedProvider === null
@@ -5140,7 +5146,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       theme={resolvedTheme}
                     />
                   ) : showProviderUnavailable ? (
-                    gt`Enable a provider in Settings`
+                    (failedProviderNotice ?? gt`Enable a provider in Settings`)
                   ) : prompt.length === 0 && offeredPromptSuggestion !== null ? (
                     <span dir="auto" className="block truncate text-start">
                       {offeredPromptSuggestion}
@@ -5348,7 +5354,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           : projectSelectionRequired
                             ? gt`Choose a project above to start a thread`
                             : showProviderUnavailable
-                              ? gt`Enable a provider in Settings to send a message`
+                              ? (failedProviderNotice ??
+                                gt`Enable a provider in Settings to send a message`)
                               : (offeredPromptSuggestion ?? m(DEFAULT_COMPOSER_PLACEHOLDER))
                     }
                     placeholderSuffix={

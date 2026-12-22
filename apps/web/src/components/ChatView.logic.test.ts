@@ -330,6 +330,35 @@ describe("resolveComposerProviderSelection", () => {
     },
   );
 
+  it("names the thread's instance that failed to start without selecting it", () => {
+    const startFailure: Partial<ServerProvider> = {
+      installed: false,
+      status: "error",
+      auth: { status: "unknown" },
+      availability: "unavailable",
+      unavailableReason: "Driver 'codex' failed to create instance.",
+    };
+    const select = (overrides: Partial<ServerProvider>, others: ReturnType<typeof entry>[] = []) =>
+      resolveComposerProviderSelection({
+        entries: [entry("codex", "codex", overrides), ...others],
+        candidateInstanceIds: [ProviderInstanceId.make("codex")],
+        lockedProvider: ProviderDriverKind.make("codex"),
+        lockedInstanceId: ProviderInstanceId.make("codex"),
+      });
+
+    const failed = select(startFailure);
+    expect(failed.selectedProviderEntry).toBeUndefined();
+    expect(failed.failedProviderEntry?.instanceId).toBe("codex");
+
+    // One that is off is not a failure, and a compatible instance that runs is used instead.
+    expect(
+      select({ ...startFailure, enabled: false, status: "disabled" }).failedProviderEntry,
+    ).toBeUndefined();
+    const fallback = select(startFailure, [entry("codex", "codex_2")]);
+    expect(fallback.selectedProviderEntry?.instanceId).toBe("codex_2");
+    expect(fallback.failedProviderEntry).toBeUndefined();
+  });
+
   it("keeps the session driver authoritative over instance and draft selections", () => {
     const selected = entry("claudeAgent", "claude_work");
     const sessionEntry = entry("ollama", "local_models");

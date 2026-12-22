@@ -3207,6 +3207,8 @@ const make = Effect.gen(function* () {
           : machineProviders.filter(
               (provider) =>
                 provider.enabled &&
+                // A provider that failed to start has no instance to scan with.
+                isProviderAvailable(provider) &&
                 (input.refresh === true ||
                   !provider.workspaceSnapshots?.some((snapshot) => snapshot.cwd === cwd)),
             );
