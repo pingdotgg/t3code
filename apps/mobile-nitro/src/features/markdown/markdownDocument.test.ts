@@ -393,7 +393,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const html = markdownWithHtml(text);
+        const html = markdownWithHtml(text, nativeAutolinks);
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(html) : html,
         );
@@ -493,6 +493,14 @@ describe("a streaming reply", () => {
         '<a href="https://example.com">![Logo][logo] ![Logo][] ![Logo] [note]</a>\n\n[logo]: https://example.com/logo.png',
       ),
     ).toBe(
+      "[Logo Logo Logo \\[note\\]](<https://example.com>)\n\n[logo]: https://example.com/logo.png",
+    );
+    expect(
+      markdownWithHtml(
+        '<a href="https://example.com">![Logo][logo] ![Logo][] ![Logo] [note]</a>\n\n[logo]: https://example.com/logo.png',
+        true,
+      ),
+    ).toBe(
       "[![Logo][logo] ![Logo][] ![Logo] \\[note\\]](<https://example.com>)\n\n[logo]: https://example.com/logo.png",
     );
     expect(
@@ -501,6 +509,22 @@ describe("a streaming reply", () => {
       ),
     ).toBe(
       "[!\\[Logo\\]\\[missing\\] !\\[Unknown\\]](<https://example.com>)\n\n[logo]: https://example.com/logo.png",
+    );
+    const quotedCodeRef = "> ~~~\n> [pic]: https://example.com/a.png\n> ~~~\n\n![pic]";
+    expect(markdownParts(quotedCodeRef)).toEqual([
+      { kind: "markdown", line: 0, text: quotedCodeRef },
+    ]);
+    expect(extractInlineMarkdownImageUrls(quotedCodeRef)).toEqual([]);
+    expect(extractInlineMarkdownImageUrls("> [pic]: https://example.com/a.png\n\n![pic]")).toEqual([
+      "https://example.com/a.png",
+    ]);
+    expect(extractInlineMarkdownImageUrls("- [pic]: https://example.com/a.png\n\n![pic]")).toEqual([
+      "https://example.com/a.png",
+    ]);
+    expect(markdownWithHtml("<h1>A</h1><h2>B</h2>")).toBe("\n\nA\n\n\n\nB\n\n");
+    expect(markdownWithHtml("<ul><li>a</li><li>b</li></ul>")).toBe("\n\n\n\na\n\n\n\nb\n\n\n\n");
+    expect(markdownWithHtml("![\n![ok\nalt](https://example.com/a.png)\n<kbd>end</kbd>")).toBe(
+      "![\n![ok\nalt](https://example.com/a.png)\nend",
     );
   });
 });

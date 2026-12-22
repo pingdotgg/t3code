@@ -555,6 +555,7 @@ function parseInlineLinkTail(
         pos += 2;
         continue;
       }
+      if (openQuote === "(" && text[pos] === "(") return null;
       if (text[pos] === "\n" || text[pos] === "\r") {
         if (multilineQuoteDepth === undefined) return null;
         pos = advanceMultilineTagLine(text, pos, multilineQuoteDepth);
@@ -573,37 +574,87 @@ function parseInlineLinkTail(
   return { end: pos + 1, destStart, destEnd, angled, url };
 }
 
-/** Parses one `![alt](dest "title")` or `![alt][ref]` starting at `start` (where `text[start] === '!'`). */
-function parseMarkdownImageAt(
-  text: string,
-  start: number,
-  definitions: ReadonlyMap<string, string>,
-  multilineQuoteDepth?: number,
-): ParsedImageToken | null {
-  if (text[start] !== "!" || text[start + 1] !== "[") return null;
-  if (isEscapedAt(text, start)) return null;
+interface ImageBracketCache {
+  readonly matchingClose: Map<number, number>;
+  runStart: number;
+  runEnd: number;
+  quoteDepth: number;
+}
 
-  // Parse alt text inside [...], handling escapes and balanced brackets.
-  let pos = start + 2;
-  let bracketDepth = 1;
-  while (pos < text.length && bracketDepth > 0) {
+function createImageBracketCache(): ImageBracketCache {
+  return { matchingClose: new Map(), runStart: -1, runEnd: -1, quoteDepth: -2 };
+}
+
+function findMatchingImageBracket(
+  text: string,
+  openBracket: number,
+  multilineQuoteDepth: number | undefined,
+  cache?: ImageBracketCache,
+): number {
+  const mode = multilineQuoteDepth ?? -1;
+  if (
+    cache !== undefined &&
+    cache.quoteDepth === mode &&
+    openBracket >= cache.runStart &&
+    openBracket < cache.runEnd
+  ) {
+    return cache.matchingClose.get(openBracket) ?? -1;
+  }
+  const matchingClose = cache ? cache.matchingClose : null;
+  matchingClose?.clear();
+  const stack: number[] = [openBracket];
+  let pos = openBracket + 1;
+  while (pos < text.length && stack.length > 0) {
     const ch = text[pos]!;
     if (ch === "\\" && pos + 1 < text.length) {
       pos += 2;
       continue;
     }
     if (ch === "\n" || ch === "\r") {
-      if (multilineQuoteDepth === undefined) return null;
-      pos = advanceMultilineTagLine(text, pos, multilineQuoteDepth);
-      if (pos < 0) return null;
+      if (multilineQuoteDepth === undefined) break;
+      const next = advanceMultilineTagLine(text, pos, multilineQuoteDepth);
+      if (next < 0) break;
+      pos = next;
       continue;
     }
-    if (ch === "[") bracketDepth += 1;
-    else if (ch === "]") bracketDepth -= 1;
+    if (ch === "[") {
+      stack.push(pos);
+    } else if (ch === "]") {
+      const open = stack.pop()!;
+      matchingClose?.set(open, pos);
+      if (stack.length === 0) {
+        if (cache !== undefined) {
+          cache.runStart = openBracket;
+          cache.runEnd = pos + 1;
+          cache.quoteDepth = mode;
+        }
+        return pos;
+      }
+    }
     pos += 1;
   }
-  if (bracketDepth !== 0) return null;
-  const altEnd = pos - 1;
+  if (cache !== undefined) {
+    cache.runStart = openBracket;
+    cache.runEnd = pos;
+    cache.quoteDepth = mode;
+  }
+  return -1;
+}
+
+/** Parses one `![alt](dest "title")` or `![alt][ref]` starting at `start` (where `text[start] === '!'`). */
+function parseMarkdownImageAt(
+  text: string,
+  start: number,
+  definitions: ReadonlyMap<string, string>,
+  multilineQuoteDepth?: number,
+  bracketCache?: ImageBracketCache,
+): ParsedImageToken | null {
+  if (text[start] !== "!" || text[start + 1] !== "[") return null;
+  if (isEscapedAt(text, start)) return null;
+
+  const altEnd = findMatchingImageBracket(text, start + 1, multilineQuoteDepth, bracketCache);
+  if (altEnd < 0) return null;
+  const pos = altEnd + 1;
   const alt = unescapeMarkdownText(text.slice(start + 2, altEnd));
 
   // Inline destination: ![alt](...)
@@ -680,31 +731,21 @@ function parseMarkdownImageAt(
   return null;
 }
 
-/** Collects link reference definitions outside fenced code blocks. */
-function collectReferenceDefinitions(lines: ReadonlyArray<string>): Map<string, string> {
+/** Collects link reference definitions outside fenced or indented code blocks. */
+function collectReferenceDefinitions(markdown: string): Map<string, string> {
   const definitions = new Map<string, string>();
-  let fence: OpenFence | null = null;
-  for (const line of lines) {
-    fence = fenceSurvives(line, fence);
-    const marker = fenceMarker(line, fence);
-    if (fence !== null) {
-      if (marker !== undefined) {
-        fence = null;
-      }
-      continue;
-    }
-    if (marker !== undefined) {
-      fence = marker;
-      continue;
-    }
-    const match = LINK_REF_DEF.exec(stripContainerPrefix(line));
+  visitMarkdownLines(markdown, (line, _start, code, _boundary, containerLine) => {
+    if (code) return;
+    const match = LINK_REF_DEF.exec(
+      containerLine !== undefined ? stripContainerPrefix(line, true) : line,
+    );
     if (match !== null) {
       const label = normalizeRefLabel(match[1]!);
       if (!definitions.has(label)) {
         definitions.set(label, imageDestination((match[2] ?? match[3]!).trim()));
       }
     }
-  }
+  });
   return definitions;
 }
 
@@ -830,7 +871,7 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   const scan = mediaScanSource(markdown);
   const scanLines = scan === markdown ? rawLines : scan.split(/\r?\n/);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(scanLines)
+    ? collectReferenceDefinitions(scan)
     : new Map<string, string>();
   // A list continuation can have just two spaces and no marker of its own.
   if (scan !== markdown) {
@@ -891,7 +932,7 @@ export function extractInlineMarkdownImageUrls(markdown: string): ReadonlyArray<
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) return [];
   const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    ? collectReferenceDefinitions(scan)
     : new Map<string, string>();
   const urls: string[] = [];
   const seen = new Set<string>();
@@ -937,7 +978,7 @@ export function rewriteInlineMarkdownImageUrls(
   }
   const scan = mediaScanSource(markdown);
   const definitions = markdown.includes("]:")
-    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    ? collectReferenceDefinitions(scan)
     : new Map<string, string>();
   const rewriteLine = (line: string, source: string, inContainer: boolean) => {
     if (videos?.size) {
@@ -1039,7 +1080,7 @@ export function inlineVideoLinks<T extends { readonly name: string }>(
   const links = new Map<string, { name: string; destination: string }>();
   // A reference definition can supply both the video and a browser link with one URL.
   const references = markdown.includes("]:")
-    ? new Set(collectReferenceDefinitions(markdown.split(/\r?\n/)).values())
+    ? new Set(collectReferenceDefinitions(mediaScanSource(markdown)).values())
     : null;
   const aliases: string[] = [];
   const rendered = decodeMarkdownString(markdown);
@@ -1104,11 +1145,21 @@ const isTableDelimiterLine = (line: string): boolean =>
     .replace(/^\||\|$/g, "")
     .split("|")
     .every((c) => /^:?-+:?$/.test(c.trim()));
-function escapeLinkLabel(text: string, definitions: ReadonlyMap<string, string>): string {
+function androidAnchorImageLabel(alt: string, quoteDepth = 0): string {
+  const normalized = normalizeLinkLabelText(alt, quoteDepth).trim();
+  return (normalized || "image").replace(/[\\[\]|]/g, "\\$&");
+}
+
+function escapeLinkLabel(
+  text: string,
+  definitions: ReadonlyMap<string, string>,
+  preserveAnchorImages: boolean,
+): string {
   if (!text.includes("[") && !text.includes("]") && !text.endsWith("\\")) return text;
   let out = "";
   let cursor = 0;
   let pos = 0;
+  let bracketCache: ImageBracketCache | undefined;
   while (pos < text.length) {
     const ch = text[pos]!;
     if (ch === "\\") {
@@ -1144,8 +1195,13 @@ function escapeLinkLabel(text: string, definitions: ReadonlyMap<string, string>)
       continue;
     }
     if (ch === "!" && text[pos + 1] === "[") {
-      const image = parseMarkdownImageAt(text, pos, definitions);
+      bracketCache ??= createImageBracketCache();
+      const image = parseMarkdownImageAt(text, pos, definitions, undefined, bracketCache);
       if (image !== null) {
+        if (!preserveAnchorImages) {
+          out += text.slice(cursor, pos) + androidAnchorImageLabel(image.image.alt);
+          cursor = image.end;
+        }
         pos = image.end;
         continue;
       }
@@ -1383,6 +1439,7 @@ function appendRewrittenHtmlGroup(
   from: number,
   tokens: ReadonlyArray<HtmlToken>,
   definitions: ReadonlyMap<string, string>,
+  preserveAnchorImages: boolean,
 ): number {
   const paired = new Map<HtmlToken, string>();
   const openAnchors: Array<{ token: HtmlToken; href: string | undefined }> = [];
@@ -1433,6 +1490,7 @@ function appendRewrittenHtmlGroup(
           ? escapeLinkLabel(
               normalizeLinkLabelText(text, Math.max(openQuoteDepths.at(-1) ?? 0, quoteDepth)),
               definitions,
+              preserveAnchorImages,
             )
           : text,
       );
@@ -1463,7 +1521,7 @@ function appendRewrittenHtmlGroup(
       }
     } else if (/^<\/?br[\s/>]/i.test(tag)) {
       rep = inTableCell ? "&#10;" : openCount > 0 ? " " : `  \n${cont}`;
-    } else if (/^<\/?(?:summary|p|div|details)[\s/>]/i.test(tag)) {
+    } else if (/^<\/?(?:summary|p|div|details|h[1-6]|li|ul|ol)[\s/>]/i.test(tag)) {
       const sep = openCount > 0 ? " " : inTableCell ? "&#10;" : `\n${blank}\n${cont}`;
       rep = /^<summary[\s/>]/i.test(tag)
         ? `${sep}**`
@@ -1472,7 +1530,12 @@ function appendRewrittenHtmlGroup(
           : sep;
     } else if (/^<img[\s/>]/i.test(tag)) {
       const parsed = parseHtmlImgTag(tag, quoteDepth);
-      if (parsed) rep = mediaMarkdown(parsed.alt, mediaDestination(parsed.url), "image");
+      if (parsed) {
+        rep =
+          openCount > 0 && !preserveAnchorImages
+            ? androidAnchorImageLabel(parsed.alt, Math.max(openQuoteDepths.at(-1) ?? 0, quoteDepth))
+            : mediaMarkdown(parsed.alt, mediaDestination(parsed.url), "image");
+      }
     }
     if (rep) out.push(rep);
     cursor = end;
@@ -1488,31 +1551,37 @@ function skipNonHtmlAt(
   definitions: ReadonlyMap<string, string>,
   quoteDepth: number,
   allowMultiline: boolean,
+  bracketCache: ImageBracketCache,
 ): number {
   const ch = line[pos]!;
   if (ch === "\\" && pos + 1 < line.length) return start + pos + 2;
   if (ch === "!" && line[pos + 1] === "[") {
-    const img = allowMultiline
-      ? parseMarkdownImageAt(source, start + pos, definitions, quoteDepth)
-      : parseMarkdownImageAt(line, pos, definitions);
-    return img !== null ? (allowMultiline ? img.end : start + img.end) : -1;
+    const img = parseMarkdownImageAt(
+      source,
+      start + pos,
+      definitions,
+      allowMultiline ? quoteDepth : undefined,
+      bracketCache,
+    );
+    return img !== null ? img.end : -1;
   }
   if (ch === "]" && line[pos + 1] === "(") {
-    const tail = allowMultiline
-      ? parseInlineLinkTail(source, start + pos + 1, quoteDepth)
-      : parseInlineLinkTail(line, pos + 1);
-    return tail !== null ? (allowMultiline ? tail.end : start + tail.end) : -1;
+    const tail = parseInlineLinkTail(
+      source,
+      start + pos + 1,
+      allowMultiline ? quoteDepth : undefined,
+    );
+    return tail !== null ? tail.end : -1;
   }
   return -1;
 }
 
 function maskHtmlComments(source: string): string {
   if (!source.includes("<!--")) return source;
-  const definitions = source.includes("]:")
-    ? collectReferenceDefinitions(source.split(/\r?\n/))
-    : NO_REPLACEMENTS;
+  const definitions = source.includes("]:") ? collectReferenceDefinitions(source) : NO_REPLACEMENTS;
   let current = source;
   for (let pass = 0; pass < 32; pass += 1) {
+    const bracketCache = createImageBracketCache();
     const lines: Array<{
       readonly line: string;
       readonly start: number;
@@ -1599,6 +1668,7 @@ function maskHtmlComments(source: string): string {
           definitions,
           quoteDepth,
           allowMultiline,
+          bracketCache,
         );
         if (skipped >= 0) {
           if (advanceTo(skipped)) break;
@@ -1678,9 +1748,10 @@ function scanMarkdownHtml(
   onFlush: () => void,
   stopOnOpenComment = false,
   definitions: ReadonlyMap<string, string> = source.includes("]:")
-    ? collectReferenceDefinitions(scan.split(/\r?\n/))
+    ? collectReferenceDefinitions(scan)
     : NO_REPLACEMENTS,
 ): boolean {
+  const bracketCache = createImageBracketCache();
   let inTable = false;
   let commentStart = -1;
   let prevEnd = -1;
@@ -1783,6 +1854,7 @@ function scanMarkdownHtml(
         definitions,
         quoteDepth,
         allowMultiline,
+        bracketCache,
       );
       if (skipped >= 0) {
         if (advanceTo(skipped)) return;
@@ -1842,21 +1914,25 @@ function blockNeedsHtml(block: string): boolean {
   return scanMarkdownHtml(block, htmlScanSource(block), () => true, noop, true);
 }
 
-/** Rewrites HTML outside code, link destinations, and autolinks so native renderers match apps/mobile. */
-export const markdownWithHtml = cached((markdown: string): string => {
+function rewriteMarkdownHtml(markdown: string, preserveAnchorImages: boolean): string {
   if (!MAY_HOLD_HTML.test(markdown) || !markdown.includes(">")) return markdown;
   const source = markdownWithHtmlImages(markdown);
   if (!MAY_HOLD_HTML.test(source) || !source.includes(">")) return source;
   const scan = htmlScanSource(source);
-  const definitions = source.includes("]:")
-    ? collectReferenceDefinitions(scan.split(/\r?\n/))
-    : NO_REPLACEMENTS;
+  const definitions = source.includes("]:") ? collectReferenceDefinitions(scan) : NO_REPLACEMENTS;
   const out: string[] = [];
   let cursor = 0;
   let current: HtmlToken[] = [];
   const flush = () => {
     if (current.length === 0) return;
-    cursor = appendRewrittenHtmlGroup(out, source, cursor, current, definitions);
+    cursor = appendRewrittenHtmlGroup(
+      out,
+      source,
+      cursor,
+      current,
+      definitions,
+      preserveAnchorImages,
+    );
     current = [];
   };
   scanMarkdownHtml(
@@ -1871,14 +1947,28 @@ export const markdownWithHtml = cached((markdown: string): string => {
   );
   flush();
   return cursor === 0 ? source : out.join("") + source.slice(cursor);
-});
+}
+
+const markdownWithHtmlFlatAnchorImages = cached((markdown: string): string =>
+  rewriteMarkdownHtml(markdown, false),
+);
+const markdownWithHtmlNestedAnchorImages = cached((markdown: string): string =>
+  rewriteMarkdownHtml(markdown, true),
+);
+
+/** Rewrites HTML outside code, link destinations, and autolinks so native renderers match apps/mobile. */
+export function markdownWithHtml(markdown: string, preserveAnchorImages = false): string {
+  return preserveAnchorImages
+    ? markdownWithHtmlNestedAnchorImages(markdown)
+    : markdownWithHtmlFlatAnchorImages(markdown);
+}
 
 function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ) {
-  const markdown = markdownWithHtml(text);
+  const markdown = markdownWithHtml(text, nativeAutolinks);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
