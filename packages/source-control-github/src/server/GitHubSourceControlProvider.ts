@@ -33,7 +33,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import { ACCESS_HINT_STAKES, GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+import {
+  ACCESS_HINT_STAKES,
+  environmentToken,
+  GH_PROCESS_CONCURRENCY,
+} from "./GitHubCredentials.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
 import * as GitHubRest from "./GitHubRest.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
@@ -604,6 +608,7 @@ export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
   const sourceControlHost = yield* SourceControlHost.SourceControlHost;
   const process = sourceControlHost.process;
+  const gh = yield* makeGhProcess;
   const environment = yield* HostProcess.Environment;
   const git = sourceControlHost.git;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -630,6 +635,49 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  /** Like gh: GH_HOST, then the only host signed in to, then github.com. */
+  const defaultHost = Effect.fn("GitHubSourceControlProvider.defaultHost")(function* (input: {
+    readonly cwd: string;
+  }) {
+    const configured = environment.GH_HOST?.trim().toLowerCase();
+    if (configured) return configured;
+    const settings = yield* sourceControlHost.settings
+      .getWithSecrets(GitHubClient.definition.kind)
+      .pipe(
+        Effect.map((current) => current.sourceControlHosts[GitHubClient.definition.kind]),
+        Effect.orElseSucceed(() => undefined),
+        Effect.map((stored) => readSourceControlHostSettings(GitHubClient.settings, stored)),
+      );
+    const isOn = (host: string) => settings.hosts[host]?.enabled !== false;
+    const hosts = new Set(
+      [...Object.entries(settings.tokens), ...Object.entries(settings.signIns)]
+        .filter(([, secret]) => secret !== "")
+        .map(([host]) => host),
+    );
+    if (environmentToken("github.com", environment) !== null) hosts.add("github.com");
+    // Signed in to github.com, it is the default whatever else gh lists.
+    if (hosts.has("github.com") && isOn("github.com")) return "github.com";
+    const status = yield* gh
+      .run({
+        operation: "GitHubSourceControlProvider.defaultHost",
+        command: discovery.executable,
+        args: discovery.authArgs,
+        cwd: input.cwd,
+        allowNonZeroExit: true,
+        timeoutMs: 10_000,
+        concurrency: GH_PROCESS_CONCURRENCY,
+      })
+      .pipe(
+        Effect.map((output) => output.stdout),
+        Effect.orElseSucceed(() => ""),
+      );
+    // A login gh could not verify still counts: an unreachable github.com must not make an
+    // Enterprise host look like the only one.
+    for (const account of parseGitHubAuthStatus(status).accounts) hosts.add(account.host);
+    const [only, ...others] = [...hosts].filter(isOn);
+    return only !== undefined && others.length === 0 ? only : "github.com";
+  });
+
   const resolveRepository = Effect.fn("GitHubSourceControlProvider.resolveRepository")(
     function* (input: {
       readonly cwd: string;
@@ -638,15 +686,16 @@ export const make = Effect.gen(function* () {
     }) {
       const envRepository = environment.GH_REPO?.trim();
       const hostHint = input.host ?? contextHost(input.context);
-      const defaultHost = (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase();
       if (envRepository) {
-        const locator = parseGitHubRepositorySelector(envRepository, defaultHost);
-        if (locator !== null) return locator;
+        const named = parseGitHubRepositorySelector(envRepository, hostHint?.toLowerCase() ?? "");
+        if (named !== null) {
+          return named.host ? named : { ...named, host: yield* defaultHost(input) };
+        }
       }
       const { host, locator } = resolveGitHubRepository({
         ...(yield* readRemotes(input.cwd)),
         hostHint,
-        defaultHost,
+        defaultHost: (hostHint ?? environment.GH_HOST ?? "github.com").toLowerCase(),
       });
       if (locator !== null) return locator;
       if (input.context) {
@@ -1297,10 +1346,11 @@ export const make = Effect.gen(function* () {
       function* (input) {
         const fallbackHost = (
           input.host ??
-          (yield* resolveRepository(input).pipe(
-            Effect.map((locator) => locator.host),
-            Effect.orElseSucceed(() => environment.GH_HOST ?? "github.com"),
-          ))
+          (parseGitHubRepositorySelector(input.repository, "")?.host ||
+            (yield* resolveRepository(input).pipe(
+              Effect.map((locator) => locator.host),
+              Effect.catch(() => defaultHost(input)),
+            )))
         ).toLowerCase();
         const bareName = input.repository.trim().replace(/\.git$/i, "");
         const locator =
@@ -1345,10 +1395,11 @@ export const make = Effect.gen(function* () {
     ),
     createRepository: Effect.fn("GitHubSourceControlProvider.createRepository")(
       function* (input) {
-        const locator = parseGitHubRepositorySelector(
-          input.repository,
-          (environment.GH_HOST ?? "github.com").toLowerCase(),
-        );
+        // The host the dialog showed is the one to create on, even if gh's logins changed since.
+        const host =
+          parseGitHubRepositorySelector(input.repository, "")?.host ||
+          (input.expectedHost?.toLowerCase() ?? (yield* defaultHost(input)));
+        const locator = parseGitHubRepositorySelector(input.repository, host);
         // An organization's repository is created by the account Settings choose for its owner.
         const asOwner = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           locator === null
@@ -1357,7 +1408,6 @@ export const make = Effect.gen(function* () {
         const viewer = locator === null ? null : yield* asOwner(readViewerLogin(locator.host));
         const owner = locator?.owner ?? viewer;
         const name = locator?.name ?? input.repository.trim();
-        const host = locator?.host ?? (environment.GH_HOST?.trim().toLowerCase() || "github.com");
         const isViewer = viewer !== null && owner?.toLowerCase() === viewer.toLowerCase();
         const response = yield* asOwner(
           rest(
@@ -1388,6 +1438,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
     ),
+    publishHost: defaultHost,
     getDefaultBranch: Effect.fn("GitHubSourceControlProvider.getDefaultBranch")(
       function* (input) {
         const locator = yield* resolveRepository({
