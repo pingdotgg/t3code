@@ -47,6 +47,7 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import { makeIdleCache } from "./idleCache.ts";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
 import {
   canonicalModelFilter,
@@ -103,6 +104,7 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 const TRANSCRIPT_DIR_CONCURRENCY = 4;
 const PERSIST_DEBOUNCE_MS = 2_000;
+const IDLE_CACHE_EVICTION_MS = 5 * 60 * 1000;
 const SUMMARY_CACHE_CAPACITY = 16;
 const PERSISTED_SUMMARY_LIMIT = 6;
 const SUMMARY_DISK_CACHE_FILE_NAME = "usage-summary-cache-v1.json";
@@ -964,97 +966,115 @@ export const make = Effect.gen(function* () {
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
   let unmergedLegacyPath: string | undefined;
-  // Share first loads so concurrent readers cannot scan against a still-empty cache.
-  const ensureScanCacheLoaded = yield* Effect.cached(
-    Effect.gen(function* () {
-      const readDocument = (filePath: string) =>
-        fileSystem.readFileString(filePath).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
-        );
-      let document = yield* readDocument(scanCachePath);
-      const current = document !== null;
-      let legacyPath: string | undefined;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        legacyPath = path.join(config.stateDir, fileName);
-        document = yield* readDocument(legacyPath);
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
-      const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
-      let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
-        const changes = yield* readDocument(changesPath);
-        if (changes !== null) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === snapshot.id) {
-            complete = complete && patch.complete;
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
-            document = changes;
-          }
+  const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
+
+  const loadScanCacheFromDisk = Effect.gen(function* () {
+    const readOptionalDocument = (filePath: string) =>
+      fileSystem.readFileString(filePath).pipe(
+        Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+        Effect.catchCause(() => Effect.succeed(null)),
+      );
+    // Unreadable fails the load, so a reload after eviction cannot save over usage kept on disk;
+    // a corrupt file holds nothing to keep.
+    const readCurrentDocument = (filePath: string, detail: string) =>
+      fileSystem.readFileString(filePath).pipe(
+        Effect.flatMap((raw) => decodeScanCacheFile(raw).pipe(Effect.orElseSucceed(() => null))),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new UsageReadError({
+              reason: "scanFailed",
+              detail,
+              cause,
+            }),
+        ),
+      );
+    let document = yield* readCurrentDocument(scanCachePath, "Usage scan cache could not be read.");
+    const current = document !== null;
+    let legacyPath: string | undefined;
+    for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+      if (document !== null) break;
+      legacyPath = path.join(config.stateDir, fileName);
+      document = yield* readOptionalDocument(legacyPath);
+      cacheDirty = document !== null;
+    }
+    if (document === null) {
+      scanCacheLoaded = true;
+      return;
+    }
+    const snapshot = decodeSnapshot(document);
+    const decoded = snapshot.files;
+    let complete = snapshot.complete;
+    if (current && snapshot.id !== undefined) {
+      const changes = yield* readCurrentDocument(
+        changesPath,
+        "Usage scan cache changes could not be read.",
+      );
+      if (complete) base = scanCacheBase(snapshot.id, decoded);
+      if (changes !== null) {
+        const patch = decodeSnapshot(changes);
+        if (patch.id === snapshot.id) {
+          complete = complete && patch.complete;
+          for (const [path, entry] of patch.files) decoded.set(path, entry);
+          document = changes;
         }
       }
-      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
-      // included. One that could not be read stays on disk with its snapshot, and is merged on a
-      // later start, after this version's cache was saved without it.
-      let legacy = current ? undefined : snapshot;
-      for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
-        legacyPath = path.join(config.stateDir, fileName);
-        const saved = yield* readDocument(legacyPath);
-        if (saved === null) continue;
-        legacy = decodeSnapshot(saved);
-        // An older server sharing this directory may have saved usage this cache never held.
-        for (const [path, entry] of legacy.files) {
-          if (decoded.has(path)) continue;
-          decoded.set(path, entry);
+    }
+    // An older version's changes file holds usage its snapshot lacks, deleted transcripts
+    // included. One that could not be read stays on disk with its snapshot, and is merged on a
+    // later start, after this version's cache was saved without it.
+    let legacy = current ? undefined : snapshot;
+    for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
+      legacyPath = path.join(config.stateDir, fileName);
+      const saved = yield* readOptionalDocument(legacyPath);
+      if (saved === null) continue;
+      legacy = decodeSnapshot(saved);
+      // An older server sharing this directory may have saved usage this cache never held.
+      for (const [path, entry] of legacy.files) {
+        if (decoded.has(path)) continue;
+        decoded.set(path, entry);
+        cacheDirty = true;
+      }
+      break;
+    }
+    if (legacy?.id !== undefined && legacyPath !== undefined) {
+      const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
+        Effect.flatMap((raw) => decodeScanCacheFile(raw)),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        Effect.catchCause(() => Effect.succeed("unreadable" as const)),
+      );
+      if (changes === "unreadable") {
+        unmergedLegacyPath = legacyPath;
+      } else if (changes !== null) {
+        const patch = decodeSnapshot(changes);
+        if (patch.id === legacy.id) {
+          for (const [path, entry] of patch.files) {
+            // An entry scanned again since the legacy snapshot is newer than the changes file.
+            const loaded = decoded.get(path);
+            if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
+              decoded.set(path, entry);
+            }
+          }
+          if (!current) document = changes;
           cacheDirty = true;
         }
-        break;
       }
-      if (legacy?.id !== undefined && legacyPath !== undefined) {
-        const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
-        );
-        if (changes === "unreadable") {
-          unmergedLegacyPath = legacyPath;
-        } else if (changes !== null) {
-          const patch = decodeSnapshot(changes);
-          if (patch.id === legacy.id) {
-            for (const [path, entry] of patch.files) {
-              // An entry scanned again since the legacy snapshot is newer than the changes file.
-              const loaded = decoded.get(path);
-              if (loaded === undefined || loaded.mtimeMs === legacy.files.get(path)?.mtimeMs) {
-                decoded.set(path, entry);
-              }
-            }
-            if (!current) document = changes;
-            cacheDirty = true;
-          }
-        }
+    }
+    // Entries scanned while the file was unreadable are newer than the saved ones.
+    for (const [path, entry] of decoded) if (!fileCache.has(path)) setFileCache(path, entry);
+    if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
+    scanCacheLoaded = true;
+    const sources = decodeCachedSources(document);
+    if (Option.isSome(sources)) {
+      for (const [key, source] of Object.entries(sources.value.sources))
+        sourceCache.set(key, source);
+      // Coverage describes the saved files, so it needs every one, in this version's format.
+      if (current && complete && fileCache.size > 0) {
+        for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
+          coveredSince.set(key, since);
       }
-      for (const [path, entry] of decoded) setFileCache(path, entry);
-      if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
-      scanCacheLoaded = true;
-      const sources = decodeCachedSources(document);
-      if (Option.isSome(sources)) {
-        for (const [key, source] of Object.entries(sources.value.sources))
-          sourceCache.set(key, source);
-        // Coverage describes the saved files, so it needs every one, in this version's format.
-        if (current && complete && fileCache.size > 0) {
-          for (const [key, since] of Object.entries(sources.value.coveredSince ?? {}))
-            coveredSince.set(key, since);
-        }
-      }
-    }),
-  );
+    }
+  });
 
   interface PersistedSummaryEntry {
     readonly summary: UsageSummary;
@@ -1204,6 +1224,24 @@ export const make = Effect.gen(function* () {
 
   // Serialize writes so concurrently finished window scans cannot overwrite newer snapshots.
   const persistLock = yield* Semaphore.make(1);
+  const idleScanCache = yield* makeIdleCache({
+    idleMs: IDLE_CACHE_EVICTION_MS,
+    isLoaded: () => scanCacheLoaded,
+    isBusy: () => inflightScans.size > 0 || cacheDirty,
+    load: loadScanCacheFromDisk,
+    evict: () => {
+      fileCache.clear();
+      dedupeKeyCounts.clear();
+      dedupeCollisionVersion += 1;
+      sourceCache.clear();
+      coveredSince.clear();
+      lastFullScans.clear();
+      base = undefined;
+      scanCacheLoaded = false;
+    },
+    persistLock,
+  });
+  const ensureScanCacheLoaded = idleScanCache.ensureLoaded;
 
   // The saved cache supersedes older versions. Temp folders an aborted write left behind are
   // removed once idle for an hour, so a write in progress from another server survives.
@@ -1238,7 +1276,8 @@ export const make = Effect.gen(function* () {
 
   // Clear dirty before encoding to retain concurrent changes; restore it on failure for retry.
   const persistCaches = Effect.gen(function* () {
-    if (cacheDirty) {
+    // An unloaded cache that could not be read stays dirty, so it is saved only after a reload.
+    if (cacheDirty && scanCacheLoaded) {
       cacheDirty = false;
       const snapshotFileCacheVersion = fileCacheVersion;
       yield* Effect.gen(function* () {
@@ -1306,6 +1345,11 @@ export const make = Effect.gen(function* () {
           };
           yield* encodePersistedSummaryCache(payload).pipe(
             Effect.flatMap((contents) => writeCacheFile(summaryCachePath, contents)),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                persistedFingerprint = fingerprint;
+              }),
+            ),
             Effect.catchCause(() =>
               Effect.sync(() => {
                 summaryCacheDirty = true;
@@ -1315,7 +1359,11 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-  }).pipe(persistLock.withPermit, Effect.withSpan("UsageService.persistCaches"));
+  }).pipe(
+    persistLock.withPermit,
+    Effect.andThen(idleScanCache.schedule),
+    Effect.withSpan("UsageService.persistCaches"),
+  );
 
   let persistDebounceFiber: Fiber.Fiber<void> | undefined;
   const pendingPersists = new Set<Fiber.Fiber<void>>();
@@ -1371,7 +1419,7 @@ export const make = Effect.gen(function* () {
       Effect.asVoid,
     );
   });
-  yield* Effect.addFinalizer(() => awaitPersisted);
+  yield* Effect.addFinalizer(() => idleScanCache.dispose.pipe(Effect.andThen(awaitPersisted)));
 
   /**
    * Reads run concurrently, and the caller stores updates in walk order rather
@@ -1565,6 +1613,7 @@ export const make = Effect.gen(function* () {
     /** Every transcript path the walk listed, in walk order, whatever its mtime. */
     readonly walked?: readonly string[];
     readonly refreshing?: true;
+    readonly reusedScannedAtMs?: number;
   }
 
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
@@ -1716,15 +1765,13 @@ export const make = Effect.gen(function* () {
     maxStaleMs: number | undefined,
   ) {
     let oldestReusedScanAtMs = startedAtMs;
+    const savedHistoryUnavailable = !scanCacheLoaded;
     const scanReadersCouldReuse =
       !scansFromMemory &&
       maxStaleMs !== undefined &&
       maxStaleMs > 0 &&
       lastScanReaderFreshAtMs > 0 &&
       startedAtMs - lastScanReaderFreshAtMs <= maxStaleMs;
-    if (scanReadersCouldReuse && lastScanReaderFreshAtMs < oldestReusedScanAtMs) {
-      oldestReusedScanAtMs = lastScanReaderFreshAtMs;
-    }
 
     const scans = Effect.forEach(
       scanReaders,
@@ -1805,9 +1852,18 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const flattenedScanDirs = scanDirs.flat();
+    let anyScanReaderReused = false;
+    for (const source of flattenedScanDirs) {
+      if (source.reusedScannedAtMs !== undefined) {
+        anyScanReaderReused = true;
+        if (source.reusedScannedAtMs < oldestReusedScanAtMs) {
+          oldestReusedScanAtMs = source.reusedScannedAtMs;
+        }
+      }
+    }
     if (
       !scansFromMemory &&
-      !scanReadersCouldReuse &&
+      !anyScanReaderReused &&
       !flattenedScanDirs.some(
         (source) =>
           source.refreshing === true || source.status === "partial" || source.status === "failed",
@@ -1815,7 +1871,19 @@ export const make = Effect.gen(function* () {
     ) {
       lastScanReaderFreshAtMs = Math.max(lastScanReaderFreshAtMs, startedAtMs);
     }
-    const scanned: readonly ScannedDir[] = [...transcripts, ...pending, ...flattenedScanDirs];
+    // Without the saved cache, usage kept from deleted transcripts is missing from this read.
+    const transcriptDirs = savedHistoryUnavailable
+      ? transcripts.map((dir: ScannedDir): ScannedDir =>
+          dir.status === undefined || dir.status === "ok"
+            ? {
+                ...dir,
+                status: "partial",
+                message: dir.message ?? "Saved usage history could not be read.",
+              }
+            : dir,
+        )
+      : transcripts;
+    const scanned: readonly ScannedDir[] = [...transcriptDirs, ...pending, ...flattenedScanDirs];
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
   });
 
@@ -1924,6 +1992,7 @@ export const make = Effect.gen(function* () {
           });
           if (markedRefreshing) {
             yield* Effect.all([ensureScanCacheLoaded, loadSavedRates], { concurrency: 2 }).pipe(
+              Effect.ignore,
               Effect.forkIn(serviceScope),
             );
             const finishedAtMs = yield* Clock.currentTimeMillis;
@@ -1942,7 +2011,11 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    yield* ensureScanCacheLoaded;
+    // Readers that do not use the transcript cache still answer; the next read retries the load.
+    yield* ensureScanCacheLoaded.pipe(
+      Effect.tapCause((cause) => Effect.logWarning("Usage scan cache could not be read", cause)),
+      Effect.ignore,
+    );
     const maxStaleMs = provisional ? undefined : input.maxStaleMs;
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
@@ -2605,8 +2678,6 @@ export const make = Effect.gen(function* () {
       : summary;
   });
 
-  const inflightScans = new Map<string, Deferred.Deferred<UsageSummary, UsageReadError>>();
-
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
@@ -2643,12 +2714,18 @@ export const make = Effect.gen(function* () {
         // Register and fork atomically so cancellation cannot leave a Deferred without a scan.
         const created = Deferred.makeUnsafe<UsageSummary, UsageReadError>();
         inflightScans.set(key, created);
+        yield* idleScanCache.cancel;
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
         yield* readWindow(input, settings, provisional).pipe(
           Effect.onExit((exit) =>
-            Effect.sync(() => inflightScans.delete(key)).pipe(
-              Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
+            (Exit.isSuccess(exit) ? schedulePersist : Effect.void).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  inflightScans.delete(key);
+                }),
+              ),
+              Effect.andThen(idleScanCache.schedule),
               Effect.andThen(Deferred.done(created, exit)),
             ),
           ),
