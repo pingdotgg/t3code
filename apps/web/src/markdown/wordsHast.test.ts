@@ -494,6 +494,9 @@ describe("wordsHast", () => {
       const userHtml = wordsHtml(source, { math: true, extensions: { userMessage: true } });
       expect(userHtml).toBe(expected);
       expect(userHtml).toBe(wordsHtml(source, { extensions: { userMessage: true } }));
+      const agentWritten = { userMessage: true, agentWritten: true };
+      expect(wordsHtml(source, { math: true, extensions: agentWritten })).toContain("<svg ");
+      expect(wordsHtml(source, { extensions: agentWritten })).toBe(expected);
     }
   });
 

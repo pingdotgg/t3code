@@ -14,6 +14,7 @@ import {
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  isAgentWrittenMessage,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -499,6 +500,7 @@ function UserMessageBubbleContent(props: {
   }>;
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
+  readonly agentWritten?: boolean;
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
@@ -573,6 +575,7 @@ function UserMessageBubbleContent(props: {
           workspaceRoot={workspaceRoot}
           text={props.markdown}
           variant="userBubble"
+          typesetMath={props.agentWritten}
           reply={props.reply}
         />
       ) : props.text.length > 0 ? (
@@ -871,6 +874,7 @@ const UserMessage = memo(function UserMessage(props: {
               shown={shown}
               quotes={body.quotes}
               reply={message.projectedItem}
+              agentWritten={isAgentWrittenMessage(presentation.attribution)}
             />
           </View>
         ) : null}

@@ -79,6 +79,7 @@ import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
+  isAgentWrittenMessage,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
@@ -3033,6 +3034,7 @@ function renderFeedEntry(
                           renderImage={props.renderMarkdownImage}
                           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
                           reply={message.projectedItem}
+                          agentWritten={isAgentWrittenMessage(presentation.attribution)}
                         />
                       </CollapsibleUserMessageBody>
                     </MarkdownImageAvailableWidthContext>
@@ -3195,6 +3197,7 @@ type UserMessageContentProps = {
   readonly onCancelPendingWorkRowCopy: () => void;
   /** The message's own item: inherited history belongs to the thread it came from. */
   readonly reply?: MarkdownLinkReply | undefined;
+  readonly agentWritten?: boolean;
 };
 
 function FileQuotePreview({ record }: { readonly record: ReviewCommentContextRecord }) {
@@ -3415,7 +3418,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
     return (
       <SelectableMarkdownText
         markdown={text}
-        userMessage
+        userMessage={!props.agentWritten}
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
         models={models}
@@ -3449,7 +3452,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           <SelectableMarkdownText
             key={segment.id}
             markdown={text}
-            userMessage
+            userMessage={!props.agentWritten}
             contextClipboardFragment={contextClipboardFragment}
             skills={props.skills}
             models={models}

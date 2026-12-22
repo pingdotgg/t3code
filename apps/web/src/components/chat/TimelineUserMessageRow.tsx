@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  isAgentWrittenMessage,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
@@ -1361,6 +1362,7 @@ function UserTimelineRow({
                     skills={ctx.skills}
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
+                    agentWritten={isAgentWrittenMessage(userMessage.attribution)}
                   />
                 </div>
               )}
@@ -1471,6 +1473,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
   collapsible?: boolean;
+  agentWritten: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
@@ -1512,6 +1515,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               renderContextReference={props.renderContextReference}
               skills={props.skills}
               markdownCwd={props.markdownCwd}
+              agentWritten={props.agentWritten}
             />
             {props.quotes.map(({ record, start }) => (
               <div key={start} className="min-w-0">
@@ -1543,12 +1547,17 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
 });
 
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+const AGENT_WRITTEN_MESSAGE_MARKDOWN: MarkdownExtensions = {
+  ...USER_MESSAGE_MARKDOWN,
+  agentWritten: true,
+};
 
 const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  agentWritten?: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
@@ -1579,7 +1588,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       className="text-message-foreground user-message-markdown"
       lineBreaks
       parseRawHtml={false}
-      extensions={USER_MESSAGE_MARKDOWN}
+      extensions={props.agentWritten ? AGENT_WRITTEN_MESSAGE_MARKDOWN : USER_MESSAGE_MARKDOWN}
       renderContextReference={secrets.length ? renderReference : props.renderContextReference}
       headingLevelOffset={MESSAGE_HEADING_LEVEL}
     />

@@ -194,6 +194,13 @@ export function resolveUserMessagePresentation(message: {
   };
 }
 
+/** Whether an agent, not a person, wrote the message: its Markdown reads like an agent's reply. */
+export function isAgentWrittenMessage(
+  attribution: ReturnType<typeof resolveUserMessagePresentation>["attribution"],
+): boolean {
+  return attribution === "agent" || attribution === "t3code";
+}
+
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
 };
