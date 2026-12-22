@@ -1014,6 +1014,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
         `${codexHome}/models_cache.json`,
         JSON.stringify({ fetched_at: "2100-01-01T00:00:00Z" }),
       );
+      yield* fs.writeFileString(`${codexHome}/auth.json`, "{}");
       const homeEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const hungRequests = yield* Queue.unbounded<void>();
       let hang = false;
@@ -1144,6 +1145,19 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(refreshedUsage.usageLimits?.windows).toHaveLength(1);
       hang = true;
       expect((yield* timedOutRefresh).usageLimits).toEqual(refreshedUsage.usageLimits);
+
+      // With the login in the OS keyring, a terminal sign-in writes no auth.json and sends no event.
+      yield* fs.writeFileString(
+        `${codexHome}/config.toml`,
+        'cli_auth_credentials_store = "keyring"',
+      );
+      yield* fs.remove(`${codexHome}/auth.json`);
+      hang = false;
+      expect((yield* instance.snapshot.refresh).usageLimits?.windows).toHaveLength(1);
+      hang = true;
+      const keyringTimeout = yield* timedOutRefresh;
+      expect(keyringTimeout.auth).toEqual({ status: "unknown" });
+      expect(keyringTimeout.usageLimits).toBeUndefined();
     }),
   );
 

@@ -591,7 +591,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a", accountUuid: "user-a" } }),
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-a", emailAddress: "account-a@example.com" },
+        }),
       );
       yield* fs.writeFileString(
         fakeClaudePath,
@@ -676,7 +678,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a", accountUuid: "user-b" } }),
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-a", emailAddress: "account-b@example.com" },
+        }),
       );
       yield* claude!.invalidateCaches ?? Effect.void;
       yield* setProbeState({
@@ -750,7 +754,9 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
 
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-c", accountUuid: "user-b" } }),
+        JSON.stringify({
+          oauthAccount: { organizationUuid: "org-c", emailAddress: "account-b@example.com" },
+        }),
       );
       const switchedWhileFailing = yield* claude!.snapshot.refresh;
       expect(switchedWhileFailing.usageLimits).toBeUndefined();
@@ -762,7 +768,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         unavailable: { reason: "probeFailed", message: stillFailing.message },
       });
 
-      // Without usage access T3 cannot see a terminal account switch, so it must not assume none.
+      // Without usage access T3 cannot identify the login, which is no evidence that it changed.
       const unobservedId = ProviderInstanceId.make("claude_unobserved_login");
       yield* setProbeState({ fail: false, command: "ready", email: "account-b@example.com" });
       yield* mutator.reconcile({ [unobservedId]: claudeEntry });
@@ -774,11 +780,11 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         fail: false,
         failVersion: true,
         command: "ready",
-        email: "account-c@example.com",
+        email: "account-b@example.com",
       });
-      const unattributed = yield* unobserved.snapshot.refresh;
-      expect(unattributed.auth).toEqual({ status: "unknown" });
-      expect(unattributed.usageLimits).toBeUndefined();
+      const unobservedFailure = yield* unobserved.snapshot.refresh;
+      expect(unobservedFailure.auth.status).toBe("unknown");
+      expect(unobservedFailure.usageLimits).toEqual(observed.usageLimits);
     }).pipe(Effect.provide(layerTest)),
   );
 

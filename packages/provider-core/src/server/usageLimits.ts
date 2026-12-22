@@ -226,13 +226,15 @@ export function attributeFailedCheck<Provider extends Pick<ServerProvider, "auth
   }
   const kept = published?.usageLimits;
   if (!published || !kept) return failed;
+  const unsupported = kept.unavailable?.reason === "unsupported";
   if (sameLogin) {
     return {
       ...failed,
       auth: { ...published.auth, status: failed.auth.status },
-      usageLimits: kept.unavailable?.reason === "unsupported" ? kept : failed.usageLimits,
+      usageLimits: unsupported ? kept : failed.usageLimits,
     };
   }
+  if (unsupported) return { ...failed, usageLimits: kept };
   const hasLimits = !kept.unavailable || kept.windows.length > 0;
   return hasLimits ? { ...failed, usageLimits: undefined } : failed;
 }

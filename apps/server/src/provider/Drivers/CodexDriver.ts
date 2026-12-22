@@ -245,6 +245,9 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
+    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
+    // conflate them with shared homes.
+    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     // `helperCurrent`: the warm helper no longer runs as an earlier login.
     let login = { changed: Deferred.makeUnsafe<void>(), account: "", helperCurrent: true };
     const rotateLogin = () => {
@@ -398,8 +401,19 @@ export const CodexDriver: ProviderDriver<
         const current = yield* readCurrentSnapshot;
         // A usage read already confirmed a newer login, whose own check is queued behind this one.
         if (checked !== login && checkedLogin === login && current) return current;
-        if (isUsageRead(provider.usageLimits)) checkedLogin = checked;
-        return attributeFailedCheck(provider, current, checkedLogin === login);
+        if (isUsageRead(provider.usageLimits)) {
+          checkedLogin = checked;
+          return provider;
+        }
+        if (provider.auth.status !== "unknown") return provider;
+        // Only a login in this folder's own auth.json is observable: a new one rewrites or deletes
+        // that file, while the OS keyring or a symlink's target changes without an event here.
+        const observable = yield* Effect.zipWith(
+          fileSystem.realPath(pathService.join(accountKey, "auth.json")),
+          fileSystem.realPath(accountKey),
+          (file, home) => file === pathService.join(home, "auth.json"),
+        ).pipe(Effect.orElseSucceed(() => false));
+        return attributeFailedCheck(provider, current, observable && checkedLogin === login);
       }),
       checkUsageLimits,
       awaitEnrichmentOnRefresh: true,
@@ -438,9 +452,6 @@ export const CodexDriver: ProviderDriver<
         Effect.ignoreCause({ log: true }),
       );
     });
-    // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
-    // conflate them with shared homes.
-    const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
     const auth = yield* makeCodexCliAuth({
       instanceId,
       credentialKey: `codex:${accountKey}`,
