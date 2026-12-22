@@ -1,4 +1,5 @@
 import {
+  GuestRouteErrorBody,
   CommandId,
   GUEST_SHARE_TTL_MS,
   GuestShareCreateError,
@@ -18,7 +19,9 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import type { ServerContext } from "./Context.ts";
+import { endpoints, type FakeReply, json, raw, type ServerContext } from "./Context.ts";
+
+const [HISTORY_PAGE] = endpoints.orchestration.endpoints.threadHistoryPage.success;
 
 /** The T3 Connect host the fake's guest links are served from. */
 const GUEST_HOST = "guest.example.test";
@@ -42,14 +45,17 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
     }
     return undefined;
   };
-  const refused = (status: number, message: string) => Response.json({ message }, { status });
+  // apps/server's guest errorResponse.
+  const refused = (status: number, reason: string, message: string) =>
+    json(GuestRouteErrorBody, { reason, message }, { status });
 
   const redeems = ctx.route(`${GUEST_ROUTE_PREFIX}/redeem`, ({ body }) =>
     Effect.gen(function* () {
       const request = decodeRedeem(body ?? "");
       const shareId = request.credential.split(".")[0] ?? "";
       const projection = sharedThread(shareId);
-      if (projection === undefined) return refused(403, "This link is no longer active.");
+      if (projection === undefined)
+        return refused(403, "inactive", "This link is no longer active.");
       const now = yield* DateTime.now;
       const decided = decideGuestShareCommand({
         thread: projection.thread,
@@ -62,7 +68,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
         },
         now,
       });
-      if (Result.isFailure(decided)) return refused(403, decided.failure);
+      if (Result.isFailure(decided)) return refused(403, "inactive", decided.failure);
       threads.emit(projection.thread.id, [
         {
           type: "thread.guest-share-updated",
@@ -73,22 +79,22 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
         },
       ]);
       sessions.add(shareId);
-      return new Response(null, { status: 204 });
+      return raw(null, { status: 204 });
     }),
   );
   const withSession = (
     url: URL,
-    reply: (shareId: string) => Response | Effect.Effect<Response>,
+    reply: (shareId: string) => FakeReply | Effect.Effect<FakeReply>,
   ) => {
     const shareId = url.searchParams.get(GUEST_SHARE_PARAM) ?? "";
     if (!sessions.has(shareId) || sharedThread(shareId) === undefined) {
-      return Effect.succeed(refused(401, "This link is no longer active."));
+      return Effect.succeed(refused(401, "inactive", "This link is no longer active."));
     }
     const replied = reply(shareId);
     return Effect.isEffect(replied) ? replied : Effect.succeed(replied);
   };
   ctx.route(`${GUEST_ROUTE_PREFIX}/session`, ({ url }) =>
-    withSession(url, () => new Response(null, { status: 204 })),
+    withSession(url, () => raw(null, { status: 204 })),
   );
   // The share's view and the thread's snapshot open the stream, as the server's do.
   const streams = ctx.route(`${GUEST_ROUTE_PREFIX}/stream`, ({ url }) =>
@@ -99,19 +105,23 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
         guestThreadModel(projection.thread.modelSelection, ctx.host.serverConfig.providers),
       );
       const snapshot = threads.snapshotOf(projection.thread.id, false);
-      if (view === null || snapshot === undefined) return refused(401, "Join first.");
+      if (view === null || snapshot === undefined)
+        return refused(401, "unavailable", "Join first.");
       const events: ReadonlyArray<GuestStreamEvent> = [
         { type: "view", view },
         { type: "thread", item: snapshot },
       ];
-      return new Response(events.map((event) => `data: ${encodeEvent(event)}\n\n`).join(""), {
+      return raw(events.map((event) => `data: ${encodeEvent(event)}\n\n`).join(""), {
         headers: { "content-type": "text/event-stream" },
       });
     }),
   );
   const histories = ctx.route(GUEST_HISTORY_ROUTE, ({ url }) =>
     withSession(url, (shareId) =>
-      threads.historyPage(sharedThread(shareId)!.thread.id, url.searchParams.get("cursor") ?? ""),
+      Effect.map(
+        threads.historyPage(sharedThread(shareId)!.thread.id, url.searchParams.get("cursor") ?? ""),
+        (page) => (page instanceof Response ? page : json(HISTORY_PAGE!, page)),
+      ),
     ),
   );
 

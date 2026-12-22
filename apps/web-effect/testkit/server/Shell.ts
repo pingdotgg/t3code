@@ -1,7 +1,6 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationProjectShell,
-  OrchestrationV2ShellHttpSnapshot,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
@@ -10,10 +9,9 @@ import {
 } from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 
 import { project, thread } from "../fixtures/ServerData.ts";
-import type { ServerContext } from "./Context.ts";
+import { type ServerContext, endpoints, serve } from "./Context.ts";
 
 /** The sidebar's shell: the server's projects and threads. */
 export interface ShellOptions {
@@ -22,8 +20,6 @@ export interface ShellOptions {
   /** `thread-1` in `proj-1` unless set (see `fixtures/ServerData.ts`). */
   readonly threads?: ReadonlyArray<OrchestrationV2ThreadShell>;
 }
-
-const encodeHttpShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot));
 
 /**
  * The shell as the server serves it. The page loads it over HTTP, then resumes the socket's stream
@@ -40,8 +36,8 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
     threads: given.filter((row) => row.archivedAt === null),
     archivedThreads: given.filter((row) => row.archivedAt !== null),
   };
-  const loads = ctx.route("/api/orchestration/shell", () =>
-    Effect.sync(() => Response.json(encodeHttpShell(snapshot))),
+  const loads = serve(ctx, endpoints.orchestration.endpoints.shellSnapshot, () =>
+    Effect.sync(() => snapshot),
   );
   const stream = subscription(
     ctx.host,

@@ -65,6 +65,8 @@ it.effect(
       yield* play.expect(Locator.text("Phone")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Revoke others" }));
       yield* play.expect(Locator.text("Living room iPad")).toHaveCount(0);
+      // Only the server's answer, how many it revoked, brings the toast.
+      yield* play.expect(Locator.text("Revoked 1 other client")).toExist();
       const access = (yield* PlayServers).primary.access;
       assert.lengthOf(access.othersRevokes, 1);
       assert.deepStrictEqual(

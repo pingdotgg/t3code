@@ -55,13 +55,6 @@ export type FakeAnswers = {
     : (payload: WsPayload<T>) => Effect.Effect<never, WsError<T>>;
 };
 
-/**
- * Replies that replace the server's own, by HTTP route template (`:name` matches one segment), such
- * as a 500 from `/api/voice/models`. The area's record of requests still grows; its reply does not
- * run.
- */
-export type FakeHttpAnswers = Readonly<Record<string, RouteReply>>;
-
 /** One environment's server: what it holds, area by area. Every area has defaults. */
 export interface FakeServerOptions {
   /** Prefixes the ids this server mints, so pages a story reopens never see an id twice. */
@@ -92,7 +85,6 @@ export interface FakeServerOptions {
   readonly scheduledTasks?: ScheduledTasks.ScheduledTasksOptions;
   readonly serverUpdates?: ServerUpdates.ServerUpdatesOptions;
   readonly answers?: FakeAnswers;
-  readonly httpAnswers?: FakeHttpAnswers;
 }
 
 const answerAll = (host: FakeHost, answers: FakeAnswers) => {
@@ -106,7 +98,7 @@ const answerAll = (host: FakeHost, answers: FakeAnswers) => {
 
 const closed = (what: string) => () => {
   throw new Error(
-    `FakeServer already serves ${what}: change a reply with its \`answers\` or \`httpAnswers\` option, or what the server holds with its area's options.`,
+    `FakeServer already serves ${what}: change a reply with its \`answers\` option, or what the server holds with its area's options.`,
   );
 };
 
@@ -130,18 +122,16 @@ const paramsOf = (route: Route, pathname: string) => {
 };
 
 /**
- * The server's HTTP routes, each served by the area that registered it unless a story's
- * `httpAnswers` replaces its reply. A path no route serves stays unhandled, which fails the story.
+ * The server's HTTP routes, each served by the area that registered it, with a reply typed by the
+ * contract. A path no route serves stays unhandled, which fails the story.
  */
-const makeRouter = (host: FakeHost, httpAnswers: FakeHttpAnswers) => {
+const makeRouter = (host: FakeHost) => {
   const routes: Array<Route> = [];
   const add = (template: string, reply: RouteReply) => {
     const received: Array<RoutedRequest> = [];
     routes.push({ template, segments: template.split("/"), reply, received });
     return received;
   };
-  const shape = (segments: ReadonlyArray<string>) =>
-    segments.map((segment) => (segment.startsWith(":") ? ":" : segment)).join("/");
   const find = (pathname: string) => {
     for (const route of routes) {
       const params = paramsOf(route, pathname);
@@ -156,30 +146,10 @@ const makeRouter = (host: FakeHost, httpAnswers: FakeHttpAnswers) => {
       const { route, params } = find(url.pathname)!;
       const request = { method, url, headers, body, bytes, params };
       route.received.push(request);
-      return (httpAnswers[route.template] ?? route.reply)(request);
+      return route.reply(request);
     },
   );
-  return {
-    add,
-    /** Routes a story answers that no area serves. */
-    addAnswered: () => {
-      const answered: Array<Route> = [];
-      for (const template of Object.keys(httpAnswers)) {
-        const reply = httpAnswers[template];
-        if (reply === undefined || routes.some((route) => route.template === template)) continue;
-        const segments = template.split("/");
-        const twin = routes.find((route) => shape(route.segments) === shape(segments));
-        if (twin !== undefined) {
-          throw new Error(
-            `httpAnswers "${template}" names the route "${twin.template}" with other parameter names; use that template.`,
-          );
-        }
-        answered.push({ template, segments, reply, received: [] });
-      }
-      // A literal path a story answers wins over the area's parameterized route it falls under.
-      routes.unshift(...answered);
-    },
-  };
+  return { add };
 };
 
 /**
@@ -189,7 +159,7 @@ const makeRouter = (host: FakeHost, httpAnswers: FakeHttpAnswers) => {
  */
 export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) => {
   const misses: Array<string> = [];
-  const router = makeRouter(host, options.httpAnswers ?? {});
+  const router = makeRouter(host);
   const ctx: ServerContext = {
     host,
     idPrefix: options.idPrefix ?? "a",
@@ -234,7 +204,6 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     serverUpdates: ServerUpdates.install(ctx, options.serverUpdates),
     guests: Guests.install(ctx, shell, threads),
   };
-  router.addAnswered();
   answerAll(host, options.answers ?? {});
   host.setRpcHandler = closed("this RPC");
   host.setHttpHandler = closed("HTTP");

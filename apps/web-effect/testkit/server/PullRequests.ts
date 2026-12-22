@@ -18,7 +18,7 @@ import {
   memoryReviewGuide,
   toggleReaction,
 } from "../fixtures/SourceControl.ts";
-import type { ServerContext } from "./Context.ts";
+import { type ServerContext, endpoints, serve } from "./Context.ts";
 import type { FakeShell } from "./Shell.ts";
 
 /** The pull requests the server's source control hosts report. */
@@ -238,13 +238,11 @@ export const install = (
       return { ...pr, viewed: [...viewed] };
     }),
   );
-  ctx.route("/api/pull-requests/diff", ({ body }) => {
+  serve(ctx, endpoints.pullRequests.endpoints.diff, ({ body }) => {
     const { number } = JSON.parse(body ?? "{}") as { readonly number: number };
     const pr = hosted.get(number);
     if (pr === undefined) ctx.miss(`the diff of pull request #${number}`);
-    return Effect.succeed(
-      Response.json({ patch: pr?.patch ?? "", truncated: false, nextCursor: null }),
-    );
+    return Effect.succeed({ patch: pr?.patch ?? "", truncated: false, nextCursor: null });
   });
   // The server's threads that link the pull request.
   answer(ctx.host, WS_METHODS.pullRequestsLinkedThreads, (ref) => ({

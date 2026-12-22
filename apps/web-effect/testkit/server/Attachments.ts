@@ -2,7 +2,7 @@ import { WS_METHODS } from "@t3tools/contracts";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 
-import type { ServerContext } from "./Context.ts";
+import { type ServerContext, raw } from "./Context.ts";
 
 type HeldBytes = string | Uint8Array<ArrayBuffer>;
 
@@ -37,7 +37,7 @@ export const install = (ctx: ServerContext, options: AttachmentsOptions = {}) =>
   const uploadRequests = ctx.route(
     "/api/attachments/upload/:attachmentId",
     ({ params: { attachmentId = "" } }) =>
-      Effect.map(uploadReply(attachmentId), (status) => new Response(null, { status })),
+      Effect.map(uploadReply(attachmentId), (status) => raw(null, { status })),
   );
   /** What each upload sent, as the server read it. */
   const uploads = () =>
@@ -55,12 +55,9 @@ export const install = (ctx: ServerContext, options: AttachmentsOptions = {}) =>
     const held = options.held?.[id];
     if (held === undefined) {
       ctx.miss(`asset of attachment ${id}, which the server does not hold`);
-      return Effect.succeed(new Response("not found", { status: 404 }));
+      return Effect.succeed(raw("not found", { status: 404 }));
     }
-    return Effect.map(
-      Effect.isEffect(held) ? held : Effect.succeed(held),
-      (body) => new Response(body),
-    );
+    return Effect.map(Effect.isEffect(held) ? held : Effect.succeed(held), (body) => raw(body));
   });
   /** The attachments whose assets the page read, in order. */
   const assetReads = () => assetRequests.map(({ params }) => params.id ?? "");

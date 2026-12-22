@@ -3,8 +3,9 @@ import {
   type AuthClientSession,
   AuthEnvironmentScopes,
   AuthMcpClientAccess,
-  AuthPairingCredentialResult,
   AuthSessionId,
+  AuthStandardClientScopes,
+  EnvironmentAuthInvalidError,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { subscription } from "@t3tools/client-runtime/testkit/Wire";
@@ -12,7 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import type { ServerContext } from "./Context.ts";
+import { endpoints, json, serve, type ServerContext } from "./Context.ts";
 
 /** Who else this server has let in. */
 export interface AccessOptions {
@@ -54,7 +55,6 @@ const decodePairingRequest = Schema.decodeUnknownSync(
 const decodeId = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.optional(Schema.String) })),
 );
-const encodeCredential = Schema.encodeSync(Schema.toCodecJson(AuthPairingCredentialResult));
 const decodeBrowserSession = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
 );
@@ -91,7 +91,7 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
   // Tokens a browser can still pair with: each works once, as the server's one-time tokens do.
   const unspent = new Set(options.pairingTokens ?? []);
   let links = 0;
-  const pairings = ctx.route("/api/auth/pairing-token", ({ body }) => {
+  const pairings = serve(ctx, endpoints.auth.endpoints.pairingCredential, ({ body }) => {
     const request = decodePairingRequest(body ?? "{}");
     const id = `link-${ctx.idPrefix}-${++links}`;
     const label = request.label === undefined ? {} : { label: request.label };
@@ -111,49 +111,52 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     });
     const credential = `code-pairing-${links}`;
     unspent.add(credential);
-    return Effect.succeed(
-      Response.json(
-        encodeCredential({
-          id,
-          credential,
-          expiresAt: EXPIRES_AT,
-          ...label,
-        }),
-      ),
-    );
+    return Effect.succeed({ id, credential, expiresAt: EXPIRES_AT, ...label });
   });
-  ctx.route("/api/auth/pairing-links/revoke", ({ body }) => {
+  serve(ctx, endpoints.auth.endpoints.revokePairingLink, ({ body }) => {
     const { id } = decodeId(body ?? "{}");
     change({ ...snapshot, pairingLinks: snapshot.pairingLinks.filter((link) => link.id !== id) });
-    return Effect.succeed(Response.json({ revoked: true }));
+    return Effect.succeed({ revoked: true });
   });
-  const othersRevokes = ctx.route("/api/auth/clients/revoke-others", () => {
-    change({
-      ...snapshot,
-      clientSessions: snapshot.clientSessions.filter((session) => session.current),
-    });
-    return Effect.succeed(Response.json({ revoked: true }));
+  const othersRevokes = serve(ctx, endpoints.auth.endpoints.revokeOtherClients, () => {
+    const kept = snapshot.clientSessions.filter((session) => session.current);
+    const revokedCount = snapshot.clientSessions.length - kept.length;
+    change({ ...snapshot, clientSessions: kept });
+    return Effect.succeed({ revokedCount });
   });
-  const browserPairings = ctx.route("/api/auth/browser-session", ({ body }) => {
+  const browserPairings = serve(ctx, endpoints.auth.endpoints.browserSession, ({ body }) => {
     const { credential } = decodeBrowserSession(body ?? "{}");
     if (!unspent.delete(credential)) {
-      return Effect.succeed(Response.json({ error: "Invalid pairing token." }, { status: 401 }));
+      return Effect.succeed(
+        json(
+          EnvironmentAuthInvalidError,
+          new EnvironmentAuthInvalidError({
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            traceId: `trace-${ctx.idPrefix}`,
+          }),
+          { status: 401 },
+        ),
+      );
     }
     ctx.host.setSessionOverride(null);
-    return Effect.succeed(Response.json({ authenticated: true }));
+    return Effect.succeed({
+      authenticated: true as const,
+      scopes: AuthStandardClientScopes,
+      sessionMethod: "browser-session-cookie" as const,
+      expiresAt: EXPIRES_AT,
+    });
   });
   // This browser's owner session holds every scope, so every access level approves in one click.
-  const mcpApprovals = ctx.route("/oauth/mcp/approval", ({ body }) => {
+  const mcpApprovals = serve(ctx, endpoints.mcpOAuth.endpoints.approval, ({ body }) => {
     const request = decodeApproval(body ?? "{}");
-    return Effect.succeed(
-      Response.json({
-        clientName: options.mcpClientName ?? "Claude Code",
-        redirectHost: new URL(request.redirect_uri ?? "http://127.0.0.1:43123/callback").host,
-        environmentHost: new URL(ctx.host.httpBaseUrl).host,
-        csrfToken: `csrf-${ctx.idPrefix}`,
-        oneClickAccess: AuthMcpClientAccess.literals,
-      }),
-    );
+    return Effect.succeed({
+      clientName: options.mcpClientName ?? "Claude Code",
+      redirectHost: new URL(request.redirect_uri ?? "http://127.0.0.1:43123/callback").host,
+      environmentHost: new URL(ctx.host.httpBaseUrl).host,
+      csrfToken: `csrf-${ctx.idPrefix}`,
+      oneClickAccess: AuthMcpClientAccess.literals,
+    });
   });
   return { pairings, othersRevokes, browserPairings, mcpApprovals, current: () => snapshot };
 };

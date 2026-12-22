@@ -4,6 +4,8 @@ import {
   OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   ServerProvider,
+  EnvironmentSpeechModel,
+  EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -147,8 +149,15 @@ export const WORKSPACE_FILES: Readonly<Record<string, string>> = {
   "apps/web-effect/src/services/T3Server.ts": "",
 };
 
+const decodeSpeechStatus = Schema.decodeUnknownSync(Schema.toCodecJson(EnvironmentSpeechStatus));
+const supportedStatus = (wire: unknown) => {
+  const status = decodeSpeechStatus(wire);
+  if (!status.supported) throw new Error("a supported speech status");
+  return status;
+};
+
 /** A local speech model, downloaded and ready, as `/api/voice/status` answers. */
-export const READY_SPEECH_STATUS = {
+export const READY_SPEECH_STATUS = supportedStatus({
   supported: true,
   state: "ready",
   modelId: "base-en",
@@ -160,7 +169,7 @@ export const READY_SPEECH_STATUS = {
   acceleration: "auto",
   modelUnloadTimeout: "min_15",
   gpuDevices: [],
-};
+});
 
 /** A clean checkout on `main` with no remote, as a VCS status snapshot reports it. */
 export const CLEAN_MAIN_CHECKOUT: VcsStatusStreamEvent = {
@@ -177,7 +186,7 @@ export const CLEAN_MAIN_CHECKOUT: VcsStatusStreamEvent = {
 };
 
 /** The local speech model `READY_SPEECH_STATUS` names, as the model catalog lists it. */
-export const SPEECH_MODEL = {
+export const SPEECH_MODEL = Schema.decodeSync(Schema.toCodecJson(EnvironmentSpeechModel))({
   id: "base-en",
   name: "Base (English)",
   description: "Fast and small.",
@@ -189,4 +198,6 @@ export const SPEECH_MODEL = {
   supportsStreaming: false,
   supportsLanguageDetection: false,
   supportsTranslation: false,
-};
+  active: true,
+  state: "installed",
+});

@@ -2,17 +2,16 @@ import {
   CloudSpeechError,
   CloudSpeechKeys,
   EnvironmentSpeechPostProcessingRequest,
-  EnvironmentSpeechPostProcessingResult,
-  EnvironmentSpeechTranscriptionResult,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   SpeechSynthesisCatalog,
+  EnvironmentRequestInvalidError,
 } from "@t3tools/contracts";
 import { decodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { READY_SPEECH_STATUS, SPEECH_MODEL } from "../fixtures/ServerData.ts";
-import type { ServerContext } from "./Context.ts";
+import { endpoints, json, raw, serve, type ServerContext } from "./Context.ts";
 
 /** A reply the fake server refuses, which it answers as a 500. */
 export class FakeUnavailable extends Schema.TaggedError<FakeUnavailable>()("FakeUnavailable", {}) {}
@@ -43,28 +42,21 @@ export interface VoiceOptions {
   readonly download?: () => Effect.Effect<void, FakeUnavailable>;
 }
 
-const encodeSynthesisCatalog = Schema.encodeSync(Schema.toCodecJson(SpeechSynthesisCatalog));
 const decodeModelRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ modelId: Schema.String })),
 );
 const decodeKeyWrite = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ key: Schema.NullOr(Schema.Unknown) })),
 );
-const encodeCloudKeys = Schema.encodeSync(Schema.toCodecJson(CloudSpeechKeys));
-const encodeCloudSpeechError = Schema.encodeSync(Schema.toCodecJson(CloudSpeechError));
-const encodeTranscript = Schema.encodeSync(
-  Schema.toCodecJson(EnvironmentSpeechTranscriptionResult),
-);
-const encodeCleanUp = Schema.encodeSync(Schema.toCodecJson(EnvironmentSpeechPostProcessingResult));
 const decodeCleanUp = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.toCodecJson(EnvironmentSpeechPostProcessingRequest)),
 );
 
 /** A refused reply as the environment sends one: a 500. */
-const orFailure = <A>(reply: Effect.Effect<A, FakeUnavailable>, respond: (value: A) => Response) =>
+const orFailure = <A, B>(reply: Effect.Effect<A, FakeUnavailable>, respond: (value: A) => B) =>
   reply.pipe(
     Effect.map(respond),
-    Effect.orElseSucceed(() => new Response("unavailable", { status: 500 })),
+    Effect.orElseSucceed(() => raw("unavailable", { status: 500 })),
   );
 
 /** The environment's speech service: its local model, cloud providers, and cleanup. */
@@ -78,11 +70,10 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
   }> = [];
   const transcribed = (reply: Effect.Effect<string, FakeUnavailable | CloudSpeechError>) =>
     reply.pipe(
-      Effect.map((text) => Response.json(encodeTranscript({ text }))),
+      Effect.map((text) => ({ text })),
       Effect.catchTags({
-        CloudSpeechError: (error) =>
-          Effect.succeed(Response.json(encodeCloudSpeechError(error), { status: 422 })),
-        FakeUnavailable: () => Effect.succeed(new Response("unavailable", { status: 500 })),
+        CloudSpeechError: (error) => Effect.succeed(json(CloudSpeechError, error, { status: 422 })),
+        FakeUnavailable: () => Effect.succeed(raw("unavailable", { status: 500 })),
       }),
     );
   const heard = (bytes: Uint8Array | null) => {
@@ -103,108 +94,109 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
     models: catalog.map((model) => ({
       ...model,
       active: model.id === activeId,
-      state: installed.has(model.id) ? "installed" : "downloadable",
+      state: installed.has(model.id) ? ("installed" as const) : ("downloadable" as const),
     })),
   });
   const modelIdOf = (body: string | null) => decodeModelRequest(body ?? "").modelId;
   const cleanups: Array<EnvironmentSpeechPostProcessingRequest> = [];
   let cloudKeys: CloudSpeechKeys = options.cloudKeys ?? { openai: false, xai: false };
   const voice = {
-    statusReads: ctx.route("/api/voice/status", () =>
-      Effect.sync(() =>
-        Response.json({
-          ...READY_SPEECH_STATUS,
-          ...(activeId === null
-            ? { state: "missing-model" }
-            : { modelId: activeId, model: catalog.find((m) => m.id === activeId)?.name }),
-          modelLoadState: loadState,
-        }),
-      ),
+    statusReads: serve(ctx, endpoints.voice.endpoints.status, () =>
+      Effect.sync(() => ({
+        ...READY_SPEECH_STATUS,
+        ...(activeId === null
+          ? { state: "missing-model" as const }
+          : { modelId: activeId, model: catalog.find((m) => m.id === activeId)?.name ?? activeId }),
+        modelLoadState: loadState,
+      })),
     ),
-    prepares: ctx.route("/api/voice/models/prepare", () =>
-      Effect.succeed(Response.json({ prepared: true })),
+    prepares: serve(ctx, endpoints.voice.endpoints.prepareModel, () => Effect.void),
+    modelReads: serve(ctx, endpoints.voice.endpoints.models, () =>
+      Effect.sync(() => speechModels()),
     ),
-    modelReads: ctx.route("/api/voice/models", () =>
-      Effect.sync(() => Response.json(speechModels())),
-    ),
-    downloads: ctx.route("/api/voice/models/download", ({ body }) =>
+    downloads: serve(ctx, endpoints.voice.endpoints.downloadModel, ({ body }) =>
       orFailure(options.download?.() ?? Effect.void, () => {
         const modelId = modelIdOf(body);
         installed.add(modelId);
         // The first model installed is the one in use, as the server picks it.
         activeId = activeId ?? modelId;
-        return Response.json(speechModels());
+        return speechModels();
       }),
     ),
-    selections: ctx.route("/api/voice/models/select", ({ body }) =>
+    selections: serve(ctx, endpoints.voice.endpoints.selectModel, ({ body }) =>
       Effect.sync(() => {
         activeId = modelIdOf(body);
-        return new Response(null, { status: 204 });
+        return raw(null, { status: 204 });
       }),
     ),
-    unloads: ctx.route("/api/voice/models/unload", () =>
+    unloads: serve(ctx, endpoints.voice.endpoints.unloadModel, () =>
       Effect.sync(() => {
         loadState = "unloaded";
-        return new Response(null, { status: 204 });
+        return raw(null, { status: 204 });
       }),
     ),
     transcriptions,
     cleanups,
-    cloudKeyReads: ctx.route("/api/voice/cloud/keys", () =>
-      Effect.succeed(Response.json(encodeCloudKeys(cloudKeys))),
+    cloudKeyReads: serve(ctx, endpoints.voice.endpoints.cloudKeys, () =>
+      Effect.sync(() => cloudKeys),
     ),
     // A key saved or cleared for a provider, which the keys read then reports.
-    cloudKeyWrites: ctx.route("/api/voice/cloud/:provider/key", ({ body, params }) => {
+    cloudKeyWrites: serve(ctx, endpoints.voice.endpoints.setCloudKey, ({ body, params }) => {
       const { key } = decodeKeyWrite(body ?? "");
       cloudKeys = { ...cloudKeys, [params.provider ?? ""]: key !== null };
-      return Effect.succeed(new Response(null, { status: 204 }));
+      return Effect.succeed(raw(null, { status: 204 }));
     }),
   };
   let synthesis = options.synthesis ?? {};
   const catalogOf = (provider: string) => synthesis[provider] ?? EMPTY_SPEECH_SYNTHESIS_CATALOG;
-  ctx.route("/api/voice/synthesis/:provider/models", ({ params }) =>
-    Effect.succeed(Response.json(encodeSynthesisCatalog(catalogOf(params.provider ?? "")))),
+  serve(ctx, endpoints.voice.endpoints.synthesisModels, ({ params }) =>
+    Effect.sync(() => catalogOf(params.provider ?? "")),
   );
-  const synthesisDownloads = ctx.route("/api/voice/synthesis/local/models/download", ({ body }) => {
-    if (options.synthesisBusy === true) {
-      return Effect.succeed(
-        Response.json(
-          {
-            _tag: "EnvironmentRequestInvalidError",
-            code: "invalid_request",
-            reason: "speech_busy",
-            traceId: "trace-busy",
-          },
-          { status: 400 },
-        ),
-      );
-    }
-    const modelId = modelIdOf(body);
-    const local = catalogOf("local");
-    synthesis = {
-      ...synthesis,
-      local: {
-        ...local,
-        models: local.models.map((model) => {
-          const install = model.install;
-          return model.id === modelId && install !== undefined
-            ? { ...model, install: { ...install, state: "installed" as const } }
-            : model;
-        }),
-      },
-    };
-    return Effect.succeed(Response.json(encodeSynthesisCatalog(synthesis.local!)));
-  });
+  const synthesisDownloads = serve(
+    ctx,
+    endpoints.voice.endpoints.downloadSynthesisModel,
+    ({ body }) => {
+      if (options.synthesisBusy === true) {
+        return Effect.succeed(
+          json(
+            EnvironmentRequestInvalidError,
+            new EnvironmentRequestInvalidError({
+              code: "invalid_request",
+              reason: "speech_busy",
+              traceId: "trace-busy",
+            }),
+            { status: 400 },
+          ),
+        );
+      }
+      const modelId = modelIdOf(body);
+      const local = catalogOf("local");
+      synthesis = {
+        ...synthesis,
+        local: {
+          ...local,
+          models: local.models.map((model) => {
+            const install = model.install;
+            return model.id === modelId && install !== undefined
+              ? { ...model, install: { ...install, state: "installed" as const } }
+              : model;
+          }),
+        },
+      };
+      return Effect.succeed(synthesis.local!);
+    },
+  );
   // OpenRouter's transcription models, which its picker lists.
-  ctx.route("/api/voice/cloud/openrouter/models", () =>
-    Effect.succeed(Response.json({ models: [{ id: "openai/whisper-1", name: "Whisper" }] })),
+  serve(ctx, endpoints.voice.endpoints.cloudModels, () =>
+    Effect.succeed({ models: [{ id: "openai/whisper-1", name: "Whisper" }] }),
   );
-  ctx.route("/api/voice/transcribe", ({ bytes }) => {
+  serve(ctx, endpoints.voice.endpoints.transcribe, ({ bytes }) => {
     transcriptions.push({ cloudProvider: null, model: null, samples: heard(bytes) });
     return transcribed(transcribe({ cloudProvider: null }));
   });
-  ctx.route(
-    "/api/voice/cloud/:provider/transcribe",
+  serve(
+    ctx,
+    endpoints.voice.endpoints.transcribeCloud,
     ({ url, bytes, params: { provider = "" } }) => {
       transcriptions.push({
         cloudProvider: provider,
@@ -214,12 +206,12 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
       return transcribed(transcribe({ cloudProvider: provider }));
     },
   );
-  ctx.route("/api/voice/post-process", ({ body }) => {
+  serve(ctx, endpoints.voice.endpoints.postProcess, ({ body }) => {
     const request = decodeCleanUp(body ?? "");
     cleanups.push(request);
-    return orFailure(options.cleanUp?.(request) ?? Effect.succeed(request.transcript), (text) =>
-      Response.json(encodeCleanUp({ text })),
-    );
+    return orFailure(options.cleanUp?.(request) ?? Effect.succeed(request.transcript), (text) => ({
+      text,
+    }));
   });
   return { ...voice, synthesisDownloads };
 };

@@ -34,6 +34,7 @@ import {
   ThreadId,
   GuestShareId,
   withProviderUsageAccess,
+  GuestRouteErrorBody,
 } from "@t3tools/contracts";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
@@ -362,8 +363,6 @@ export class OnboardingApi extends Context.Service<
   }
 >()("@t3tools/web-effect/services/OnboardingApi") {}
 
-const GuestErrorBody = Schema.Struct({ message: Schema.String });
-
 const UNREACHABLE = msg("Could not reach this environment. Try again.");
 
 export const isImportSource = Schema.is(AgentSessionSource);
@@ -683,7 +682,7 @@ const make = Effect.gen(function* () {
       return yield* new GuestRequestError({ operation, status: null, cause });
     }
     const status = cause.response.status;
-    const body = yield* HttpClientResponse.schemaBodyJson(GuestErrorBody)(cause.response).pipe(
+    const body = yield* HttpClientResponse.schemaBodyJson(GuestRouteErrorBody)(cause.response).pipe(
       Effect.option,
     );
     return yield* body._tag === "Some"
