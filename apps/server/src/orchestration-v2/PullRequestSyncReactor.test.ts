@@ -1065,6 +1065,12 @@ describe("PullRequestSyncReactor", () => {
       linked: [124],
     },
     {
+      name: "a create in a PowerShell function that is never called",
+      input: 'pwsh -Command "function F { gh pr create --fill }; cat notes.txt"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
       name: "an older pull request read in the same command",
       input: "gh pr view 120 --json url --jq .url && gh pr create --fill",
       output:

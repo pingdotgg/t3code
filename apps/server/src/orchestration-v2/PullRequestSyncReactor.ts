@@ -89,6 +89,9 @@ const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)
 // writes one itself only before a `^`.
 const POWERSHELL_WRAPPER =
   /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"(?!")|'[^']*'(?!'(?!\^)))+)\s*$/iu;
+// A function, filter or script block that a PowerShell script defines, which may never run.
+const POWERSHELL_DEFINITION =
+  /(?:^|[;{}(\n])[^\S\n]*(?:function|filter)\s+[^\s({]+\s*[({]|\$[\w:]+\s*=\s*\{/iu;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -110,8 +113,9 @@ function shellScript(input: string): string {
   ).join("");
   if (posix !== undefined) return script;
   // PowerShell backslashes are literal. Leave scripts with PowerShell-specific quoting, escapes,
-  // here-strings, block comments or `--%` arguments opaque to the POSIX scanner.
-  return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n|(?:^|\s)--%/u.test(script)
+  // here-strings, block comments, `--%` arguments or definitions opaque to the POSIX scanner.
+  return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n|(?:^|\s)--%/u.test(script) ||
+    POWERSHELL_DEFINITION.test(script)
     ? input
     : script.replaceAll("\\", "\\\\");
 }
@@ -283,7 +287,9 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-const isPushCommand = (input: string) => PUSH_COMMAND.test(shellCode(shellScript(input)));
+// Every completed command comes through here, so only one that names a push is unwrapped and scanned.
+const isPushCommand = (input: string) =>
+  /push|submit/u.test(input) && PUSH_COMMAND.test(shellCode(shellScript(input)));
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 
