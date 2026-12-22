@@ -753,6 +753,26 @@ describe("DocumentText", () => {
           "A B\tC D\t\nE\nF",
         ],
         [
+          "late-table-reset",
+          String.raw`{\rtf1\trowd\cellx2000\pard\intbl A\cell\row E\u10?F\pard\par}`,
+          "A\t\nE\nF",
+        ],
+        [
+          "late-table-properties",
+          String.raw`{\rtf1\trowd\cellx2000\pard A\'0aB\intbl\par C\u10?D\cell\row E\'0a{\b F}\pard\par}`,
+          "A B C D\t\nE\nF",
+        ],
+        [
+          "table-reset-scope",
+          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}{\pard}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
+          "A B\t\nC\nD E F",
+        ],
+        [
+          "text-box-before-cell",
+          String.raw`{\rtf1\pard Body {\shp{\*\shpinst{\shptxt\pard Box A\line Box B}}}{\intbl C\cell\row}\par}`,
+          "Body Box A\nBox BC",
+        ],
+        [
           "cell-note-and-text-box",
           // LibreOffice and Word start each paragraph of a note or text box with \pard, even in a cell.
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl Apples{\super \chftn{\*\footnote \chftn\pard\plain {Imported from Spain.}\par \pard\plain {Price set in June.}}}\cell 3\cell\row` +
@@ -840,6 +860,11 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "late-table-reset") {
+          const stale = path + "-v19.txt";
+          NodeFS.writeFileSync(stale, "A\t\nE F");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "nested-table") {
           const stale = path + "-v17.txt";
           NodeFS.writeFileSync(stale, "A A B B \tOuter\t\nDone");
@@ -890,10 +915,10 @@ describe("DocumentText", () => {
       const deepPath = NodePath.join(config.attachmentsDir, "deep.rtf");
       NodeFS.writeFileSync(
         deepPath,
-        String.raw`{\rtf1 Kept` + "{".repeat(128) + "Lost" + "}".repeat(129),
+        String.raw`{\rtf1 Kept\u10?Next` + "{".repeat(128) + "Lost" + "}".repeat(129),
       );
       expect(yield* Effect.promise(() => extractDocumentText(deepPath, ".rtf"))).toBe(
-        "Kept\n\n[Extracted text truncated at document extraction limits.]",
+        "Kept\nNext\n\n[Extracted text truncated at document extraction limits.]",
       );
 
       const truncatedPath = NodePath.join(config.attachmentsDir, "truncated.rtf");
