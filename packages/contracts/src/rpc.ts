@@ -1098,6 +1098,11 @@ const WsThreadHandoffStartRpc = Rpc.make(WS_METHODS.threadHandoffStart, {
      * it lands. Without it the move is the user's, and the thread lands pinned.
      */
     autoPlaced: Schema.optional(Schema.Boolean),
+    /**
+     * With `autoPlaced`, stops a running turn between tool calls and goes on there. Older
+     * servers ignore it and wait for the turn to end.
+     */
+    midTurn: Schema.optional(Schema.Boolean),
   }),
   success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
