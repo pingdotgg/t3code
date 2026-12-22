@@ -7,6 +7,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { clearWhenEnvironmentRemoved } from "../../connection/environmentOwnedData.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
@@ -35,6 +36,12 @@ export interface ImageDimensions {
 
 // Cached pixel sizes across scroll recycles so images draw at their final aspect ratio immediately.
 const imageDimensionsCache = new Map<string, ImageDimensions>();
+
+clearWhenEnvironmentRemoved((environmentId) => {
+  for (const key of imageDimensionsCache.keys()) {
+    if (key.includes(environmentId)) imageDimensionsCache.delete(key);
+  }
+});
 
 export function cachedImageDimensions(key: string): ImageDimensions | undefined {
   return imageDimensionsCache.get(key);

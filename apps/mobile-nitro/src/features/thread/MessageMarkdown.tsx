@@ -1488,7 +1488,9 @@ function DirectMessageImage(props: {
   useEffect(() => {
     if (effectiveUrl === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
+    const loader = props.svg
+      ? svgImageLoaderFor(effectiveUrl)
+      : imageLoaderFor(effectiveUrl, isUpload);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
@@ -1530,7 +1532,7 @@ function DirectMessageImage(props: {
 
   const loader =
     cachedImageDimensions(cacheKey)?.loader ??
-    (props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl));
+    (props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl, isUpload));
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
