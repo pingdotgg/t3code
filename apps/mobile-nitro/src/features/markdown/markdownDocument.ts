@@ -481,10 +481,80 @@ function skipInlineLinkWs(text: string, from: number, multilineQuoteDepth?: numb
   }
 }
 
+interface InlineLinkTailCache {
+  readonly matchingClose: Map<number, number>;
+  bareOpenParen: number;
+  bareStart: number;
+  bareEnd: number;
+  bareAfterEnd: number;
+  bareQuoteDepth: number;
+  angledStart: number;
+  angledEnd: number;
+  angledLastNonWs: number;
+  angledAfterEnd: number;
+  angledQuoteDepth: number;
+}
+
+function createInlineLinkTailCache(): InlineLinkTailCache {
+  return {
+    matchingClose: new Map(),
+    bareOpenParen: -1,
+    bareStart: -1,
+    bareEnd: -1,
+    bareAfterEnd: -1,
+    bareQuoteDepth: -2,
+    angledStart: -1,
+    angledEnd: -1,
+    angledLastNonWs: -1,
+    angledAfterEnd: -1,
+    angledQuoteDepth: -2,
+  };
+}
+
+function parseInlineLinkPostDest(
+  text: string,
+  afterDest: number,
+  multilineQuoteDepth: number | undefined,
+): number {
+  let pos = skipInlineLinkWs(text, afterDest, multilineQuoteDepth);
+  if (pos < 0) return -1;
+
+  // Optional title: "..." or '...' or (...)
+  if (pos < text.length && text[pos] !== ")") {
+    if (pos === afterDest) return -1;
+    const openQuote = text[pos]!;
+    const closeQuote =
+      openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
+    if (closeQuote === null) return -1;
+    pos += 1;
+    while (pos < text.length && text[pos] !== closeQuote) {
+      if (text[pos] === "\\" && pos + 1 < text.length) {
+        pos += 2;
+        continue;
+      }
+      if (openQuote === "(" && text[pos] === "(") return -1;
+      if (text[pos] === "\n" || text[pos] === "\r") {
+        if (multilineQuoteDepth === undefined) return -1;
+        pos = advanceMultilineTagLine(text, pos, multilineQuoteDepth);
+        if (pos < 0) return -1;
+        continue;
+      }
+      pos += 1;
+    }
+    if (text[pos] !== closeQuote) return -1;
+    pos += 1;
+    pos = skipInlineLinkWs(text, pos, multilineQuoteDepth);
+    if (pos < 0) return -1;
+  }
+
+  return text[pos] === ")" ? pos + 1 : -1;
+}
+
 function parseInlineLinkTail(
   text: string,
   openParen: number,
   multilineQuoteDepth?: number,
+  cache?: InlineLinkTailCache,
 ): {
   readonly end: number;
   readonly destStart: number;
@@ -494,84 +564,124 @@ function parseInlineLinkTail(
 } | null {
   let pos = skipInlineLinkWs(text, openParen + 1, multilineQuoteDepth);
   if (pos < 0 || pos >= text.length) return null;
+  const mode = multilineQuoteDepth ?? -1;
 
-  let url = "";
-  let destStart = pos;
-  let destEnd = pos;
-  let angled = false;
   if (text[pos] === "<") {
-    angled = true;
-    pos += 1;
-    destStart = pos;
-    while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
-      if (text[pos] === "\\" && pos + 1 < text.length) {
-        pos += 2;
-        continue;
-      }
-      pos += 1;
+    const destStart = pos + 1;
+    if (
+      cache !== undefined &&
+      cache.angledQuoteDepth === mode &&
+      destStart >= cache.angledStart &&
+      destStart <= cache.angledEnd
+    ) {
+      if (cache.angledAfterEnd < 0 || destStart > cache.angledLastNonWs) return null;
+      const url = text.slice(destStart, cache.angledEnd).trim();
+      return url.length > 0
+        ? {
+            end: cache.angledAfterEnd,
+            destStart,
+            destEnd: cache.angledEnd,
+            angled: true,
+            url,
+          }
+        : null;
     }
-    if (text[pos] !== ">") return null;
-    destEnd = pos;
-    url = text.slice(destStart, destEnd).trim();
-    pos += 1;
-  } else {
-    destStart = pos;
-    let parenDepth = 0;
-    while (pos < text.length) {
+    let lastNonWs = -1;
+    pos = destStart;
+    while (pos < text.length && text[pos] !== ">" && text[pos] !== "\n" && text[pos] !== "\r") {
       const ch = text[pos]!;
       if (ch === "\\" && pos + 1 < text.length) {
+        lastNonWs = pos + 1;
         pos += 2;
         continue;
       }
-      if (ch === "(") {
-        parenDepth += 1;
-      } else if (ch === ")") {
-        if (parenDepth === 0) break;
-        parenDepth -= 1;
-      } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-        break;
-      }
+      if (ch !== " " && ch !== "\t" && !/\s/.test(ch)) lastNonWs = pos;
       pos += 1;
     }
-    destEnd = pos;
-    url = text.slice(destStart, destEnd);
-  }
-
-  if (url.length === 0) return null;
-  const afterDest = pos;
-  pos = skipInlineLinkWs(text, pos, multilineQuoteDepth);
-  if (pos < 0) return null;
-
-  // Optional title: "..." or '...' or (...)
-  if (pos < text.length && text[pos] !== ")") {
-    if (pos === afterDest) return null;
-    const openQuote = text[pos]!;
-    const closeQuote =
-      openQuote === '"' ? '"' : openQuote === "'" ? "'" : openQuote === "(" ? ")" : null;
-    if (closeQuote === null) return null;
-    pos += 1;
-    while (pos < text.length && text[pos] !== closeQuote) {
-      if (text[pos] === "\\" && pos + 1 < text.length) {
-        pos += 2;
-        continue;
-      }
-      if (openQuote === "(" && text[pos] === "(") return null;
-      if (text[pos] === "\n" || text[pos] === "\r") {
-        if (multilineQuoteDepth === undefined) return null;
-        pos = advanceMultilineTagLine(text, pos, multilineQuoteDepth);
-        if (pos < 0) return null;
-        continue;
-      }
-      pos += 1;
+    const destEnd = pos;
+    const afterEnd =
+      text[destEnd] === ">" ? parseInlineLinkPostDest(text, destEnd + 1, multilineQuoteDepth) : -1;
+    if (cache !== undefined) {
+      cache.angledStart = destStart;
+      cache.angledEnd = destEnd;
+      cache.angledLastNonWs = lastNonWs;
+      cache.angledAfterEnd = afterEnd;
+      cache.angledQuoteDepth = mode;
     }
-    if (text[pos] !== closeQuote) return null;
-    pos += 1;
-    pos = skipInlineLinkWs(text, pos, multilineQuoteDepth);
-    if (pos < 0) return null;
+    if (afterEnd < 0 || lastNonWs < destStart) return null;
+    const url = text.slice(destStart, destEnd).trim();
+    return url.length > 0 ? { end: afterEnd, destStart, destEnd, angled: true, url } : null;
   }
 
-  if (text[pos] !== ")") return null;
-  return { end: pos + 1, destStart, destEnd, angled, url };
+  const destStart = pos;
+  if (
+    cache !== undefined &&
+    cache.bareQuoteDepth === mode &&
+    destStart >= cache.bareStart &&
+    destStart < cache.bareEnd &&
+    (openParen === cache.bareOpenParen ||
+      (openParen >= cache.bareStart && text[openParen - 1] !== "\\"))
+  ) {
+    const matched = cache.matchingClose.get(openParen);
+    if (matched !== undefined) {
+      return matched > destStart
+        ? {
+            end: matched + 1,
+            destStart,
+            destEnd: matched,
+            angled: false,
+            url: text.slice(destStart, matched),
+          }
+        : null;
+    }
+    if (cache.bareAfterEnd < 0) return null;
+    return {
+      end: cache.bareAfterEnd,
+      destStart,
+      destEnd: cache.bareEnd,
+      angled: false,
+      url: text.slice(destStart, cache.bareEnd),
+    };
+  }
+
+  const matchingClose = cache ? cache.matchingClose : null;
+  matchingClose?.clear();
+  const stack: number[] = [openParen];
+  while (pos < text.length) {
+    const ch = text[pos]!;
+    if (ch === "\\" && pos + 1 < text.length) {
+      pos += 2;
+      continue;
+    }
+    if (ch === "(") {
+      stack.push(pos);
+    } else if (ch === ")") {
+      const open = stack.pop()!;
+      matchingClose?.set(open, pos);
+      if (stack.length === 0) break;
+    } else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      break;
+    }
+    pos += 1;
+  }
+  const destEnd = pos;
+  const afterEnd =
+    destEnd > destStart ? parseInlineLinkPostDest(text, destEnd, multilineQuoteDepth) : -1;
+  if (cache !== undefined) {
+    cache.bareOpenParen = openParen;
+    cache.bareStart = destStart;
+    cache.bareEnd = destEnd;
+    cache.bareAfterEnd = afterEnd;
+    cache.bareQuoteDepth = mode;
+  }
+  if (afterEnd < 0) return null;
+  return {
+    end: afterEnd,
+    destStart,
+    destEnd,
+    angled: false,
+    url: text.slice(destStart, destEnd),
+  };
 }
 
 interface ImageBracketCache {
@@ -648,6 +758,7 @@ function parseMarkdownImageAt(
   definitions: ReadonlyMap<string, string>,
   multilineQuoteDepth?: number,
   bracketCache?: ImageBracketCache,
+  linkTailCache?: InlineLinkTailCache,
 ): ParsedImageToken | null {
   if (text[start] !== "!" || text[start + 1] !== "[") return null;
   if (isEscapedAt(text, start)) return null;
@@ -659,7 +770,7 @@ function parseMarkdownImageAt(
 
   // Inline destination: ![alt](...)
   if (text[pos] === "(") {
-    const tail = parseInlineLinkTail(text, pos, multilineQuoteDepth);
+    const tail = parseInlineLinkTail(text, pos, multilineQuoteDepth, linkTailCache);
     if (tail === null) return null;
     return {
       start,
@@ -842,7 +953,9 @@ function splitParagraphLineImages(
   };
 }
 
-const mediaScanSource = cached(maskMultilineCodeSpans);
+const mediaScanSource = cached((markdown: string): string =>
+  maskMultilineCodeSpans(maskHtmlComments(markdown)),
+);
 
 export function markdownWithReadOnlyTasks(markdown: string): string {
   if (!/\[[ xX]\]/.test(markdown)) return markdown;
@@ -1123,7 +1236,7 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 );
 
 const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
-const AUTOLINK = /<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>/iy;
+const AUTOLINK = /<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@(?:[^\s<>@.]+\.)+[^\s<>@.]+)>/iy;
 const HTML_INLINE_TAG =
   /<\/[a-z][a-z0-9-]*[ \t]*>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>/iy;
 const HTML_TAG_NAME = /<\/?[a-z][a-z0-9-]*/iy;
@@ -1160,6 +1273,7 @@ function escapeLinkLabel(
   let cursor = 0;
   let pos = 0;
   let bracketCache: ImageBracketCache | undefined;
+  let linkTailCache: InlineLinkTailCache | undefined;
   while (pos < text.length) {
     const ch = text[pos]!;
     if (ch === "\\") {
@@ -1196,7 +1310,15 @@ function escapeLinkLabel(
     }
     if (ch === "!" && text[pos + 1] === "[") {
       bracketCache ??= createImageBracketCache();
-      const image = parseMarkdownImageAt(text, pos, definitions, undefined, bracketCache);
+      linkTailCache ??= createInlineLinkTailCache();
+      const image = parseMarkdownImageAt(
+        text,
+        pos,
+        definitions,
+        undefined,
+        bracketCache,
+        linkTailCache,
+      );
       if (image !== null) {
         if (!preserveAnchorImages) {
           out += text.slice(cursor, pos) + androidAnchorImageLabel(image.image.alt);
@@ -1552,6 +1674,7 @@ function skipNonHtmlAt(
   quoteDepth: number,
   allowMultiline: boolean,
   bracketCache: ImageBracketCache,
+  linkTailCache: InlineLinkTailCache,
 ): number {
   const ch = line[pos]!;
   if (ch === "\\" && pos + 1 < line.length) return start + pos + 2;
@@ -1562,6 +1685,7 @@ function skipNonHtmlAt(
       definitions,
       allowMultiline ? quoteDepth : undefined,
       bracketCache,
+      linkTailCache,
     );
     return img !== null ? img.end : -1;
   }
@@ -1570,6 +1694,7 @@ function skipNonHtmlAt(
       source,
       start + pos + 1,
       allowMultiline ? quoteDepth : undefined,
+      linkTailCache,
     );
     return tail !== null ? tail.end : -1;
   }
@@ -1582,6 +1707,7 @@ function maskHtmlComments(source: string): string {
   let current = source;
   for (let pass = 0; pass < 32; pass += 1) {
     const bracketCache = createImageBracketCache();
+    const linkTailCache = createInlineLinkTailCache();
     const lines: Array<{
       readonly line: string;
       readonly start: number;
@@ -1669,6 +1795,7 @@ function maskHtmlComments(source: string): string {
           quoteDepth,
           allowMultiline,
           bracketCache,
+          linkTailCache,
         );
         if (skipped >= 0) {
           if (advanceTo(skipped)) break;
@@ -1704,12 +1831,16 @@ function maskHtmlComments(source: string): string {
           if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
           else if (HTML_INLINE_TAG.test(line)) pos = HTML_INLINE_TAG.lastIndex;
           else {
-            const mlEnd = allowMultiline
-              ? matchMultilineHtmlTag(current, start + pos, quoteDepth)
-              : -1;
-            if (mlEnd > start + pos) {
-              if (advanceTo(mlEnd)) break;
-            } else pos += 1;
+            const imgTag = line.indexOf(">", pos + 4) >= 0 ? htmlImgTagAt(line, pos) : null;
+            if (imgTag !== null && /^<img[\s/>]/i.test(imgTag)) pos += imgTag.length;
+            else {
+              const mlEnd = allowMultiline
+                ? matchMultilineHtmlTag(current, start + pos, quoteDepth)
+                : -1;
+              if (mlEnd > start + pos) {
+                if (advanceTo(mlEnd)) break;
+              } else pos += 1;
+            }
           }
         } else pos += 1;
       }
@@ -1737,9 +1868,7 @@ function maskHtmlComments(source: string): string {
   return current;
 }
 
-const htmlScanSource = cached((markdown: string): string =>
-  maskMultilineCodeSpans(maskHtmlComments(markdown)),
-);
+const htmlScanSource = mediaScanSource;
 
 function scanMarkdownHtml(
   source: string,
@@ -1752,6 +1881,7 @@ function scanMarkdownHtml(
     : NO_REPLACEMENTS,
 ): boolean {
   const bracketCache = createImageBracketCache();
+  const linkTailCache = createInlineLinkTailCache();
   let inTable = false;
   let commentStart = -1;
   let prevEnd = -1;
@@ -1855,6 +1985,7 @@ function scanMarkdownHtml(
         quoteDepth,
         allowMultiline,
         bracketCache,
+        linkTailCache,
       );
       if (skipped >= 0) {
         if (advanceTo(skipped)) return;
@@ -1891,11 +2022,19 @@ function scanMarkdownHtml(
           if (emit(start + pos, start + HTML_INLINE_TAG.lastIndex)) return;
           pos = HTML_INLINE_TAG.lastIndex;
         } else {
-          const mlEnd = allowMultiline ? matchMultilineHtmlTag(scan, start + pos, quoteDepth) : -1;
-          if (mlEnd > start + pos) {
-            if (emit(start + pos, mlEnd)) return;
-            if (advanceTo(mlEnd)) return;
-          } else pos += 1;
+          const imgTag = line.indexOf(">", pos + 4) >= 0 ? htmlImgTagAt(line, pos) : null;
+          if (imgTag !== null && /^<img[\s/>]/i.test(imgTag)) {
+            if (emit(start + pos, start + pos + imgTag.length)) return;
+            pos += imgTag.length;
+          } else {
+            const mlEnd = allowMultiline
+              ? matchMultilineHtmlTag(scan, start + pos, quoteDepth)
+              : -1;
+            if (mlEnd > start + pos) {
+              if (emit(start + pos, mlEnd)) return;
+              if (advanceTo(mlEnd)) return;
+            } else pos += 1;
+          }
         }
       } else pos += 1;
     }
@@ -1910,16 +2049,13 @@ function blockNeedsHtml(block: string): boolean {
   if (!MAY_HOLD_HTML.test(block) || (!block.includes(">") && !block.includes("<!--"))) {
     return false;
   }
-  if (/<img\b/i.test(block) && markdownWithHtmlImages(block) !== block) return true;
   return scanMarkdownHtml(block, htmlScanSource(block), () => true, noop, true);
 }
 
 function rewriteMarkdownHtml(markdown: string, preserveAnchorImages: boolean): string {
   if (!MAY_HOLD_HTML.test(markdown) || !markdown.includes(">")) return markdown;
-  const source = markdownWithHtmlImages(markdown);
-  if (!MAY_HOLD_HTML.test(source) || !source.includes(">")) return source;
-  const scan = htmlScanSource(source);
-  const definitions = source.includes("]:") ? collectReferenceDefinitions(scan) : NO_REPLACEMENTS;
+  const scan = htmlScanSource(markdown);
+  const definitions = markdown.includes("]:") ? collectReferenceDefinitions(scan) : NO_REPLACEMENTS;
   const out: string[] = [];
   let cursor = 0;
   let current: HtmlToken[] = [];
@@ -1927,7 +2063,7 @@ function rewriteMarkdownHtml(markdown: string, preserveAnchorImages: boolean): s
     if (current.length === 0) return;
     cursor = appendRewrittenHtmlGroup(
       out,
-      source,
+      markdown,
       cursor,
       current,
       definitions,
@@ -1936,7 +2072,7 @@ function rewriteMarkdownHtml(markdown: string, preserveAnchorImages: boolean): s
     current = [];
   };
   scanMarkdownHtml(
-    source,
+    markdown,
     scan,
     (token) => {
       current.push(token);
@@ -1946,7 +2082,7 @@ function rewriteMarkdownHtml(markdown: string, preserveAnchorImages: boolean): s
     definitions,
   );
   flush();
-  return cursor === 0 ? source : out.join("") + source.slice(cursor);
+  return cursor === 0 ? markdown : out.join("") + markdown.slice(cursor);
 }
 
 const markdownWithHtmlFlatAnchorImages = cached((markdown: string): string =>

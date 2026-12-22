@@ -526,5 +526,16 @@ describe("a streaming reply", () => {
     expect(markdownWithHtml("![\n![ok\nalt](https://example.com/a.png)\n<kbd>end</kbd>")).toBe(
       "![\n![ok\nalt](https://example.com/a.png)\nend",
     );
+    expect(markdownWithHtml("<user@sub.example.com> <https://example.com>")).toBe(
+      "<user@sub.example.com> <https://example.com>",
+    );
+    expect(markdownWithHtml("](](https://example.com/users/<id>) <kbd>end</kbd>")).toBe(
+      "](](https://example.com/users/<id>) end",
+    );
+    expect(markdownWithHtml('<!-- <img alt="x --&gt; y" src="a.png"> -->tail')).toBe("tail");
+    expect(
+      extractInlineMarkdownImageUrls('<!-- <img alt="x --&gt; y" src="a.png"> -->tail'),
+    ).toEqual([]);
+    expect(markdownWithHtml('<img alt="a > b" src="a.png">')).toBe("![a > b](<a.png>)");
   });
 });
