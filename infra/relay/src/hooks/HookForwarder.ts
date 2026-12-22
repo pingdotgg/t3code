@@ -25,7 +25,7 @@ import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import { MANAGED_ENDPOINT_KEY_PATTERN } from "../deploymentConfig.ts";
 import * as HeldHooks from "./HeldHooks.ts";
 import * as HookInbox from "./HookInbox.ts";
-import { sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
+import { decodeHookSegments, sendUpstream, TUNNEL_OFFLINE_STATUS } from "./upstream.ts";
 
 export const RELAY_HOOK_MAX_BODY_BYTES = 1_048_576;
 export const RELAY_HOOK_RATE_LIMIT = { limit: 60, periodSeconds: 60 } as const;
@@ -151,7 +151,8 @@ const SANDBOXED_RESPONSE_HEADERS = {
   "content-security-policy": "sandbox; default-src 'none'",
 } as const;
 
-function parseHookPath(url: string) {
+/** The hook a relay URL names, or null when its id or token is not a single safe path segment. */
+export function parseHookPath(url: string) {
   const queryIndex = url.indexOf("?");
   const path = queryIndex === -1 ? url : url.slice(0, queryIndex);
   const search = queryIndex === -1 ? "" : url.slice(queryIndex);
@@ -161,19 +162,8 @@ function parseHookPath(url: string) {
   if (!endpointKey || !MANAGED_ENDPOINT_KEY_PATTERN.test(endpointKey) || !rawHookId || !rawToken) {
     return null;
   }
-  try {
-    return {
-      endpointKey,
-      hookId: decodeURIComponent(rawHookId),
-      token: decodeURIComponent(rawToken),
-      // Forward the encoded segments byte-for-byte; the environment decodes them.
-      rawHookId,
-      rawToken,
-      search,
-    };
-  } catch {
-    return null;
-  }
+  const decoded = decodeHookSegments(rawHookId, rawToken);
+  return decoded === null ? null : { endpointKey, ...decoded, search };
 }
 
 function forwardedHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
@@ -351,8 +341,9 @@ const make = Effect.gen(function* () {
       id: deliveryId,
       receivedAt,
       method: request.method,
-      rawHookId: parsed.rawHookId,
-      rawToken: parsed.rawToken,
+      // Canonical encoding, never the sender's spelling.
+      rawHookId: encodeURIComponent(parsed.hookId),
+      rawToken: parsed.token,
       hookKey: parsed.hookId,
       query: parsed.search.replace(/^\?/, ""),
       headers: { ...forwardedHeaders(request.headers), [RELAY_HOOK_DELIVERY_HEADER]: proof },
@@ -395,6 +386,10 @@ const make = Effect.gen(function* () {
       Effect.result,
     );
     if (Result.isFailure(upstream)) {
+      if (upstream.failure._tag === "InvalidHookPath") {
+        yield* outcome("invalid_path");
+        return hookNotFound();
+      }
       yield* Effect.annotateCurrentSpan({ "relay.hook.upstream_error": upstream.failure._tag });
       return yield* holdOrFail(503, "environment_unavailable");
     }

@@ -22,7 +22,7 @@ export interface UpstreamHook {
   readonly id: string;
   readonly receivedAt: string;
   readonly method: string;
-  /** Path segments exactly as the sender sent them; the environment decodes them. */
+  /** Percent-encoded path segments; decoded, checked and re-encoded before they reach a URL. */
   readonly rawHookId: string;
   readonly rawToken: string;
   /** Without the leading `?`. */
@@ -40,6 +40,47 @@ export interface UpstreamResponse {
 
 const OUTCOME_PATTERN = /^[a-z_]{1,32}$/;
 
+// A hook id is `scheduled-task:<id>` or `wf-<workflow>.<trigger>` with both names
+// percent-encoded, so a decoded id may itself hold escapes. Tokens are base64url or a UUID.
+const HOOK_ID_PATTERN = /^(?:[A-Za-z0-9\-_.~!*'():]|%[0-9A-Fa-f]{2})+$/;
+const HOOK_TOKEN_PATTERN = /^[A-Za-z0-9_-]+$/;
+const DOT_SEGMENT_PATTERN = /^\.+$/;
+
+const decodeSegment = (raw: string, pattern: RegExp) => {
+  try {
+    const decoded = decodeURIComponent(raw);
+    return pattern.test(decoded) && !DOT_SEGMENT_PATTERN.test(decoded) ? decoded : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Decodes a hook URL's id and token segments once. Null when either could name anything but a
+ * single path segment: separators, backslashes, dot segments, control or non-ASCII characters.
+ */
+export const decodeHookSegments = (rawHookId: string, rawToken: string) => {
+  const hookId = decodeSegment(rawHookId, HOOK_ID_PATTERN);
+  const token = decodeSegment(rawToken, HOOK_TOKEN_PATTERN);
+  return hookId === null || token === null ? null : { hookId, token };
+};
+
+/** The environment URL of a hook, or null unless it is exactly `/api/hooks/<hookId>/<token>` on the base origin. */
+const upstreamUrl = (
+  baseUrl: string,
+  hook: Pick<UpstreamHook, "rawHookId" | "rawToken" | "query">,
+) => {
+  const segments = decodeHookSegments(hook.rawHookId, hook.rawToken);
+  if (segments === null || !URL.canParse(baseUrl)) return null;
+  // Re-encoded here, so every escape in the path is one this function wrote.
+  const path = `/api/hooks/${encodeURIComponent(segments.hookId)}/${segments.token}`;
+  const base = new URL(baseUrl);
+  const target = `${base.origin}${path}${hook.query ? `?${hook.query}` : ""}`;
+  if (!URL.canParse(target)) return null;
+  const url = new URL(target);
+  return url.origin === base.origin && url.pathname === path ? target : null;
+};
+
 class ResponseTooLarge extends Schema.TaggedError<ResponseTooLarge>()("ResponseTooLarge", {}) {}
 
 /** Stands in for an HttpClientError, so a span records the failure reason and not the request URL. */
@@ -47,6 +88,9 @@ class UpstreamRequestFailed extends Schema.TaggedError<UpstreamRequestFailed>()(
   "UpstreamRequestFailed",
   { reason: Schema.String },
 ) {}
+
+/** The hook's id or token is not a single safe path segment; nothing was sent. */
+export class InvalidHookPath extends Schema.TaggedError<InvalidHookPath>()("InvalidHookPath", {}) {}
 
 const readCapped = (response: HttpClientResponse.HttpClientResponse) =>
   Effect.suspend(() => {
@@ -84,7 +128,8 @@ export const sendUpstream = Effect.fn("upstream.sendUpstream")(function* (
   hook: UpstreamHook,
 ) {
   const httpClient = yield* HttpClient.HttpClient;
-  const base = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  const url = upstreamUrl(baseUrl, hook);
+  if (url === null) return yield* new InvalidHookPath();
   // The environment's span joins this trace. Set by hand: the client span
   // that would propagate it is off, because it records the token in url.full.
   const parent = yield* Effect.currentSpan.pipe(Effect.option);
@@ -94,10 +139,9 @@ export const sendUpstream = Effect.fn("upstream.sendUpstream")(function* (
     [RELAY_DELIVERY_ID_HEADER]: hook.id,
     [RELAY_RECEIVED_AT_HEADER]: hook.receivedAt,
   };
-  let request = HttpClientRequest.make(hook.method as "GET" | "POST" | "PUT" | "PATCH")(
-    `${base}api/hooks/${hook.rawHookId}/${hook.rawToken}${hook.query ? `?${hook.query}` : ""}`,
-    { headers },
-  );
+  let request = HttpClientRequest.make(hook.method as "GET" | "POST" | "PUT" | "PATCH")(url, {
+    headers,
+  });
   if (HttpMethod.hasBody(request.method)) {
     request = HttpClientRequest.bodyUint8Array(request, hook.body, headers["content-type"]);
   }

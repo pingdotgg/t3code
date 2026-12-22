@@ -16,7 +16,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
       const alice = Story.User.ref("user_hooks");
       const box = Story.Host.ref("env-hooks-1");
       const binaryBody = new Uint8Array([0, 255, 10, 13, 0x7b, 0x22, 0xc3, 0x28]);
-      const secretToken = "tok%2Fen-super-secret";
+      const secretToken = "tok_en-super-secret";
       const seenRateKeys: Array<string> = [];
 
       const assertNoSecretInSpans = Story.expect("spans never contain hook secret", ({ ctx }) => {
@@ -42,7 +42,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
           return true;
         }),
 
-        // 1. Exact binary bytes, query string, encoded token, filtered headers, and signed delivery JWT.
+        // 1. Exact binary bytes, query string, filtered headers, and signed delivery JWT.
         Story.External.clearRecorded("spans"),
         Story.Hook.send(box, {
           hookId: "hook-1",
@@ -164,6 +164,38 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         Story.status(413, { error: "payload_too_large" }),
         Story.Hook.send(null, { endpointKeyOverride: "deadbeefdeadbeef", body: "{}" }),
         Story.status(404),
+
+        // 5. An id or token that is not one safe path segment is a 404 that never reaches the host.
+        Story.do("forget earlier host requests", (state) => {
+          state.ctx.http.hostHookRequests.set(state.getLinkedHost(box).hostname, []);
+        }),
+        ...["GET", "POST", "PUT", "PATCH"].flatMap((method) =>
+          [
+            "/v1/hooks/:key/%2e%2e/tok",
+            "/v1/hooks/:key/.%2e/tok",
+            "/v1/hooks/:key/hook-1/%2e%2e",
+            "/v1/hooks/:key/..%2f..%2fapi%2fauth/session",
+            "/v1/hooks/:key/..%5c..%5capi%5cauth/session",
+            "/v1/hooks/:key/\\..\\..\\api\\auth/session",
+            "/v1/hooks/:key/hook-1/tok%2Fen",
+            "/v1/hooks/:key/hook-1/tok%5Cen",
+            "/v1/hooks/:key/hook-1/../../api/auth/session",
+            "/v1/hooks/:key/hook-1//tok",
+            "/v1/hooks/:key/hook-1/tok/extra",
+          ].flatMap((pathOverride) => [
+            Story.Hook.send(box, {
+              method,
+              pathOverride,
+              ...(method === "GET" ? {} : { body: "{}" }),
+            }),
+            Story.status(404),
+          ]),
+        ),
+        Story.expect("no rejected hook path reached the host", (state) => {
+          expect(
+            state.ctx.http.hostHookRequests.get(state.getLinkedHost(box).hostname) ?? [],
+          ).toEqual([]);
+        }),
       );
     },
   );
@@ -209,7 +241,7 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
             boxAStatus = offlineStatus;
           }),
           Story.Hook.send(boxA, {
-            token: "tok%2Fen",
+            token: "tok-en",
             query: `seq=${offlineStatus}`,
             headers: {
               "x-sig": `sig-${offlineStatus}`,

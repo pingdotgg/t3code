@@ -16,7 +16,7 @@ const hook = (id: string, overrides: Partial<HookInboxStore.HeldHook> = {}) =>
     method: "POST",
     rawHookId: "hook-1",
     hookKey: "hook-1",
-    rawToken: "tok%2Fen",
+    rawToken: "tok-en",
     query: "a=1",
     headers: { "content-type": "application/json", "x-sig": "s" },
     body: new Uint8Array([0, 255, 10]),
