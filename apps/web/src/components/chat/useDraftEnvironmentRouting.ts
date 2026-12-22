@@ -10,6 +10,7 @@ import {
   type EnvironmentId,
   type ProviderDriverKind,
   ProviderInstanceId,
+  resolveReportedProviderEnabled,
   type ScopedProjectRef,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -31,7 +32,6 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { isProviderReadyForProject } from "@t3tools/client-runtime/state/new-thread-project";
 import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
@@ -160,11 +160,17 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
                   (activeProviderInstanceId === null ||
                     provider.instanceId === activeProviderInstanceId) &&
                   provider.driver === selectedProvider &&
-                  isProviderReadyForProject(
-                    environment.serverConfig?.settings,
-                    candidate.projectId,
-                    provider,
-                  ),
+                  (environment.serverConfig?.settings
+                    ? resolveReportedProviderEnabled(
+                        environment.serverConfig.settings,
+                        candidate.projectId,
+                        provider,
+                      )
+                    : provider.enabled) &&
+                  provider.installed &&
+                  provider.status !== "error" &&
+                  provider.auth.status !== "unauthenticated" &&
+                  provider.availability !== "unavailable",
               )
           );
         })

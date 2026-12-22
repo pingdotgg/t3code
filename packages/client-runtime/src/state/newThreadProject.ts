@@ -14,36 +14,23 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "./projectGrouping.ts";
+import { isProviderSnapshotPickerReady } from "./providerInstanceDisplay.ts";
 
 type ProviderSettings = Pick<
   ServerConfig["settings"],
   "providerInstances" | "projectSettingsOverrides"
 >;
 
-const isEnabled = (
-  settings: ProviderSettings | undefined,
-  projectId: ProjectId | null,
-  provider: ServerProvider,
-) => (settings ? resolveReportedProviderEnabled(settings, projectId, provider) : provider.enabled);
-
-/** Whether a thread in the project can start on this provider now. */
-export function isProviderReadyForProject(
-  settings: ProviderSettings | undefined,
-  projectId: ProjectId | null,
-  provider: ServerProvider,
-): boolean {
-  return (
-    isEnabled(settings, projectId, provider) &&
-    provider.installed &&
-    provider.status !== "error" &&
-    provider.auth.status !== "unauthenticated" &&
-    provider.availability !== "unavailable"
-  );
-}
+/**
+ * A provider whose first check has not finished. Placeholders report it as not installed, or, for
+ * one bundled with the server, without a version.
+ */
+const isAwaitingFirstCheck = ({ installed, status, version }: ServerProvider) =>
+  status === "disabled" || (status === "warning" && (!installed || version === null));
 
 /**
  * Whether the project's machine has a provider that can start a thread. Null while that is
- * unknown: the machine is not connected, or a provider's first check or a retry is still pending.
+ * unknown: the machine is not connected, or a provider's first check is still pending.
  */
 export function projectHasReadyProvider(
   connected: boolean,
@@ -58,20 +45,18 @@ export function projectHasReadyProvider(
 ): boolean | null {
   if (!connected || config === undefined) return null;
   const { managedPolicy, providers, settings } = config;
-  const allowed = providers.filter(
-    ({ driver }) => !isProviderDriverKind(driver) || isManagedDriverAllowed(managedPolicy, driver),
-  );
-  if (allowed.some((provider) => isProviderReadyForProject(settings, projectId, provider))) {
-    return true;
-  }
-  const undecided = allowed.some(
+  const usable = providers.filter(
     (provider) =>
-      isEnabled(settings, projectId, provider) &&
+      (!isProviderDriverKind(provider.driver) ||
+        isManagedDriverAllowed(managedPolicy, provider.driver)) &&
+      (settings
+        ? resolveReportedProviderEnabled(settings, projectId, provider)
+        : provider.enabled) &&
       provider.availability !== "unavailable" &&
-      provider.auth.status !== "unauthenticated" &&
-      (provider.status !== "error" || provider.modelsRetained === true),
+      provider.auth.status !== "unauthenticated",
   );
-  return undecided ? null : false;
+  if (usable.some(isProviderSnapshotPickerReady)) return true;
+  return usable.some(isAwaitingFirstCheck) ? null : false;
 }
 
 /**

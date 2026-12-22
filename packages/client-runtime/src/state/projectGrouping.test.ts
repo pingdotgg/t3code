@@ -325,6 +325,12 @@ describe("buildProjectGroups", () => {
     // A restarted server reports this until its first check finishes.
     const unchecked = { installed: false, status: "warning", auth: { status: "unknown" } } as const;
     expect(opensOn({ ...provider, ...unchecked })).toBe("local");
+    // The check finished, but found no account to run a model on. Old models stay listed.
+    const model = { slug: "old", name: "Old", isCustom: false, capabilities: null };
+    const checked = { ...provider, ...unchecked, installed: true, version: "1.0.0" };
+    expect(opensOn(checked)).toBe("remote");
+    expect(opensOn({ ...checked, models: [model] })).toBe("remote");
+    expect(opensOn({ ...checked, models: [model], modelsRetained: true })).toBe("local");
   });
 
   it("groups UNC checkouts against git's forward-slash UNC repository root", () => {
