@@ -17,6 +17,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  markdownWithInlineHtml,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
@@ -384,7 +385,7 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const images = markdownWithHtmlImages(markdownWithInlineHtml(text));
         const whole = markdownWithMultilineFileLinks(
           nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );
@@ -410,5 +411,82 @@ describe("a streaming reply", () => {
       "src/index.ts",
       "src/other.ts",
     ]);
+  });
+});
+
+describe("markdownWithInlineHtml", () => {
+  it("keeps a ruby reading apart from its base text", () => {
+    expect(markdownWithInlineHtml("お<ruby>茶<rt>ちゃ</rt></ruby>を飲む")).toBe(
+      "お茶 (ちゃ) を飲む",
+    );
+    expect(markdownWithInlineHtml("<ruby>茶<rt>ちゃ</rt></ruby>**抹茶**")).toBe(
+      "茶 (ちゃ)\u200B**抹茶**",
+    );
+  });
+
+  it("keeps an <rp> fallback's own brackets", () => {
+    expect(markdownWithInlineHtml("<ruby>茶<rp>(</rp><rt>ちゃ</rt><rp>)</rp></ruby>")).toBe(
+      "茶(ちゃ)",
+    );
+  });
+
+  it("turns a line break into a hard break and drops formatting tags", () => {
+    expect(markdownWithInlineHtml("one<br>two")).toBe("one  \ntwo");
+    expect(markdownWithInlineHtml("<kbd>Ctrl</kbd>+<kbd>C</kbd>")).toBe("Ctrl+C");
+    expect(markdownWithInlineHtml("a <b>bold</b> and <em>em</em> word")).toBe("a bold and em word");
+  });
+
+  it("keeps a hard break inside a table row on one row", () => {
+    expect(markdownWithInlineHtml("| a<br>b |\n| --- |\n| c |")).toBe(
+      "| a&#10;b |\n| --- |\n| c |",
+    );
+  });
+
+  it("links an anchor with an http href and drops one without", () => {
+    expect(markdownWithInlineHtml('<a href="https://example.com/a?b=1&amp;c=2">site</a>')).toBe(
+      "[site](<https://example.com/a?b=1&c=2>)",
+    );
+    expect(markdownWithInlineHtml('<a href="/relative">site</a>')).toBe("site");
+  });
+
+  it("escapes a bang before a link and brackets in the label", () => {
+    expect(markdownWithInlineHtml('!<a href="https://x.dev">a [b] c</a>')).toBe(
+      "\\![a \\[b\\] c](<https://x.dev>)",
+    );
+  });
+
+  it("keeps tags in code spans and fenced blocks literal", () => {
+    expect(markdownWithInlineHtml("text `<b>x</b>` end")).toBe("text `<b>x</b>` end");
+    expect(markdownWithInlineHtml("~~~\n<ruby>茶<rt>ちゃ</rt></ruby>\n~~~")).toBe(
+      "~~~\n<ruby>茶<rt>ちゃ</rt></ruby>\n~~~",
+    );
+  });
+
+  it("leaves block-level tags alone for the native HTML block handling", () => {
+    expect(markdownWithInlineHtml("<p>hello</p>")).toBe("<p>hello</p>");
+    expect(markdownWithInlineHtml("<details>\n<summary>S</summary>\nbody\n</details>")).toBe(
+      "<details>\n<summary>S</summary>\nbody\n</details>",
+    );
+  });
+
+  it("drops an inline comment but keeps comparisons and autolinks", () => {
+    expect(markdownWithInlineHtml("a <!-- note --> b")).toBe("a  b");
+    expect(markdownWithInlineHtml("1 < 2 and <https://example.com> works")).toBe(
+      "1 < 2 and <https://example.com> works",
+    );
+  });
+
+  it("prepares inline HTML the same way while streaming", () => {
+    const text = "one<br><kbd>Ctrl</kbd>";
+    for (const nativeAutolinks of [false, true]) {
+      for (const end of [3, 4, 8, 13, 19]) {
+        const partial = text.slice(0, end);
+        const images = markdownWithHtmlImages(markdownWithInlineHtml(partial));
+        const whole = markdownWithMultilineFileLinks(
+          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+        );
+        expect(preparedMarkdown(partial, nativeAutolinks)).toBe(whole);
+      }
+    }
   });
 });

@@ -1018,12 +1018,316 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
 
 const HTML_IMAGE = /<img\b/i;
 
+// The inline tags chat rewrites outside code, matching how apps/mobile's markdownWithHtml renders
+// them; block-level tags stay untouched for the native view's own HTML block handling.
+const INLINE_TAG_NAMES = new Set([
+  "a",
+  "abbr",
+  "b",
+  "br",
+  "cite",
+  "code",
+  "del",
+  "em",
+  "font",
+  "i",
+  "ins",
+  "kbd",
+  "mark",
+  "q",
+  "rp",
+  "rt",
+  "ruby",
+  "s",
+  "samp",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "time",
+  "u",
+  "var",
+]);
+const INLINE_HTML_TAG =
+  /<\/?(?:a|abbr|b|br|cite|code|del|em|font|i|ins|kbd|mark|q|rp|rt|ruby|s|samp|small|span|strong|sub|sup|time|u|var)[\s/>]/i;
+const INLINE_HTML_NAME = /<\/?([a-z][a-z\d-]*)/iy;
+const HTML_COMMENT_OPEN = "<!--";
+const MAY_HOLD_INLINE_HTML = /<(?:!--|\/?[a-z])/i;
+
+/** Whether the markdown can hold an inline tag or comment at all, so most messages skip the pass. */
+export function markdownHasInlineHtml(markdown: string): boolean {
+  return MAY_HOLD_INLINE_HTML.test(markdown);
+}
+
+/**
+ * The whitelisted inline tag starting at `start`, through the `>` that closes it. A quoted
+ * attribute value may hold `>`, and a quote only opens a value right after `=`: `title=it's` is
+ * one bare value. Null for other names, a tag whose `>` is missing on this text, or an escaped `<`.
+ */
+function htmlInlineTagAt(text: string, start: number): { tag: string; name: string } | null {
+  INLINE_HTML_NAME.lastIndex = start;
+  const opening = INLINE_HTML_NAME.exec(text);
+  if (opening === null) return null;
+  const name = opening[1]!.toLowerCase();
+  if (!INLINE_TAG_NAMES.has(name)) return null;
+  const after = text[INLINE_HTML_NAME.lastIndex];
+  if (after === undefined || !/[\s/>]/.test(after)) return null;
+  let quote: string | null = null;
+  let afterEquals = false;
+  for (let index = INLINE_HTML_NAME.lastIndex; index < text.length; index += 1) {
+    const ch = text[index]!;
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+    } else if (ch === ">") {
+      return { tag: text.slice(start, index + 1), name };
+    } else if ((ch === '"' || ch === "'") && afterEquals) {
+      quote = ch;
+    } else if (ch !== " " && ch !== "\t") {
+      afterEquals = ch === "=";
+    }
+  }
+  return null;
+}
+
+function htmlAttribute(tag: string, name: string): string | null {
+  HTML_ATTR.lastIndex = 0;
+  for (const match of tag.matchAll(HTML_ATTR)) {
+    if (match[1]!.toLowerCase() === name) {
+      return decodeHtmlAttr(match[2] ?? match[3] ?? match[4] ?? "");
+    }
+  }
+  return null;
+}
+
+/** One collected tag or comment: `name` is empty for a comment. `cell` is a table row line. */
+interface InlineHtmlToken {
+  readonly tag: string;
+  readonly name: string;
+  readonly index: number;
+  readonly cell: boolean;
+}
+
+/** The inline tags and comments outside code, in document order, with their scan offsets. */
+function collectInlineHtmlTokens(scan: string): ReadonlyArray<InlineHtmlToken> {
+  const tokens: InlineHtmlToken[] = [];
+  visitMarkdownLines(scan, (line, start, code) => {
+    if (code) return;
+    const cell = /^\s*\|/.test(line);
+    let pos = 0;
+    while (pos < line.length) {
+      const ch = line[pos]!;
+      // Skip inline code spans (`...`).
+      if (ch === "`") {
+        let ticks = 1;
+        while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
+        const close = line.indexOf("`".repeat(ticks), pos + ticks);
+        pos = close >= 0 ? close + ticks : pos + ticks;
+        continue;
+      }
+      if (ch === "<" && !isEscapedAt(line, pos)) {
+        if (line.startsWith(HTML_COMMENT_OPEN, pos)) {
+          const end = line.indexOf("-->", pos + 4);
+          if (end >= 0) {
+            tokens.push({ tag: line.slice(pos, end + 3), name: "", index: start + pos, cell });
+            pos = end + 3;
+            continue;
+          }
+        } else {
+          const found = htmlInlineTagAt(line, pos);
+          if (found !== null) {
+            tokens.push({ ...found, index: start + pos, cell });
+            pos += found.tag.length;
+            continue;
+          }
+        }
+      }
+      pos += 1;
+    }
+  });
+  return tokens;
+}
+
+/** One replacement per tag, taken in order; a cursor because `shift` copies a large array. */
+type TagReplacements = { readonly pending: readonly string[]; next: number };
+
+function nextReplacement(replacements: TagReplacements): string {
+  return replacements.pending[replacements.next++] ?? "";
+}
+
+/** Replacements for the anchor tags and how many emitted links are open. */
+type AnchorState = TagReplacements & { open: number; lineEnd?: boolean };
+
+/**
+ * Pairs `<a>` tags in order. Only a closed anchor with an http(s) or mailto href becomes a
+ * Markdown link; any other anchor keeps its text unlinked.
+ */
+function anchorReplacements(tokens: ReadonlyArray<InlineHtmlToken>): AnchorState {
+  const pending = tokens.map(() => "");
+  const open: Array<{ index: number; href: string | undefined }> = [];
+  tokens.forEach((token, index) => {
+    if (token.name !== "a") return;
+    if (token.tag[1] !== "/") {
+      const href = htmlAttribute(token.tag, "href")?.trim();
+      open.push({ index, href: href && /^(?:https?|mailto):/i.test(href) ? href : undefined });
+      return;
+    }
+    const opening = open.pop();
+    if (!opening?.href) return;
+    pending[opening.index] = "[";
+    pending[index] = `](<${mediaDestination(opening.href)}>)`;
+  });
+  return { pending, next: 0, open: 0 };
+}
+
+/**
+ * Brackets each `<rt>` reading of a `<ruby>` that has no `<rp>` fallback, so the reading stays
+ * apart from its base text. An `<rp>` already supplies its own brackets as kept text.
+ */
+function rubyReplacements(tokens: ReadonlyArray<InlineHtmlToken>): TagReplacements {
+  const pending = tokens.map(() => "");
+  let ruby: { readings: number[]; fallback: boolean; reading?: number } | undefined;
+  tokens.forEach((token, index) => {
+    if (token.name !== "ruby" && token.name !== "rt" && token.name !== "rp") return;
+    const closing = token.tag[1] === "/";
+    if (token.name === "ruby" && !closing) ruby = { readings: [], fallback: false };
+    if (!ruby) return;
+    if (token.name === "rp") ruby.fallback = true;
+    if (token.name === "rt" && !closing) ruby.reading = index;
+    // `</ruby>` also ends a reading whose `</rt>` was omitted.
+    if (closing && token.name !== "rp" && ruby.reading !== undefined) {
+      ruby.readings.push(ruby.reading, index);
+      ruby.reading = undefined;
+    }
+    if (token.name !== "ruby" || !closing) return;
+    if (!ruby.fallback) {
+      ruby.readings.forEach((tagIndex, position) => {
+        pending[tagIndex] = position % 2 ? ")" : " (";
+      });
+    }
+    ruby = undefined;
+  });
+  return { pending, next: 0 };
+}
+
+const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+
+// A space before a closing `**`, `*` or `~~` would stop it closing, and so would `)` before
+// a letter, so a zero-width space stands between them.
+function readingEnd(text: string, index: number): string {
+  RUBY_TAGS.lastIndex = index;
+  RUBY_TAGS.test(text);
+  const next = text[RUBY_TAGS.lastIndex];
+  if (next === undefined || /\s/.test(next)) return ")";
+  return /[*_~]/.test(next) ? ")\u200B" : ") ";
+}
+
+// Code spans keep their text; an odd trailing backslash would escape the closing "]".
+function escapeLinkLabel(text: string): string {
+  return text
+    .replace(/(`+)[\s\S]*?\1|\\*[[\]]/g, (match) =>
+      match.startsWith("`") || match.length % 2 === 0
+        ? match
+        : `${match.slice(0, -1)}\\${match.slice(-1)}`,
+    )
+    .replace(/\\+$/, (slashes) => (slashes.length % 2 ? `${slashes}\\` : slashes));
+}
+
+// A blank line inside a link label would end the paragraph before its "]", so after a line end
+// the label drops the whitespace and writes a `<br>` as a `\` break, which is not blank.
+function labelOutput(output: string, anchors: AnchorState): string {
+  const label = anchors.lineEnd ? output.replace(/^[ \t\r\n]+$|^(?:[ \t]*[\r\n])+/, "") : output;
+  if (label) anchors.lineEnd = /[\r\n][ \t]*$/.test(label);
+  return label;
+}
+
+/** `bangBefore` at the end of the joined parts, without joining them. */
+function partsEndInBang(parts: readonly string[]): boolean {
+  if (parts.at(-1)?.at(-1) !== "!") return false;
+  let backslashes = 0;
+  for (let index = parts.length - 1; index >= 0; index -= 1) {
+    const part = parts[index]!;
+    let position = part.length - (index === parts.length - 1 ? 2 : 1);
+    while (position >= 0 && part[position] === "\\") {
+      backslashes += 1;
+      position -= 1;
+    }
+    if (position >= 0) break;
+  }
+  return backslashes % 2 === 0;
+}
+
+function inlineTagReplacement(
+  token: InlineHtmlToken,
+  anchors: AnchorState,
+  ruby: TagReplacements,
+): string {
+  if (token.name === "") return "";
+  if (token.name === "ruby" || token.name === "rt" || token.name === "rp") {
+    return nextReplacement(ruby);
+  }
+  if (token.name === "a") {
+    const replacement = nextReplacement(anchors);
+    if (replacement === "[") anchors.open += 1;
+    else if (replacement) anchors.open -= 1;
+    return replacement;
+  }
+  // A raw newline would end the table row; both parsers decode this reference to one inside the cell.
+  if (token.name === "br") {
+    return token.cell ? "&#10;" : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
+  }
+  return "";
+}
+
+/** The document with its inline HTML tags as Markdown, the way apps/mobile's markdownWithHtml does. */
+export const markdownWithInlineHtml = cached((markdown: string): string => {
+  if (!MAY_HOLD_INLINE_HTML.test(markdown)) return markdown;
+  const scan = mediaScanSource(markdown);
+  const tokens = collectInlineHtmlTokens(scan);
+  if (tokens.length === 0) return markdown;
+  const anchors = anchorReplacements(tokens);
+  const ruby = rubyReplacements(tokens);
+  // Kept as non-empty parts: reading the end of a `+=`-built string makes V8 copy all of it.
+  const parts: string[] = [];
+  const append = (part: string) => {
+    if (part) parts.push(part);
+  };
+  let end = 0;
+  for (const token of tokens) {
+    const text = markdown.slice(end, token.index);
+    append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+    let replacement = inlineTagReplacement(token, anchors, ruby);
+    if (replacement === ")" && (token.name === "rt" || token.name === "ruby")) {
+      replacement = readingEnd(scan, token.index + token.tag.length);
+    }
+    if (replacement === "[" && partsEndInBang(parts)) {
+      parts[parts.length - 1] = `${parts.at(-1)!.slice(0, -1)}\\!`;
+    }
+    append(
+      anchors.open > 0
+        ? labelOutput(
+            // A block tag's lone space is dropped here, but a `<br>` needs both spaces of "  \n".
+            /[\s[]/.test(parts.at(-1)?.at(-1) ?? "")
+              ? replacement.replace(/^ (?! )/, "")
+              : replacement,
+            anchors,
+          )
+        : replacement,
+    );
+    if (token.name === "br" && anchors.open > 0) anchors.lineEnd = true;
+    end = token.index + token.tag.length;
+  }
+  const text = markdown.slice(end);
+  append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+  return parts.join("");
+});
+
 function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtmlImages(markdownWithInlineHtml(text));
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
@@ -1035,9 +1339,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const prepared = (block: string) =>
     multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
   const fold = createMarkdownBlockFold(
-    // An `<img>` is rewritten with the link definitions of the whole document.
+    // An `<img>` is rewritten with the link definitions of the whole document, and inline HTML
+    // tags pair across the whole document.
     (source) => {
-      if (HTML_IMAGE.test(source)) return null;
+      if (HTML_IMAGE.test(source) || INLINE_HTML_TAG.test(source)) return null;
       const { markdown, closed } = prepared(source);
       return closed ? { source, markdown } : null;
     },
@@ -1056,6 +1361,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     if (
       blocks === null ||
       HTML_IMAGE.test(blocks.tail) ||
+      INLINE_HTML_TAG.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
