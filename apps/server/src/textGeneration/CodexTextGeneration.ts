@@ -78,19 +78,23 @@ const CODEX_THREAD_SOURCE = {
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
 } as const satisfies Record<TextGenerationOperations.Operation, string>;
+const codexIsAtLeast = (snapshot: CodexTextGenerationSnapshot, minimum: string) => {
+  const version =
+    snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+  return (
+    version != null && parseSemver(version) !== null && compareSemverVersions(version, minimum) >= 0
+  );
+};
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (
   snapshot: CodexTextGenerationSnapshot,
   operation: TextGenerationOperations.Operation,
-) => {
-  const version =
-    snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-  return version != null &&
-    parseSemver(version) !== null &&
-    compareSemverVersions(version, "0.150.0") >= 0
-    ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
-    : [];
-};
+) =>
+  codexIsAtLeast(snapshot, "0.150.0") ? ["--thread-source", CODEX_THREAD_SOURCE[operation]] : [];
+// `mcp list` probes each HTTP server without a stored login for OAuth support, up to eight requests
+// of 5 s each. Without a credential store it skips them. Codex before 0.176 rejects the value.
+const codexMcpListOfflineArgs = (snapshot: CodexTextGenerationSnapshot) =>
+  codexIsAtLeast(snapshot, "0.176.0") ? ["--config", 'mcp_oauth_credentials_store="disabled"'] : [];
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
@@ -339,7 +343,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         binary,
         cwd,
         env,
-        launchArgs: codexMcpListLaunchArgs(launchArgs),
+        launchArgs: [...codexMcpListLaunchArgs(launchArgs), ...codexMcpListOfflineArgs(snapshot)],
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
