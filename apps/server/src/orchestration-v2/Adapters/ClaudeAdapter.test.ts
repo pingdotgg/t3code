@@ -543,6 +543,9 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const cwd = yield* fs.makeTempDirectoryScoped();
+    const exits: Array<Deferred.Deferred<void>> = [];
+    // Windows cannot remove a folder that is a running process's working directory, so wait for the MCP servers to exit.
+    yield* Effect.addFinalizer(() => Effect.forEach(exits, Deferred.await, { discard: true }));
     const directory = path.join(cwd, "lists");
     const script = `
       require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
@@ -594,6 +597,11 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         unit: undefined,
         spawn: undefined,
         pid: () => undefined,
+        track: () => {
+          const exited = Deferred.makeUnsafe<void>();
+          exits.push(exited);
+          return () => Deferred.doneUnsafe(exited, Exit.void);
+        },
       });
       assert.isDefined(prepared);
       assert.isUndefined(prepared.settings);
@@ -3256,7 +3264,7 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       });
       assert.equal(h.claude.latestOptions()?.resume, forkedSessionId);
       assert.isUndefined(h.claude.latestOptions()?.sessionId);
-      assert.equal(h.claude.latestOptions()?.cwd, NodePath.resolve("/workspace"));
+      assert.equal(h.claude.latestOptions()?.cwd, "/workspace");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -4777,7 +4785,8 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
-      const link = NodePath.join(root, "claude");
+      const platform = yield* HostProcess.Platform;
+      const link = NodePath.join(root, platform === "win32" ? "claude.exe" : "claude");
       const install = (version: string) => {
         const file = NodePath.join(root, version);
         NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
