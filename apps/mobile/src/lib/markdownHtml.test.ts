@@ -54,6 +54,20 @@ describe("HTML in native Markdown", () => {
     ).toBe("[![Review](<https://example.com/banner.svg>)](<https://example.com>)");
   });
 
+  it("keeps the level of an HTML heading", async () => {
+    const source =
+      '<h1 align="center">Project Name</h1>\n\nIntro\n\n<h3>Install</h3>\n\n## Next section';
+    const tree = await parseMarkdown(
+      markdownForNativeRendering(source, ENRICHED_INLINE_FILE_LINK_REGEX),
+    );
+    expect(tree.children?.map(({ type, attributes }) => [type, attributes?.level])).toEqual([
+      ["Heading", "1"],
+      ["Paragraph", undefined],
+      ["Heading", "3"],
+      ["Heading", "2"],
+    ]);
+  });
+
   it("removes bot metadata and details wrappers while keeping the content", () => {
     const markdown =
       "<!-- generated bot metadata -->\n<details>\n<summary>Walkthrough</summary>\n\n## Changes\n\nText\n\n</details>";
