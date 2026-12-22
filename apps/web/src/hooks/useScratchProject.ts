@@ -96,7 +96,7 @@ export function useScratchProject() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const registry = useContext(RegistryContext);
-  const handleNewThread = useNewThreadHandler();
+  const handleNewThread = useNewThreadHandler(true);
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
