@@ -13,6 +13,7 @@ import * as GitVcsDriver from "./GitVcsDriver.ts";
 import * as VcsProjectConfig from "./VcsProjectConfig.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
+import * as WorktreeIndexRefreshes from "./WorktreeIndexRefreshes.ts";
 
 const DETECTION_CACHE_CAPACITY = 2_048;
 // Cached hits still stat disk, so the TTL bounds only undetectable changes.
@@ -212,5 +213,5 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(VcsDriverRegistry, make).pipe(
-  Layer.provide(VcsProjectConfig.layer),
+  Layer.provide([VcsProjectConfig.layer, WorktreeIndexRefreshes.layer]),
 );

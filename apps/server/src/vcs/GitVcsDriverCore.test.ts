@@ -37,6 +37,7 @@ import * as Tracer from "effect/Tracer";
 import { ChildProcess, ChildProcessSpawner, CommandLine } from "effect/process";
 
 import {
+  CheckpointRef,
   GitCommandError,
   ReviewDiffPreviewInput,
   VcsRef,
@@ -54,6 +55,8 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as VcsDriverRegistry from "./VcsDriverRegistry.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
 const decodeVcsRef = Schema.decodeUnknownSync(VcsRef);
@@ -2840,6 +2843,133 @@ it.effect("lets a worktree checkout that is still working run past five minutes"
       ),
     ),
   ),
+);
+
+// Holds every refresh of a private index copy until `release`, and lists what Git ran around it.
+const withHeldIndexRefresh = <A, E, R>(
+  use: (refresh: {
+    readonly events: ReadonlyArray<string>;
+    readonly release: Effect.Effect<unknown>;
+  }) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const events: string[] = [];
+    const released = yield* Deferred.make<void>();
+    const layerSpawner = Layer.effect(
+      ChildProcessSpawner.ChildProcessSpawner,
+      Effect.map(ChildProcessSpawner.ChildProcessSpawner, (delegate) =>
+        ChildProcessSpawner.make((command) =>
+          Effect.map(delegate.spawn(command), (handle) => {
+            if (!ChildProcess.isStandardCommand(command)) return handle;
+            if (command.args.includes("status") || command.args.includes("read-tree")) {
+              events.push("read");
+            }
+            if (!command.args.includes("--force-write-index")) return handle;
+            const isCopy = command.options.env?.GIT_INDEX_FILE !== undefined;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() => (isCopy ? Deferred.await(released) : Effect.void)),
+                Effect.tap(() => Effect.sync(() => events.push("refreshed"))),
+              ),
+            });
+          }),
+        ),
+      ),
+    );
+    return yield* use({ events, release: Deferred.succeed(released, undefined) }).pipe(
+      Effect.provide(
+        Layer.fresh(
+          Layer.merge(GitVcsDriver.layer, VcsDriverRegistry.layer).pipe(
+            Layer.provideMerge(VcsProcess.layer),
+            Layer.provide(layerSpawner),
+            Layer.provideMerge(layerServerConfig),
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
+      ),
+    );
+  });
+
+it.effect("returns a new worktree while its checkout is still being hashed", () =>
+  withHeldIndexRefresh(({ events }) =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTmpDir();
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const { worktree } = yield* driver.createWorktree({
+        cwd,
+        path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
+        refName: initialBranch,
+        newRefName: "feature/new",
+      });
+      assert.equal(
+        events.filter((event) => event === "refreshed").length,
+        0,
+        "full index refreshes the new worktree waited for",
+      );
+
+      // The refresh never ends here, so removal has to stop it.
+      yield* driver.removeWorktree({ cwd, path: worktree.path, force: true });
+      assert.isFalse(NodeFS.existsSync(worktree.path));
+      assert.isFalse(NodeFS.existsSync(path.join(cwd, ".git/worktrees/new")));
+    }),
+  ),
+);
+
+it.effect.each(["edited", "staged"] as const)(
+  "reads a file %s during a new worktree's index refresh",
+  (change) =>
+    withHeldIndexRefresh(({ events, release }) =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const checkpoints = (yield* (yield* VcsDriverRegistry.VcsDriverRegistry).get("git"))
+          .checkpoints;
+        const { worktree } = yield* driver.createWorktree({
+          cwd,
+          path: path.join(yield* makeTmpDir("git-worktrees-"), "new"),
+          refName: initialBranch,
+          newRefName: "feature/new",
+        });
+        const readme = path.join(worktree.path, "README.md");
+        // The same size, in what is usually the second Git stamped on the checkout.
+        const edited = NodeFS.readFileSync(readme, "utf8").replace(/\S/, "~");
+        NodeFS.writeFileSync(readme, edited);
+        if (change === "staged") yield* git(worktree.path, ["add", "README.md"]);
+
+        const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/new/turn/0");
+        const reads = yield* Effect.all(
+          [
+            driver.statusDetailsLocal(worktree.path),
+            checkpoints.captureCheckpoint({ cwd: worktree.path, checkpointRef }),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* release;
+        const [status] = yield* Fiber.join(reads);
+
+        assert.equal(events[0], "refreshed");
+        assert.deepEqual(
+          status.workingTree.files.map((file) => file.path),
+          ["README.md"],
+        );
+        assert.equal(yield* git(cwd, ["show", `${checkpointRef}:README.md`]), edited.trim());
+        // A swap over a newer index would lose what was staged.
+        assert.equal(
+          yield* git(worktree.path, ["diff", "--cached", "--name-only"]),
+          change === "staged" ? "README.md" : "",
+        );
+        const gitDir = yield* git(worktree.path, ["rev-parse", "--absolute-git-dir"]);
+        assert.deepEqual(
+          NodeFS.readdirSync(gitDir).filter((name) => name.startsWith("index")),
+          ["index"],
+        );
+      }),
+    ),
 );
 
 // regression: #18537 the fetch before creating a worktree outgrew the 30s default
