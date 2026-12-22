@@ -102,6 +102,40 @@ describe("add project shared logic", () => {
     }
   });
 
+  it("clones the repository from any page of a Codeberg repository", () => {
+    for (const page of [
+      "releases",
+      "releases/tag/v1.0",
+      "commits/branch/main",
+      "commit/0123456789abcdef0123456789abcdef01234567",
+      "issues/?state=closed#top",
+      "issues/3",
+      "pulls/3/files",
+      "actions/runs/12",
+      "wiki/Home",
+      "src/branch/main/README.md",
+    ]) {
+      expect
+        .soft(normalizePastedCloneUrl(`https://codeberg.org/owner/repo/${page}`), page)
+        .toBe("https://codeberg.org/owner/repo");
+    }
+    for (const [pageUrl, repositoryUrl] of [
+      ["https://codeberg.org/owner/wiki/issues/3", "https://codeberg.org/owner/wiki"],
+      // Not pages of a repository: a repository's own URL, and an account's pages.
+      ["https://codeberg.org/owner/releases/", "https://codeberg.org/owner/releases/"],
+      ["https://codeberg.org/owner/repo.git", "https://codeberg.org/owner/repo.git"],
+      ["https://codeberg.org/user/settings/actions", "https://codeberg.org/user/settings/actions"],
+      ["https://codeberg.org/org/owner/issues", "https://codeberg.org/org/owner/issues"],
+      // Below a mount path this is a repository named `wiki`.
+      [
+        "https://forgejo.example.test/git/owner/wiki",
+        "https://forgejo.example.test/git/owner/wiki",
+      ],
+    ] as const) {
+      expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
+    }
+  });
+
   it("derives the clone folder name from any pasted clone URL", () => {
     expect(getCloneDirectoryName("https://github.com/owner/repo.git")).toBe("repo");
     expect(getCloneDirectoryName("https://github.com/owner/repo")).toBe("repo");
