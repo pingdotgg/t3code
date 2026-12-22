@@ -21,7 +21,11 @@ const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
-/** Per-project stores and internal sync metadata that admins do not manage directly. */
+/**
+ * Project overrides inherit top-level locks. The server owns sync metadata.
+ * Users choose their telemetry level. Policy can turn it off with `telemetry: false`
+ * but can never raise it.
+ */
 const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectSettingsOverrides",
   "projectAgentBrowserAccessOverrides",
@@ -29,6 +33,8 @@ const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
   "projectScriptOverrides",
   "syncedSettings",
   "settingsSyncLocal",
+  "telemetryTier",
+  "telemetryTierUpdatedAt",
 ]);
 
 /**
