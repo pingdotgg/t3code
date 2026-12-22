@@ -20,11 +20,14 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { compileCommandProgressHint } from "@t3tools/shared/commandProgress";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -54,6 +57,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -75,6 +79,7 @@ const makeLayer = (options?: {
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly worktreeRestore?: Layer.Layer<ThreadWorktreeRestore>;
+  readonly liveSession?: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly agentScope?: Layer.Layer<never>;
   readonly runEffectWorker?: boolean;
 }) => {
@@ -92,10 +97,21 @@ const makeLayer = (options?: {
     },
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
+  const liveSession = options?.liveSession;
+  const layerSessions =
+    liveSession === undefined
+      ? Layer.empty
+      : Layer.effect(
+          ProviderSessionManager.ProviderSessionManagerV2,
+          Effect.map(ProviderSessionManager.ProviderSessionManagerV2, (sessions) => ({
+            ...sessions,
+            get: () => Effect.succeedSome(liveSession),
+          })),
+        ).pipe(Layer.provide(layerCore));
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
     Layer.provide(
       options?.worktreeRestore === undefined
-        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings)
+        ? Layer.mergeAll(layerCore, layerReceipts, layerSettings, layerSessions)
         : Layer.mergeAll(
             layerCore,
             layerReceipts,
@@ -940,4 +956,93 @@ it.effect("item, timeline and transcript reads carry a running command's live ou
       getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:live-output")),
     }),
   );
+});
+
+it.effect("unmarking a wait drops a hint set after its first look at the roster", () => {
+  const projectId = ProjectId.make("project:thread-management:unmark-hint");
+  const threadId = ThreadId.make("thread:thread-management:unmark-hint");
+  const itemId = TurnItemId.make("item:thread-management:unmark-hint");
+  let duringUnmark = Effect.void;
+  const layer = makeLayer({
+    liveSession: {
+      awaitBackgroundTasks: () => Effect.as(duringUnmark, { matched: ["scan"] }),
+    } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime,
+  });
+
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const hub = yield* CommandOutputHub.CommandOutputHub;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const now = yield* DateTime.now;
+    const providerThread = makeProviderThread(
+      threadId,
+      ProviderThreadId.make("provider-thread:unmark-hint"),
+      now,
+      { providerSessionId: ProviderSessionId.make("provider-session:unmark-hint") },
+    );
+    const command: OrchestrationV2TurnItem = {
+      id: itemId,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "command_execution",
+      input: "./scan.sh",
+    };
+
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`${threadId}:create`),
+      threadId,
+      projectId,
+      title: "Unmark hint",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* eventSink.write({
+      events: [
+        providerThreadUpdatedEvent("unmark-hint:provider-thread", providerThread),
+        turnItemUpdatedEvent("unmark-hint:item", command),
+      ],
+    });
+    yield* hub.append({ threadId, itemId, chunk: "processed 5\n" });
+
+    const hint = compileCommandProgressHint({ template: "processed {done}", total: 10 });
+    if ("error" in hint) return yield* Effect.die(hint.error);
+    duringUnmark = Effect.gen(function* () {
+      yield* eventSink.write({
+        events: [
+          providerThreadUpdatedEvent("unmark-hint:roster", {
+            ...providerThread,
+            pendingBackgroundTasks: [{ taskId: "scan", kind: "command", itemId }],
+          }),
+        ],
+      });
+      yield* hub.setProgressHint({ threadId, itemId, hint });
+    }).pipe(Effect.orDie);
+    const fraction = hub.subscribe({ threadId, itemId, mode: "progress" }).pipe(
+      Stream.runHead,
+      Effect.map((frame) => Option.getOrUndefined(frame)?.progress?.fraction),
+    );
+
+    yield* threads.awaitBackgroundTasks({ threadId, taskIds: ["scan"], awaited: false });
+    expect(yield* fraction).toBeUndefined();
+    yield* hub.setProgressHint({ threadId, itemId, hint });
+    expect(yield* fraction).toBe(0.5);
+  }).pipe(Effect.provide(layer));
 });

@@ -8325,6 +8325,62 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // Real filesystem reads, as above.
+  it.live.skipIf(process.getuid === undefined)(
+    "ends a background command's output with its process after the session took a new id",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmpRoot = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-tasks-" });
+        const root = claudeTaskOutputRoot(
+          { CLAUDE_CODE_TMPDIR: tmpRoot },
+          path,
+          null,
+          yield* HostProcess.Platform,
+        );
+        assert.isDefined(root);
+        const tasks = path.join(root!, "-workspace", NATIVE_SESSION, "tasks");
+        const file = path.join(tasks, `${WAKE_TASK_ID}.output`);
+        yield* fileSystem.makeDirectory(tasks, { recursive: true });
+        yield* fileSystem.writeFileString(file, "first\n");
+
+        const h = yield* makeClaudeHarness({ environment: { CLAUDE_CODE_TMPDIR: tmpRoot } });
+        const output = () =>
+          h.harness
+            .eventsOf("command_output.delta")
+            .map((e) => e.chunk)
+            .join("");
+        yield* h.startTurn("Run the build in the background.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: WAKE_TOOL_USE_ID,
+            name: "Bash",
+            input: { command: "vp run build", run_in_background: true },
+          }),
+          wakeTaskStarted,
+          F.toolResult(
+            { toolUseId: WAKE_TOOL_USE_ID, content: "Command running in background." },
+            { toolUseResult: { stdout: "", stderr: "", backgroundTaskId: WAKE_TASK_ID } },
+          ),
+        ]);
+        yield* h.harness.awaitMatchingEvent(() => output().includes("first"));
+        yield* h.claude.emitAndWait(F.init({ session_id: "adopted-tail-session" }));
+        yield* h.finishTurn();
+
+        yield* fileSystem.writeFileString(file, "first\nlast\n");
+        assert.equal(h.publishedRoster().length, 1);
+        const beforeExit = h.harness.eventsOf("provider_thread.updated").length;
+        yield* h.claude.endProcess(0);
+        yield* h.harness.awaitMatchingEvent(
+          () =>
+            h.harness.eventsOf("provider_thread.updated").length > beforeExit &&
+            h.publishedRoster().length === 0,
+        );
+        assert.include(output(), "last");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("holds only the background tasks the agent marks awaited, until they end", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();

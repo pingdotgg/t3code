@@ -7113,7 +7113,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly fiber: Fiber.Fiber<void>;
             readonly stop: Deferred.Deferred<void>;
             readonly taskId: string;
-            readonly nativeThreadId: string;
+            nativeThreadId: string;
             /** Background work polls slower; a command moved there slows down too. */
             readonly poll: { ms: number };
           }
@@ -7724,6 +7724,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (adoptedId === fromId) clearedNativeSessions.set(originId, toId);
           }
           clearedNativeSessions.set(fromId, toId);
+          for (const tail of taskOutputTails.values()) {
+            if (tail.nativeThreadId === fromId) tail.nativeThreadId = toId;
+          }
           moveMapKey(pdfBudgets, fromId, toId);
           moveMapKey(deliveredAppContext, fromId, toId);
           moveMapKey(heldTurnNotificationsByNativeThread, fromId, toId);

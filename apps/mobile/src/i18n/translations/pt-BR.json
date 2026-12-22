@@ -7562,8 +7562,8 @@
   "78c45740060bef13": [["rate"], "/s"],
   "e9b143ff56fcc911": [["failed"], " com falha"],
   "8be5acc138d9fd9e": ["pela saída do ", ["source"]],
-  "710224d637ad28b7": ["faltam ~", ["seconds"], " s"],
-  "b20a6d61c39c70a3": ["faltam ~", ["minutes"], " min"],
+  "710224d637ad28b7": ["restante: ~", ["seconds"], " s"],
+  "b20a6d61c39c70a3": ["restante: ~", ["minutes"], " min"],
   "4170e6ec3a779bbb": ["Sem saída há ", ["minutes"], " min"],
   "3e6e15365d2ec3c5": "Progresso do comando"
 }

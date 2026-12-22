@@ -2260,8 +2260,9 @@ const make = Effect.gen(function* () {
             task.kind === "command" && targetIds.has(task.taskId) && task.itemId !== undefined,
         );
       let targets = commands(providerThread);
-      if (hint !== undefined && targets.length < targetIds.size) {
-        // The adapter matched its live roster; the projection read above can trail a new task.
+      if (targets.length < targetIds.size) {
+        // The adapter matched its live roster; the projection read above can trail a new task,
+        // which another call may have hinted meanwhile.
         // Best effort: the wait already took effect, so a failed read must not report an error.
         const latest = yield* orchestrator
           .getThreadRecords(input.threadId, ["providerThreads"])
