@@ -301,7 +301,7 @@ function FolderBreadcrumb(props: {
       }
       label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
     >
-      <span dir="ltr" className="block truncate">
+      <span dir={props.crumb.path ? "ltr" : "auto"} className="block truncate">
         {props.crumb.label}
       </span>
     </SharedTooltipTrigger>
