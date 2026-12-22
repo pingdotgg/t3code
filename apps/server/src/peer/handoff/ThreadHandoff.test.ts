@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CALM_HOST_PRESSURE,
   CommandId,
   EnvironmentId,
   EventId,
@@ -16,10 +17,13 @@ import {
   type Project,
   type TaskFolder,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
+  type ServerProvider,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -44,6 +48,8 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as McpSignInNotices from "../../mcp/McpSignInNotices.ts";
+import * as McpSignIn from "../../mcpApps/McpSignIn.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
@@ -62,6 +68,8 @@ import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ProviderRegistryMock from "../../provider/testUtils/providerRegistryMock.ts";
+import * as HostResources from "../../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import * as SourceControlDrivers from "../../sourceControl/builtInDrivers.ts";
@@ -91,6 +99,39 @@ import * as ThreadHandoff from "./ThreadHandoff.ts";
 const laptop = descriptorOf("environment-laptop", "Laptop");
 const box = descriptorOf("environment-box", "Box");
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+
+/** A machine of fixed size and use, so the load of the one running the tests decides nothing. */
+const layerHost = (cpuUtilization: number) =>
+  Layer.succeed(
+    HostResources.HostResources,
+    HostResources.HostResources.of({
+      read: Effect.map(DateTime.now, (now) => ({
+        sampledAt: DateTime.toEpochMillis(now),
+        cpuCount: 8,
+        cpuUtilization,
+        totalMemoryBytes: 16e9,
+        availableMemoryBytes: 8e9,
+      })),
+      pressure: Stream.never,
+      readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+    }),
+  );
+
+const codexProvider: ServerProvider = {
+  instanceId: modelSelection.instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  enabled: true,
+  installed: true,
+  version: "test",
+  status: "ready",
+  auth: { status: "authenticated" },
+  checkedAt: "2026-10-01T00:00:00.000Z",
+  models: [
+    { slug: modelSelection.model, name: modelSelection.model, isCustom: false, capabilities: null },
+  ],
+  slashCommands: [],
+  skills: [],
+};
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>
   VcsProcess.VcsProcess.pipe(
@@ -292,7 +333,19 @@ const serveBox = (
       McpHttpServer.layerOrchestratorToolkit,
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
+      McpHttpServer.layerEnvironmentToolkit.pipe(
+        Layer.provide(McpSignIn.layer),
+        Layer.provide(McpSignInNotices.layer),
+        Layer.provide(McpProviderSessions.layer),
+      ),
     ).pipe(
+      Layer.provide(layerHost(0.1)),
+      Layer.provide(ProviderRegistryMock.layer([codexProvider])),
+      Layer.provide(
+        ProviderAdapterRegistry.layerSingle(
+          makeCapturingCodexAdapter(captured, { response: "", modelSelection }),
+        ),
+      ),
       Layer.provide(
         Layer.merge(
           HandoffImport.layer,
@@ -480,6 +533,7 @@ const makeLaptop = (
       RemoteDelegation.layer.pipe(
         Layer.provide(DelegatedWork.layer),
         Layer.provide(AssetSigner.layer),
+        Layer.provide(layerHost(0.9)),
       ),
     ).pipe(
       Layer.provideMerge(forwarding),
@@ -2947,84 +3001,89 @@ it.live(
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.effect("a subagent on the box starts from its parent's commit, and its work comes back", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const { root, laptopRepo, boxRepo } = yield* makeRepos;
-      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const worked = yield* Deferred.make<void>();
-      const b = yield* serveBox(
-        boxRepo,
-        path.join(root, "box-state"),
-        boxTurns,
-        undefined,
-        { ...box, capabilities: { ...box.capabilities, delegatedWork: true } },
-        Deferred.await(worked),
-      );
-      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
-      yield* linkTo(a.links, b, "full-access");
-      // The parent is on a commit no remote has, with an edit it has not committed.
-      yield* fileSystem.writeFileString(path.join(laptopRepo, "parent.ts"), "export {};\n");
-      yield* git(laptopRepo, ["add", "."]);
-      yield* git(laptopRepo, ["commit", "--quiet", "-m", "parent: unpushed"]);
-      const parentTip = (yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim();
-      yield* fileSystem.writeFileString(path.join(laptopRepo, "draft.ts"), "export {};\n");
-      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
-      yield* until(a.orchestrator, threadId, (projection) =>
-        projection.providerTurns.some((turn) => turn.status === "running"),
-      );
+it.effect(
+  "Auto sends a subagent to the idle box on its parent's commit, and its work comes back",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const worked = yield* Deferred.make<void>();
+        const b = yield* serveBox(
+          boxRepo,
+          path.join(root, "box-state"),
+          boxTurns,
+          undefined,
+          { ...box, capabilities: { ...box.capabilities, delegatedWork: true } },
+          Deferred.await(worked),
+        );
+        const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+        yield* linkTo(a.links, b, "full-access");
+        // The parent is on a commit no remote has, with an edit it has not committed.
+        yield* fileSystem.writeFileString(path.join(laptopRepo, "parent.ts"), "export {};\n");
+        yield* git(laptopRepo, ["add", "."]);
+        yield* git(laptopRepo, ["commit", "--quiet", "-m", "parent: unpushed"]);
+        const parentTip = (yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim();
+        yield* fileSystem.writeFileString(path.join(laptopRepo, "draft.ts"), "export {};\n");
+        yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.providerTurns.some((turn) => turn.status === "running"),
+        );
 
-      const { taskId } = yield* a.delegation.delegate(
-        {
-          environmentId: laptop.environmentId,
-          requestNamespace: "test",
-          thread: {
-            threadId,
-            providerSessionId: "session:laptop",
-            providerInstanceId: modelSelection.instanceId,
-          },
-          client: undefined,
-          capabilities: new Set(["orchestration"]),
-          issuedAt: 0,
-        },
-        {
-          task: "Fix it.",
-          isolation: "worktree",
-          target: { environmentId: box.environmentId },
-        },
-      );
-      const taskOf = (projection: OrchestrationV2ThreadProjection) =>
-        projection.subagents.find((task) => task.id === taskId);
-      const child = taskOf(yield* a.orchestrator.getThreadProjection(threadId))!.remoteChild!;
-      const checkout = (yield* b.orchestrator.getThreadProjection(child.threadId)).thread
-        .worktreePath!;
-      expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
-      expect(yield* git(checkout, ["status", "--porcelain"])).toBe("");
+        yield* a.settings.updateSettings({ autoPlacement: { enabled: true, weights: {} } });
+        const send = (task: string) =>
+          a.delegation.delegateToLeastBusy(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId,
+                providerSessionId: "session:laptop",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            },
+            { task, isolation: "worktree", clientRequestId: task },
+            { modelSelection },
+          );
+        expect(yield* send("Follow the notes in ~/notes.md.")).toBeNull();
+        const { taskId } = (yield* send("Fix it."))!;
+        // A retry finds the task it started instead of choosing a machine again.
+        expect(yield* send("Fix it.")).toEqual({ taskId });
+        const taskOf = (projection: OrchestrationV2ThreadProjection) =>
+          projection.subagents.find((task) => task.id === taskId);
+        const child = taskOf(yield* a.orchestrator.getThreadProjection(threadId))!.remoteChild!;
+        const checkout = (yield* b.orchestrator.getThreadProjection(child.threadId)).thread
+          .worktreePath!;
+        expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+        expect(yield* git(checkout, ["status", "--porcelain"])).toBe("");
 
-      yield* fileSystem.writeFileString(path.join(checkout, "fix.ts"), "export {};\n");
-      yield* git(checkout, ["add", "."]);
-      yield* git(checkout, ["commit", "--quiet", "-m", "child: fix"]);
-      const done = yield* until(
-        a.orchestrator,
-        threadId,
-        (projection) => taskOf(projection)?.result != null,
-      ).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.succeed(worked, undefined);
-      const task = taskOf(yield* Fiber.join(done))!;
+        yield* fileSystem.writeFileString(path.join(checkout, "fix.ts"), "export {};\n");
+        yield* git(checkout, ["add", "."]);
+        yield* git(checkout, ["commit", "--quiet", "-m", "child: fix"]);
+        const done = yield* until(
+          a.orchestrator,
+          threadId,
+          (projection) => taskOf(projection)?.result != null,
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* Deferred.succeed(worked, undefined);
+        const task = taskOf(yield* Fiber.join(done))!;
 
-      expect(task.status).toBe("completed");
-      expect(task.result).toBe(
-        `box replied.\n\nIts work is on the local branch ${child.returnBranch}, not merged.`,
-      );
-      expect(yield* git(laptopRepo, ["log", "--format=%s", `HEAD..${child.returnBranch}`])).toBe(
-        "child: fix\n",
-      );
-      // The parent's own checkout is untouched.
-      expect((yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
-      expect(yield* git(laptopRepo, ["status", "--porcelain"])).toBe("?? draft.ts\n");
-    }),
-  ).pipe(Effect.provide(layerTestHost)),
+        expect(task.status).toBe("completed");
+        expect(task.result).toBe(
+          `box replied.\n\nIts work is on the local branch ${child.returnBranch}, not merged.`,
+        );
+        expect(yield* git(laptopRepo, ["log", "--format=%s", `HEAD..${child.returnBranch}`])).toBe(
+          "child: fix\n",
+        );
+        // The parent's own checkout is untouched.
+        expect((yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+        expect(yield* git(laptopRepo, ["status", "--porcelain"])).toBe("?? draft.ts\n");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );

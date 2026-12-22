@@ -319,6 +319,8 @@ export class ThreadLaunchService extends Context.Service<
     >;
     /** True only when the project's folder is known not to be a Git repository. */
     readonly isNonGitProject: (projectId: ProjectId) => Effect.Effect<boolean>;
+    /** Whether a worktree of the project is one checkout, with no nested repository beside it. */
+    readonly isSingleRepository: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
      * The repositories a worktree child gets in a project with several: those of the task folder
      * at `parentWorktreePath`, else every one, since an agent cannot choose them. Fails when that
@@ -2124,6 +2126,12 @@ const make = Effect.gen(function* () {
     return result;
   });
 
+  const isSingleRepository: ThreadLaunchService["Service"]["isSingleRepository"] = (projectId) =>
+    taskFolders.plan({ projectId }).pipe(
+      Effect.map((plan) => plan === null),
+      Effect.orElseSucceed(() => false),
+    );
+
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
     Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
       const parentFolder =
@@ -2155,6 +2163,7 @@ const make = Effect.gen(function* () {
     launch: launchPlaced,
     checkWorktreeBase,
     isNonGitProject,
+    isSingleRepository,
     childWorktreeRepositories,
     resolveClientWorkspaceStrategy,
     retryPreparation,

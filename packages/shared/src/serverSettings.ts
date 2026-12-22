@@ -462,6 +462,8 @@ export function applyServerSettingsPatch(
     revokeCodexMcpToolApprovals,
     setAgentMcpServerOff,
     setMcpServerEager,
+    // Sent whole, so a machine the user put back to its default weight drops out.
+    autoPlacement,
     // Clients send the complete profile inventory and policy, including removed profiles and roles.
     placementProfiles,
     placementPolicy,
@@ -585,6 +587,7 @@ export function applyServerSettingsPatch(
     eagerMcpServers: setMcpServerEager
       ? setMembership(next.eagerMcpServers, setMcpServerEager.name, setMcpServerEager.eager)
       : next.eagerMcpServers,
+    ...(autoPlacement === undefined ? {} : { autoPlacement }),
     ...(placementProfiles === undefined ? {} : { placementProfiles }),
     ...(placementPolicy === undefined ? {} : { placementPolicy }),
     favorites,

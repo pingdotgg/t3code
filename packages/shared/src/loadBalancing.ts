@@ -1,10 +1,16 @@
 import type { HostResourcesSnapshot } from "@t3tools/contracts";
 
+type HostLoad = Pick<
+  HostResourcesSnapshot,
+  "cpuCount" | "cpuUtilization" | "availableMemoryBytes" | "totalMemoryBytes"
+> &
+  Partial<Pick<HostResourcesSnapshot, "sampledAt">>;
+
 /** Memory one working agent thread needs with its tools and builds, by observation. */
 const AGENT_THREAD_MEMORY_BYTES = 1.5e9;
 
 /** How many agent threads a machine can run at once: one per core, as far as memory allows. */
-function agentThreadSlots(resources: HostResourcesSnapshot): number {
+function agentThreadSlots(resources: HostLoad): number {
   return Math.max(
     1,
     Math.min(resources.cpuCount, resources.totalMemoryBytes / AGENT_THREAD_MEMORY_BYTES),
@@ -20,7 +26,7 @@ function agentThreadSlots(resources: HostResourcesSnapshot): number {
 export function chooseLoadBalancedEnvironment(
   candidates: ReadonlyArray<{
     environmentId: string;
-    resources: HostResourcesSnapshot | null;
+    resources: HostLoad | null;
     /** Client receipt time avoids comparing clocks on different machines. */
     receivedAt?: number;
     weight: number;

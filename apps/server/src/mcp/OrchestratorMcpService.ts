@@ -3524,6 +3524,22 @@ const make = Effect.gen(function* () {
             ...repositories,
           };
         } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+          const placedTask =
+            input.target?.environmentId === undefined &&
+            (yield* threadLaunch.isSingleRepository(parent.thread.projectId))
+              ? yield* remoteDelegation.delegateToLeastBusy(
+                  scope,
+                  { ...input, ...(title === undefined ? {} : { title }) },
+                  childProfile === null
+                    ? { modelSelection: target.modelSelection }
+                    : { placementProfile: childProfile },
+                )
+              : null;
+          if (placedTask !== null) {
+            return yield* input.mode === "wait"
+              ? awaitTask(scope, placedTask.taskId, placedTask.taskId, input.timeoutMs)
+              : readTask(scope, placedTask.taskId, false, true);
+          }
           const project = yield* requireProject(parent.thread.projectId);
           const base = yield* gitDriver
             .resolveCommit({
