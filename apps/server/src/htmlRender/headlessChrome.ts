@@ -55,7 +55,7 @@ const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
-// Three pixels per point on the widest phone. Text in screenshots stays sharp from quality 68.
+// About three pixels per point on a phone. Text in screenshots stays sharp from quality 68.
 const PHONE_IMAGE_EXPRESSION = `async (url) => {
   try {
     const image = await createImageBitmap(await (await fetch(url)).blob());

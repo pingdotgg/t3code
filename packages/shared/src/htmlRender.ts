@@ -326,12 +326,16 @@ export const htmlRenderEmbeddedImages = (page: string): ReadonlyArray<string> =>
 
 /** Where to load the original of an image from a page's phone copy. Other images stay as they are. */
 export function htmlRenderOriginalImageUrl(pageUrl: string, src: string): string {
-  const number = /^data:[^,]*;t3-image=(\d+);/.exec(src)?.[1];
+  const number = new RegExp(`^data:[^,]*;${HTML_RENDER_IMAGE_PARAM}=(\\d+);`).exec(src)?.[1];
   return number === undefined ? src : `${pageUrl}?${HTML_RENDER_IMAGE_PARAM}=${number}`;
 }
 
-/** A page's address for an inline frame on a phone. Full screen keeps the page itself. */
-export const htmlRenderPhoneUrl = (url: string) => `${url}?${HTML_RENDER_PHONE_PARAM}`;
+// Tablets and phones on their side draw images wider than the copy keeps them.
+const MAX_PHONE_FRAME_WIDTH = 480;
+
+/** A page's address for an inline frame on mobile. Full screen keeps the page itself. */
+export const htmlRenderPhoneUrl = (url: string, frameWidth: number) =>
+  frameWidth <= MAX_PHONE_FRAME_WIDTH ? `${url}?${HTML_RENDER_PHONE_PARAM}` : url;
 
 // Served with the fullscreen document so previously published pages get the bridge too.
 export const HTML_RENDER_ESCAPE_SCRIPT = `<script>${escape}</script>`;

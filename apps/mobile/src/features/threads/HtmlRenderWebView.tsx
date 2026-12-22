@@ -100,6 +100,10 @@ export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
   readonly nested: boolean;
+  /** Set for an inline frame, which loads smaller images when it is as narrow as a phone. */
+  readonly frameWidth?: number;
+  /** The page's newest signed address. `uri` stays the one it loaded from, which can expire. */
+  readonly currentUri?: string;
   readonly onLoadError?: () => void;
 }) {
   const theme = useHtmlRenderTheme();
@@ -112,7 +116,10 @@ export function HtmlRenderWebView(props: {
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const pageUrl = props.nested ? htmlRenderPhoneUrl(props.uri) : props.uri;
+  // Kept from the first render, so a rotation does not reload the page.
+  const [pageUrl] = useState(() =>
+    props.frameWidth === undefined ? props.uri : htmlRenderPhoneUrl(props.uri, props.frameWidth),
+  );
   const source = { uri: pageUrl + htmlRenderThemeFragment(initialTheme) };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
@@ -184,7 +191,7 @@ export function HtmlRenderWebView(props: {
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message, props.uri);
+          const image = imagePreviewSource(message, props.currentUri ?? props.uri);
           if (image !== null) {
             setPreview(image);
             return;
@@ -280,6 +287,8 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             nested
+            frameWidth={props.frameWidth}
+            {...(asset._tag === "Success" ? { currentUri: asset.url } : {})}
             onLoadError={handleLoadError}
           />
         ) : failed || asset._tag === "Failure" ? (
