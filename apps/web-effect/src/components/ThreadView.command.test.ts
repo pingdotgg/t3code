@@ -1,12 +1,14 @@
 import { GitCommandError, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { assert, describe, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { Component, Router } from "effect/ui";
+import { TestHost } from "effect/ui/testing";
 
 import { AppRoute } from "../routes.ts";
-import { makePlayApp } from "../../testkit/PlayApp.ts";
-import * as ThreadApi from "../services/ThreadApi.ts";
+import { thread } from "../../testkit/FakeServer.ts";
+import { makePlayApp, PlayServers } from "../../testkit/PlayApp.ts";
 import { ResolveRelatedThread, RestoreThreadBranch, ThreadViewMessage } from "./ThreadView.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -50,23 +52,37 @@ layer(
   );
 });
 
-/** ResolveRelatedThread where the shell read takes `meanwhile`, as a wait for a new thread does. */
+const sideChatId = ThreadId.make("side-1");
+
+/**
+ * ResolveRelatedThread for a side chat the shell does not list yet: `meanwhile` runs while the
+ * read waits for its row, which the server then adds, as a new side chat's arrives.
+ */
 const resolveRelated = (meanwhile: (router: Router.Router) => Effect.Effect<unknown>) =>
   Effect.gen(function* () {
     const router = yield* Router.Router;
-    // The page's ThreadApi, whose related-thread read waits on `meanwhile`.
-    const api = Layer.effect(
-      ThreadApi.ThreadApi,
-      Effect.map(Effect.service(ThreadApi.ThreadApi), (current) =>
-        ThreadApi.ThreadApi.of({
-          ...current,
-          relatedThreadOpen: () => meanwhile(router).pipe(Effect.as("side" as const)),
-        }),
-      ),
+    const server = (yield* PlayServers).primary;
+    // The page's shell is live first, so the read waits for the row rather than giving up.
+    yield* TestHost.settle;
+    const resolving = yield* ResolveRelatedThread.make({
+      threadId: sideChatId,
+      shellOmitsChildren: false,
+    }).effect.pipe(Effect.provide(Layer.fresh(ResolveRelatedThread.layer)), Effect.forkChild);
+    yield* TestHost.settle;
+    yield* meanwhile(router);
+    server.shell.setRow(
+      thread({
+        id: sideChatId,
+        projectId: "proj-1",
+        lineage: {
+          rootThreadId: threadId,
+          parentThreadId: threadId,
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      }),
     );
-    return yield* ResolveRelatedThread.make({ threadId, shellOmitsChildren: false }).effect.pipe(
-      Effect.provide(Layer.fresh(ResolveRelatedThread.layer).pipe(Layer.provide(api))),
-    );
+    return yield* Fiber.join(resolving);
   }).pipe(Effect.provide(makePlayApp()));
 
 describe("ResolveRelatedThread", () => {
@@ -74,7 +90,7 @@ describe("ResolveRelatedThread", () => {
     Effect.gen(function* () {
       assert.deepStrictEqual(
         yield* resolveRelated(() => Effect.void),
-        ThreadViewMessage.ResolvedRelatedThread({ threadId, open: "side" }),
+        ThreadViewMessage.ResolvedRelatedThread({ threadId: sideChatId, open: "side" }),
       );
       assert.deepStrictEqual(
         yield* resolveRelated((router) =>
