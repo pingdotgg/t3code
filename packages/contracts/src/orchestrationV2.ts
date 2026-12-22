@@ -250,6 +250,8 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
      * and queued ones run there.
      */
     idle: Schema.optionalKey(Schema.Literal(true)),
+    /** Auto stops the running turn for it; dropped when that turn ends any other way. */
+    midTurn: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     state: Schema.Literal("departing"),

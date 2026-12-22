@@ -83,7 +83,8 @@ export function trackOverload(
 }
 
 /**
- * Moving a thread with subagents would leave them loading this machine, and a thread that is idle
+ * Moving a thread with subagents would leave them loading this machine, and one with commands in
+ * the background would lose them, so the server does not stop it. A thread that is idle
  * or waits for an answer loads nothing. A moved thread is a new thread there, so its age is the time since its last move.
  */
 export function threadIsWorthMoving(thread: RebalanceThread, now: number): boolean {
@@ -95,6 +96,7 @@ export function threadIsWorthMoving(thread: RebalanceThread, now: number): boole
     thread.handoff == null &&
     thread.runtime?.status === "running" &&
     (thread.runningSubagentCount ?? 0) === 0 &&
+    thread.pendingBackgroundTasks.length === 0 &&
     (!isMovedThreadId(thread.id) || now - Date.parse(thread.createdAt) >= THREAD_COOLDOWN_MS)
   );
 }
