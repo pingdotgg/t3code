@@ -170,9 +170,11 @@ function LinkedIssueRow({
             <div className="flex min-w-0 items-center gap-2">{lines}</div>
           </>
         }
+        side="left"
         align="start"
         variant="glass"
-        className="w-80 max-w-[calc(100vw-2rem)]"
+        // Without room on the left, the card falls back over other rows; the pointer must still reach them.
+        className="w-80 max-w-[calc(100vw-2rem)] not-data-[side=left]:pointer-events-none"
       >
         {glyph}
         <span

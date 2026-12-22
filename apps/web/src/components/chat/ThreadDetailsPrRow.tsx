@@ -342,7 +342,9 @@ export function ThreadDetailsPrRow({
           align: "start",
           sideOffset: 4,
           variant: "glass",
-          className: "max-w-80 text-left whitespace-normal",
+          // Without room on the left, the card falls back over other rows; the pointer must still reach them.
+          className:
+            "max-w-80 text-left whitespace-normal not-data-[side=left]:pointer-events-none",
           label: (
             <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
               <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
@@ -553,6 +555,7 @@ export function ThreadDetailsPrRow({
   const openRow = (text: string, part: "row" | "primary", wrap = false) => (
     <SharedTooltipTrigger
       {...rowTooltip}
+      side="left"
       render={
         <ThreadDetailsControl
           type="button"
