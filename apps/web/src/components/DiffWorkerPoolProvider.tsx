@@ -22,6 +22,8 @@ export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("Diff
 
 const DIFF_WORKER_IDLE_TTL_MS = isTauri ? 30_000 : 120_000;
 function resolveDiffWorkerPoolSize() {
+  // The virtualized diff usually needs one file at a time. Each worker loads its own highlighter.
+  if (isTauri) return 2;
   const cores =
     typeof navigator === "undefined" ? 4 : Math.max(1, navigator.hardwareConcurrency || 4);
   return Math.max(2, Math.min(6, Math.floor(cores / 2)));
