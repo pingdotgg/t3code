@@ -3211,6 +3211,7 @@
     ["directLimit"],
     " GB."
   ],
+  "b4761d662bed1fc9": "Cannot fork from the last response.",
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -9560,6 +9561,7 @@
   "ee2a86b9e8fc959c": ["Connect to ", ["provider"]],
   "0f76020eb2fe072e": ["Sign in to ", ["provider"]],
   "d2a1bf41151c3ed6": "Paste the code",
+  "5a0125dd9241cdec": "Loading…",
   "229961ee1c32a532": "Limited permissions",
   "b10ae6065e6c2f3f": "Unavailable on this platform",
   "776b57ff6b80a04d": "Search settings",
@@ -11264,6 +11266,7 @@
   "4dd0ee6dfdf759be": "Switch model",
   "7622fc5f36567f48": "Ask a side question in a new side chat",
   "fc03ea4f0b8998b7": "Same as /side",
+  "18617c48ad63b6fb": "Fork from the last response",
   "1569c234ac53787a": "Start a fresh session",
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "184a922d82984a2b": "These skill instructions would make the message too long to send. Shorten the draft or choose a shorter skill.",

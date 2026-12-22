@@ -49,7 +49,7 @@ import {
 
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
+import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { serverEnvironment } from "../state/server";
 import { threadEnvironment } from "../state/threads";
@@ -214,11 +214,7 @@ export function useThreadActionMenu(input: {
         supports,
         snoozePresets,
         canShareWithGuest,
-        canMoveWorkspace:
-          thread.workspace === undefined &&
-          thread.lineage.relationshipToParent !== "subagent" &&
-          threadCanStartHandoff(thread.handoff) &&
-          readCanMoveThreadWorkspace(threadRef.environmentId),
+        canMoveWorkspace: thread.workspace === undefined && canMoveThreadWorkspace(thread),
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         botSupervision,
         autoMergeSettle,

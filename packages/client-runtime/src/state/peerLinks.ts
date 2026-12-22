@@ -249,6 +249,14 @@ export const threadAwaitsAdoption = (thread: {
 export const threadCanStartHandoff = (handoff: ThreadHandoff | null | undefined): boolean =>
   handoff == null || handoff.state === "failed";
 
+export const threadCanChangeProject = (thread: {
+  readonly lineage: OrchestrationV2ThreadShell["lineage"];
+  readonly handoff?: ThreadHandoff | null | undefined;
+}): boolean =>
+  thread.lineage.sideChat !== true &&
+  thread.lineage.relationshipToParent !== "subagent" &&
+  threadCanStartHandoff(thread.handoff);
+
 /**
  * The machine a move starts on before the user picks: `preferred` while it can take the thread,
  * else the only one that can. Several with no preference leave the choice blank.

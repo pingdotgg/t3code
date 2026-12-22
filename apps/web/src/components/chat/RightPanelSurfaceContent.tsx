@@ -24,6 +24,7 @@ import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import { trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import { lazyPanel } from "../../lib/lazyPanel";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import {
   type FileTabMode,
@@ -40,9 +41,9 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import {
-  loadIssueDetailPanel,
+  IssueDetailPanel,
   loadPullRequestDetailPanel,
-  loadThreadPullRequestsPanel,
+  ThreadPullRequestsPanel,
 } from "./rightPanelSurfacePreload";
 
 const WorkItemDetailPanel = lazy(() =>
@@ -56,17 +57,15 @@ const RequirementIssueDetailPanel = lazy(() =>
   })),
 );
 
-const PreviewPanel = lazy(() =>
-  import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
-);
-const DiffPanel = lazy(() => import("../DiffPanel"));
-const DevicePanel = lazy(() =>
-  import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
-);
-const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const PreviewPanel = lazyPanel(async () => ({
+  default: (await import("../preview/PreviewPanel")).PreviewPanel,
+}));
+const DiffPanel = lazyPanel(() => import("../DiffPanel"));
+const DevicePanel = lazyPanel(async () => ({
+  default: (await import("../device/DevicePanel")).DevicePanel,
+}));
+const FilePreviewPanel = lazyPanel(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
-const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
-const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -133,16 +132,14 @@ export function RightPanelSurfaceContent(props: {
   switch (surface.kind) {
     case "preview":
       return (
-        <Suspense fallback={null}>
-          <PreviewPanel
-            mode="embedded"
-            threadRef={threadRef}
-            tabId={surface.resourceId}
-            configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
-            visible={visible}
-            onSendAnnotation={props.onSendAnnotation}
-          />
-        </Suspense>
+        <PreviewPanel
+          mode="embedded"
+          threadRef={threadRef}
+          tabId={surface.resourceId}
+          configuredUrls={getConfiguredPreviewUrls(props.previewScripts)}
+          visible={visible}
+          onSendAnnotation={props.onSendAnnotation}
+        />
       );
     case "terminal":
       return (
@@ -155,16 +152,14 @@ export function RightPanelSurfaceContent(props: {
       );
     case "diff":
       return (
-        <Suspense fallback={null}>
-          <DiffPanel
-            key={scopedThreadKey(threadRef)}
-            mode="embedded"
-            threadRef={props.serverThreadRef}
-            composerDraftTarget={props.composerDraftTarget}
-            workspaceMutationId={props.workspaceRevision}
-            visible={visible}
-          />
-        </Suspense>
+        <DiffPanel
+          key={scopedThreadKey(threadRef)}
+          mode="embedded"
+          threadRef={props.serverThreadRef}
+          composerDraftTarget={props.composerDraftTarget}
+          workspaceMutationId={props.workspaceRevision}
+          visible={visible}
+        />
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;
@@ -241,46 +236,40 @@ export function RightPanelSurfaceContent(props: {
         (surface.environmentId as EnvironmentId | undefined) ?? props.environmentId;
       const tracker = surface.tracker as IssueTrackerKind;
       return (
-        <Suspense fallback={null}>
-          <IssueDetailPanel
-            key={`${environmentId}:${surface.id}`}
-            environmentId={environmentId}
-            reference={{
-              projectId: surface.projectId as ProjectId,
-              tracker,
-              ...(surface.host ? { host: surface.host } : {}),
-              scope: surface.scope,
-              key: surface.key,
-              ...(surface.url ? { url: surface.url } : {}),
-            }}
-            threadRef={threadRef}
-            onSelectPullRequest={(reference) => {
-              useRightPanelStore.getState().openPullRequest(threadRef, {
-                ...reference,
-                ...(surface.environmentId === undefined
-                  ? {}
-                  : { environmentId: surface.environmentId }),
-              });
-            }}
-            onSelectIssue={({ host, ...reference }) => {
-              useRightPanelStore.getState().openIssue(threadRef, {
-                ...(surface.environmentId === undefined
-                  ? {}
-                  : { environmentId: surface.environmentId }),
-                ...reference,
-                ...(host ? { host } : {}),
-              });
-            }}
-          />
-        </Suspense>
+        <IssueDetailPanel
+          key={`${environmentId}:${surface.id}`}
+          environmentId={environmentId}
+          reference={{
+            projectId: surface.projectId as ProjectId,
+            tracker,
+            ...(surface.host ? { host: surface.host } : {}),
+            scope: surface.scope,
+            key: surface.key,
+            ...(surface.url ? { url: surface.url } : {}),
+          }}
+          threadRef={threadRef}
+          onSelectPullRequest={(reference) => {
+            useRightPanelStore.getState().openPullRequest(threadRef, {
+              ...reference,
+              ...(surface.environmentId === undefined
+                ? {}
+                : { environmentId: surface.environmentId }),
+            });
+          }}
+          onSelectIssue={({ host, ...reference }) => {
+            useRightPanelStore.getState().openIssue(threadRef, {
+              ...(surface.environmentId === undefined
+                ? {}
+                : { environmentId: surface.environmentId }),
+              ...reference,
+              ...(host ? { host } : {}),
+            });
+          }}
+        />
       );
     }
     case "pull-requests":
-      return (
-        <Suspense fallback={null}>
-          <ThreadPullRequestsPanel threadRef={threadRef} />
-        </Suspense>
-      );
+      return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "work-item": {
@@ -356,19 +345,17 @@ export function RightPanelSurfaceContent(props: {
       );
     case "device":
       return (
-        <Suspense fallback={null}>
-          <DevicePanel
-            mode="embedded"
-            threadRef={threadRef}
-            key={surface.id}
-            surface={surface}
-            visible={visible}
-            onDismissSetup={() => {
-              props.onCloseSurface(surface);
-              useRightPanelStore.getState().show(threadRef);
-            }}
-          />
-        </Suspense>
+        <DevicePanel
+          mode="embedded"
+          threadRef={threadRef}
+          key={surface.id}
+          surface={surface}
+          visible={visible}
+          onDismissSetup={() => {
+            props.onCloseSurface(surface);
+            useRightPanelStore.getState().show(threadRef);
+          }}
+        />
       );
     case "files":
     case "file": {
@@ -401,78 +388,76 @@ export function RightPanelSurfaceContent(props: {
         );
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
       return (
-        <Suspense fallback={null}>
-          <div className="flex h-full min-h-0 flex-col">
-            {!attachment && workspace && workspace.resources.length > 1 ? (
-              <div className="border-b border-border px-3 py-2">
-                <select
-                  aria-label={t("Repository")}
-                  className="w-full bg-transparent p-0.5 text-sm"
-                  value={repository?.id}
-                  onChange={(event) => {
-                    const selected = workspace.resources.find(
-                      (resource) => resource.id === event.target.value,
-                    );
-                    if (selected) files.onOpenFile(selected.checkoutRoot);
-                  }}
-                >
-                  {workspace.resources.map((resource) => (
-                    <option key={resource.id} value={resource.id}>
-                      {workspace.bindings
-                        .filter((binding) => binding.resourceId === resource.id)
-                        .map((binding) => binding.alias)
-                        .join(" / ")}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
-            <div className="flex min-h-0 flex-1 flex-col">
-              <FilePreviewPanel
-                key={`${props.environmentId}:${attachment ? `attachment:${attachment.id}` : cwd}`}
-                environmentId={props.environmentId}
-                cwd={cwd ?? ""}
-                projectName={files.projectName ?? ""}
-                threadRef={threadRef}
-                composerDraftTarget={props.composerDraftTarget}
-                keybindings={props.keybindings}
-                availableEditors={files.availableEditors}
-                openInShortcutEnabled={visible}
-                relativePath={relativePath}
-                {...(attachment ? { attachment } : {})}
-                revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
-                revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
-                onOpenFile={openPath}
-                onNavigateFolder={(relativePath, folderTrail, keepSource) =>
-                  useRightPanelStore
-                    .getState()
-                    .navigateFolder(
-                      threadRef,
-                      surface.id,
-                      repository && !isHostPath(relativePath)
-                        ? joinHostPath(repository.checkoutRoot, relativePath)
-                        : relativePath,
-                      folderTrail,
-                      keepSource,
-                    )
-                }
-                folderTrail={surface.folderTrail}
-                onPendingChange={(filePath, pending) =>
-                  files.onPendingChange(
-                    repository && !isHostPath(filePath)
-                      ? joinHostPath(repository.checkoutRoot, filePath)
-                      : filePath,
-                    pending,
-                  )
-                }
-                selectedFilePending={
-                  surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)
-                }
-                workspaceMutationId={props.workspaceMutationId}
-              />
+        <div className="flex h-full min-h-0 flex-col">
+          {!attachment && workspace && workspace.resources.length > 1 ? (
+            <div className="border-b border-border px-3 py-2">
+              <select
+                aria-label={t("Repository")}
+                className="w-full bg-transparent p-0.5 text-sm"
+                value={repository?.id}
+                onChange={(event) => {
+                  const selected = workspace.resources.find(
+                    (resource) => resource.id === event.target.value,
+                  );
+                  if (selected) files.onOpenFile(selected.checkoutRoot);
+                }}
+              >
+                {workspace.resources.map((resource) => (
+                  <option key={resource.id} value={resource.id}>
+                    {workspace.bindings
+                      .filter((binding) => binding.resourceId === resource.id)
+                      .map((binding) => binding.alias)
+                      .join(" / ")}
+                  </option>
+                ))}
+              </select>
             </div>
+          ) : null}
+          <div className="flex min-h-0 flex-1 flex-col">
+            <FilePreviewPanel
+              key={`${props.environmentId}:${attachment ? `attachment:${attachment.id}` : cwd}`}
+              environmentId={props.environmentId}
+              cwd={cwd ?? ""}
+              projectName={files.projectName ?? ""}
+              threadRef={threadRef}
+              composerDraftTarget={props.composerDraftTarget}
+              keybindings={props.keybindings}
+              availableEditors={files.availableEditors}
+              openInShortcutEnabled={visible}
+              relativePath={relativePath}
+              {...(attachment ? { attachment } : {})}
+              revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+              revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
+              onOpenFile={openPath}
+              onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+                useRightPanelStore
+                  .getState()
+                  .navigateFolder(
+                    threadRef,
+                    surface.id,
+                    repository && !isHostPath(relativePath)
+                      ? joinHostPath(repository.checkoutRoot, relativePath)
+                      : relativePath,
+                    folderTrail,
+                    keepSource,
+                  )
+              }
+              folderTrail={surface.folderTrail}
+              onPendingChange={(filePath, pending) =>
+                files.onPendingChange(
+                  repository && !isHostPath(filePath)
+                    ? joinHostPath(repository.checkoutRoot, filePath)
+                    : filePath,
+                  pending,
+                )
+              }
+              selectedFilePending={
+                surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)
+              }
+              workspaceMutationId={props.workspaceMutationId}
+            />
           </div>
-        </Suspense>
+        </div>
       );
     }
   }

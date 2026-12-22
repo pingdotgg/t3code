@@ -106,7 +106,7 @@ function ProviderAccountsScreen() {
           },
     );
   const environmentMenu = { ...menu, items: wrapItems(menu.items) };
-  const { selectedTargets } = useSettingsEnvironmentFilter();
+  const { selectedTargets, configPending } = useSettingsEnvironmentFilter();
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
@@ -133,7 +133,9 @@ function ProviderAccountsScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {selectedTargets.length === 0 ? (
-          <Text className="text-foreground-muted">{t("Select a connected environment.")}</Text>
+          <Text className="text-foreground-muted">
+            {configPending ? <T>Loading…</T> : t("Select a connected environment.")}
+          </Text>
         ) : (
           selectedTargets.map((environment) => (
             <Fragment key={environment.environmentId}>

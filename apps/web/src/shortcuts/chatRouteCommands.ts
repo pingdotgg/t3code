@@ -27,6 +27,7 @@ import {
 import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
+import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { filterNonBotProjects, isBotThread } from "../lib/bot";
 import {
   pickableProjectGroups,
@@ -297,7 +298,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         });
         if (scopedProjectRef) {
           claim(event);
-          void handleNewThread(scopedProjectRef);
+          void handleNewThread(
+            environmentId === null ? readNewThreadProjectRef(scopedProjectRef) : scopedProjectRef,
+          );
           return;
         }
         if (

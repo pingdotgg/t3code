@@ -9,6 +9,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
@@ -17,10 +18,13 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
+import { translatableMessage } from "../errors/translatable.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
+  type ShellCommandReceipt,
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
@@ -35,7 +39,9 @@ import {
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type DeleteThreadInput,
   type InterruptThreadTurnInput,
+  type SetThreadGroupInput,
   type StartThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -142,6 +148,61 @@ function applySnooze(
         snoozedUntil: DateTime.makeUnsafe(snoozedUntil),
         snoozedAt: now,
       };
+}
+
+// As the server does it: seen just before the latest completion, and a snooze that is over ends,
+// or the row would say "Woke" again.
+function applyMarkUnread(
+  thread: OrchestrationV2ThreadShell,
+  _input: unknown,
+  now: DateTime.Utc,
+): OrchestrationV2ThreadShell {
+  return thread.lastVisitedAt === undefined || thread.latestRunCompletedAt == null
+    ? thread
+    : {
+        ...thread,
+        lastVisitedAt: DateTime.subtract(thread.latestRunCompletedAt, { milliseconds: 1 }),
+        ...(thread.snoozedUntil != null && DateTime.isLessThanOrEqualTo(thread.snoozedUntil, now)
+          ? { snoozedUntil: null, snoozedAt: null }
+          : {}),
+      };
+}
+
+function applySetGroup(
+  thread: OrchestrationV2ThreadShell,
+  input: Pick<SetThreadGroupInput, "group">,
+): OrchestrationV2ThreadShell {
+  return { ...thread, group: input.group };
+}
+
+// Lists leave archived rows out. Until accepted, a thread with tasks at work stays: the server
+// refuses it.
+function applyArchive(
+  thread: OrchestrationV2ThreadShell,
+  _input: unknown,
+  now: DateTime.Utc,
+  accepted: boolean,
+): OrchestrationV2ThreadShell {
+  return !accepted && (thread.runningSubagentCount ?? 0) > 0
+    ? thread
+    : { ...thread, archivedAt: now };
+}
+
+// Hides the row as an archive does: `deletedAt` would also close the open thread, before the
+// server can refuse. The server keeps a thread in use without an error when asked `onlyIfUnused`.
+function applyDelete(
+  thread: OrchestrationV2ThreadShell,
+  input: Pick<DeleteThreadInput, "onlyIfUnused">,
+  now: DateTime.Utc,
+): OrchestrationV2ThreadShell {
+  return input.onlyIfUnused === true ? thread : { ...thread, archivedAt: now };
+}
+
+function applyRename(
+  thread: OrchestrationV2ThreadShell,
+  input: Pick<UpdateThreadMetadataInput, "title">,
+): OrchestrationV2ThreadShell {
+  return input.title === undefined ? thread : { ...thread, title: input.title };
 }
 
 export function createThreadEnvironmentAtoms<R, E>(
@@ -295,7 +356,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
-      execute: deleteThread,
+      execute: withShellReceipt(deleteThread),
       scheduler,
       concurrency,
     }),
@@ -313,7 +374,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     archive: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:archive",
-      execute: archiveThread,
+      execute: withShellReceipt(archiveThread),
       scheduler,
       concurrency,
     }),
@@ -385,13 +446,13 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     markUnread: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:mark-unread",
-      execute: markThreadUnread,
+      execute: withShellReceipt(markThreadUnread),
       scheduler,
       concurrency,
     }),
     updateMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:update-metadata",
-      execute: updateThreadMetadata,
+      execute: withShellReceipt(updateThreadMetadata),
       scheduler,
       concurrency,
     }),
@@ -452,7 +513,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     setGroup: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-group",
-      execute: setThreadGroup,
+      execute: withShellReceipt(setThreadGroup),
       scheduler,
       concurrency,
     }),
@@ -683,6 +744,45 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
   });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
+  /**
+   * Shows `apply` before the reply. A dropped connection interrupts the request, and callers say
+   * nothing about an interrupt. Here the row goes back, so it fails with a reason.
+   */
+  const early = <Input extends { readonly threadId: ThreadId }, CE>(
+    command: AtomCommand<
+      { readonly environmentId: EnvironmentId; readonly input: Input },
+      ShellCommandReceipt,
+      CE
+    >,
+    apply: (
+      thread: OrchestrationV2ThreadShell,
+      input: NoInfer<Input>,
+      now: DateTime.Utc,
+      accepted: boolean,
+    ) => OrchestrationV2ThreadShell,
+  ) => {
+    const { label, run } = optimistic.wrap(command, apply);
+    return {
+      label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: { readonly environmentId: EnvironmentId; readonly input: Input },
+      ) =>
+        run(registry, target).pipe(
+          Effect.catchCauseIf(
+            (cause) => isLostTransportCause(cause),
+            () =>
+              Effect.fail(
+                new EnvironmentRpcUnavailableError({
+                  environmentId: target.environmentId,
+                  ...translatableMessage(msg("The connection dropped before this finished.")),
+                }),
+              ),
+          ),
+        ),
+    };
+  };
+  const renameMetadata = early(commands.updateMetadata, applyRename);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
   );
@@ -799,10 +899,28 @@ export function createThreadEnvironmentAtoms<R, E>(
       activeOrderKey: input.orderKey,
       activeOrderAt: now,
     })),
+    // A new title shows until the server publishes it; other metadata is sent as before.
+    updateMetadata: {
+      label: commands.updateMetadata.label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: {
+          readonly environmentId: EnvironmentId;
+          readonly input: UpdateThreadMetadataInput;
+        },
+      ) =>
+        target.input.title === undefined
+          ? commands.updateMetadata.run(registry, target).pipe(Effect.map(({ value }) => value))
+          : renameMetadata.run(registry, target),
+    },
     // Shown at once, so a composer that releases its accepted pick keeps showing it.
     setModelSelection: optimistic.wrap(commands.setModelSelection, (thread, input) => ({
       ...thread,
       modelSelection: input.modelSelection,
     })),
+    markUnread: early(commands.markUnread, applyMarkUnread),
+    setGroup: early(commands.setGroup, applySetGroup),
+    archive: early(commands.archive, applyArchive),
+    delete: early(commands.delete, applyDelete),
   };
 }

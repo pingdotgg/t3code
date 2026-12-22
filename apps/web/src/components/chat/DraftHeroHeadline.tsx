@@ -20,6 +20,7 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { moveDraftToProject } from "~/lib/moveDraftToProject";
+import { readNewThreadProject } from "~/lib/newThreadProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
@@ -522,7 +523,7 @@ export function DraftHeroHeadline({
         if (!isAdhocGroupDraft && key === activeProjectKey) {
           return;
         }
-        void selectProject(entry.targetProject);
+        void selectProject(readNewThreadProject(entry.targetProject));
       }}
     >
       <Tooltip>

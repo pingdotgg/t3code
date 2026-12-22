@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isSettingsScopeConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,
@@ -153,6 +154,19 @@ export function useSettingsEnvironmentFilter() {
           ),
     [environments, selectedIds, selectedTargets],
   );
+  const environmentEntries = environments.map(
+    (environment) => [environment.environmentId, environment] as const,
+  );
+  const configPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey: null,
+    projectGroups,
+  });
+  const scopeConfigPending = isSettingsScopeConfigPending(environmentEntries, {
+    selectedIds,
+    selectedProjectKey,
+    projectGroups,
+  });
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -167,6 +181,8 @@ export function useSettingsEnvironmentFilter() {
       availableTargets,
       selectedTargets,
       selectedConfiguredTargets,
+      configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,
@@ -188,6 +204,8 @@ export function useSettingsEnvironmentFilter() {
       availableTargets,
       selectedTargets,
       selectedConfiguredTargets,
+      configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,

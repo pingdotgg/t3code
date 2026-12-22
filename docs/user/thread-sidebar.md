@@ -182,6 +182,11 @@ The new side chat quotes the selection in its composer, and nothing is sent unti
 you send it; the parent thread's draft stays as it is. The action shows once the
 thread's worktree is set up and needs a server that supports side chats.
 
+Side chats stay in their original project. To continue in another project, choose
+**Fork from this response** under a reply, then move the new thread. On web and
+desktop, **Context from** links back to the thread that supplied the side chat's
+context.
+
 A side chat reads the same folder as the thread, even while the thread is working.
 Files can change between reads. Side chats are read-only and require a provider
 that enforces read-only access, currently Codex or Claude. They start with the model
