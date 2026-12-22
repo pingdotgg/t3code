@@ -1635,6 +1635,43 @@ describe("sidebar thread group rows", () => {
   });
 });
 
+describe("sidebar thread worktree icon", () => {
+  // regression: #63028 a worktree on a detached HEAD has no branch, and its row lost the icon
+  it("shows the worktree icon when the thread has no branch", async () => {
+    const previousSettings = getClientSettings();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarRowLayout: { middle: ["title"], bottom: ["branch"] },
+    });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      ["fix/login", null].map((branch) =>
+        makeThreadFixture({
+          environmentId: activeProject.environmentId,
+          projectId: activeProject.id,
+          id: ThreadId.make(branch === null ? "detached" : "on-branch"),
+          title: branch === null ? "Detached thread" : "Branch thread",
+          branch,
+          worktreePath: `/worktrees/active/${branch === null ? "main" : "login"}`,
+        }),
+      ),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByTestId("thread-worktree-on-branch")).toBeInTheDocument();
+    await expect.element(screen.getByText("Detached thread").first()).toBeVisible();
+    await expect.element(screen.getByTestId("thread-worktree-detached")).toBeInTheDocument();
+  });
+});
+
 describe("sidebar thread hover card", () => {
   it("lays a right-to-left machine name out right to left", async () => {
     using stack = new DisposableStack();
