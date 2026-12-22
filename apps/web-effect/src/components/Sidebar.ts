@@ -2,7 +2,6 @@ import { textDirection } from "@t3tools/shared/textDirection";
 import { mcpStartupFailureRows } from "./settings/toolsSettingsLogic.ts";
 import { Command, Component, Mount, Router, Subscription } from "effect/ui";
 import { threadPanelsContext, watchShortcutContext } from "./threadShortcutContext.ts";
-import { SidebarClock, sidebarClockTicks } from "./sidebar/sidebarClock.ts";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseProjectKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
@@ -274,6 +273,7 @@ import { THREAD_SEARCH_SETTLE_MS } from "@t3tools/client-runtime/state/thread-se
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 import { comboboxContains } from "../lib/comboboxFilter.ts";
 import { CopyReference } from "../lib/copyReference.ts";
+import { appClockMs } from "../lib/appClock.ts";
 
 export { SidebarEvents, SidebarMessage, SidebarModel, SidebarProps };
 
@@ -1083,7 +1083,6 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnGroupHeading: ($, { groupId, section, dragged }) =>
       $.combine(droppedOnGroupHeading(groupId, section, dragged)),
     DroppedGroup: ($, input) => $.combine(droppedGroup(input)),
-    TickedClock: ($, { now }) => $.run(SidebarClock.set(now)),
     ReceivedGroupRequest: ($, { threads }) =>
       $.evolve({ groupDialog: { kind: "add", threads, group: null, name: "" } }),
     ToggledThreadGroup: ($, { section, groupId }) =>
@@ -1614,10 +1613,6 @@ export const SidebarNoDeps = SidebarDef.make({
     const advance = props.advanceRequest ?? null;
     const groupRequest = props.groupRequest ?? null;
     return [
-      Subscription.make(
-        "clock",
-        sidebarClockTicks.pipe(Stream.map((now) => SidebarMessage.TickedClock({ now }))),
-      ),
       groupRequest !== null &&
         Subscription.make(
           `group-request:${groupRequest.seq}`,
@@ -2876,6 +2871,7 @@ export const SidebarNoDeps = SidebarDef.make({
           model.customSnooze !== null &&
             CustomSnoozeDialog(h, {
               key: "custom-snooze",
+              props: { openedAt: appClockMs(h.reads.now) },
               onEmit: (event) => {
                 switch (event._tag) {
                   case "Snoozed":

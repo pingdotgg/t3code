@@ -14,11 +14,15 @@ import {
   CustomSnoozeDialogMessage,
   ResolveCustomSnooze,
 } from "./CustomSnoozeDialog.ts";
+import { AppClock } from "../lib/appClock.ts";
 
 describe("CustomSnoozeDialog", () => {
   it.effect("says what is wrong with the schedule its mode resolves, else snoozes until it", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(CustomSnoozeDialog, {});
+      const s = yield* Story.make(CustomSnoozeDialog, {
+        openedAt: Date.parse("2026-12-03T12:00:00.000Z"),
+      });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.shared(I18n, { locale: "en" })
         .send(CustomSnoozeDialogMessage.PickedMode({ mode: "duration" }))
         .send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 0 }))
@@ -43,7 +47,10 @@ describe("CustomSnoozeDialog", () => {
 
   it.effect("an amount it could not read is not snoozed for, as apps/web (#52872)", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(CustomSnoozeDialog, {});
+      const s = yield* Story.make(CustomSnoozeDialog, {
+        openedAt: Date.parse("2026-12-03T12:00:00.000Z"),
+      });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.shared(I18n, { locale: "en" })
         .send(CustomSnoozeDialogMessage.PickedMode({ mode: "duration" }))
         .send(CustomSnoozeDialogMessage.UpdatedAmount({ value: 3 }))
@@ -98,7 +105,11 @@ const InGerman = Html.component({
   init: () => null,
   update: ($) => $.model,
   view: (h) =>
-    I18n(h, { props: { locale: "de" }, view: () => CustomSnoozeDialog(h, { props: {} }) }),
+    I18n(h, {
+      props: { locale: "de" },
+      view: () =>
+        CustomSnoozeDialog(h, { props: { openedAt: Date.parse("2026-12-03T12:00:00.000Z") } }),
+    }),
 });
 
 it.effect("reads a typed decimal comma in the app language", () =>

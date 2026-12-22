@@ -1,5 +1,7 @@
 import * as Layer from "effect/Layer";
 
+import * as AppClock from "../lib/appClock.ts";
+
 import * as ThreadApi from "./ThreadApi.ts";
 import * as ComposerApi from "./ComposerApi.ts";
 import * as SidebarApi from "./SidebarApi.ts";
@@ -70,6 +72,7 @@ export const layerOnPlatform = <A, E, R, P, PE, PR>(
   platform: Layer.Layer<P, PE, PR>,
 ) =>
   Layer.mergeAll(
+    AppClock.layer,
     T3Server.layer,
     ThreadApi.layer,
     ComposerApi.layer,

@@ -100,6 +100,7 @@ import {
   toPullRequestRef,
 } from "./pullRequestRef.ts";
 import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 export const PullRequestCodeTabProps = Schema.Struct({
   reference: PullRequestRefArgs,
@@ -730,7 +731,7 @@ export const PullRequestCodeTab = Html.component({
   model: PullRequestCodeTabModel,
   message: PullRequestCodeTabMessage,
   events: PullRequestCodeTabEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
 })
   .make({
     init: ($) => {
@@ -1750,7 +1751,11 @@ export const PullRequestCodeTab = Html.component({
                         .children(
                           ThreadCard(
                             h,
-                            { ...state, completionScope: h.props.completionScope ?? null },
+                            {
+                              ...state,
+                              completionScope: h.props.completionScope ?? null,
+                              nowMs: appClockMs(h.reads.now),
+                            },
                             state.detail,
                             thread,
                             h.props.theme,

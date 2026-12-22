@@ -32,6 +32,7 @@ import { BrowserFavicons, faviconFor } from "./browserFavicons.ts";
 import { PreviewEmptyState } from "./PreviewEmptyState.ts";
 import { sortPreviewServers } from "./previewServers.ts";
 import { resolveAddressBar } from "./previewUrl.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 export const PreviewStartProps = Schema.Struct({
   threadId: ThreadId,
@@ -106,6 +107,7 @@ export const PreviewStartNoDeps = Html.component({
   message: PreviewStartMessage,
   events: PreviewStartEvents,
   reads: {
+    now: AppClock,
     i18n: I18n,
     favicons: BrowserFavicons,
     history: {
@@ -266,7 +268,7 @@ export const PreviewStartNoDeps = Html.component({
         recents: recentEntries(h.reads.history),
         onOpen: (url) => PreviewStartMessage.PressedServer({ url }),
         onRemoveRecent: (url) => PreviewStartMessage.PressedRemoveRecent({ url }),
-        now: Date.now(),
+        now: appClockMs(h.reads.now),
         m,
         faviconFor: (url) =>
           faviconFor(

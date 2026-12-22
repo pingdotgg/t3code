@@ -121,6 +121,7 @@ import { msg, plural } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const DraftTextField = Schema.Literals([
   "title",
@@ -582,7 +583,7 @@ export const ScheduledTasksSettings = Html.component({
   props: SettingsSectionProps,
   model: ScheduledTasksSettingsModel,
   message: ScheduledTasksSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     // apps/web reads the shell's threads only while the destination list is open.
     shells: {
@@ -716,7 +717,7 @@ export const ScheduledTasksSettings = Html.component({
         $.set(
           updateDraft($.model, (draft) => {
             const suggested =
-              mode === "once" && draft.runAt === "" ? nextLocalHour(Date.now()) : null;
+              mode === "once" && draft.runAt === "" ? nextLocalHour(appClockMs($.reads.now)) : null;
             return {
               ...draft,
               scheduleMode: mode,
@@ -1059,7 +1060,7 @@ export const ScheduledTasksSettings = Html.component({
       const tasks = model.tasks;
       const timeZone = tasks?.timeZone ?? null;
       const locale = h.reads.i18n.locale;
-      const nowMs = Date.now();
+      const nowMs = appClockMs(h.reads.now);
 
       const taskRow = (task: ScheduledTask) => {
         const threadId = task.threadId;

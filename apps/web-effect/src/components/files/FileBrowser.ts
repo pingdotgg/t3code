@@ -51,6 +51,7 @@ import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chro
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 /** What apps/web's composer accepts as a dropped file mention. */
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
@@ -523,7 +524,7 @@ export const FileBrowserNoDeps = Html.component({
   model: FileBrowserModel,
   message: FileBrowserMessage,
   events: FileBrowserEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     // The workspace root and every open folder. A refetch keeps the last listing showing.
     dirs: {
@@ -995,7 +996,7 @@ export const FileBrowserNoDeps = Html.component({
               kind: entry.kind,
               toggle: ctrl || meta,
               range: shift && !(ctrl || meta),
-              at: Date.now(),
+              at: appClockMs(h.reads.now),
             }),
           )
           .on("dblclick", ({ ctrl, meta, shift }) =>
@@ -1281,7 +1282,7 @@ export const FileBrowserNoDeps = Html.component({
                           .attr("aria-label", m(msg`${{ projectName: props.projectName }} files`))
                           .class("min-h-0 flex-1 overflow-y-auto px-4 pb-1")
                           .on("dblclick", () =>
-                            FileBrowserMessage.DoubleClickedTree({ at: Date.now() }),
+                            FileBrowserMessage.DoubleClickedTree({ at: appClockMs(h.reads.now) }),
                           ),
                       )
                       .children(

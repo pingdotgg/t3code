@@ -802,6 +802,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                 children: [
                   SnoozePresetList(h, {
                     m,
+                    now: new Date(model.now),
                     locale: h.reads.i18n.locale,
                     rows: snoozeRows,
                     handlers: {

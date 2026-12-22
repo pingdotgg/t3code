@@ -95,6 +95,7 @@ import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.ts";
 
 import { readableFailure } from "../pullRequest/quickActions.ts";
 import { MarkdownMentionScope } from "../../lib/markdown/mentionScope.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const BODY_SUBJECT = "__body__";
 
@@ -226,7 +227,7 @@ export const IssueDetailPanelModel = Schema.Struct({
   reactionPickerFor: Schema.NullOr(Schema.String),
   stateMenuOpen: Schema.Boolean,
   collapsedSections: Schema.Array(Schema.String),
-  /** When an age label last changed; the view re-reads the clock on each change. */
+  /** When an age label last changed (0 until it first does); the view also reads AppClock. */
   nowMs: Schema.Number,
 });
 export type IssueDetailPanelModel = typeof IssueDetailPanelModel.Type;
@@ -606,7 +607,7 @@ export const IssueDetailPanel = Html.component({
   model: IssueDetailPanelModel,
   message: IssueDetailPanelMessage,
   events: IssueDetailPanelEvents,
-  reads: { i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
+  reads: { now: AppClock, i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
   queries: {
     issue: {
       query: GetIssue,
@@ -645,7 +646,7 @@ export const IssueDetailPanel = Html.component({
         stateMenuOpen: false,
         collapsedSections: [],
         threadPicker: null,
-        nowMs: Date.now(),
+        nowMs: 0,
       }).run(
         ReadIssueCommentDraft.make({ key: draftKeyOf($.props.reference) }).pipe(
           Command.map((draft) => IssueDetailPanelMessage.RestoredCommentDraft({ draft })),
@@ -980,7 +981,7 @@ export const IssueDetailPanel = Html.component({
       if (detail === null) {
         const hostUrl = h.props.url ?? h.props.seed?.url;
         return !AsyncResult.isFailure(result) || result.waiting
-          ? IssueDetailGhost(h, h.props.seed ?? null, m)
+          ? IssueDetailGhost(h, h.props.seed ?? null, m, appClockMs(h.reads.now))
           : Empty(h, {
               icon: LucideIcon(h, CircleDot, { size: 18 }),
               title: m(msg("Could not load this issue")),
@@ -1007,7 +1008,7 @@ export const IssueDetailPanel = Html.component({
       const pending = model.pending;
       const older = olderOf(model.older, detail);
       const linkedThreads = linkedOf(h.queries.linkedThreads, h.reads.tagFilter?.filter ?? null);
-      const nowMs = Date.now();
+      const nowMs = Math.max(model.nowMs, appClockMs(h.reads.now));
       const issueKey = {
         tracker: h.props.reference.tracker,
         host: h.props.reference.host || detail.host,

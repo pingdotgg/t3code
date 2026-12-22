@@ -27,6 +27,7 @@ import {
   PullRequestMarkdownTextarea,
   PullRequestMarkdownTextareaEvents,
 } from "./PullRequestMarkdownTextarea.ts";
+import { AppClock } from "../../lib/appClock.ts";
 
 it("what a conversation card under a line sends goes to the panel that holds its state", () => {
   const s = Story.start(PullRequestCodeTab, {
@@ -86,6 +87,7 @@ it.effect(
         canRangeComment: false,
         canMarkViewed: false,
       });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.resolve(
         LoadPullRequestDiff,
         PullRequestCodeTabMessage.SucceededLoadDiff({
@@ -145,6 +147,7 @@ it.effect(
         canRangeComment: false,
         canMarkViewed: false,
       });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.resolve(
         LoadPullRequestDiff,
         PullRequestCodeTabMessage.SucceededLoadDiff({
@@ -196,6 +199,7 @@ it.effect("selected lines go to the agent with the request, as apps/web's Add to
       canRangeComment: false,
       canMarkViewed: false,
     });
+    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.resolve(
       LoadPullRequestDiff,
       PullRequestCodeTabMessage.SucceededLoadDiff({
@@ -435,6 +439,7 @@ it.effect("a file too large for the diff loads on its own when asked, as apps/we
       canRangeComment: false,
       canMarkViewed: false,
     });
+    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.resolve(
       LoadPullRequestDiff,
       PullRequestCodeTabMessage.SucceededLoadDiff({
@@ -517,6 +522,7 @@ it.effect(
       });
       const loaded = PATCH.replaceAll("src/a.ts", "src/big.json");
       const s = yield* Story.make(PullRequestCodeTab, props);
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.resolve(LoadPullRequestDiff, page)
         .send(PullRequestCodeTabMessage.PressedLoadWithheld({ path: "src/big.json" }))
         .resolve(

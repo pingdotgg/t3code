@@ -44,6 +44,7 @@ import {
   pullRequestLinkSubject,
   pullRequestReviewOutcome,
 } from "./pullRequestLinkSubject.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 export const PullRequestLinkCardEvents = UiSchema.TaggedEnum({
   EnteredCard: {},
@@ -88,6 +89,7 @@ function LinkedComment<Msg>(
   h: Html.H<Msg>,
   subject: Extract<PullRequestLinkSubject, { kind: "comment" }>,
   m: M,
+  nowMs: number,
 ) {
   const outcome = pullRequestReviewOutcome(subject.reviewState);
   const author = h.span
@@ -107,9 +109,7 @@ function LinkedComment<Msg>(
               )
             : [author, OutcomeBadge(h, outcome, m)],
           h.span.attr("aria-hidden", "true").children("·"),
-          h.span
-            .class("shrink-0")
-            .children(formatRelativeTimeLabel(subject.createdAt, m, Date.now())),
+          h.span.class("shrink-0").children(formatRelativeTimeLabel(subject.createdAt, m, nowMs)),
         ),
       subject.excerpt === null
         ? null
@@ -124,6 +124,7 @@ function LinkedCommit<Msg>(
   h: Html.H<Msg>,
   commit: Extract<PullRequestLinkSubject, { kind: "commit" }>["commit"],
   m: M,
+  nowMs: number,
 ) {
   const author = commit.authors?.[0];
   return h.div
@@ -147,7 +148,7 @@ function LinkedCommit<Msg>(
           h.span.attr("aria-hidden", "true").children("·"),
           h.span
             .class("shrink-0")
-            .children(formatRelativeTimeLabel(commit.committedDate, m, Date.now())),
+            .children(formatRelativeTimeLabel(commit.committedDate, m, nowMs)),
         ),
     );
 }
@@ -177,7 +178,7 @@ const PullRequestLinkCardBase = Html.component({
   model: Schema.Struct({}),
   message: Message,
   events: PullRequestLinkCardEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     shell: {
       query: LiveShells,
@@ -314,9 +315,9 @@ const PullRequestLinkCardBase = Html.component({
                         ),
                     ),
                   subject?.kind === "comment"
-                    ? LinkedComment(h, subject, m)
+                    ? LinkedComment(h, subject, m, appClockMs(h.reads.now))
                     : subject?.kind === "commit"
-                      ? LinkedCommit(h, subject.commit, m)
+                      ? LinkedCommit(h, subject.commit, m, appClockMs(h.reads.now))
                       : h.p
                           .attr("dir", textDirection(card.title))
                           .class(
@@ -340,7 +341,7 @@ const PullRequestLinkCardBase = Html.component({
                                 .class("shrink-0")
                                 .children(
                                   m(
-                                    msg`opened ${{ time: formatRelativeTimeLabel(createdAt, m, Date.now()) }}`,
+                                    msg`opened ${{ time: formatRelativeTimeLabel(createdAt, m, appClockMs(h.reads.now)) }}`,
                                   ),
                                 ),
                             ],

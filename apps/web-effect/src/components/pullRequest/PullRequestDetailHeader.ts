@@ -1120,7 +1120,7 @@ export function PullRequestDetailHeader(
   const stateKey = pullRequestStateKey(detail.state, detail.isDraft);
   const checkoutCommand = pullRequestCheckoutCommand(detail);
 
-  const nowMs = Date.now();
+  const { nowMs } = model;
 
   const stackGate = stackControls(detail, loaded);
   const stackBlocked = stackGate.blockedReason;

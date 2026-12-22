@@ -119,6 +119,7 @@ import {
   RowLabels,
   TEXT_2XS,
 } from "./pullRequest/presentation.ts";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 
 const SavedView = savedViewSchema(IssueListPreferences);
 type SavedView = typeof SavedView.Type;
@@ -435,7 +436,7 @@ export const IssuesView = Html.component({
   model: IssuesModel,
   message: IssuesMessage,
   events: IssuesEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     list: {
       query: ListIssues,
@@ -914,7 +915,7 @@ export const IssuesView = Html.component({
               projectKey({ environmentId: issue.environmentId, projectId: issue.projectId }),
             )?.environmentLabel ?? null)
           : null;
-      const nowMs = Date.now();
+      const nowMs = appClockMs(h.reads.now);
 
       const row = (issue: SourceControlApi.ListedIssue, showScope: boolean) => {
         const key = issueRefKey(issue);

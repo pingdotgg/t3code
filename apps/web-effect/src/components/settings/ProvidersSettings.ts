@@ -17,6 +17,7 @@ import {
 import { CircleArrowUp, Copy, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as EffectRecord from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -165,6 +166,7 @@ import {
   AgentsInstallState,
 } from "../../domain/settings/AgentsProvidersModel.ts";
 import * as Schema from "effect/Schema";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 export { ProvidersSettingsMessage, ProvidersSettingsModel };
 
@@ -1548,7 +1550,6 @@ export const restoreProvidersSettings = (
   credentialValues: {},
   callbackUrl: {},
   variableDraft: model.variableDraft === null ? null : { ...model.variableDraft, value: "" },
-  nowMs: Date.now(),
   authPending: null,
   authWatching: null,
   installWatching: null,
@@ -1572,7 +1573,7 @@ const ProvidersSettingsDefinition = Html.component({
   props: SettingsSectionProps,
   model: ProvidersSettingsModel,
   message: ProvidersSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     environment: {
       query: GetAgentsEnvironment,
@@ -1696,7 +1697,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     customModelEdit: null,
     modelFilter: "",
     overrideProjectId: null,
-    nowMs: Date.now(),
+    nowMs: 0,
     manualRefresh: null,
   }),
   update: {
@@ -2627,9 +2628,12 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         : Subscription.make(
             `provider-last-checked:${checkedAt}`,
             Stream.fromEffectRepeat(
-              Effect.suspend(() =>
-                Effect.sleep(msUntilRelativeTimeChange(checkedAt) ?? 86_400_000),
-              ).pipe(Effect.map(() => Msg.Ticked({ nowMs: Date.now() }))),
+              Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                Effect.sleep(msUntilRelativeTimeChange(checkedAt, now) ?? 86_400_000),
+              ).pipe(
+                Effect.andThen(Clock.currentTimeMillis),
+                Effect.map((nowMs) => Msg.Ticked({ nowMs })),
+              ),
             ),
           );
     })(),
@@ -2734,7 +2738,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                                   h,
                                   m,
                                   shownCheckedAt(environment, model.manualRefresh),
-                                  model.nowMs,
+                                  Math.max(model.nowMs, appClockMs(h.reads.now)),
                                 ),
                           ),
                       ),

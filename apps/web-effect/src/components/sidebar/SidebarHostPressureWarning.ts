@@ -58,7 +58,7 @@ import {
   StoredHostPressureDismissals,
 } from "./hostPressure.ts";
 import { formatBytes } from "../settings/DataFormat.ts";
-import { SidebarClock } from "./sidebarClock.ts";
+import { AppClock } from "../../lib/appClock.ts";
 
 // apps/web's SidebarHostPressureWarning: one footer notice for every machine where work stalls,
 // with each problem explained, the heaviest agents, and hides this device remembers.
@@ -284,7 +284,7 @@ export const SidebarHostPressureWarning = Html.component({
   }),
   message: WarningMessage,
   events: SidebarHostPressureWarningEvents,
-  reads: { i18n: I18n, now: SidebarClock, dismissals: StoredHostPressureDismissals },
+  reads: { i18n: I18n, now: AppClock, dismissals: StoredHostPressureDismissals },
 })
   .make({
     init: () => ({ open: false, stopping: null }),

@@ -47,7 +47,7 @@ import {
   machinesReadingEveryThread,
 } from "./NewThreadView.ts";
 import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
-import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { AppClock } from "../lib/appClock.ts";
 import { Toast } from "../ui/index.ts";
 
 const RESETS_AT = "2026-11-26T05:00:00.000Z";
@@ -246,7 +246,7 @@ describe("NewThreadView", () => {
       const s = yield* Story.make(NewThreadViewNoDeps, props);
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ scratchWorkspaceRoot: "/scratch" }))
         .loaded("repositories", NO_REPOSITORIES)
@@ -264,7 +264,7 @@ describe("NewThreadView", () => {
       const s = yield* Story.make(NewThreadViewNoDeps, { ...props, initialGroup: group });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
@@ -290,7 +290,7 @@ describe("NewThreadView", () => {
         const s = yield* Story.make(NewThreadViewNoDeps, props);
         s.shared(I18n, { locale: "en" })
           .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-          .shared(SidebarClock, AFTER_RESET)
+          .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
@@ -311,7 +311,7 @@ describe("NewThreadView", () => {
       const s = yield* Story.make(NewThreadViewNoDeps, props);
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
@@ -341,7 +341,7 @@ describe("NewThreadView", () => {
         });
         s.shared(I18n, { locale: "en" })
           .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-          .shared(SidebarClock, BEFORE_RESET)
+          .shared(AppClock, BEFORE_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({ codexExhaustedUntil: RESETS_AT }))
           .loaded("repositories", NO_REPOSITORIES)
@@ -352,7 +352,7 @@ describe("NewThreadView", () => {
         assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in app"]);
         s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
 
-        s.shared(SidebarClock, AFTER_RESET).send(submitted).expectExact(LaunchThreads);
+        s.shared(AppClock, AFTER_RESET).send(submitted).expectExact(LaunchThreads);
         assert.deepStrictEqual(launched(s), ["codex/gpt-5 in app"]);
         s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
       }),
@@ -366,7 +366,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(true))
         .loaded("repositories", NO_REPOSITORIES)
@@ -393,7 +393,7 @@ describe("NewThreadView", () => {
         });
         s.shared(I18n, { locale: "en" })
           .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-          .shared(SidebarClock, AFTER_RESET)
+          .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
@@ -436,7 +436,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
@@ -458,7 +458,7 @@ describe("NewThreadView", () => {
       s.given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
         .shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
         .loaded("repositories", NO_REPOSITORIES)
@@ -476,7 +476,7 @@ describe("NewThreadView", () => {
         .given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
         .shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("config", config({}))
         .loaded("catalog", catalog(false))
         .loaded("repositories", NO_REPOSITORIES)
@@ -512,7 +512,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("config", broken)
         .loaded("catalog", catalog(false))
         .loaded("repositories", NO_REPOSITORIES)
@@ -558,7 +558,7 @@ describe("NewThreadView", () => {
         });
         s.shared(I18n, { locale: "en" })
           .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-          .shared(SidebarClock, AFTER_RESET)
+          .shared(AppClock, AFTER_RESET)
           .loaded("catalog", catalog(false))
           .loaded("config", config({}))
           .loaded("repositories", NO_REPOSITORIES)
@@ -578,7 +578,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .send(submitted)
@@ -595,7 +595,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({ defaultRuntimeMode: "approval-required" }))
         .loaded("repositories", NO_REPOSITORIES)
@@ -635,7 +635,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
@@ -675,7 +675,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
@@ -708,7 +708,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .shared(RightPanelStore, emptyStore("rightPanel"))
         .shared(TerminalStore, emptyStore("terminal"))
         .loaded("catalog", catalog(false))
@@ -746,7 +746,7 @@ describe("NewThreadView", () => {
         });
         s.shared(I18n, { locale: "en" })
           .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-          .shared(SidebarClock, AFTER_RESET)
+          .shared(AppClock, AFTER_RESET)
           .shared(RightPanelStore, emptyStore("rightPanel"))
           .shared(TerminalStore, emptyStore("terminal"))
           .loaded("catalog", catalog(false))
@@ -789,7 +789,7 @@ describe("NewThreadView", () => {
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))
         .loaded("repositories", fields.repositories ?? NO_REPOSITORIES)
@@ -990,7 +990,7 @@ describe("NewThreadView", () => {
     });
     s.shared(I18n, { locale: "en" })
       .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-      .shared(SidebarClock, AFTER_RESET)
+      .shared(AppClock, AFTER_RESET)
       .loaded("catalog", catalog(false))
       .loaded("config", config({}))
       .loaded("repositories", NO_REPOSITORIES)
@@ -1214,7 +1214,7 @@ describe("NewThreadView", () => {
       const s = yield* Story.make(NewThreadViewNoDeps, twoMachines);
       s.given((model) => ({ ...model, draftId }))
         .shared(I18n, { locale: "en" })
-        .shared(SidebarClock, AFTER_RESET)
+        .shared(AppClock, AFTER_RESET)
         .loaded("clientSettings", balancing)
         .loaded("catalog", catalog(false))
         .loaded("config", config({}))

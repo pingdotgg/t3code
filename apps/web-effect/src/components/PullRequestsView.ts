@@ -184,6 +184,7 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import { storedJson } from "../lib/storage.ts";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 
 const SavedView = savedViewSchema(PullRequestListPreferences);
 type SavedView = typeof SavedView.Type;
@@ -1082,7 +1083,7 @@ export const PullRequestsView = Html.component({
   model: PullRequestsModel,
   message: PullRequestsMessage,
   events: PullRequestsEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     list: {
       query: ListPullRequests,
@@ -1676,7 +1677,7 @@ export const PullRequestsView = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const nowMs = Date.now();
+      const nowMs = appClockMs(h.reads.now);
       const listResult = h.queries.list;
       const route = routeOf({ props: h.props, model });
       const held = heldPages(listResult, h.queries.restored);

@@ -27,6 +27,7 @@ import { LucideIcon, PreviewCard } from "../../ui/index.ts";
 import { ActorAvatar } from "../pullRequest/presentation.ts";
 import { issueStatePresentation } from "../sidebar/sidebarLinkedItems.ts";
 import { IssueRefArgs, toIssueRef } from "./issueRef.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 export const IssueLinkCardEvents = UiSchema.TaggedEnum({
   EnteredCard: {},
@@ -125,7 +126,7 @@ const IssueLinkCardBase = Html.component({
   model: Schema.Struct({}),
   message: Message,
   events: IssueLinkCardEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     shell: {
       query: LiveShells,
@@ -224,7 +225,7 @@ const IssueLinkCardBase = Html.component({
                         .class("shrink-0")
                         .children(
                           m(
-                            msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, Date.now()) }}`,
+                            msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, appClockMs(h.reads.now)) }}`,
                           ),
                         ),
                     ),

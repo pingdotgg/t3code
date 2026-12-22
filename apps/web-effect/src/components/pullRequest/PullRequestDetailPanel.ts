@@ -137,6 +137,7 @@ export {
   PullRequestDetailPanelProps,
 } from "./pullRequestDetailSchema.ts";
 import { MarkdownMentionCatalog, markdownMentionsOf } from "../../lib/markdown/mentions.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const Msg = PullRequestDetailPanelMessage;
 
@@ -336,7 +337,7 @@ export const PullRequestDetailPanel = Html.component({
   model: PullRequestDetailPanelModel,
   message: PullRequestDetailPanelMessage,
   events: PullRequestDetailPanelEvents,
-  reads: { i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
+  reads: { now: AppClock, i18n: I18n, tagFilter: { owner: ThreadTagFilter, optional: true } },
   queries: {
     detail: {
       query: GetPullRequestDetail,
@@ -1477,6 +1478,7 @@ export const PullRequestDetailPanel = Html.component({
         return error === null
           ? PullRequestDetailGhost(h, {
               seed: h.props.seed ?? null,
+              nowMs: appClockMs(h.reads.now),
               number: h.props.reference.number,
               tabs: TABS.filter((tab) => tabUsesActivity(tab.value)).map((tab) => ({
                 value: tab.value,
@@ -1518,6 +1520,7 @@ export const PullRequestDetailPanel = Html.component({
         ...model,
         loaded,
         environmentId: h.props.reference.environmentId,
+        nowMs: appClockMs(h.reads.now),
         refreshing: h.queries.detail.waiting || h.queries.stack.waiting || h.queries.linked.waiting,
         error,
         besideComposer: h.props.besideComposer === true,

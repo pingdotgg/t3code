@@ -1,7 +1,7 @@
 import { Html } from "effect/ui/html";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { SidebarClock } from "./sidebarClock.ts";
+import { AppClock } from "../../lib/appClock.ts";
 import {
   StoredCollapsedGroups,
   StoredSearchHistory,
@@ -70,7 +70,7 @@ export const SidebarDef = Html.component({
   events: SidebarEvents,
   reads: {
     i18n: I18n,
-    now: SidebarClock,
+    now: AppClock,
     storedWidth: StoredSidebarWidth,
     settledExpanded: StoredSettledShelf,
     snoozedExpanded: StoredSnoozedShelf,

@@ -203,7 +203,7 @@ import { LinkResolution, ResolveChangeRequestLink } from "./panel/openChangeRequ
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { MachineIcon } from "./settings/AgentsMachineIcon.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
-import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { AppClock } from "../lib/appClock.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebar/sidebarOperations.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
 import {
@@ -2188,7 +2188,7 @@ export const NewThreadViewNoDeps = Html.component({
   events: NewThreadEvents,
   reads: {
     i18n: I18n,
-    now: SidebarClock,
+    now: AppClock,
     rightPanelStore: RightPanelStore,
     terminalStore: TerminalStore,
     // apps/web's useProjectFileCopy: a copy into the draft's project holds sends until it lands.

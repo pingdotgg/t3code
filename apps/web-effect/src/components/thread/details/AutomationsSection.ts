@@ -7,6 +7,7 @@ import {
   ThreadId,
   TimestampFormat,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -152,7 +153,11 @@ export const AutomationsSection = Html.component({
         Stream.unwrap(
           Effect.map(SettingsDataApi.SettingsDataApi, (data) =>
             data.scheduledTasks.pipe(
-              Stream.map((tasks) => AutomationsMessage.ReceivedTasks({ tasks, nowMs: Date.now() })),
+              Stream.mapEffect((tasks) =>
+                Effect.map(Clock.currentTimeMillis, (nowMs) =>
+                  AutomationsMessage.ReceivedTasks({ tasks, nowMs }),
+                ),
+              ),
               Stream.catch((error) =>
                 Stream.make(
                   AutomationsMessage.FailedTasks({ message: SettingsDataApi.dataErrorText(error) }),

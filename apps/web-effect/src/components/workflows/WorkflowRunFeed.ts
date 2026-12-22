@@ -68,6 +68,7 @@ import {
   WorkflowStateWord,
 } from "./workflowUi.ts";
 import { WorkflowPaneTabSchema } from "./paneTabs.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const SAID_SHOWN = 320;
 
@@ -267,7 +268,7 @@ export const WorkflowRunFeed = Html.component({
   model: WorkflowRunFeedModel,
   message: WorkflowRunFeedMessage,
   events: WorkflowRunFeedEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -413,7 +414,7 @@ export const WorkflowRunFeed = Html.component({
       if (node === null) return h.div;
       const { run } = node;
       const m = messagesFor(h.reads.i18n.locale);
-      const clockMs = model.nowMs ?? Date.now();
+      const clockMs = model.nowMs ?? appClockMs(h.reads.now);
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
       const parent =

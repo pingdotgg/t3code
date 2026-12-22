@@ -143,6 +143,7 @@ import {
   ViewportDragEvent,
   ViewportResizeHandles,
 } from "./ViewportResizeHandles.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 /** The fields that ask the page for `action`; its mount runs it once and reports `HandledCommand`. */
 const command = (model: { readonly commandSeq: number }, action: BrowserAction) => ({
@@ -529,6 +530,7 @@ export const PreviewSurfaceNoDeps = Html.component({
   message: PreviewSurfaceMessage,
   events: PreviewSurfaceEvents,
   reads: {
+    now: AppClock,
     i18n: I18n,
     favicons: BrowserFavicons,
     history: {
@@ -1840,7 +1842,7 @@ export const PreviewSurfaceNoDeps = Html.component({
                     onOpen: (next) => PreviewSurfaceMessage.PressedServer({ url: next }),
                     onRemoveRecent: (next) =>
                       PreviewSurfaceMessage.PressedRemoveRecent({ url: next }),
-                    now: Date.now(),
+                    now: appClockMs(h.reads.now),
                     m,
                     faviconFor: (url) =>
                       faviconFor(

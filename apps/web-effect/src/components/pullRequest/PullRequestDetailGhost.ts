@@ -59,11 +59,11 @@ export function PullRequestDetailGhost<M>(
     /** apps/web's ghost actions: Check out, once the list row says what to check out. */
     readonly actions?: View.Content<M> | undefined;
     readonly m: Messages;
+    readonly nowMs: number;
   },
 ) {
-  const { seed, m } = options;
+  const { seed, m, nowMs } = options;
   const term = changeRequestTerm(seed?.provider);
-  const nowMs = Date.now();
   const checkout = seed === null ? null : pullRequestCheckoutCommand(seed);
   // Passing list rollups can omit workflows awaiting approval; only failing or pending show early.
   const checks =

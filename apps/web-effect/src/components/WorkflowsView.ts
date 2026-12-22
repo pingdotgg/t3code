@@ -121,6 +121,7 @@ import {
   VirtualList,
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
 const EVERY_WORKFLOW = "";
@@ -1111,7 +1112,7 @@ const WorkflowsViewBase = Html.component({
   model: WorkflowsModel,
   message: WorkflowsMessage,
   events: WorkflowsEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -1709,7 +1710,7 @@ const WorkflowsViewBase = Html.component({
     const away = h.props.away ?? null;
     const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
-    const nowMs = Date.now();
+    const nowMs = appClockMs(h.reads.now);
     const since = (iso: string) => formatRelativeTimeLabel(iso, m, nowMs);
     // apps/web's WorkspaceBreadcrumb trail; an ancestor is a muted button back to it.
     const ancestor = (message: WorkflowsMessage, label: string) =>

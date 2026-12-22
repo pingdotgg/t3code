@@ -52,6 +52,7 @@ import {
 } from "./dataServerSettings.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { makeWorktreeCleanup, worktreeQuestion } from "../app/appCommands.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const ThreadAction = Schema.Literals(["unarchive", "delete"]);
 type ThreadAction = typeof ThreadAction.Type;
@@ -365,7 +366,7 @@ export const ArchivedSettings = Html.component({
   props: SettingsSectionProps,
   model: ArchivedSettingsModel,
   message: ArchivedSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   // A confirm that was open when the page left history doesn't come back with it.
   restore: (model) => {
     const asked =
@@ -554,7 +555,7 @@ export const ArchivedSettings = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const now = Date.now();
+      const now = appClockMs(h.reads.now);
       const archive = model.archive;
       const live = new Set(
         h.queries.shells.flatMap(({ result }) =>

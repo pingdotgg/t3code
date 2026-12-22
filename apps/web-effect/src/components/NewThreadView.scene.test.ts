@@ -19,7 +19,7 @@ import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
 import { MintDraftThread, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
-import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { AppClock } from "../lib/appClock.ts";
 import { ProjectFileCopies } from "./newThread/AddProjectToMachineDialog.ts";
 
 const isDrawerProps = Schema.is(
@@ -51,7 +51,7 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
       initialProject: { environmentId: remote, projectId: ProjectId.make("remote-app") },
     });
     s.shared(I18n, { locale: "en" })
-      .shared(SidebarClock, "2026-11-26T06:00:00.000Z")
+      .shared(AppClock, "2026-11-26T06:00:00.000Z")
       .shared(RightPanelStore, emptyStore("rightPanel"))
       .shared(ProjectFileCopies, null)
       // The drawer apps/web left open for the draft's thread, on the draft's machine.

@@ -285,10 +285,11 @@ export const SnoozePresetList = <M>(
     readonly locale: string | undefined;
     readonly rows: SnoozeRows;
     readonly handlers: SnoozeEditorHandlers<M>;
+    /** The time presets wake from, as the settings read it. */
+    readonly now: Date;
   },
 ) => {
-  const { m, rows, handlers } = options;
-  const now = new Date();
+  const { m, rows, handlers, now } = options;
   const seenIds = new Set<string>();
   const seenWakes = new Set<string>();
   const previews = rows.presets.map((preset) => {

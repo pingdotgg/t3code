@@ -190,7 +190,7 @@ const actorMarker = (
           ),
   );
 
-const relative = (iso: string, m: M) => formatRelativeTimeLabel(iso, m, Date.now());
+const relative = (iso: string, m: M, nowMs: number) => formatRelativeTimeLabel(iso, m, nowMs);
 
 function uniqueActors(comments: ReadonlyArray<PullRequestComment>) {
   const actors = new Map<string, PullRequestActor>();
@@ -244,7 +244,7 @@ function CommentsRow(
                     msg`${plural({ count: actors.length }, { one: part`${{ formatted: actors.length.toLocaleString(localeOf(m)) }} author`, other: part`${{ formatted: actors.length.toLocaleString(localeOf(m)) }} authors` })}`,
                   ),
                   " · ",
-                  first === undefined ? "" : relative(first.createdAt, m),
+                  first === undefined ? "" : relative(first.createdAt, m, model.nowMs),
                 ),
             ),
           h.span
@@ -311,7 +311,7 @@ function VerdictRow(
           h.div
             .class(`mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 text-2xs ${MUTED}`)
             .children(
-              h.span.children(relative(comment.createdAt, m)),
+              h.span.children(relative(comment.createdAt, m, model.nowMs)),
               comment.path
                 ? h.span
                     .class("inline-flex min-w-0 items-center gap-1")
@@ -353,7 +353,7 @@ function VerdictRow(
     );
 }
 
-function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
+function CommitRow(h: DetailH, commit: PullRequestCommit, m: M, nowMs: number) {
   return PlainButton(h, { onPress: Msg.PressedOpenCommit({ oid: commit.oid }) })
     .key(`k:${commit.oid}`)
     .attr("aria-label", m(msg`View commit ${{ sha: commit.oid }}`))
@@ -375,7 +375,7 @@ function CommitRow(h: DetailH, commit: PullRequestCommit, m: M) {
             .class(`mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-3xs ${MUTED}`)
             .children(
               h.code.class("font-mono").children(commit.oid.slice(0, 7)),
-              h.span.children(relative(commit.committedDate, m)),
+              h.span.children(relative(commit.committedDate, m, nowMs)),
             ),
         ),
         commit.additions !== undefined && commit.deletions !== undefined
@@ -395,6 +395,7 @@ function LifecycleRow(
   event: Extract<TimelineEvent, { kind: "lifecycle" }>,
   term: ChangeRequestTerm,
   m: M,
+  nowMs: number,
 ) {
   const label =
     event.state === "open"
@@ -424,7 +425,7 @@ function LifecycleRow(
                 : null,
               h.span.class("font-semibold text-foreground").children(m(label)),
             ),
-          h.div.class(`mt-0.5 text-2xs ${MUTED}`).children(relative(event.at, m)),
+          h.div.class(`mt-0.5 text-2xs ${MUTED}`).children(relative(event.at, m, nowMs)),
         ),
     );
 }
@@ -505,9 +506,15 @@ export function TimelineTab(
               const event = row.event;
               switch (event.kind) {
                 case "lifecycle":
-                  return LifecycleRow(h, event, changeRequestTerm(loaded.detail.provider), m);
+                  return LifecycleRow(
+                    h,
+                    event,
+                    changeRequestTerm(loaded.detail.provider),
+                    m,
+                    model.nowMs,
+                  );
                 case "commit":
-                  return CommitRow(h, event.commit, m);
+                  return CommitRow(h, event.commit, m, model.nowMs);
                 case "thread":
                   return linked(
                     event.thread.comments.some((comment) => commentMatchesAnchor(anchor, comment)),

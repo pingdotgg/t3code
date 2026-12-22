@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FileBrowserNoDeps, SaveExpanded } from "./FileBrowser.ts";
+import { AppClock } from "../../lib/appClock.ts";
 
 const props = {
   environmentId: LOCAL_ENVIRONMENT_ID,
@@ -32,6 +33,7 @@ const root = {
 it.effect("a folder that can no longer be read closes instead of failing the tree", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
     // Saving which folders are open is not what this covers.
     s.resolve(SaveExpanded, Component.noop)
@@ -52,6 +54,7 @@ it.effect("a folder that can no longer be read closes instead of failing the tre
 it.effect("expand all skips ignored folders and keeps opening folders as they list", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.loaded("dirs", at(""), {
       entries: [
         { path: "node_modules", kind: "directory", ignored: true },

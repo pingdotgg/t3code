@@ -190,9 +190,9 @@ export function CommentCard(
             .children(
               comment.editedAt
                 ? m(
-                    msg`${{ time: formatRelativeTimeLabel(comment.createdAt, m, Date.now()) }} (edited)`,
+                    msg`${{ time: formatRelativeTimeLabel(comment.createdAt, m, model.nowMs) }} (edited)`,
                   )
-                : formatRelativeTimeLabel(comment.createdAt, m, Date.now()),
+                : formatRelativeTimeLabel(comment.createdAt, m, model.nowMs),
             ),
           editable && !editing && editableKind
             ? Button(h, {
@@ -405,7 +405,7 @@ function FinishedCard(
             h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
             h.span
               .class(`font-mono text-[11px] ${MUTED}`)
-              .children(formatRelativeTimeLabel(comment.createdAt, m, Date.now())),
+              .children(formatRelativeTimeLabel(comment.createdAt, m, model.nowMs)),
           ),
         replyCount > 0
           ? h.span
@@ -461,6 +461,7 @@ export type ThreadCardState = Pick<
   | "editingCommentId"
   | "editingCommentBody"
   | "reactionPickerFor"
+  | "nowMs"
 > &
   Partial<Pick<DetailState, "environmentId" | "completionScope">> & {
     readonly besideComposer?: boolean | undefined;
@@ -560,7 +561,7 @@ export function ThreadCard<Out>(
                     .children(comment.author?.login ?? "ghost"),
                   h.span
                     .class(`font-mono ${MUTED}`)
-                    .children(formatRelativeTimeLabel(comment.createdAt, m, Date.now())),
+                    .children(formatRelativeTimeLabel(comment.createdAt, m, model.nowMs)),
                   // apps/web edits a reply in place, as a top-level comment.
                   canEditPullRequestComment(detail, { ...comment, kind: "review-comment" }) &&
                     model.editingCommentId !== comment.id

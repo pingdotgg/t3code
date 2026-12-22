@@ -335,6 +335,7 @@ import {
   isElementOfAnyWindow,
 } from "../lib/ownerWindow.ts";
 import { wslPastedImage } from "../lib/wslImagePaste.ts";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 
 export { ThreadViewMessage };
 
@@ -2195,6 +2196,7 @@ const ThreadViewBase = Html.component({
   message: ThreadViewMessage,
   events: ThreadViewEvents,
   reads: {
+    now: AppClock,
     i18n: I18n,
     lastInvokedScripts: StoredLastInvokedScripts,
     dismissedBranchMismatches: DismissedBranchMismatches,
@@ -2736,7 +2738,7 @@ const ThreadViewBase = Html.component({
         const title = snapshot?.detail.title ?? "";
         const items = threadMenuEntries(
           $.props.fallbackThread ?? placeholderThread(title),
-          new Date($.model.nowMs ?? Date.now()),
+          new Date($.model.nowMs ?? appClockMs($.reads.now)),
           messagesFor($.reads.i18n.locale),
           menuAccess($.model, snapshot, $.props, $.queries.config),
         );
@@ -4545,7 +4547,7 @@ const ThreadViewBase = Html.component({
                 menuItems: model.titleMenuOpen
                   ? threadMenuEntries(
                       h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
-                      new Date(model.nowMs ?? Date.now()),
+                      new Date(model.nowMs ?? appClockMs(h.reads.now)),
                       m,
                       menuAccess(model, snapshot, h.props, h.queries.config),
                     )
@@ -4557,12 +4559,13 @@ const ThreadViewBase = Html.component({
                 terminalOpen: h.props.terminalOpen,
                 rightPanelOpen: h.props.diffPanelOpen,
                 guestShare: meta?.guestShare ?? null,
-                nowMs: model.nowMs ?? Date.now(),
+                nowMs: model.nowMs ?? appClockMs(h.reads.now),
                 keybindings: keybindingsOf(h.queries.config),
               }),
             model.customSnoozeOpen &&
               CustomSnoozeDialog(h, {
                 key: "custom-snooze",
+                props: { openedAt: model.nowMs ?? appClockMs(h.reads.now) },
                 onEmit: (event) => {
                   switch (event._tag) {
                     case "Snoozed":
@@ -4996,6 +4999,7 @@ const ThreadViewBase = Html.component({
                     meta?.providerSubagent != null
                       ? renderProviderSubagentBar(h, m, {
                           status: meta.providerSubagent.status,
+                          nowMs: model.nowMs ?? appClockMs(h.reads.now),
                           model: detail?.model ?? h.props.fallbackThread?.model ?? "",
                           parentThreadId: meta.parentThreadId,
                         })
@@ -7235,13 +7239,14 @@ function renderProviderSubagentBar(
   m: M,
   options: {
     readonly status: NonNullable<ThreadMeta["providerSubagent"]>["status"];
+    readonly nowMs: number;
     readonly model: string;
     readonly parentThreadId: ThreadId | null;
   },
 ) {
   const status = options.status;
   const modelLabel = formatModelSlugName(options.model);
-  const statusLabel = formatProviderSubagentStatus(status, Date.now(), m);
+  const statusLabel = formatProviderSubagentStatus(status, options.nowMs, m);
   return h.div
     .attr("data-testid", "provider-subagent-bar")
     .class(

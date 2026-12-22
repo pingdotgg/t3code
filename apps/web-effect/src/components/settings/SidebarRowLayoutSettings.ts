@@ -59,6 +59,7 @@ import { pullRequestStatePresentation } from "../sidebar/sidebarPullRequestBadge
 import { SIDEBAR_MAX_WIDTH } from "../sidebar/sidebarSchema.ts";
 import { StoredSidebarWidth, storedWidthOf } from "../sidebar/sidebarStored.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 // Port of apps/web's SidebarRowLayoutRow: the "Customize" dialog that arranges what sidebar
 // thread cards show. A pointer drag moves an item, with a lifted copy under the pointer and a mark
@@ -273,7 +274,7 @@ export const SidebarRowLayoutSettings = Html.component({
   model: Model,
   message: SidebarRowLayoutMessage,
   events: SidebarRowLayoutEvents,
-  reads: { i18n: I18n, storedWidth: StoredSidebarWidth },
+  reads: { now: AppClock, i18n: I18n, storedWidth: StoredSidebarWidth },
   restore: (model) => ({ ...model, drag: null, widthDrag: null, formMenu: null }),
 }).make({
   init: ($) =>
@@ -295,7 +296,7 @@ export const SidebarRowLayoutSettings = Html.component({
     PressedCustomize: ($) =>
       $.evolve({
         open: true,
-        openedAt: Date.now(),
+        openedAt: appClockMs($.reads.now),
         announcement: "",
         focusKey: null,
         selected: null,

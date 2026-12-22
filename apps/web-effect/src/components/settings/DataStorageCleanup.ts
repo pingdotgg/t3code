@@ -28,6 +28,7 @@ import { msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const RetentionKey = Schema.Literals(["browserArtifactsAfterDays", "logsAfterDays"]);
 type RetentionKey = typeof RetentionKey.Type;
@@ -220,8 +221,8 @@ const cleanupResults = <M>(
   ];
 };
 
-function reportSummary(report: StorageCleanupReport, resolve: Messages): string {
-  const when = formatRelativeTimeLabel(report.finishedAt, resolve, Date.now());
+function reportSummary(report: StorageCleanupReport, resolve: Messages, nowMs: number): string {
+  const when = formatRelativeTimeLabel(report.finishedAt, resolve, nowMs);
   const bytes = formatBytes(report.bytesFreed);
   if (report.counts.failed > 0) {
     return resolve(
@@ -236,7 +237,7 @@ export const DataStorageCleanup = Html.component({
   props: DataStorageCleanupProps,
   model: DataStorageCleanupModel,
   message: DataStorageCleanupMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   events: DataStorageCleanupEvents,
 })
   .make({
@@ -413,7 +414,7 @@ export const DataStorageCleanup = Html.component({
             description: !hasRules
               ? m(msg("Turn on a cleanup rule to use this."))
               : report !== null
-                ? reportSummary(report, m)
+                ? reportSummary(report, m, appClockMs(h.reads.now))
                 : model.reportError
                   ? m(msg("Could not load the last run."))
                   : model.reportLoaded

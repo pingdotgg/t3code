@@ -670,6 +670,8 @@ const HistoryProcessTable = <M>(
 
 export interface ResourceMonitorState {
   readonly snapshot: ResourceTelemetrySnapshot | null;
+  /** The time the read's age is told from, from `AppClock`. */
+  readonly nowMs: number;
   readonly telemetryError: string | null;
   readonly retrying: boolean;
   readonly timelineWindowMs: number;
@@ -712,7 +714,7 @@ export const ResourceMonitorSections = <M>(
       snapshot.power.locked !== "unknown" ||
       snapshot.power.thermalState !== "unknown");
   const updated = snapshot
-    ? formatRelativeTime(DateTime.formatIso(snapshot.readAt), Date.now(), m)
+    ? formatRelativeTime(DateTime.formatIso(snapshot.readAt), state.nowMs, m)
     : null;
   const collapsed = new Set(state.collapsed);
   const visible = visibleResourceTelemetryProcesses(snapshot?.processes ?? [], collapsed);

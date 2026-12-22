@@ -31,7 +31,7 @@ import {
 } from "./Sidebar.ts";
 import { AppRoute, DraftId, threadRoute } from "../routes.ts";
 import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
-import { SidebarClock } from "./sidebar/sidebarClock.ts";
+import { AppClock } from "../lib/appClock.ts";
 import {
   searchHistoryFile,
   StoredSearchHistory,
@@ -126,7 +126,7 @@ const settled = (
 const story = (start: SidebarProps = props) =>
   Story.start(SidebarNoDeps, start)
     .shared(I18n, { locale: "en" })
-    .shared(SidebarClock, NOW)
+    .shared(AppClock, NOW)
     .shared(StoredSidebarWidth, 256)
     .shared(StoredSettledShelf, false)
     .shared(StoredSnoozedShelf, false)
@@ -377,7 +377,7 @@ describe("Sidebar", () => {
   });
 
   // Story.explore can't give a component its shared reads in effect 4.2.0, and the Sidebar reads
-  // SidebarClock, so these are the orders it would search, written out.
+  // AppClock, so these are the orders it would search, written out.
   it("grows one notice for repeated settles and undoes them together", () => {
     const s = story()
       .send(SidebarMessage.PressedSettleThread({ thread: first!.ref }))
@@ -1127,7 +1127,7 @@ describe("Sidebar", () => {
       threads: [...threads, remoteThread],
     })
       .shared(I18n, { locale: "en" })
-      .shared(SidebarClock, NOW)
+      .shared(AppClock, NOW)
       .shared(StoredSidebarWidth, 256)
       .shared(StoredSettledShelf, false)
       .shared(StoredSnoozedShelf, false)
@@ -1176,7 +1176,7 @@ describe("Sidebar", () => {
         threads: [...threads, remoteThread],
       })
         .shared(I18n, { locale: "en" })
-        .shared(SidebarClock, NOW)
+        .shared(AppClock, NOW)
         .shared(StoredSidebarWidth, 256)
         .shared(StoredSettledShelf, false)
         .shared(StoredSnoozedShelf, false)
@@ -1274,7 +1274,7 @@ describe("Sidebar", () => {
       ],
     })
       .shared(I18n, { locale: "en" })
-      .shared(SidebarClock, NOW)
+      .shared(AppClock, NOW)
       .shared(StoredSidebarWidth, 256)
       .shared(StoredSettledShelf, false)
       .shared(StoredSnoozedShelf, false)

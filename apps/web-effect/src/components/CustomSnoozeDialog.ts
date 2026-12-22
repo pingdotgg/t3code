@@ -28,6 +28,7 @@ import {
   Select,
   ToggleGroup,
 } from "../ui/index.ts";
+import { AppClock, appClockMs } from "../lib/appClock.ts";
 
 // Port of apps/web/src/components/CustomSnoozeDialog.tsx: a snooze until a date and time, or for
 // a duration. The thread title menu and the sidebar both open it for their "Custom…" entry.
@@ -144,12 +145,14 @@ const isUnit = Schema.is(Unit);
 /** Mount it while the snooze is asked for; it always draws open. */
 export const CustomSnoozeDialog = Html.component({
   name: "CustomSnoozeDialog",
+  /** `openedAt`: when it was asked for, on its opener's clock; it starts an hour later. */
+  props: Schema.Struct({ openedAt: Schema.Number }),
   model: CustomSnoozeDialogModel,
   message: CustomSnoozeDialogMessage,
   events: CustomSnoozeDialogEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
 }).make({
-  init: () => initialCustomSnooze(Date.now()),
+  init: ({ props }) => initialCustomSnooze(props.openedAt),
   update: {
     PickedMode: ($, { mode }) => $.evolve({ mode, error: null }),
     RequestedCalendar: ($, { open }) => $.evolve({ calendarOpen: open }),
@@ -190,7 +193,9 @@ export const CustomSnoozeDialog = Html.component({
   view: (h, model) => {
     const locale = h.reads.i18n.locale;
     const m = messagesFor(locale);
-    const today = DateTime.makeUnsafe(`${localSnoozeDate(new Date())}T00:00:00Z`);
+    const today = DateTime.makeUnsafe(
+      `${localSnoozeDate(new Date(appClockMs(h.reads.now)))}T00:00:00Z`,
+    );
     const dateLabel = new Date(`${model.date}T00:00:00`).toLocaleDateString(locale, {
       calendar: "gregory",
       month: "short",

@@ -165,6 +165,7 @@ import {
 } from "./connections/linkPrefill.ts";
 import { sparseSettingsReply } from "../../services/serverSettingsWire.ts";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -1527,6 +1528,7 @@ const mapGraphOf = (
     readonly fleetMachines: AsyncResult.AsyncResult<ReadonlyArray<LinkMachine>, unknown>;
   },
   m: M,
+  nowMs: number,
 ) => {
   const value = <A, E>(keyed: Keyed<A, E>, environmentId: EnvironmentId) =>
     Option.getOrNull(
@@ -1586,7 +1588,7 @@ const mapGraphOf = (
           }))
       : [],
     // Health counts days until a link expires; the minute is enough.
-    now: Math.floor(Date.now() / 60_000) * 60_000,
+    now: Math.floor(nowMs / 60_000) * 60_000,
     m,
   });
 };
@@ -1731,7 +1733,7 @@ export const ConnectionsSettings = Html.component({
     ),
   }),
   message: ConnectionsSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   queries: {
     peerLinks: {
       query: GetAgentsPeerLinks,
@@ -1967,7 +1969,12 @@ export const ConnectionsSettings = Html.component({
             }).run(clearConnectPrefill(request.project)),
       RovedMap: ($, { id }) => ($.model.mapRoving === id ? $.model : $.evolve({ mapRoving: id })),
       PressedMapArrow: ($, { id, direction }) => {
-        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const graph = mapGraphOf(
+          $.model,
+          $.queries,
+          messagesFor($.reads.i18n.locale),
+          appClockMs($.reads.now),
+        );
         const layout = layoutFleetGraph(graph, fleetStacks(graph, new Set($.model.expandedStacks)));
         const next = nextFleetNode(fleetFocusRects(layout), id, direction);
         return next === null
@@ -1985,7 +1992,12 @@ export const ConnectionsSettings = Html.component({
           },
         }),
       PressedMapLink: ($, { sourceId, targetId }) => {
-        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const graph = mapGraphOf(
+          $.model,
+          $.queries,
+          messagesFor($.reads.i18n.locale),
+          appClockMs($.reads.now),
+        );
         const stacks = fleetStacks(graph, new Set($.model.expandedStacks));
         const action = fleetLinkAction(graph, stacks, new Set($.model.ticked), sourceId, targetId);
         const done = $.evolve({ linkDrag: null });
@@ -2020,7 +2032,12 @@ export const ConnectionsSettings = Html.component({
           .run(loadLinkMachines);
       },
       PressedMapLinkSeveral: ($, { sourceId }) => {
-        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const graph = mapGraphOf(
+          $.model,
+          $.queries,
+          messagesFor($.reads.i18n.locale),
+          appClockMs($.reads.now),
+        );
         const source = graph.nodes.find((node) => node.id === sourceId);
         if (source?.kind !== "environment" || source.linking !== "ready") return $.model;
         const stacks = fleetStacks(graph, new Set($.model.expandedStacks));
@@ -2035,7 +2052,12 @@ export const ConnectionsSettings = Html.component({
         });
       },
       PressedMapLinkOne: ($, { sourceId, targetId }) => {
-        const graph = mapGraphOf($.model, $.queries, messagesFor($.reads.i18n.locale));
+        const graph = mapGraphOf(
+          $.model,
+          $.queries,
+          messagesFor($.reads.i18n.locale),
+          appClockMs($.reads.now),
+        );
         const offer = fleetLinkOffer(graph, sourceId, targetId);
         return offer.kind === "link"
           ? $.evolve({
@@ -2883,7 +2905,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       const peerLinks = h.queries.peerLinks;
       const cloud = hasCloudPublicConfig();
       const otherMachines = model.environments.filter((entry) => !entry.primary).length;
-      const mapGraph = mapGraphOf(model, h.queries, m);
+      const mapGraph = mapGraphOf(model, h.queries, m, appClockMs(h.reads.now));
       const keyedValue = <A, E>(keyed: Keyed<A, E>, environmentId: EnvironmentId) =>
         Option.getOrNull(
           Option.flatMap(keyed.get({ environmentId }), (entry) => AsyncResult.value(entry.result)),
@@ -2946,7 +2968,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
         ),
       );
       const severalHosts = hosts.length > 1;
-      const now = Date.now();
+      const now = appClockMs(h.reads.now);
       const linkedSection = (entry: Environments.EnvironmentEntry) => {
         const source = entry.environmentId;
         const result = Option.getOrElse(

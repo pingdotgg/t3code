@@ -57,6 +57,7 @@ import { formatRelativeTime } from "../../lib/time.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Icons } from "../Icons.ts";
 import { DiagnosticsTelemetryExport } from "./DiagnosticsTelemetryExport.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 // apps/web's Diagnostics page (DiagnosticsSettings.tsx): the resource monitor, then live
 // processes, resource history and the trace sections.
@@ -401,14 +402,14 @@ function visibleProcessTree(
   return visible;
 }
 
-const RelativeNoWrap = (iso: string, m: Messages) =>
-  formatRelativeTimeLabel(iso, m, Date.now()).replaceAll(" ", " ");
+const RelativeNoWrap = (iso: string, m: Messages, nowMs: number) =>
+  formatRelativeTimeLabel(iso, m, nowMs).replaceAll(" ", " ");
 
-const LastChecked = <M>(h: Html.H<M>, at: string | null, m: Messages) => {
+const LastChecked = <M>(h: Html.H<M>, at: string | null, m: Messages, nowMs: number) => {
   if (at === null) {
     return h.span.class("text-2xs text-muted-foreground/50").children(m(msg("Checking")));
   }
-  const relative = formatRelativeTime(at, Date.now(), m);
+  const relative = formatRelativeTime(at, nowMs, m);
   if (relative === null) {
     return h.span
       .class("text-2xs text-muted-foreground/50")
@@ -646,7 +647,7 @@ export const DiagnosticsSettings = Html.component({
   model: DiagnosticsSettingsModel,
   message: DiagnosticsSettingsMessage,
   events: DiagnosticsSettingsEvents,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   // A SIGKILL confirm open when the page left history doesn't come back with it.
   restore: (model) =>
     model.confirming?.open === true
@@ -1022,6 +1023,7 @@ export const DiagnosticsSettings = Html.component({
           h,
           {
             snapshot: model.snapshot,
+            nowMs: appClockMs(h.reads.now),
             telemetryError: model.telemetryError,
             retrying: model.retrying,
             timelineWindowMs: model.timelineWindowMs,
@@ -1048,7 +1050,7 @@ export const DiagnosticsSettings = Html.component({
           headerAction: h.div
             .class("flex items-center gap-1.5")
             .children(
-              LastChecked(h, processes?.readAt ?? null, m),
+              LastChecked(h, processes?.readAt ?? null, m, appClockMs(h.reads.now)),
               DiagnosticsRefreshButton(
                 h,
                 model.loadingProcesses,
@@ -1152,7 +1154,7 @@ export const DiagnosticsSettings = Html.component({
               onChange: (value) =>
                 DiagnosticsSettingsMessage.SelectedHistoryWindow({ windowMs: Number(value) }),
             }),
-            LastChecked(h, history?.readAt ?? null, m),
+            LastChecked(h, history?.readAt ?? null, m, appClockMs(h.reads.now)),
             DiagnosticsRefreshButton(
               h,
               model.loadingHistory,
@@ -1344,7 +1346,7 @@ export const DiagnosticsSettings = Html.component({
         IconSection(h, {
           title: m(msg("Trace Diagnostics")),
           headerAction: h.div.class("flex items-center gap-1.5").children(
-            LastChecked(h, trace?.readAt ?? null, m),
+            LastChecked(h, trace?.readAt ?? null, m, appClockMs(h.reads.now)),
             Tooltip.Trigger(h, {
               key: "open-logs-folder",
               label: m(msg("Open logs folder")),
@@ -1434,7 +1436,7 @@ export const DiagnosticsSettings = Html.component({
                         .class(
                           "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
                         )
-                        .children(RelativeNoWrap(failure.endedAt, m)),
+                        .children(RelativeNoWrap(failure.endedAt, m, appClockMs(h.reads.now))),
                     ),
                   ),
                 })
@@ -1477,7 +1479,7 @@ export const DiagnosticsSettings = Html.component({
                         .class(
                           "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground last:sm:pr-5",
                         )
-                        .children(RelativeNoWrap(failure.lastSeenAt, m)),
+                        .children(RelativeNoWrap(failure.lastSeenAt, m, appClockMs(h.reads.now))),
                     ),
                   ),
                 })
@@ -1513,7 +1515,7 @@ export const DiagnosticsSettings = Html.component({
                           .class(
                             "w-px whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground",
                           )
-                          .children(RelativeNoWrap(span.endedAt, m)),
+                          .children(RelativeNoWrap(span.endedAt, m, appClockMs(h.reads.now))),
                         h.td
                           .class(
                             "min-w-0 whitespace-nowrap px-4 py-3 align-top text-muted-foreground last:sm:pr-5",
@@ -1568,7 +1570,7 @@ export const DiagnosticsSettings = Html.component({
                               .class(
                                 "whitespace-nowrap px-4 py-3 align-top font-mono tabular-nums text-muted-foreground sm:pl-5",
                               )
-                              .children(RelativeNoWrap(log.seenAt, m)),
+                              .children(RelativeNoWrap(log.seenAt, m, appClockMs(h.reads.now))),
                             h.td
                               .class("px-4 py-3 align-top")
                               .children(

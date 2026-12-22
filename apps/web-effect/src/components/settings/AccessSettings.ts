@@ -33,6 +33,7 @@ import {
   Plus,
   QrCode as QrCodeIcon,
 } from "lucide";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -120,6 +121,7 @@ import {
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { AgentsClipboardError } from "../../services/settings/AgentsDevicesApi.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 /** What the access page reads from the server config. */
 const AccessEnvironment = Schema.Struct({
@@ -1802,7 +1804,7 @@ export const AccessSettings = Html.component({
   props: SettingsSectionProps,
   model: AccessSettingsModel,
   message: AccessSettingsMessage,
-  reads: { i18n: I18n, desktop: DesktopWindow },
+  reads: { now: AppClock, i18n: I18n, desktop: DesktopWindow },
   queries: {
     access: {
       query: GetAgentsAccess,
@@ -1857,7 +1859,7 @@ export const AccessSettings = Html.component({
       renaming: null,
       clientsOpen: false,
       useInAnotherApp: false,
-      nowMs: Date.now(),
+      nowMs: 0,
       draft: null,
       creating: false,
       created: null,
@@ -1875,7 +1877,11 @@ export const AccessSettings = Html.component({
         ? Subscription.make(
             "access-clock",
             Stream.tick("1 second").pipe(
-              Stream.map(() => AccessSettingsMessage.Ticked({ nowMs: Date.now() })),
+              Stream.mapEffect(() =>
+                Effect.map(Clock.currentTimeMillis, (nowMs) =>
+                  AccessSettingsMessage.Ticked({ nowMs }),
+                ),
+              ),
             ),
           )
         : null,
@@ -2018,7 +2024,8 @@ export const AccessSettings = Html.component({
           ),
         ),
       CompletedSaveSettings: ($, { error }) => (error === null ? $.model : $.evolve({ error })),
-      ToggledClients: ($) => $.evolve({ clientsOpen: (open) => !open, nowMs: Date.now() }),
+      ToggledClients: ($) =>
+        $.evolve({ clientsOpen: (open) => !open, nowMs: appClockMs($.reads.now) }),
       Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
       PressedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: true }),
       ClosedUseInAnotherApp: ($) => $.evolve({ useInAnotherApp: false }),
@@ -2256,7 +2263,8 @@ export const AccessSettings = Html.component({
         AuthorizedClients(
           h,
           access,
-          model,
+          // The 1 s tick runs only while the clients or a new link show; else the app clock.
+          { ...model, nowMs: Math.max(model.nowMs, appClockMs(h.reads.now)) },
           grants,
           Option.getOrNull(AsyncResult.value(h.queries.network)),
           // apps/web counts a broadcast as on until the settings load.

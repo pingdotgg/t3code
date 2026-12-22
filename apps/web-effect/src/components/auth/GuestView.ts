@@ -45,6 +45,7 @@ import {
   unplacedGuestMessages,
   type GuestStreamState,
 } from "./guestStream.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 const decodeGuestShareId = Schema.decodeOption(GuestShareId);
 
@@ -288,7 +289,7 @@ export const GuestView = Html.component({
   model: GuestModel,
   message: GuestMessage,
   restore: false,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -535,7 +536,7 @@ export const GuestView = Html.component({
         stream.awaitingRowIds,
       );
       const sending = model.sending;
-      const nowMs = model.nowMs ?? Date.now();
+      const nowMs = model.nowMs ?? appClockMs(h.reads.now);
 
       const Bubble = (
         key: string,

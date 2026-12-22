@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 
 import { pullRequestListAnswer } from "../../testkit/fixtures/SourceControl.ts";
 import { ObserveInView, PullRequestsView } from "./PullRequestsView.ts";
+import { AppClock } from "../lib/appClock.ts";
 
 const list = HtmlLocator.role("listbox", { name: "Pull requests" });
 const row = (number: number) => HtmlLocator.role("button", { name: new RegExp(`^#${number} `) });
@@ -18,6 +19,7 @@ it.effect(
       const first = answer.entries[0];
       if (first === undefined) return;
       const s = yield* HtmlScene.make(PullRequestsView, { theme: "dark" });
+      s.shared(AppClock, "2026-12-03T12:00:00.000Z");
       s.resolve(HtmlCommand.Focus, { found: true })
         .loaded("restored", { page: null, partitions: null })
         .loaded("list", [

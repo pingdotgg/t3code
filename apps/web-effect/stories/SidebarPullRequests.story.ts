@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -87,6 +88,7 @@ it.effect(
 
       // Scrolled out of view, the row releases its lease and stops asking, though still listed.
       leases.release(listed);
+      yield* TestHost.settle;
       yield* TestClock.adjust("5 minutes");
       yield* play.expect(row("Port the sidebar")).toExist();
       assert.strictEqual(asked(144), 2);

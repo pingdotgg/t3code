@@ -164,6 +164,8 @@ export interface DetailState extends PullRequestDetailPanelModel {
   readonly besideComposer: boolean;
   /** What `@`, `#` and `!` complete in the panel's comment boxes; null completes nothing. */
   readonly completionScope?: PullRequestCompletionScope | null;
+  /** The time relative times read, from `AppClock`. */
+  readonly nowMs: number;
 }
 
 /** The body of the pull request itself reacts under this id. */

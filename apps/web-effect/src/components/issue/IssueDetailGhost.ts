@@ -21,8 +21,12 @@ const bar = <M>(h: Html.H<M>, size: string, shape: SkeletonShape = "tag") =>
   Skeleton(h, { shape }).class("block", size);
 
 /** apps/web's IssueDetailGhost: the panel while its detail loads, showing what the list row knows. */
-export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m: Messages) {
-  const nowMs = Date.now();
+export function IssueDetailGhost<M>(
+  h: Html.H<M>,
+  seed: IssueListEntry | null,
+  m: Messages,
+  nowMs: number,
+) {
   const META_ROW = "flex min-h-6 flex-wrap items-center gap-1.5 text-xs text-muted-foreground";
   return h.div
     .attr("role", "status")
