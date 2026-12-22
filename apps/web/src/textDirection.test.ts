@@ -89,13 +89,13 @@ describe("markdownProseDirection", () => {
       "ltr",
     ],
     [
-      "Arabic after a quote that leaves its fence open",
-      'API\n> ```js\n> const fence = "```";\n\nهذا نص عربي واضح',
-      "rtl",
+      "Arabic inside a backtick fence after a line that quotes a fence",
+      "API\n```md\n> ```\nهذا نص عربي واضح\nهذا نص عربي واضح\n```",
+      "ltr",
     ],
     [
-      "Arabic in the item after one that leaves its fence open",
-      'API\n- ```js\n  const fence = "```";\n- هذا نص عربي واضح',
+      "Arabic in the list item after one whose fence is left open",
+      'API\n- API\n  ```js\n  const x = "```";\n- هذا نص عربي واضح\n- هذا نص عربي واضح',
       "rtl",
     ],
     ["Arabic inside a quoted tilde fence", "API\n> ~~~\n> هذا نص عربي واضح\n> ~~~", "ltr"],
