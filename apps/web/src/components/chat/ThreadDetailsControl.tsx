@@ -32,8 +32,7 @@ const parts = {
     THREAD_DETAILS_PANEL_ROW_CLASS,
     "h-auto min-h-8 items-start pt-1.5 pb-0 disabled:opacity-100 sm:h-auto [&>svg]:mt-px",
   ),
-  heading: cn(THREAD_DETAILS_PANEL_ROW_CLASS, "border-0 pe-1.5"),
-  checks: cn(THREAD_DETAILS_PANEL_META_ACTION_CLASS, "ms-7 min-w-0 border-0 ps-2 font-normal"),
+  checks: cn(THREAD_DETAILS_PANEL_META_ACTION_CLASS, "min-w-0 shrink border-0 font-normal"),
   select: THREAD_DETAILS_PANEL_SELECT_ROW_CLASS,
   primary: THREAD_DETAILS_PANEL_SPLIT_PRIMARY_CLASS,
   secondary: THREAD_DETAILS_PANEL_SPLIT_SECONDARY_CLASS,
@@ -76,8 +75,7 @@ export function ThreadDetailsControl({
           tone === "destructive" &&
             "text-destructive hover:text-destructive data-pressed:text-destructive",
           // Keep the inset focus ring clear of the 20px PR labels.
-          (part === "heading" ||
-            part === "checks" ||
+          (part === "checks" ||
             (part === "meta" && (tone === "primary" || tone === "destructive"))) &&
             "h-5 focus-visible:ring-1 focus-visible:ring-offset-0 pointer-coarse:h-8",
           part === "meta" &&

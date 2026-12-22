@@ -596,6 +596,56 @@ it("keeps only the latest compaction divider visible when a turn that compacted 
   ]);
 });
 
+it("collapses adjacent non-failed compaction rows in the same run", () => {
+  const compact = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+    projected(
+      {
+        ...base(id, "2026-06-20T00:00:03.000Z", ordinal),
+        type: "compaction" as const,
+        driver: ProviderDriverKind.make("claude"),
+        status,
+      },
+      ordinal,
+    );
+  const run = {
+    runId,
+    status: "running" as const,
+    startedAt: "2026-06-20T00:00:01.000Z",
+    completedAt: null,
+  };
+  const statuses = (items: Parameters<typeof buildThreadFeed>[0], zen = false) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), ...items]),
+      run,
+      new Set(),
+      new Set(),
+      run.startedAt,
+      false,
+      undefined,
+      zen ? { toolCallVisibility: "zen", revealedMessageId: null } : undefined,
+    ).flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities.flatMap(({ projectedItem: { item } }) =>
+            item.type === "compaction" ? [item.status] : [],
+          )
+        : [],
+    );
+
+  expect(statuses([compact("c1", 1, "completed"), compact("c2", 2, "running")])).toEqual([
+    "running",
+  ]);
+  expect(
+    statuses(
+      [compact("c1", 1, "completed"), projected(command(), 2), compact("c2", 3, "running")],
+      true,
+    ),
+  ).toEqual(["running"]);
+  expect(statuses([compact("c1", 1, "failed"), compact("c2", 2, "running")])).toEqual([
+    "failed",
+    "running",
+  ]);
+});
+
 it("binds a persisted resume answer only to the next compaction in its run", () => {
   const requestId = RuntimeRequestId.make("resume-compaction");
   const question = projected(
@@ -1162,6 +1212,30 @@ describe("buildThreadFeed", () => {
       expect(activity.getFullDetail()).toContain(threadId);
     },
   );
+
+  it("labels a retry row by its attempt and outcome instead of its stale message", () => {
+    const message = "You've used today's free messages.";
+    const activityFor = (status: "running" | "completed") =>
+      buildThreadFeed([
+        projected(
+          {
+            ...base("item-retry", "2026-06-20T00:00:03.000Z", 2),
+            type: "error",
+            status,
+            title: status === "running" ? "Provider retry" : "Provider recovered",
+            failure: { class: "usage_limit", message, code: null, retryable: true },
+            retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+          },
+          0,
+        ),
+      ]).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))[0]!;
+
+    const running = activityFor("running");
+    expect(workEntryRowLabel(running.workEntry)).toBe("Retrying provider (2)");
+    expect(workEntryRowLabel(running.workEntry, true)).toBe(`${message} Retrying in 3600s.`);
+    const recovered = activityFor("completed");
+    expect(workEntryRowLabel(recovered.workEntry)).toBe("Provider recovered (2 retries)");
+  });
 
   it("names the fold that hides a progress message, with or without a run", () => {
     const middle = {
