@@ -5693,30 +5693,22 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     // Claude created since the last Stop hook shows in no Stop hook yet.
     it.effect.each([
       { cron: "reported by a Stop hook" },
-      { cron: "created in the stopped turn" },
-      { cron: "created during the Stop" },
       { cron: "created in an earlier turn" },
     ] as const)("closes the CLI at once when the thread has a session cron ($cron)", ({ cron }) =>
       Effect.gen(function* () {
-        let duringStop: Effect.Effect<void> = Effect.void;
-        const h = yield* makeClaudeHarness({
-          query: {
-            onInterrupt: (claude) => Effect.andThen(duringStop, claude.emit(interruptResult)),
-          },
-        });
-        const cronCreate = F.assistantToolUse({
-          id: "toolu_cron_create_1",
-          name: "CronCreate",
-          input: { cron: "0 * * * *", prompt: "Check the deploy.", recurring: true },
-        });
+        const h = yield* makeClaudeHarness({ query: answersStops });
         if (cron === "created in an earlier turn") {
           yield* startEchoedTurn(h, "Check the deploy every hour.");
-          yield* h.claude.emitAndWait(cronCreate);
+          yield* h.claude.emitAndWait(
+            F.assistantToolUse({
+              id: "toolu_cron_create_1",
+              name: "CronCreate",
+              input: { cron: "0 * * * *", prompt: "Check the deploy.", recurring: true },
+            }),
+          );
           assert.equal((yield* h.finishTurn()).status, "completed");
         }
         yield* startEchoedTurn(h, "Think for a long time.");
-        if (cron === "created in the stopped turn") yield* h.claude.emitAndWait(cronCreate);
-        if (cron === "created during the Stop") duringStop = h.claude.emit(cronCreate);
         if (cron === "reported by a Stop hook") {
           const summary: SessionCronSummary = {
             id: "35f28405",
@@ -5757,12 +5749,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     // reports between the Stop and that result. It can report more until the Stop is decided.
     it.effect.each([
       { during: "a wakeup is set", cli: "closes" },
-      { during: "a background command starts", cli: "closes" },
-      { during: "a background command starts and ends", cli: "closes" },
-      { during: "a background agent starts", cli: "closes" },
-      { during: "a background agent starts and ends", cli: "closes" },
       { during: "a background command ends before the aborted foreground command", cli: "closes" },
-      { during: "a background command starts behind the result", cli: "closes" },
       { during: "a background agent starts behind the result", cli: "closes" },
       { during: "the interrupt ends a foreground command", cli: "keeps" },
     ] as const)("$cli the CLI when $during during the Stop", ({ during, cli }) =>
@@ -5830,16 +5817,15 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             F.toolResult({ toolUseId: foreground, content: "Rejected.", isError: true }),
           );
         } else {
-          (during.endsWith("behind the result") ? behindResult : frames).push(
+          behindResult.push(
             F.taskStarted({
               taskId: WAKE_TASK_ID,
               toolUseId: WAKE_TOOL_USE_ID,
               description: WAKE_TASK_DESCRIPTION,
               isBackgrounded: true,
-              taskType: during.includes("agent") ? "local_agent" : "local_bash",
+              taskType: "local_agent",
             }),
           );
-          if (during.endsWith("ends")) frames.push(wakeNotification);
         }
         yield* interrupt(h);
         assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");

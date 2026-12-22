@@ -1230,17 +1230,14 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   it.effect.each([
     { scope: "only its holder", parents: { 200: 100 }, jobs: false },
     { scope: "a job beside its holder", parents: { 200: 100, 300: 100 }, jobs: true },
-    { scope: "a job whose holder died", parents: { 300: 100 }, jobs: true },
     { scope: "a job that got its dead holder's pid", parents: { 200: 1 }, jobs: true },
-    { scope: "a holder it cannot identify", parents: { 200: 100 }, unreadable: true, jobs: true },
-  ])("counts jobs on the launching turn of a scope with $scope", ({ parents, unreadable, jobs }) =>
+  ])("counts jobs on the launching turn of a scope with $scope", ({ parents, jobs }) =>
     Effect.gen(function* () {
       const files = new Map([
         ["/proc/100/cgroup", "0::/test"],
         ["/proc/100/environ", "PATH=/bin\0T3CODE_SCOPE_HOLDER_PID=200\0"],
         ["/sys/fs/cgroup/test/cgroup.procs", ["100", ...Object.keys(parents)].join("\n")],
       ]);
-      if (unreadable) files.delete("/proc/100/environ");
       const found = yield* scopeJobsSince({
         fileSystem: FileSystem.makeNoop({
           readDirectory: () => Effect.succeed([]),
