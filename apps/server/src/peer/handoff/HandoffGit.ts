@@ -69,6 +69,8 @@ export interface HandoffPackage {
 export interface HandoffExtra {
   readonly branch: string;
   readonly cwd?: string;
+  /** The branch here that holds the work, when it is neither in a checkout nor on `branch`. */
+  readonly from?: string;
   readonly commit: string | null;
   readonly uncommitted: boolean;
   /** Work outside the main thread's history that the peer can fetch from the remote. */
@@ -101,6 +103,9 @@ export interface HandoffFolderCheckout {
 
 /** Branches a move makes there for work that came from a subagent's own checkout. */
 export const MOVED_BRANCH_PREFIX = "t3code/moved/";
+
+/** Branches of subagents that work in a linked environment, the same name on both sides. */
+export const DELEGATED_BRANCH_PREFIX = "t3code/delegated/";
 
 /** `cwd` has no commit to hand off. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
@@ -197,9 +202,14 @@ export class HandoffGit extends Context.Service<
       readonly outDir: string;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
-      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
+      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd" | "from">>;
       /** Leaves uncommitted work out, as a subagent's own worktree starts from the commit alone. */
       readonly committedOnly?: boolean;
+      /**
+       * Makes uncommitted work ordinary commits on the tip, what is staged before the rest, for
+       * `importBranch`.
+       */
+      readonly asCommits?: boolean;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Packages a folder that is no checkout itself, or one with checkouts in it: each checkout
@@ -1374,18 +1384,29 @@ const make = Effect.gen(function* () {
       readonly snapshot: string;
       readonly remote: string | null;
     },
-    extra: Pick<HandoffExtra, "branch" | "cwd">,
+    extra: Pick<HandoffExtra, "branch" | "cwd" | "from">,
     indexName: string,
   ) {
     const nothing: HandoffExtra = { ...extra, commit: null, uncommitted: false };
     const { cwd, branch } = extra;
     if (cwd === undefined) {
-      const ref = `refs/heads/${branch}`;
+      const ref = `refs/heads/${extra.from ?? branch}`;
       const found = yield* git(main.topLevel, ["rev-parse", "--verify", "--quiet", ref], {
         allowNonZeroExit: true,
       });
-      if (found.exitCode !== 0) return { ...nothing, left: "The branch no longer exists here." };
+      if (found.exitCode !== 0) {
+        // A subagent that changed nothing never had one, and a merged one is often deleted.
+        return extra.from !== undefined
+          ? nothing
+          : { ...nothing, left: "The branch no longer exists here." };
+      }
       const commit = found.stdout.trim();
+      if (
+        extra.from !== undefined &&
+        (yield* ok(main.topLevel, ["merge-base", "--is-ancestor", commit, main.snapshot]))
+      ) {
+        return nothing;
+      }
       const lfs = yield* requireLfsOnRemote(main.topLevel, commit, main.remote, [commit]);
       return { ...nothing, commit, lfs };
     }
@@ -1461,15 +1482,25 @@ const make = Effect.gen(function* () {
     const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const packNoHooksEnv = yield* noHooksEnvFor(topLevel);
     const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
-    const { snapshot, staged, indexTree, tree, tipTree } = yield* input.committedOnly === true
-      ? snapshotCommit(topLevel, tip, `T3 Code handoff ${input.handoffId}`, packNoHooksEnv)
-      : snapshotWorkingTree({
-          topLevel,
-          tip,
-          indexPath,
-          message: `T3 Code handoff ${input.handoffId}`,
-          env: packNoHooksEnv,
-        });
+    const message = `T3 Code handoff ${input.handoffId}`;
+    const clean = snapshotCommit(topLevel, tip, message, packNoHooksEnv);
+    const { snapshot, staged, indexTree, tree, tipTree } =
+      input.committedOnly === true
+        ? yield* clean
+        : yield* snapshotWorkingTree({
+            topLevel,
+            tip,
+            indexPath,
+            message: input.asCommits === true ? "Uncommitted work of a subagent" : message,
+            extra: input.asCommits === true,
+            env: packNoHooksEnv,
+          }).pipe(
+            // Git refuses a bundle without a commit of its own, as one of a pushed tip would be.
+            Effect.filterOrElse(
+              (taken) => taken.snapshot !== tip,
+              () => clean,
+            ),
+          );
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
     const baseRemote = yield* readFirstRemote(topLevel, [
       "origin",
@@ -2075,33 +2106,41 @@ const make = Effect.gen(function* () {
           ],
           { env },
         );
-        const lineage = yield* out(repoRoot, ["rev-list", "--parents", "-n", "1", fetched]);
-        if (lineage !== `${input.snapshot} ${input.tip}`) {
+        const [snapshot, parent, snapshotTree, tipTree] = (yield* out(repoRoot, [
+          "rev-parse",
+          fetched,
+          `${fetched}^`,
+          `${fetched}^{tree}`,
+          `${input.tip}^{tree}`,
+        ])).split(/\r?\n/);
+        const holds = (ancestor: string, descendant: string) =>
+          ok(repoRoot, ["merge-base", "--is-ancestor", ancestor, descendant]);
+        if (snapshot !== input.snapshot || !(yield* holds(input.tip, input.snapshot))) {
           return yield* new HandoffGitStepError({
             step: "fetch",
             detail: "The bundle does not hold the work it was sent with.",
           });
         }
-        const trees = yield* out(repoRoot, [
-          "rev-parse",
-          `${input.tip}^{tree}`,
-          `${input.snapshot}^{tree}`,
-        ]);
-        const [tipTree, snapshotTree] = trees.split(/\r?\n/);
-        const uncommitted = tipTree !== snapshotTree;
+        const uncommitted = parent !== input.tip || snapshotTree !== tipTree;
         const commit = uncommitted ? input.snapshot : input.tip;
-        if (yield* ok(repoRoot, ["merge-base", "--is-ancestor", commit, "HEAD"]))
-          return { branch: null, commit, uncommitted };
+        if (yield* holds(commit, "HEAD")) return { branch: null, commit, uncommitted };
         const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
           allowNonZeroExit: true,
         });
         if (existing.exitCode === 0) {
+          const there = existing.stdout.trim();
+          // Packing the same uncommitted work again gives its commit another id.
+          const [had, has] = (yield* out(repoRoot, [
+            "rev-parse",
+            `${there}^{tree}`,
+            `${commit}^{tree}`,
+          ])).split(/\r?\n/);
           // The name is this work's own, so a branch elsewhere is one the user moved since.
-          if (existing.stdout.trim() !== commit)
+          if (there !== commit && !(had === has && (yield* holds(input.tip, there))))
             return yield* new HandoffBranchDivergedError({ branch: input.branch });
-        } else {
-          yield* git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, ""], { env });
+          return { branch: input.branch, commit: there, uncommitted };
         }
+        yield* git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, ""], { env });
         return { branch: input.branch, commit, uncommitted };
       }).pipe(
         Effect.ensuring(

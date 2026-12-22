@@ -1018,62 +1018,26 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
         const work = yield* DelegatedWork.DelegatedWork;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        if (input.action === "collect") {
-          const thread =
-            input.threadId === undefined
-              ? null
-              : yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(unavailable));
-          if (thread === null || thread.deletedAt !== null || thread.worktreePath === null)
-            return yield* invalid("That thread has no checkout of its own here.");
-          return {
-            work: yield* work.offer({
-              cwd: thread.worktreePath,
-              workId: input.workId,
-              uploadOwner,
-            }),
-          };
+        const { action, projectId, workId, bundle, threadId, runId } = input;
+        if (action === "collect") {
+          if (threadId === undefined || runId === undefined)
+            return yield* invalid("Pass threadId and runId.");
+          return { work: yield* work.offer({ threadId, runId, workId, uploadOwner }) };
         }
-        const projects = yield* access;
-        const project =
-          input.projectId === undefined
-            ? undefined
-            : yield* projects
-                .getById(input.projectId)
-                .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
-        if (project === undefined) return yield* invalid("The project was not found.");
-        if (input.action === "discard") {
-          if (input.worktreePath === undefined) return yield* invalid("Pass worktreePath.");
-          const worktreePath = yield* projectWorktreePath(
-            project.workspaceRoot,
-            input.worktreePath,
-          );
-          // Only the checkout this work was prepared in, never another of the project's.
-          const git = yield* GitVcsDriver.GitVcsDriver;
-          const branch = yield* git
-            .readCurrentBranch(worktreePath)
-            .pipe(Effect.orElseSucceed(() => null));
-          if (branch !== DelegatedWork.delegatedBranch(input.workId))
-            return yield* invalid("That checkout was not prepared for this work.");
-          yield* work.discard({
-            repoRoot: project.workspaceRoot,
-            worktreePath,
-            workId: input.workId,
-          });
+        if (projectId === undefined) return yield* invalid("Pass projectId.");
+        const linkOrigin = callerLinkOrigin(yield* loadCaller());
+        if (action === "discard") {
+          yield* work.discard({ projectId, workId });
           return {};
         }
-        if (input.bundle === undefined) return yield* invalid("Pass bundle.");
-        const linkOrigin = callerLinkOrigin(yield* loadCaller());
-        const handoffs = yield* HandoffImport.HandoffImport;
-        const prepared = yield* handoffs.applyBundle({
-          projectId: project.id,
-          repoRoot: project.workspaceRoot,
-          handoffId: input.workId,
-          fenced: linkOrigin === undefined || linkOriginIsFenced(linkOrigin),
+        if (bundle === undefined) return yield* invalid("Pass bundle.");
+        return yield* work.prepare({
+          projectId,
+          workId,
+          bundle,
           uploadOwner,
-          bundle: { ...input.bundle, branch: DelegatedWork.delegatedBranch(input.workId) },
+          fenced: linkOrigin === undefined || linkOriginIsFenced(linkOrigin),
         });
-        return { worktreePath: prepared.worktreePath };
       }),
   ),
   t3_project_list: McpToolAccess.reads((input) =>

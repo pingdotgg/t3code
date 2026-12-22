@@ -520,7 +520,7 @@ export function startAutoPlacementRebalance(): () => void {
     lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
-      lastTryOf.set(scopedThreadKey(ref), now);
+      lastTryOf.set(scopedThreadKey(ref), Date.now());
       const listed = await listMoveTargets(ref);
       if (!listed.ok) continue;
       const eligible = eligibleMigrationTargets(listed.value, {

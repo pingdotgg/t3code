@@ -377,6 +377,8 @@ export const LoadBalancingWeights = Schema.Record(
 export const AutoPlacement = Schema.Struct({
   enabled: Schema.Boolean,
   weights: LoadBalancingWeights,
+  /** When the user last changed it, in epoch milliseconds, so the newest of several apps wins; 0 before any app wrote it. */
+  changedAt: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
 });
 export type AutoPlacement = typeof AutoPlacement.Type;
 
@@ -1626,7 +1628,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Copied here by the user's web or desktop app, so it holds while no app is open. */
   autoPlacement: AutoPlacement.pipe(
-    Schema.withDecodingDefault(Effect.succeed({ enabled: false, weights: {} })),
+    Schema.withDecodingDefault(Effect.succeed({ enabled: false, weights: {}, changedAt: 0 })),
   ),
   /** Ordered model lists a thread tagged `placement:<id>` is scheduled across. */
   placementProfiles: PlacementProfiles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),

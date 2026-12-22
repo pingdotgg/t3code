@@ -312,9 +312,12 @@ const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   RemoteDelegation.layer,
   ThreadHandoff.layer,
-  HandoffImport.layer,
   ThreadIssueService.layer,
-).pipe(Layer.provideMerge(DelegatedWork.layer), Layer.provideMerge(layerPeerForwarding));
+).pipe(
+  Layer.provideMerge(DelegatedWork.layer),
+  Layer.provideMerge(HandoffImport.layer),
+  Layer.provideMerge(layerPeerForwarding),
+);
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),

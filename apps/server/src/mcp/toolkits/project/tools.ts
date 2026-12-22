@@ -270,15 +270,15 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
 const DelegatedWorkTool = Tool.make("t3_delegated_work", {
   ...shared,
   description:
-    "Carries the git work of a linked environment's subagent. prepare: a new worktree from an uploaded bundle. discard: removes one no thread took. collect: a thread's commits as a bundle to download.",
+    "Carries the git work of a linked environment's subagent. prepare: a worktree from an uploaded bundle. discard: removes one no thread took. collect: what a thread did up to a run's end, as a bundle to download.",
   parameters: Schema.Struct({
     action: Schema.Literals(["prepare", "discard", "collect"]),
     projectId: Schema.optional(ProjectId),
     /** Names the work, so its checkout and refs are its own. */
     workId: Schema.String.check(Schema.isPattern(/^[a-z0-9]{8,64}$/)),
     bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
-    worktreePath: Schema.optional(TrimmedNonEmptyString),
     threadId: Schema.optional(ThreadId),
+    runId: Schema.optional(RunId),
   }),
   success: Schema.Struct({
     worktreePath: Schema.optional(TrimmedNonEmptyString),
@@ -291,13 +291,7 @@ const DelegatedWorkTool = Tool.make("t3_delegated_work", {
       }),
     ),
   }),
-  dependencies: [
-    ...shared.dependencies,
-    HandoffImport.HandoffImport,
-    DelegatedWork.DelegatedWork,
-    GitVcsDriver.GitVcsDriver,
-    FileSystem.FileSystem,
-  ],
+  dependencies: [...shared.dependencies, DelegatedWork.DelegatedWork],
 })
   .annotate(Tool.Destructive, true)
   // RemoteDelegation calls this over a link; nothing else is offered it.

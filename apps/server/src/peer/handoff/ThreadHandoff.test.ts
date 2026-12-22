@@ -81,6 +81,8 @@ import {
 } from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
+import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
+import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
@@ -347,15 +349,14 @@ const serveBox = (
         ),
       ),
       Layer.provide(
-        Layer.merge(
-          HandoffImport.layer,
-          DelegatedWork.layer.pipe(
-            Layer.provide(PeerForwarding.layer),
-            Layer.provide(layerBoxPeerLinks),
-            Layer.provide(layerBoxEnv),
-            Layer.provide(FetchHttpClient.layer),
-          ),
-        ).pipe(Layer.provide(HandoffGit.layer)),
+        DelegatedWork.layer.pipe(
+          Layer.provide(PeerForwarding.layer),
+          Layer.provide(layerBoxPeerLinks),
+          Layer.provide(layerBoxEnv),
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provideMerge(HandoffImport.layer),
+          Layer.provide(HandoffGit.layer),
+        ),
       ),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
@@ -411,7 +412,7 @@ const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
-  lostImportReplies?: Ref.Ref<number>,
+  lostReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
   taskFolder?: TaskFolder,
@@ -439,7 +440,7 @@ const makeLaptop = (
       Layer.build,
     );
     const forwarding =
-      lostImportReplies === undefined
+      lostReplies === undefined
         ? PeerForwarding.layer
         : Layer.effect(
             PeerForwarding.PeerForwarding,
@@ -450,10 +451,8 @@ const makeLaptop = (
                 call: (scope, tool, environmentId, input) =>
                   peer.call(scope, tool, environmentId, input).pipe(
                     Effect.tap(() =>
-                      tool.name === "t3_thread_import"
-                        ? Ref.getAndUpdate(lostImportReplies, (count) =>
-                            Math.max(0, count - 1),
-                          ).pipe(
+                      tool.name === "t3_thread_import" || tool.name === "t3_thread_launch"
+                        ? Ref.getAndUpdate(lostReplies, (count) => Math.max(0, count - 1)).pipe(
                             Effect.flatMap((count) =>
                               count > 0
                                 ? Effect.fail(
@@ -532,6 +531,7 @@ const makeLaptop = (
       ThreadHandoff.layer,
       RemoteDelegation.layer.pipe(
         Layer.provide(DelegatedWork.layer),
+        Layer.provide(HandoffImport.layer),
         Layer.provide(AssetSigner.layer),
         Layer.provide(layerHost(0.9)),
       ),
@@ -593,6 +593,7 @@ const makeLaptop = (
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
       delegation: Context.get(here, RemoteDelegation.RemoteDelegation),
+      forwarding: Context.get(here, PeerForwarding.PeerForwarding),
       config: Context.get(core, ServerConfig.ServerConfig),
     };
   });
@@ -3019,7 +3020,8 @@ it.effect(
           { ...box, capabilities: { ...box.capabilities, delegatedWork: true } },
           Deferred.await(worked),
         );
-        const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+        const lost = yield* Ref.make(1);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never, lost);
         yield* linkTo(a.links, b, "full-access");
         // The parent is on a commit no remote has, with an edit it has not committed.
         yield* fileSystem.writeFileString(path.join(laptopRepo, "parent.ts"), "export {};\n");
@@ -3032,28 +3034,44 @@ it.effect(
           projection.providerTurns.some((turn) => turn.status === "running"),
         );
 
-        yield* a.settings.updateSettings({ autoPlacement: { enabled: true, weights: {} } });
+        yield* a.settings.updateSettings({
+          autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+        });
+        const scope: McpInvocationContext.McpThreadInvocationScope = {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session:laptop",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        };
         const send = (task: string) =>
           a.delegation.delegateToLeastBusy(
-            {
-              environmentId: laptop.environmentId,
-              requestNamespace: "test",
-              thread: {
-                threadId,
-                providerSessionId: "session:laptop",
-                providerInstanceId: modelSelection.instanceId,
-              },
-              client: undefined,
-              capabilities: new Set(["orchestration"]),
-              issuedAt: 0,
-            },
+            scope,
             { task, isolation: "worktree", clientRequestId: task },
-            { modelSelection },
+            {
+              runs: { modelSelection },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+            },
           );
         expect(yield* send("Follow the notes in ~/notes.md.")).toBeNull();
-        const { taskId } = (yield* send("Fix it."))!;
-        // A retry finds the task it started instead of choosing a machine again.
-        expect(yield* send("Fix it.")).toEqual({ taskId });
+        // The launch arrives and its reply is lost. Repeats, even two at once and with Auto off
+        // since, find the subagent it started.
+        expect((yield* Effect.flip(send("Fix it."))).code).toBe("orchestration_error");
+        yield* a.settings.updateSettings({
+          autoPlacement: { enabled: false, weights: {}, changedAt: 2 },
+        });
+        const [first, second] = yield* Effect.all([send("Fix it."), send("Fix it.")], {
+          concurrency: "unbounded",
+        });
+        const { taskId } = first!;
+        expect(second).toEqual({ taskId });
+        expect((yield* b.orchestrator.getShellSnapshot()).threads).toHaveLength(1);
         const taskOf = (projection: OrchestrationV2ThreadProjection) =>
           projection.subagents.find((task) => task.id === taskId);
         const child = taskOf(yield* a.orchestrator.getThreadProjection(threadId))!.remoteChild!;
@@ -3080,6 +3098,28 @@ it.effect(
         expect(yield* git(laptopRepo, ["log", "--format=%s", `HEAD..${child.returnBranch}`])).toBe(
           "child: fix\n",
         );
+        // Once the thread there goes on, its checkout no longer holds this answer's work alone.
+        yield* b.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:follow-up"),
+          threadId: child.threadId,
+          messageId: MessageId.make("message:follow-up"),
+          text: "Now something else.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(b.orchestrator, child.threadId, ({ runs }) => runs[1]?.startedAt != null);
+        const collected = yield* a.forwarding
+          .call(scope, ProjectToolkit.tools.t3_delegated_work, box.environmentId, {
+            action: "collect",
+            threadId: child.threadId,
+            runId: child.runId!,
+            workId: "0123456789abcdef",
+          })
+          .pipe(Effect.flip);
+        expect(collected.message).toContain("went on with a later message");
         // The parent's own checkout is untouched.
         expect((yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
         expect(yield* git(laptopRepo, ["status", "--porcelain"])).toBe("?? draft.ts\n");

@@ -80,6 +80,9 @@ const NOTHING_SENT =
 const OUTCOME_UNKNOWN =
   "The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.";
 
+/** A call that failed before its request left, so it cannot have run there. */
+export class PeerCallNotSent extends OrchestratorMcpFailure {}
+
 /**
  * A lost transport, as the agent that asked hears it: what kind of failure it
  * was, whether the call can have run there, and whether to retry. All stay
@@ -88,12 +91,12 @@ const OUTCOME_UNKNOWN =
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
-    new OrchestratorMcpFailure({
+    new PeerCallNotSent({
       code: "orchestration_error",
       message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
     }),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
+  sessionNotStarted: new PeerCallNotSent({
     code: "orchestration_error",
     message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
   }),
@@ -104,7 +107,7 @@ export const transportFailure = {
   }),
   /** A 5xx is mostly a tunnel or proxy speaking for a peer behind it, such as Cloudflare's 524. */
   gateway: (status: number, toolRequestSent: boolean) =>
-    new OrchestratorMcpFailure({
+    new (toolRequestSent ? OrchestratorMcpFailure : PeerCallNotSent)({
       code: "orchestration_error",
       message: `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long. ${toolRequestSent ? OUTCOME_UNKNOWN : NOTHING_SENT}`,
     }),

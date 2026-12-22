@@ -144,15 +144,14 @@ const layerProjectAndGit = Layer.mergeAll(
   SourceControlProviderRegistry.layer,
   ProviderInstallationGate.layer,
   Layer.fresh(HandoffImport.layer),
-  Layer.fresh(DelegatedWork.layer.pipe(Layer.provide(AssetSigner.layer))),
 ).pipe(Layer.provideMerge(layerVcsDerived));
 
 const layerWorkspaceServices = Layer.mergeAll(
-  ProjectService.layer,
+  Layer.fresh(DelegatedWork.layer.pipe(Layer.provide(AssetSigner.layer))),
   SourceControlRepositoryService.layer,
   TextGeneration.layer,
   Layer.fresh(TaskFolders.layer),
-).pipe(Layer.provideMerge(layerProjectAndGit));
+).pipe(Layer.provideMerge(ProjectService.layer), Layer.provideMerge(layerProjectAndGit));
 
 const layerProjectOrchestration = Layer.mergeAll(
   ProjectCloneTracker.layer,

@@ -652,14 +652,15 @@ const make = Effect.gen(function* () {
     extras: ReadonlyArray<HandoffGit.HandoffExtra>,
   ) => {
     if (listed.length === 0 && extras.length === 0) return [];
-    const work = new Map(extras.map((extra) => [extra.cwd, extra]));
+    const work = new Map(extras.map((extra) => [extra.cwd ?? extra.from, extra]));
     let budget = MAX_SUBAGENT_REPORTS_CHARS;
     let listing = 0;
     let unfit = 0;
     const sections: Array<string> = [];
     // Newest first: when there are too many to carry in full, the older ones keep one line.
     for (const { subagent, child, last } of listed.toReversed()) {
-      const moved = child?.worktreePath == null ? undefined : work.get(child.worktreePath);
+      const source = child?.worktreePath ?? subagent.remoteChild?.returnBranch;
+      const moved = source === undefined ? undefined : work.get(source);
       const heading = `${(subagent.title ?? child?.title ?? "Subagent").slice(0, 200)} (${subagent.status})`;
       const where = checkoutReport(moved);
       const task = subagent.prompt.trim();
@@ -1058,6 +1059,13 @@ const make = Effect.gen(function* () {
       const requested = [
         ...(thread.movedSubagentBranches ?? []).map((branch) => ({ branch })),
         ...[...checkouts].map(([cwd, branch]) => ({ cwd, branch })),
+        // What subagents in linked environments sent back is on branches of its own here.
+        ...subagents.listed.toReversed().flatMap(({ subagent }, index) => {
+          const from = subagent.result === null ? undefined : subagent.remoteChild?.returnBranch;
+          return from === undefined
+            ? []
+            : [{ from, branch: movedBranch(handoff.handoffId, checkouts.size + index, from) }];
+        }),
       ];
       // The saved bundle can outlive its checkout. Only extra branches need commit ids
       // missing from the saved state. Confirm those moves before rebuilding their bundle.

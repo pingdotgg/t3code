@@ -21,7 +21,9 @@ import {
   type ProjectId,
   type ProviderInstanceId,
   ProviderDriverKind,
+  type ProviderInteractionMode,
   type RunId,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -30,9 +32,9 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -68,6 +70,7 @@ import {
   remoteQuestionPrefix,
 } from "./remoteQuestion.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { PeerCallNotSent } from "./PeerMcpClient.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -76,6 +79,12 @@ const PENDING_WAIT_MS = 15 * 1_000;
 const FOLLOW_MAX_BACKOFF = Duration.minutes(5);
 /** A follower that hits this many defects in a row fails its task instead of retrying. */
 const FOLLOW_MAX_DEFECTS = 3;
+/** An answer waits for its work at most this many tries, then comes without it. */
+const COLLECT_MAX_RETRIES = 4;
+/** A machine Auto picked that is not ready by then leaves the task here. */
+const PLACED_PREPARE_TIMEOUT = Duration.seconds(60);
+/** How many choices of Auto are kept for a caller that repeats its request. */
+const MAX_REMEMBERED_PLACEMENTS = 200;
 /** How a follower retries; tests step it by hand. */
 export const FollowRetrySchedule = Context.Reference<Schedule.Schedule<unknown>>(
   "t3/peer/RemoteDelegation/FollowRetrySchedule",
@@ -99,6 +108,15 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   failureMode: "return",
 });
 
+/** What a task Auto places would run here, and so runs there. */
+interface PlacedRun {
+  readonly runs:
+    | { readonly placementProfile: string }
+    | { readonly modelSelection: ModelSelection };
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+}
+
 type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
   readonly environmentId: EnvironmentId;
 };
@@ -112,6 +130,11 @@ type RemoteTarget = NonNullable<OrchestratorMcpDelegateTaskInput["target"]> & {
 export class RemoteDelegation extends Context.Service<
   RemoteDelegation,
   {
+    /** The task an earlier call with this `clientRequestId` started in a linked environment. */
+    readonly accepted: (
+      scope: ThreadScope,
+      clientRequestId: string | undefined,
+    ) => Effect.Effect<{ readonly taskId: NodeId } | null>;
     readonly delegate: (
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
@@ -123,8 +146,7 @@ export class RemoteDelegation extends Context.Service<
     readonly delegateToLeastBusy: (
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput,
-      /** What the task would run here. */
-      runs: { readonly placementProfile: string } | { readonly modelSelection: ModelSelection },
+      run: PlacedRun,
     ) => Effect.Effect<{ readonly taskId: NodeId } | null, OrchestratorMcpFailure>;
     /**
      * A `t3_thread_send` there that started or queued a run on the thread of
@@ -183,12 +205,18 @@ const isFinal = (error: OrchestratorMcpFailure) =>
   error.code === "run_not_found";
 
 /** Failures that leave a thread possibly running there; after any other launch failure none is. */
-const mayHaveLaunched = (error: OrchestratorMcpFailure) => error.code === "orchestration_error";
+const mayHaveLaunched = (error: OrchestratorMcpFailure) =>
+  // oxlint-disable-next-line effecttsgo/instance-of-schema -- a subclass without a schema of its own
+  error.code === "orchestration_error" && !(error instanceof PeerCallNotSent);
 
 const remoteDelegateCommandId = (scope: ThreadScope, key: string) =>
   CommandId.make(
     `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
   );
+
+/** The same for a repeated request, so it finds the checkout the first one prepared. */
+const workIdFor = (scope: ThreadScope, key: string) =>
+  canonicalJsonDigest([scope.environmentId, remoteDelegateCommandId(scope, key)]);
 
 const make = Effect.gen(function* () {
   const chooseLeastBusy = yield* LeastBusyMachine.make;
@@ -208,6 +236,8 @@ const make = Effect.gen(function* () {
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
   const resultLocks = yield* KeyedLock.make<string>();
+  // Two calls with one `clientRequestId` would each start a task before either is recorded.
+  const starting = yield* KeyedLock.make<CommandId>();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -329,6 +359,7 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     projectId: ProjectId,
     parent: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
+    workId: string,
   ) {
     const supported = yield* links.resolve(environmentId).pipe(
       Effect.map((peer) => peer.capabilities.delegatedWork === true),
@@ -336,7 +367,6 @@ const make = Effect.gen(function* () {
     );
     const cwd = supported ? yield* checkoutOf(parent) : undefined;
     if (cwd === undefined) return undefined;
-    const workId = yield* newWorkId;
     const bundle = yield* delegatedWork.send(scope, environmentId, { cwd, workId });
     const { worktreePath } = yield* forwarding.call(
       scope,
@@ -344,28 +374,35 @@ const make = Effect.gen(function* () {
       environmentId,
       { action: "prepare", projectId, workId, bundle },
     );
-    if (worktreePath === undefined) return undefined;
-    return {
-      branch: DelegatedWork.delegatedBranch(workId),
-      worktreePath,
-      discard: forwarding
-        .call(scope, ProjectToolkit.tools.t3_delegated_work, environmentId, {
-          action: "discard",
-          projectId,
-          workId,
-          worktreePath,
-        })
-        .pipe(Effect.ignoreCause({ log: true })),
-    };
+    return worktreePath === undefined
+      ? undefined
+      : { branch: DelegatedWork.delegatedBranch(workId), worktreePath };
   });
+
+  /** Removes what `prepareCheckout` made there. The other side keeps one a thread works in. */
+  const discardCheckout = (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    projectId: ProjectId,
+    workId: string,
+  ) =>
+    forwarding
+      .call(scope, ProjectToolkit.tools.t3_delegated_work, environmentId, {
+        action: "discard",
+        projectId,
+        workId,
+      })
+      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(followers), Effect.asVoid);
 
   /**
    * Brings the commits of a task's thread there onto its branch here, and says so for the
-   * agent. Work that can never come over stays there and is named; anything else is retried.
+   * agent. Work that does not come over stays there and is named: the answer never waits for it
+   * longer than a few tries.
    */
   const bringWorkBack = Effect.fn("RemoteDelegation.bringWorkBack")(function* (
     scope: ThreadScope,
     remote: OrchestrationV2RemoteTaskChild,
+    runId: RunId,
     parent: Pick<OrchestrationV2ThreadProjection["thread"], "worktreePath" | "projectId">,
   ) {
     if (remote.returnBranch === undefined) return undefined;
@@ -377,7 +414,7 @@ const make = Effect.gen(function* () {
         scope,
         ProjectToolkit.tools.t3_delegated_work,
         remote.environmentId,
-        { action: "collect", threadId: remote.threadId, workId },
+        { action: "collect", threadId: remote.threadId, runId, workId },
       );
       if (work === undefined) return undefined;
       const { branch, uncommitted } = yield* delegatedWork
@@ -396,12 +433,15 @@ const make = Effect.gen(function* () {
         uncommitted ? " The last commit there holds what it left uncommitted." : ""
       }`;
     }).pipe(
-      Effect.catchIf(
-        (error) => error.code === "invalid_request",
-        (error) =>
-          Effect.succeed(
-            `Its work could not be brought here and is still in ${remote.label}: ${error.message}`,
-          ),
+      Effect.retry({
+        schedule: followRetry,
+        times: COLLECT_MAX_RETRIES,
+        while: (error) => error.code === "orchestration_error",
+      }),
+      Effect.catch((error) =>
+        Effect.succeed(
+          `Its work was not brought here and is still in ${remote.label}, in the checkout of thread ${remote.threadId}: ${error.message}`,
+        ),
       ),
     );
   });
@@ -457,11 +497,13 @@ const make = Effect.gen(function* () {
     return { instanceId, model, ...(options === undefined ? {} : { options }) };
   });
 
-  const launchThere = Effect.fn("RemoteDelegation.launchThere")(function* (
+  /** Everything a launch there needs. No thread has started when this fails. */
+  const prepareLaunch = Effect.fn("RemoteDelegation.prepareLaunch")(function* (
     scope: ThreadScope,
     input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
+    key: string,
     /** Set when Auto picked the machine: the task starts from this thread's commit or not there. */
-    placedInProject?: ProjectId,
+    placed?: PlacedRun & { readonly projectId: ProjectId },
   ) {
     const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
       Effect.mapError(
@@ -486,7 +528,6 @@ const make = Effect.gen(function* () {
         message: "Delegated tasks require an active run owned by this MCP provider session.",
       });
     }
-    const parentNodeId = parentRun.rootNodeId;
     const { target } = input;
     // A profile is resolved there, by the scheduler that places and later moves the
     // thread: its accounts and their state are that environment's, not this one's.
@@ -495,6 +536,7 @@ const make = Effect.gen(function* () {
         ? undefined
         : input.placementProfile;
     if (
+      placed === undefined &&
       placementProfile !== undefined &&
       (target.driverKind !== undefined ||
         target.providerInstanceId !== undefined ||
@@ -506,61 +548,86 @@ const make = Effect.gen(function* () {
           "Pass `placementProfile` or `target.model`, not both: a profile picks the model, a target pins one.",
       });
     }
-    const modelSelection =
-      placementProfile === undefined
-        ? yield* remoteModelSelection(scope, parent.thread, target)
-        : undefined;
+    const runs =
+      placed?.runs ??
+      (placementProfile === undefined
+        ? { modelSelection: yield* remoteModelSelection(scope, parent.thread, target) }
+        : { placementProfile });
     // Modes asked for are checked against this thread. Omitted ones are left
     // to the other side, which inherits this thread's modes capped by the
     // link's access, so a narrower link still takes the task.
     const runtimeMode =
-      input.runtimeMode === undefined || input.runtimeMode === "inherit"
+      placed?.runtimeMode ??
+      (input.runtimeMode === undefined || input.runtimeMode === "inherit"
         ? undefined
-        : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+        : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode));
     const interactionMode =
-      input.interactionMode === undefined || input.interactionMode === "inherit"
+      placed?.interactionMode ??
+      (input.interactionMode === undefined || input.interactionMode === "inherit"
         ? undefined
-        : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
+        : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode));
     const projectId =
-      placedInProject ??
+      placed?.projectId ??
       (yield* resolveRemoteProject(
         scope,
         target.environmentId,
         parent.thread.projectId,
         target.projectId,
       ));
-    // One key for the launch there and the record here, so a retry finds both.
-    // Both are scoped to the provider session, as every key a caller passes is:
-    // the forwarder scopes the launch's, and the record's names it.
-    const key = input.clientRequestId ?? (yield* random.uuidV4());
-    const task = taskPrompt(input);
     const title = input.title ?? parent.thread.title;
-    const commandId = remoteDelegateCommandId(scope, key);
+    const workId = workIdFor(scope, key);
     // Another project there may hold another repository, which the commit here is not part of.
     const checkout =
-      input.isolation === "worktree" &&
-      target.projectId === undefined &&
-      !(yield* threads.hasReceipt(commandId))
-        ? yield* prepareCheckout(scope, target.environmentId, projectId, parent.thread).pipe(
-            placedInProject === undefined
-              ? identity
-              : Effect.mapError(
-                  (error) =>
-                    new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
-                ),
-          )
+      input.isolation === "worktree" && target.projectId === undefined
+        ? yield* prepareCheckout(scope, target.environmentId, projectId, parent.thread, workId)
         : undefined;
-    if (placedInProject !== undefined && checkout === undefined) {
+    if (placed !== undefined && checkout === undefined) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
         message: "That machine cannot start from this thread's commit.",
       });
     }
+    return {
+      parent: parent.thread,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId,
+      projectId,
+      title,
+      runs,
+      runtimeMode,
+      interactionMode,
+      checkout,
+    };
+  });
+
+  /** Launches what `prepareLaunch` made ready, records the task here and follows it. */
+  const launchPrepared = Effect.fn("RemoteDelegation.launchPrepared")(function* (
+    scope: ThreadScope,
+    input: OrchestratorMcpDelegateTaskInput & { readonly target: RemoteTarget },
+    // One key for the launch there and the record here, so a retry finds both.
+    // Both are scoped to the provider session, as every key a caller passes is:
+    // the forwarder scopes the launch's, and the record's names it.
+    key: string,
+    {
+      parent,
+      parentRunId,
+      parentNodeId,
+      projectId,
+      title,
+      runs,
+      runtimeMode,
+      interactionMode,
+      checkout,
+    }: Effect.Success<ReturnType<typeof prepareLaunch>>,
+  ) {
+    const { target } = input;
+    const task = taskPrompt(input);
+    const commandId = remoteDelegateCommandId(scope, key);
     const launched = yield* forwarding
       .call(scope, ProjectToolkit.tools.t3_thread_launch, target.environmentId, {
         projectId,
         title,
-        ...(modelSelection === undefined ? { placementProfile } : { modelSelection }),
+        ...runs,
         ...(runtimeMode === undefined ? {} : { runtimeMode }),
         ...(interactionMode === undefined ? {} : { interactionMode }),
         // Without a checkout prepared there, a worktree branches from the peer project's default
@@ -581,12 +648,11 @@ const make = Effect.gen(function* () {
         // The thread there shows it is this thread's subagent, with a way back.
         delegatedFrom: {
           environmentId: hereId,
-          threadId: parent.thread.id,
-          title: parent.thread.title,
+          threadId: parent.id,
+          title: parent.title,
         },
       })
       .pipe(
-        Effect.tapError(() => checkout?.discard ?? Effect.void),
         Effect.catchIf(
           (error) =>
             input.isolation === "worktree" &&
@@ -617,7 +683,7 @@ const make = Effect.gen(function* () {
         type: "delegated_task.remote.request",
         commandId,
         parentThreadId: scope.thread.threadId,
-        parentRunId: parentRun.id,
+        parentRunId,
         parentNodeId,
         task,
         ...(input.title === undefined ? {} : { title: input.title }),
@@ -675,14 +741,47 @@ const make = Effect.gen(function* () {
     return { taskId };
   });
 
-  const delegate: RemoteDelegation["Service"]["delegate"] = (scope, input) =>
-    launchThere(scope, input);
+  const accepted: RemoteDelegation["Service"]["accepted"] = Effect.fn("RemoteDelegation.accepted")(
+    function* (scope, clientRequestId) {
+      if (clientRequestId === undefined) return null;
+      const commandId = remoteDelegateCommandId(scope, clientRequestId);
+      return (yield* threads.hasReceipt(commandId))
+        ? { taskId: IdAllocator.derive.delegatedTaskNode({ commandId }) }
+        : null;
+    },
+  );
+
+  const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
+    function* (scope, input) {
+      const key = input.clientRequestId ?? (yield* random.uuidV4());
+      return yield* starting.withLock(
+        remoteDelegateCommandId(scope, key),
+        Effect.gen(function* () {
+          const before = yield* accepted(scope, input.clientRequestId);
+          if (before !== null) return before;
+          const prepared = yield* prepareLaunch(scope, input, key);
+          return yield* launchPrepared(scope, input, key, prepared).pipe(
+            Effect.tapError((error) =>
+              prepared.checkout === undefined || mayHaveLaunched(error)
+                ? Effect.void
+                : discardCheckout(
+                    scope,
+                    input.target.environmentId,
+                    prepared.projectId,
+                    workIdFor(scope, key),
+                  ),
+            ),
+          );
+        }),
+      );
+    },
+  );
 
   /** Whether the environment can start a task the way it would run here now. */
   const canRunThere = Effect.fn("RemoteDelegation.canRunThere")(function* (
     scope: ThreadScope,
     environmentId: EnvironmentId,
-    runs: Parameters<RemoteDelegation["Service"]["delegateToLeastBusy"]>[2],
+    runs: PlacedRun["runs"],
   ) {
     const { providers, placement } = yield* forwarding.call(
       scope,
@@ -702,69 +801,106 @@ const make = Effect.gen(function* () {
         ) === true;
   });
 
+  /**
+   * Where Auto put the tasks of recent requests, null for here. A caller that lost the reply
+   * repeats its request, and the choice may fall elsewhere by then. `launching` marks one whose
+   * launch may have reached that machine, so the task cannot run anywhere else.
+   */
+  const placements = new Map<
+    CommandId,
+    {
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+      readonly release: Effect.Effect<void>;
+      launching: boolean;
+    } | null
+  >();
+
   const delegateToLeastBusy: RemoteDelegation["Service"]["delegateToLeastBusy"] = Effect.fn(
     "RemoteDelegation.delegateToLeastBusy",
-  )(function* (scope, input, runs) {
+  )(function* (scope, input, run) {
+    // Below full access the subagent stops for approvals, which are not shown here.
+    if (run.runtimeMode !== "full-access") return null;
     const key = input.clientRequestId ?? (yield* random.uuidV4());
     const commandId = remoteDelegateCommandId(scope, key);
-    // A retry gets the task it started, wherever the choice would fall now.
-    if (yield* threads.hasReceipt(commandId))
-      return { taskId: IdAllocator.derive.delegatedTaskNode({ commandId }) };
-    const { thread } = yield* threads
-      .getThreadRecords(scope.thread.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new OrchestratorMcpFailure({ code: "thread_not_found", message: error.message }),
-        ),
-      );
-    const placed = yield* chooseLeastBusy(
-      scope,
-      taskPrompt(input),
-      Effect.fnUntraced(function* (environmentId) {
-        const [projectId, canRun] = yield* Effect.all(
-          [
-            resolveRemoteProject(scope, environmentId, thread.projectId, undefined),
-            canRunThere(scope, environmentId, runs),
-          ],
-          { concurrency: "unbounded" },
+    const remember = (placed: (ReturnType<typeof placements.get> & {}) | null) => {
+      if (input.clientRequestId === undefined) return;
+      placements.delete(commandId);
+      placements.set(commandId, placed);
+      if (placements.size > MAX_REMEMBERED_PLACEMENTS)
+        placements.delete(placements.keys().next().value!);
+    };
+    const choose = Effect.gen(function* () {
+      const { thread } = yield* threads
+        .getThreadRecords(scope.thread.threadId, [])
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "thread_not_found", message: error.message }),
+          ),
         );
-        if (canRun) return projectId;
-        return yield* new OrchestratorMcpFailure({
-          code: "provider_unavailable",
-          message: "It cannot run this task's model or profile.",
-        });
-      }),
-    );
-    if (placed === undefined) return null;
-    const { environmentId, projectId } = placed;
-    return yield* launchThere(
-      scope,
-      {
-        ...input,
-        clientRequestId: key,
-        placementProfile: "modelSelection" in runs ? undefined : runs.placementProfile,
-        target: {
-          environmentId,
-          ...("modelSelection" in runs
-            ? {
-                providerInstanceId: runs.modelSelection.instanceId,
-                model: runs.modelSelection.model,
-                ...(input.target?.options === undefined ? {} : { options: input.target.options }),
-              }
-            : {}),
-        },
-      },
-      projectId,
-    ).pipe(
-      Effect.catchIf(
-        (error) => !mayHaveLaunched(error),
-        (error) =>
-          Effect.logWarning("A subagent runs here: the least busy machine did not take it", {
+      const chosen = yield* chooseLeastBusy(
+        scope,
+        taskPrompt(input),
+        Effect.fnUntraced(function* (environmentId) {
+          const [projectId, canRun] = yield* Effect.all(
+            [
+              resolveRemoteProject(scope, environmentId, thread.projectId, undefined),
+              canRunThere(scope, environmentId, run.runs),
+            ],
+            { concurrency: "unbounded" },
+          );
+          if (canRun) return projectId;
+          return yield* new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: "It cannot run this task's model or profile.",
+          });
+        }),
+      );
+      return chosen === undefined ? null : { ...chosen, launching: false };
+    });
+    return yield* starting.withLock(
+      commandId,
+      Effect.gen(function* () {
+        const before = yield* accepted(scope, input.clientRequestId);
+        if (before !== null) return before;
+        const known = placements.get(commandId);
+        const placed = known === undefined ? yield* choose : known;
+        remember(placed);
+        if (placed === null) return null;
+        const { environmentId, projectId } = placed;
+        const request = { ...input, target: { environmentId } };
+        const runHere = Effect.fnUntraced(function* (reason: string) {
+          yield* Effect.logWarning("A subagent runs here: the least busy machine did not take it", {
             environmentId,
-            reason: error.message,
-          }).pipe(Effect.as(null)),
-      ),
+            reason,
+          });
+          yield* placed.release;
+          yield* discardCheckout(scope, environmentId, projectId, workIdFor(scope, key));
+          remember(null);
+          return null;
+        });
+        const prepared = yield* prepareLaunch(scope, request, key, { ...run, projectId }).pipe(
+          Effect.timeout(PLACED_PREPARE_TIMEOUT),
+          Effect.result,
+        );
+        if (Result.isFailure(prepared)) {
+          const error = prepared.failure;
+          if (!placed.launching) return yield* runHere(error.message);
+          return yield* new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: `The task may already run in a linked environment, and asking there again failed: ${error.message}`,
+          });
+        }
+        const launchedBefore = placed.launching;
+        placed.launching = true;
+        return yield* launchPrepared(scope, request, key, prepared.success).pipe(
+          Effect.catchIf(
+            (error) => !launchedBefore && !mayHaveLaunched(error),
+            (error) => runHere(error.message),
+          ),
+        );
+      }),
     );
   });
 
@@ -1396,7 +1532,7 @@ const make = Effect.gen(function* () {
             status === "failed",
             status === "completed",
           );
-          const work = yield* bringWorkBack(scope, remote, thread);
+          const work = yield* bringWorkBack(scope, remote, runId, thread);
           return work === undefined
             ? reply
             : { ...reply, text: `${reply.text ?? noReply}\n\n${work}` };
@@ -1524,7 +1660,11 @@ const make = Effect.gen(function* () {
         task.id,
         "cancelled",
         unstopped === undefined
-          ? cancelled
+          ? `${cancelled}${
+              remote.returnBranch === undefined
+                ? ""
+                : ` Any work it did is still in ${remote.label}, in the checkout of thread ${remote.threadId}.`
+            }`
           : `${cancelled} It could not be stopped in ${remote.label} and may still run there: ${unstopped}`,
         unstopped === undefined ? "stopped" : undefined,
         remote.stopCount,
@@ -1613,7 +1753,15 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, delegateToLeastBusy, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    accepted,
+    delegate,
+    delegateToLeastBusy,
+    followUp,
+    cancel,
+    runStatus,
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

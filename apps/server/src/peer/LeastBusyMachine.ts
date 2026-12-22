@@ -3,7 +3,7 @@ import { chooseLoadBalancedEnvironment } from "@t3tools/shared/loadBalancing";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Option from "effect/Option";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
@@ -20,7 +20,7 @@ const UNSEEN_MS = 60_000;
 
 /** An absolute or home path, or an address only this machine answers. */
 const LOCAL_REFERENCE =
-  /(?:^|[\s"'`(<[=:])(?:~\/|\/(?:Users|home|root|tmp|private|var|opt|mnt|Volumes)\/|[A-Za-z]:\\)|\blocalhost\b|\b127\.0\.0\.1\b/;
+  /(?:^|[\s"'`(<[=:])(?:~\/|\/(?:Users|Applications|Library|Volumes|home|root|tmp|private|var|opt|mnt|srv|etc|usr|nix|data|media|run)\/|[A-Za-z]:\\)|\blocalhost\b|\b127\.0\.0\.1\b|\[::1\]/;
 const MAC_WORK = /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i;
 
 /** The agent that wrote `task` was not told it could run elsewhere, so what it names decides. */
@@ -34,11 +34,13 @@ export const make = Effect.gen(function* () {
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const hostResources = yield* HostResources.HostResources;
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const platform = yield* HostProcess.Platform;
   // Several subagents often start together, before any of them shows in a machine's load.
   let unseen: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly at: number }> = [];
 
-  /** Undefined when this machine is the best one, or no other can take the task. */
+  /**
+   * Undefined when this machine is the best one, or no other can take the task. `release` takes
+   * the choice back when the subagent does not start there.
+   */
   return Effect.fn("LeastBusyMachine.choose")(function* (
     scope: McpInvocationContext.McpInvocationScope,
     task: string,
@@ -67,6 +69,9 @@ export const make = Effect.gen(function* () {
     );
     const readThere = Effect.fn("LeastBusyMachine.readThere")(
       function* (environmentId: EnvironmentId) {
+        // A narrower link would lower the subagent's modes, and it could then stop for approvals.
+        const link = Option.getOrUndefined(yield* links.get(environmentId));
+        if (link?.access !== "full-access") return [];
         const [{ machine, platform: there }, projectId] = yield* Effect.all(
           [
             forwarding.call(scope, EnvironmentToolkit.tools.t3_environment_read, environmentId, {}),
@@ -76,7 +81,7 @@ export const make = Effect.gen(function* () {
         );
         // An older server does not count its threads, so its share cannot be judged.
         if (machine?.workingThreads === undefined) return [];
-        if (platform === "darwin" && taskNeedsMac(task) && there.os !== "darwin") return [];
+        if (taskNeedsMac(task) && there.os !== "darwin") return [];
         return [
           {
             environmentId,
@@ -126,9 +131,16 @@ export const make = Effect.gen(function* () {
     );
     if (chosen === null) return undefined;
     const target = machines.find(({ environmentId }) => environmentId === chosen);
-    unseen = [...unseen, { environmentId: target?.environmentId ?? scope.environmentId, at: now }];
+    const placed = { environmentId: target?.environmentId ?? scope.environmentId, at: now };
+    unseen = [...unseen, placed];
     return target === undefined
       ? undefined
-      : { environmentId: target.environmentId, projectId: target.projectId };
+      : {
+          environmentId: target.environmentId,
+          projectId: target.projectId,
+          release: Effect.sync(() => {
+            unseen = unseen.filter((entry) => entry !== placed);
+          }),
+        };
   });
 });
