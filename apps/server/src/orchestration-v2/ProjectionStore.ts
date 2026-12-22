@@ -581,6 +581,7 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
+  "throughRunId",
   "runForMessageId",
   "runStatuses",
   "latestRunLimit",
@@ -597,6 +598,8 @@ export interface ProjectionRecordFilter {
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
+  /** Limits loaded attempts to superseded attempts, through their partial index. */
+  readonly supersededAttemptsOnly?: boolean;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
   readonly monitorNotificationsOnly?: boolean;
@@ -608,6 +611,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  /** Limits loaded runs to this thread's runs at or before `throughRunId`'s ordinal. */
+  readonly throughRunId?: RunId;
   /** Keeps only the run referenced by this message's current `run_id`. */
   readonly runForMessageId?: MessageId;
   /** Keeps only the earliest `user_message` turn item for this message, in ordinal then ID order. */
@@ -5512,6 +5517,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )} = ${threadId}
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
               ${
+                filter?.throughRunId === undefined
+                  ? sql``
+                  : sql`AND ordinal <= (
+                      SELECT ordinal
+                      FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${threadId} AND run_id = ${filter.throughRunId}
+                    )`
+              }
+              ${
                 filter?.runForMessageId === undefined
                   ? sql``
                   : sql`AND run_id = (
@@ -5640,7 +5654,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_run_attempts
+            ${
+              filter?.supersededAttemptsOnly === true && filter.attemptIds === undefined
+                ? sql`INDEXED BY orchestration_v2_projection_run_attempts_superseded_idx`
+                : sql``
+            }
             WHERE ${threadColumn(filter?.attemptIds)} = ${threadId}
+              ${filter?.supersededAttemptsOnly === true ? sql`AND status = 'superseded'` : sql``}
               ${filter?.attemptIds === undefined ? sql`` : sql`AND attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.attemptIds)}))`}
               ${
                 filter?.archiveWorkOnly
