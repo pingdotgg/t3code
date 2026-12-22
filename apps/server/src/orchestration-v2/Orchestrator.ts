@@ -1453,7 +1453,7 @@ function foldQueuedPullRequestWatchWakes(
   next: OrchestrationV2Run,
 ) {
   const message = promptMessage(projection, next);
-  if (message === undefined) return undefined;
+  if (message === undefined || monitorPullRequestStamps(message).length === 0) return undefined;
   const queued = queuedRunsInDeliveryOrder(projection);
   const waiting = queued
     .slice(queued.indexOf(next) + 1)
