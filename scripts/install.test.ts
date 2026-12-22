@@ -212,6 +212,32 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 
       expect(relative.code, relative.output).toBe(0);
       expect(relative.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
 
+      // In WSL the Windows app's t3 for Git Bash is on PATH and runs the t3 after it, so it is not
+      // another t3; one behind it, even through a last empty entry, is.
+      const windowsBin = NodePath.join(root, "windows-bin");
+      await NodeFSP.mkdir(windowsBin);
+      await NodeFSP.writeFile(
+        NodePath.join(windowsBin, "t3"),
+        "#!/bin/sh\n# For Git Bash on Windows; any other system runs the next t3 on PATH.\n",
+        { mode: 0o755 },
+      );
+      const behindWindows = { HOME: root, SHELL: "/bin/zsh", PATH: `${windowsBin}:/usr/bin:/bin` };
+      const offPath = await installOver({ script: "install.sh", home, binDir, env: behindWindows });
+      expect(offPath.code, offPath.output).toBe(0);
+      expect(offPath.output).toContain(`'export PATH="$PATH:$HOME/bin"'`);
+      const here = NodePath.join(root, "here");
+      await NodeFSP.mkdir(here);
+      await NodeFSP.writeFile(NodePath.join(here, "t3"), "#!/bin/sh\n", { mode: 0o755 });
+      const local = await installOver({
+        script: "install.sh",
+        home,
+        binDir,
+        cwd: here,
+        env: { ...behindWindows, PATH: `${behindWindows.PATH}:` },
+      });
+      expect(local.code, local.output).toBe(0);
+      expect(local.output).toContain("Another t3 at ");
+
       // A launcher script someone edited is theirs now.
       const edited = `${launcherScript(NodePath.join(home, "runtime/versions/1.2.3/t3"))}# mine\n`;
       await NodeFSP.writeFile(link, edited);

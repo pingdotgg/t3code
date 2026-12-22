@@ -4,6 +4,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Random from "effect/Random";
 
+import { GIT_BASH_LAUNCHER_NOTE } from "@t3tools/shared/shell";
+
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import { makeComponentLogger } from "./DesktopObservability.ts";
 
@@ -20,9 +22,6 @@ const cmdText = (value: string) => value.replaceAll("%", "%%");
 const cmdWord = (value: string) => `"${cmdText(value)}"`;
 
 const MOVED = "T3 Code has moved or been removed. Open the app once to update this command.";
-
-/** Tells Git Bash launchers apart from the WSL launcher, which shares MARKER and does run on Linux. */
-const GIT_BASH_NOTE = "For Git Bash on Windows; any other system runs the next t3 on PATH.";
 
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
@@ -77,7 +76,7 @@ export const renderCliShim = (input: {
   const header = [
     "#!/bin/sh",
     `# ${MARKER}`,
-    ...(gitBash ? [`# ${GIT_BASH_NOTE}`] : []),
+    ...(gitBash ? [`# ${GIT_BASH_LAUNCHER_NOTE}`] : []),
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     ...(gitBash
@@ -92,8 +91,9 @@ export const renderCliShim = (input: {
           "        next=${rest%%:*}",
           "        rest=${rest#*:}",
           "        next=${next:-.}/t3",
-          // Never another Git Bash launcher: two of them would hand off to each other forever.
-          `        if [ -f "$next" ] && [ -x "$next" ] && ! head -c 256 "$next" 2>/dev/null | grep -qF ${shellWord(GIT_BASH_NOTE)}; then`,
+          // Never another Git Bash launcher: two of them would hand off to each other forever. The
+          // note tells them from the WSL launcher, which shares MARKER and does run on Linux.
+          `        if [ -f "$next" ] && [ -x "$next" ] && ! head -c 256 "$next" 2>/dev/null | grep -qF ${shellWord(GIT_BASH_LAUNCHER_NOTE)}; then`,
           '          exec "$next" "$@"',
           "        fi",
           "      done",

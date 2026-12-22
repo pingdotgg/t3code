@@ -384,7 +384,23 @@ if [ -n "$path_rest" ]; then
 fi
 # A t3 earlier on PATH runs instead; the PATH command adds this folder last.
 # A PATH entry with a trailing slash gives `dir//t3`.
-first_t3="$(command -v t3 2>/dev/null | tr -s / || true)"
+# In WSL the Windows app's t3 for Git Bash is on PATH too; it runs the t3 after it, so the search
+# goes on past it. The shell does each search, so an empty PATH entry stays the current folder.
+search_path="$PATH"
+while :; do
+  first_t3="$(PATH="$search_path" && command -v t3 2>/dev/null || true)"
+  [ -n "$first_t3" ] || break
+  head -c 256 "$first_t3" 2>/dev/null |
+    grep -qF 'For Git Bash on Windows; any other system runs the next t3 on PATH.' || break
+  first_t3=
+  # Drop the first entry. A last empty one is the current folder.
+  case "$search_path" in
+    *:*) search_path="${search_path#*:}" ;;
+    *) break ;;
+  esac
+  [ -n "$search_path" ] || search_path=.
+done
+first_t3="$(printf '%s' "$first_t3" | tr -s / || true)"
 case "$first_t3" in "" | "${bin_dir}/t3") first_t3= ;; esac
 if [ -n "$first_t3" ]; then
   shown="$(printf '%sx' "${bin_dir}/t3" | sed "s/'/'\\\\''/g")"

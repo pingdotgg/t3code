@@ -1285,6 +1285,23 @@ export const resolveCommandPaths = Effect.fn("shell.resolveCommandPaths", {
   );
 });
 
+/**
+ * Second line of the `t3` the Windows desktop app writes for Git Bash. WSL finds that file on the
+ * Windows PATH, where it only runs the next t3, so a lookup of this system's `t3` skips it.
+ * `scripts/install.sh` carries the same text.
+ */
+export const GIT_BASH_LAUNCHER_NOTE =
+  "For Git Bash on Windows; any other system runs the next t3 on PATH.";
+
+export const isGitBashLauncher = Effect.fn("shell.isGitBashLauncher")(function* (file: string) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  // Stat first so a runtime binary is never read whole.
+  const info = yield* fileSystem.stat(file).pipe(Effect.option);
+  if (Option.isNone(info) || info.value.type !== "File" || info.value.size > 16_384n) return false;
+  const content = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => ""));
+  return content.includes(GIT_BASH_LAUNCHER_NOTE);
+});
+
 // Git 2.56 x64 uses ucrt64; ARM64 uses clangarm64; older x64/32-bit builds use mingw64/mingw32.
 const GIT_FOR_WINDOWS_BUILDS = ["ucrt64", "clangarm64", "mingw64", "mingw32"] as const;
 

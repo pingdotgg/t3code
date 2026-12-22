@@ -391,6 +391,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         yield* fs.symlink(installed, `${aliasDir}/t3`);
         expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         expect(yield* command.install).toMatchObject({ installedPath: installed, onPath: true });
+        // Nor is the Windows app's t3 for Git Bash, which runs the t3 after it.
+        yield* fs.remove(`${aliasDir}/t3`);
+        yield* fs.writeFileString(
+          `${aliasDir}/t3`,
+          DesktopCliShim.renderCliShim({
+            target: { kind: "git-bash", executable: "C:\\T3 Code.exe", entry: "C:\\bin.mjs" },
+            shimPath: "C:\\t3.cmd",
+            t3Home: "C:\\t3",
+          }),
+          { mode: 0o755 },
+        );
+        expect(yield* command.state).toMatchObject({ installedPath: installed, onPath: true });
         yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.

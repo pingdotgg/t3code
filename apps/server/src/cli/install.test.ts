@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { GIT_BASH_LAUNCHER_NOTE } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -87,6 +88,18 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       // Relative and empty entries resolve against the working directory.
       assertShadowed(yield* installIn(root, `other-bin:${binDir}`));
       assertShadowed(yield* installIn(otherBin, `:${binDir}`));
+      // In WSL the Windows app's t3 for Git Bash is on PATH and runs the t3 after it: not another t3.
+      const windowsBin = path.join(root, "windows-bin");
+      yield* fs.makeDirectory(windowsBin);
+      yield* fs.writeFileString(
+        path.join(windowsBin, "t3"),
+        `#!/bin/sh\n# ${GIT_BASH_LAUNCHER_NOTE}\n`,
+        { mode: 0o755 },
+      );
+      const behindWindows = yield* provide(installCli(), { PATH: `${windowsBin}:/usr/bin` });
+      assert.isUndefined(behindWindows.shadowedBy);
+      assert.isDefined(behindWindows.pathCommand);
+      assertShadowed(yield* provide(installCli(), { PATH: `${windowsBin}:${otherBin}:${binDir}` }));
       // An empty PATH is not the working directory.
       const offPath = yield* installIn(otherBin, "");
       assert.isUndefined(offPath.shadowedBy);
@@ -398,6 +411,14 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       assert.equal(asked, 1);
       assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
       assert.equal(asked, 2);
+      // Nor is the Windows app's t3 for Git Bash, which WSL finds on the Windows PATH.
+      yield* fs.writeFileString(
+        path.join(nonExecBin, "t3"),
+        `#!/bin/sh\n# ${GIT_BASH_LAUNCHER_NOTE}\n`,
+      );
+      yield* fs.chmod(path.join(nonExecBin, "t3"), 0o755);
+      assert.isFalse(yield* offer(undefined, { env: { PATH: nonExecBin } }));
+      assert.equal(asked, 3);
       asked = 0;
 
       // A runner's own .bin on PATH, even found through a bare launcher record, is not an installed t3.

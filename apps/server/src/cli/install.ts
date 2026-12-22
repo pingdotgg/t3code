@@ -1,5 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
+import { isGitBashLauncher, pathSetupCommand, resolveCommandPath } from "@t3tools/shared/shell";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -205,7 +205,7 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
             : path.resolve(cwd, entry);
       if (dir !== undefined && (isBinDir || detectCliRunner(`${dir}/`) === null)) {
         const candidate = yield* resolveCommandPath(path.join(dir, "t3"), { env: environment });
-        if (candidate !== null) {
+        if (candidate !== null && !(yield* isGitBashLauncher(candidate))) {
           const resolved = yield* fs
             .realPath(candidate)
             .pipe(Effect.orElseSucceed(() => candidate));
@@ -401,7 +401,8 @@ export const offerCliInstall = Effect.fn("cli.install.offer")(function* <E, R, E
       .flatMap((directory) => names.map((name) => path.join(directory, name))),
   ];
   for (const candidate of candidates) {
-    if (yield* resolveCommandPath(candidate, { env: environment })) return true;
+    const found = yield* resolveCommandPath(candidate, { env: environment });
+    if (found !== null && !(yield* isGitBashLauncher(found))) return true;
   }
 
   const declinedFile = path.join(runtimeDir, "install-prompt-declined");

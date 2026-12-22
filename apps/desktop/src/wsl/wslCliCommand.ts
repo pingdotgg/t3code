@@ -1,3 +1,5 @@
+import { GIT_BASH_LAUNCHER_NOTE } from "@t3tools/shared/shell";
+
 import { MARKER } from "../app/DesktopCliShim.ts";
 import { WSL_RUNTIME_CURRENT_LINK } from "./DesktopWslEnvironment.ts";
 
@@ -67,12 +69,16 @@ export const buildWslCliCommandScript = (action: WslCliCommandAction) =>
     '  case ":$2:" in *":$1:"*|*":$1/:"*) return 0 ;; esac',
     "  return 1",
     "}",
+    // The Windows app's t3 for Git Bash is on the imported Windows PATH and runs the t3 after it.
+    "is_git_bash() {",
+    `  head -c 256 "$1" 2>/dev/null | grep -qF -- ${shellQuote(GIT_BASH_LAUNCHER_NOTE)}`,
+    "}",
     "first_t3() {",
     "  saved_ifs=$IFS",
     "  IFS=:",
     "  set -f",
     "  for entry in $1; do",
-    '    if [ -n "$entry" ] && [ -f "$entry/t3" ] && [ -x "$entry/t3" ]; then',
+    '    if [ -n "$entry" ] && [ -f "$entry/t3" ] && [ -x "$entry/t3" ] && ! is_git_bash "$entry/t3"; then',
     "      IFS=$saved_ifs; set +f; printf '%s\\n' \"${entry%/}/t3\"; return 0",
     "    fi",
     "  done",

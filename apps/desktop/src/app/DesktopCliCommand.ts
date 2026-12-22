@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
+import { isGitBashLauncher, pathSetup, readUserLoginShell } from "@t3tools/shared/shell";
 
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
@@ -376,7 +376,11 @@ export const make = Effect.gen(function* () {
   const firstOnPath = Effect.gen(function* () {
     for (const directory of pathEntries(env.PATH, ":")) {
       const candidate = path.join(directory, "t3");
-      if (yield* isExecutableFile(candidate)) return Option.some(candidate);
+      if (!(yield* isExecutableFile(candidate))) continue;
+      const gitBash = isGitBashLauncher(candidate).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+      );
+      if (!(yield* gitBash)) return Option.some(candidate);
     }
     return Option.none<string>();
   });
