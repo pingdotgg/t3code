@@ -131,7 +131,8 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const trackedRepositoryCount = isRepo || repository !== undefined ? 0 : projectRepositoryCount;
   // A worktree thread reaches tracked repositories only through its own task folder.
   const taskFolderQuery = useEnvironmentQuery(
-    selectedThread !== null && selectedThreadWorktreePath !== null && projectRepositoryCount > 0
+    // Asked whatever the project tracks now: a thread keeps its task folder when that changes.
+    selectedThread !== null && selectedThreadWorktreePath !== null
       ? filesystemEnvironment.taskFolder({
           environmentId: selectedThread.environmentId,
           input: { worktreePath: selectedThreadWorktreePath },
