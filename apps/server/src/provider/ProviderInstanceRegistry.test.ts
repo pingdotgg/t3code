@@ -15,7 +15,9 @@ import {
   type ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
   ProviderSessionId,
+  RunAttemptId,
   ThreadId,
+  TurnItemId,
   SecretProviderId,
   SettingsSecretValue,
   type SecretReference,
@@ -39,13 +41,17 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import {
+  makeProviderInstanceRegistry,
+  ProviderInstanceRegistry,
+} from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
@@ -575,6 +581,71 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(effortLabels.some((label) => label.includes("capped"))).toBe(false);
       expect(snapshot.auth).toMatchObject({ status: "authenticated", email: "test@example.com" });
       expect(snapshot.usageLimits?.windows[0]?.usedPercent).toBe(100);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("a Claude token's usage limit holds delegates only on that token", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+
+      const fixtures = yield* makeTildeProviderFixtures();
+      const limited = ProviderInstanceId.make("token_a");
+      const sameToken = ProviderInstanceId.make("token_a_again");
+      const otherToken = ProviderInstanceId.make("token_b");
+      const savedLogin = ProviderInstanceId.make("saved_login");
+      const entry = (token?: string): ProviderInstanceConfig => ({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        environment: [{ name: "CLAUDE_CODE_OAUTH_TOKEN", value: token ?? "", sensitive: false }],
+        config: makeClaudeConfig({
+          enabled: true,
+          binaryPath: fixtures.claudeBinaryPath,
+          homePath: fixtures.claudeHomePath,
+        }),
+      });
+      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+        drivers: [ClaudeDriver],
+        configMap: {
+          [limited]: entry("fake-token-a"),
+          [sameToken]: entry("fake-token-a"),
+          [otherToken]: entry("fake-token-b"),
+          [savedLogin]: entry(),
+        },
+      });
+      for (const instance of yield* registry.listInstances) yield* instance.snapshot.refresh;
+
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const now = yield* DateTime.now;
+        yield* launches.observe(limited, {
+          id: TurnItemId.make("weekly-limit"),
+          providerThreadId: null,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "You've hit your weekly limit",
+            retryable: false,
+            resetAt: DateTime.formatIso(DateTime.add(now, { days: 2 })),
+          },
+        });
+        const blocked = (yield* launches.quotaBlocks).map(([id]) => id);
+        expect(blocked.sort()).toEqual([limited, sameToken]);
+        for (const id of [otherToken, savedLogin]) {
+          const { valid } = yield* launches.acquire(
+            id,
+            ThreadId.make("parent"),
+            RunAttemptId.make(id),
+            { capacity: 4, release: Effect.void },
+          );
+          expect(yield* valid).toBe(true);
+        }
+      }).pipe(
+        Effect.provide(DelegateLaunches.layer),
+        Effect.provideService(ProviderInstanceRegistry, registry),
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 
