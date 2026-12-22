@@ -622,6 +622,9 @@ importers:
       astro:
         specifier: ^7.3.5
         version: 7.3.5(@types/node@24.12.4)(@vercel/functions@3.12.0(ws@8.22.0))(@volar/typescript@2.4.28(typescript@6.0.3))(aws4fetch@1.0.20)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)
+      matter-js:
+        specifier: ^0.20.0
+        version: 0.20.0
       sharp:
         specifier: 0.35.5
         version: 0.35.5(@types/node@24.12.4)
@@ -632,6 +635,9 @@ importers:
       '@t3tools/docs':
         specifier: workspace:*
         version: link:../docs
+      '@types/matter-js':
+        specifier: ^0.20.0
+        version: 0.20.2
       '@vercel/config':
         specifier: ^0.3.0
         version: 0.3.0
@@ -8797,6 +8803,9 @@ packages:
   '@types/keyv@3.1.4':
     resolution: {integrity: sha512-BQ5aZNSCpj7D6K2ksrRCTmKRLEpnPvWDiLPfoGyhZ++8YtiK9d/3DBKPJgry359X/P1PfruyYwvnvwFjuEiEIg==}
 
+  '@types/matter-js@0.20.2':
+    resolution: {integrity: sha512-3PPKy3QxvZ89h9+wdBV2488I1JLVs7DEpIkPvgO8JC1mUdiVSO37ZIvVctOTD7hIq8OAL2gJ3ugGSuUip6DhCw==}
+
   '@types/mdast@4.0.4':
     resolution: {integrity: sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==}
 
@@ -12576,6 +12585,9 @@ packages:
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
+
+  matter-js@0.20.0:
+    resolution: {integrity: sha512-iC9fYR7zVT3HppNnsFsp9XOoQdQN2tUyfaKg4CHLH8bN+j6GT4Gw7IH2rP0tflAebrHFw730RR3DkVSZRX8hwA==}
 
   mdast-util-directive@3.1.0:
     resolution: {integrity: sha512-I3fNFt+DHmpWCYAT7quoM6lHf9wuqtI+oCOfvILnoicNIqjh5E3dEJWiXuYME2gNe8vl1iMQwyUHa7bgFmak6Q==}
@@ -21144,6 +21156,8 @@ snapshots:
     dependencies:
       '@types/node': 24.12.4
 
+  '@types/matter-js@0.20.2': {}
+
   '@types/mdast@4.0.4':
     dependencies:
       '@types/unist': 3.0.3
@@ -25648,6 +25662,8 @@ snapshots:
       escape-string-regexp: 4.0.0
 
   math-intrinsics@1.1.0: {}
+
+  matter-js@0.20.0: {}
 
   mdast-util-directive@3.1.0(supports-color@8.1.1):
     dependencies:

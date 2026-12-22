@@ -189,3 +189,10 @@ export const tweets = [
     link: "https://x.com/serhiyhvala/status/2115375016061608018",
   },
 ] satisfies Tweet[];
+
+/** The first tweet from an account. A handle that is not in the list fails the build. */
+export function tweetBy(handle: string): Tweet {
+  const tweet = tweets.find((entry) => entry.handle === handle);
+  if (!tweet) throw new Error(`No tweet from @${handle}`);
+  return tweet;
+}

@@ -1,0 +1,112 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+const files = [
+  { path: "apps/web/src/threads/ThreadList.tsx", added: 84, removed: 21 },
+  { path: "apps/mobile/src/features/home/Threads.tsx", added: 46, removed: 17 },
+  { path: "packages/contracts/src/thread.ts", added: 12, removed: 0 },
+];
+---
+
+<div class="pr" role="img" aria-label={t.gitVisualLabel}>
+  <div class="pr-head">
+    <span class="pr-title">Snooze a thread from any device</span>
+    <span class="pr-ready">{t.prReady}</span>
+  </div>
+  <div class="pr-branch">feat/snooze-anywhere → main</div>
+  <ul>
+    {files.map((file) => (
+      <li>
+        <code>{file.path}</code>
+        <span class="add">+{file.added}</span>
+        <span class="del">{file.removed > 0 && `−${file.removed}`}</span>
+      </li>
+    ))}
+  </ul>
+  <div class="pr-foot">
+    <span class="pr-secondary">{t.viewDiff}</span>
+    <span class="pr-button">{t.commitPush}</span>
+  </div>
+</div>
+
+<style>
+  .pr {
+    padding: 20px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: #0a0a0a;
+    font-size: 14px;
+  }
+
+  .pr-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .pr-title { font-weight: 600; }
+  .pr-ready { color: var(--ok); font-size: 13px; }
+
+  .pr-branch,
+  li {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--fg-muted);
+  }
+
+  .pr-branch { margin-top: 4px; }
+
+  ul {
+    list-style: none;
+    margin: 18px 0;
+  }
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 4ch 4ch;
+    gap: 12px;
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  li:last-child { border-bottom: 1px solid var(--border); }
+
+  li code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+    font: inherit;
+  }
+
+  .add { color: var(--ok); }
+  .del { color: oklch(0.68 0.19 25); }
+
+  .pr-foot {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 18px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+
+  .pr-secondary { color: var(--fg-muted); }
+
+  .pr-button {
+    padding: 9px 14px;
+    border-radius: 8px;
+    background: var(--fg);
+    color: #000;
+    font-weight: 600;
+  }
+</style>

@@ -1,0 +1,34 @@
+<div class="term">
+  <div><b>$</b> gh repo fork pingdotgg/t3code --clone</div>
+  <div class="out">✓ Cloned t3code into ./t3code</div>
+  <div><b>$</b> cd t3code && vp install</div>
+  <div class="out">✓ Installed in 4.2s</div>
+  <div><b>$</b> vp run dev</div>
+  <div class="out">T3 Code dev server at <span>http://localhost:4001</span></div>
+</div>
+
+<style>
+  .term {
+    padding: 20px;
+    border: 1px solid var(--border-strong);
+    border-radius: 12px;
+    background: #0a0a0a;
+    font-family: var(--font-mono);
+    font-size: 13px;
+    line-height: 1.8;
+  }
+
+  .term div {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  b { margin-right: 6px; font-weight: 400; color: var(--accent); }
+  .out { color: var(--fg-dim); }
+  .out span { color: var(--accent); }
+
+  @media (max-width: 480px) {
+    .term { padding: 16px; font-size: 11.5px; }
+  }
+</style>

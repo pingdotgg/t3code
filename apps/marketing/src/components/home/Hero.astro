@@ -1,0 +1,130 @@
+---
+import { Image } from "astro:assets";
+import desktopScreenshot from "../../assets/app-desktop.webp";
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { fitLines } from "../../lib/fitLines";
+import { GITHUB_REPOSITORY_URL } from "../../lib/site";
+import DownloadButtons from "./DownloadButtons.astro";
+import FloatingLogos from "./FloatingLogos.astro";
+import Phone from "./Phone.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+
+<section class="hero">
+  <FloatingLogos />
+  <div class="hero-copy">
+    <h1 data-rise style={`--fit: ${fitLines(t.heroTitle, messagesFor("en").home.heroTitle)}`}>
+      {t.heroTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
+    </h1>
+    <p data-rise style="--d:90ms"><strong>{t.heroLead}</strong> {t.heroSub}</p>
+    <div data-rise style="--d:180ms"><DownloadButtons locale={locale} /></div>
+    <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer" data-rise style="--d:240ms">
+      {t.sourceLink}
+    </a>
+  </div>
+  <div class="hero-stage">
+    <div class="hero-desktop tilt">
+      <Image
+        src={desktopScreenshot}
+        alt={t.screenshotAlt}
+        widths={[864, 1180, 1728, 2360, 2880]}
+        sizes="(max-width: 1080px) 135vw, 1040px"
+        format="webp"
+        quality={90}
+        loading="eager"
+        decoding="async"
+      />
+    </div>
+    <div class="hero-phone tilt">
+      <Phone screen="threads" alt={t.phoneAlt} sizes="(max-width: 1080px) 50vw, 290px" eager />
+    </div>
+  </div>
+</section>
+
+<style>
+  /* One unit is 1px at 1440px wide, so the whole hero scales as one picture. */
+  .hero {
+    --u: clamp(0.75px, 0.0695vw, 1px);
+    height: calc(var(--u) * 1010);
+    padding: 0;
+  }
+
+  .hero-copy {
+    position: absolute;
+    z-index: 2;
+    top: calc(var(--u) * 52);
+    left: calc(50% - var(--u) * 604);
+  }
+
+  h1 {
+    width: calc(var(--u) * 740);
+    font-size: calc(var(--u) * 86 * var(--fit));
+  }
+
+  h1 span { display: block; width: max-content; }
+
+  .hero-copy p {
+    width: max(calc(var(--u) * 430), 360px);
+    margin: 30px 0 28px;
+    color: var(--fg-muted);
+    font-size: 18px;
+    line-height: 1.5;
+  }
+
+  /* On narrow laptops the last button sits on top of the app window. */
+  .hero-copy :global(.dl-btn:not(.dl-btn--main)) { background: #000; }
+
+  .source {
+    display: inline-block;
+    margin: 22px 0 0 34px;
+    color: var(--fg-muted);
+    font-size: 14px;
+    text-decoration: underline;
+    text-decoration-color: var(--fg-faint);
+    text-underline-offset: 4px;
+    rotate: -2deg;
+  }
+
+  .source:hover { color: var(--fg); }
+
+  .hero-desktop {
+    --r: -4deg;
+    position: absolute;
+    top: calc(var(--u) * 318);
+    left: calc(50% - var(--u) * 52);
+    width: calc(var(--u) * 1040);
+  }
+
+  .hero-phone {
+    --r: 6.5deg;
+    position: absolute;
+    top: calc(var(--u) * 88);
+    left: calc(50% + var(--u) * 372);
+    width: calc(var(--u) * 286);
+  }
+
+  .hero-desktop :global(img) {
+    width: 100%;
+    height: auto;
+    border-radius: 12px;
+    /* The screenshot is true black like the page, so this edge defines the window. */
+    box-shadow: 0 0 0 1px var(--border-strong);
+  }
+
+  @media (max-width: 1080px) {
+    .hero-copy { position: static; }
+    h1 { width: auto; margin-top: 16px; font-size: calc(clamp(38px, 11.6vw, 92px) * var(--fit)); }
+    .hero-copy p { width: auto; max-width: 560px; margin: 22px 0 26px; }
+    .hero { height: auto; padding: 22px 20px 0; }
+    .hero-stage { position: relative; height: 128vw; max-height: 1000px; margin-top: 30px; }
+    .hero-desktop { top: 15%; left: -6vw; width: 135vw; max-width: 1080px; }
+    .hero-phone { top: 0; right: 2vw; left: auto; width: 50vw; max-width: 350px; }
+  }
+</style>

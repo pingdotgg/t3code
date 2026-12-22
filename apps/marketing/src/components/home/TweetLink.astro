@@ -1,0 +1,45 @@
+---
+import type { Tweet } from "../../lib/tweets";
+
+interface Props {
+  tweet: Tweet;
+}
+
+const { tweet } = Astro.props;
+---
+
+<a class="tweet" href={tweet.link} target="_blank" rel="noopener noreferrer">
+  <p>{tweet.excerpt ?? tweet.content}</p>
+  <span>
+    <img src={`/pfps/${tweet.handle}.webp`} alt="" width="22" height="22" loading="lazy" decoding="async" />
+    @{tweet.handle}
+  </span>
+</a>
+
+<style>
+  .tweet {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  p {
+    font-size: var(--tweet-size, 15px);
+    line-height: var(--tweet-leading, 1.45);
+    letter-spacing: -0.008em;
+    text-wrap: pretty;
+  }
+
+  span {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--fg-muted);
+    font-size: 13px;
+    transition: color 0.16s ease;
+  }
+
+  .tweet:hover span { color: var(--fg); }
+
+  img { border-radius: 50%; }
+</style>
