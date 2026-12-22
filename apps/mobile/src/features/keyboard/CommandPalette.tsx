@@ -367,6 +367,7 @@ export function CommandPalette(props: {
         kind: "action",
         title: gt`Thread rows`,
         searchTerms: [
+          gt({ context: "settings search keyword" })`thread list`,
           "customize",
           "layout",
           "sidebar",
