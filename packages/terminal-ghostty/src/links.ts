@@ -49,7 +49,7 @@ const PATH_PATTERN = new RegExp(
   "gu",
 );
 const QUOTED_PATTERN = new RegExp(
-  String.raw`(?<![${WORD}])(["'\x60])([^"'\x60\r\n]*(?:[/\\][^"'\x60\r\n]*|\.\p{L}[${WORD}]*))\1(?![${WORD}])`,
+  String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
   "gu",
 );
 // An unquoted path from a root may hold spaces, up to its file extension.
@@ -82,9 +82,9 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     const text = `${path}${row ? `:${row}` : ""}${column ? `:${column}` : ""}`;
     links.push({ kind: "path", text, start, end });
   };
-  // `PATH_PATTERN` already finds a quoted `dir/file` or a rooted path that holds no space.
+  // `PATH_PATTERN` already finds a quoted `dir/file` without these characters.
   for (const { 2: path = "", index } of line.matchAll(QUOTED_PATTERN))
-    if (path.includes(" ") || !/[/\\]/u.test(path)) addPath(path, index + 1);
+    if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
   for (const { 0: path, index } of line.matchAll(PATH_PATTERN)) addPath(path, index);
