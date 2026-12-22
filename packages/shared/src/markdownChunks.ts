@@ -66,6 +66,7 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 // A tab after `>` is left in the content, so tab-indented quote lines never count as headings.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
 const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
+const QUOTED_RAW_OPEN = /^ {0,3}(?:<|\$\$|\\\[)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
@@ -1149,6 +1150,8 @@ function splitMarkdownBlocks(
   let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
+  // After a quoted list item, raw HTML or math a fence line may open nothing, so refs still count.
+  let quotedFenceUnsure = false;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
   let quotedMath = false;
   // Quote depth of the bare `$$` that opened display math, or -1 after a `$$` line this scan cannot pair.
@@ -1593,6 +1596,7 @@ function splitMarkdownBlocks(
           }
           paragraphOpen = false;
           afterQuote = false;
+          quotedFence = undefined;
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
@@ -1889,11 +1893,13 @@ function splitMarkdownBlocks(
           const quoted = quoteLine ? QUOTE_MARKERS.exec(line)![0] : undefined;
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
-          const inQuotedFence = quotedFence?.depth === depth;
-          if (quotedFence?.depth === depth) {
+          // Deeper `>` markers inside a quoted fence are code, not a nested quote.
+          const inQuotedFence = quotedFence !== undefined && depth >= quotedFence.depth;
+          if (quotedFence && inQuotedFence) {
             const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
             if (
               closer !== undefined &&
+              depth === quotedFence.depth &&
               closer[0] === quotedFence.marker[0] &&
               closer.length >= quotedFence.marker.length
             ) {
@@ -1906,6 +1912,8 @@ function splitMarkdownBlocks(
           } else {
             const marker = FENCE_OPEN.exec(quotedContent)?.[1];
             quotedFence = marker === undefined ? undefined : { marker, depth };
+            quotedFenceUnsure ||=
+              LIST_ITEM.test(quotedContent) || QUOTED_RAW_OPEN.test(quotedContent);
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
             if (depth < quotedMathDepth) quotedMathDepth = 0;
             if (math && QUOTED_MATH_FENCE.test(quotedContent)) {
@@ -1964,6 +1972,7 @@ function splitMarkdownBlocks(
             isBodyLine !== null &&
             closes === null &&
             !inIndentedCode &&
+            (quotedFenceUnsure || !(inQuotedFence || quotedFence)) &&
             !isDefinition &&
             !containedFootnote &&
             !skippedContainedFootnote &&
@@ -2003,6 +2012,7 @@ function splitMarkdownBlocks(
     if (afterBlankLine) {
       ambiguousHtml = false;
       quotedFence = undefined;
+      quotedFenceUnsure = false;
       quotedMath = false;
       quotedMathDepth = 0;
       resetFlow(lineIndex + 1, false);
