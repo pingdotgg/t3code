@@ -1172,7 +1172,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const renamingOriginalTitleRef = useRef("");
   const settlingThreadKeysRef = useRef(new Set<string>());
   const threadListRef = useRef<HTMLUListElement | null>(null);
-  const searchResultsListRef = useRef<HTMLDivElement | null>(null);
+  const searchResultsListRef = useRef<HTMLUListElement | null>(null);
   const sidebarContentRef = useRef<HTMLDivElement | null>(null);
   const dragLabelOffsetRef = useRef(0);
   const dragCarriedRef = useRef<{ height: number; contentHeight: number } | null>(null);
@@ -1599,7 +1599,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ...(searchEnvironmentLabelOf === undefined
         ? {}
         : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the list short when a query matches a large project name.
+      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
       titleLimit: 50,
     });
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
