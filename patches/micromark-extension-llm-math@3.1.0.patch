@@ -351,7 +351,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +  const noTail = new WeakMap()
    const options_ = options || {}
    let single = options_.singleDollarTextMath
-@@ -42,6 +44,17 @@
+@@ -42,6 +44,19 @@
      let size
      /** @type {Token} */
      let token
@@ -366,10 +366,12 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let brackets = 0
 +    let destination = 0
 +    let labelEnd = false
++    let depth = 0
++    let closesOuter = false
  
      return start
  
-@@ -89,6 +102,16 @@
+@@ -89,6 +104,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -386,7 +388,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +126,14 @@
+@@ -103,13 +128,14 @@
       * @type {State}
       */
      function between(code) {
@@ -402,7 +404,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +168,31 @@
+@@ -144,6 +170,37 @@
       * @type {State}
       */
      function data(code) {
@@ -427,6 +429,12 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          if (destination && code === codes.rightParenthesis) destination--
 +        }
 +        labelEnd = code === codes.rightSquareBracket
++        // Either bracket closes the other, as in $[0,1) \cup (1,2]$.
++        if (code === codes.leftParenthesis || code === codes.leftSquareBracket) depth++
++        else if (code === codes.rightParenthesis || code === codes.rightSquareBracket) {
++          if (depth) depth--
++          else if (code === codes.rightParenthesis) closesOuter = true
++        }
 +      }
 +      beforeData = previousData
 +      previousData = code
@@ -434,7 +442,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -161,3 +210,72 @@
+@@ -161,3 +218,72 @@
 +    function finish(code) {
 +      effects.exit('mathTextSequence')
 +      effects.exit('mathText')
@@ -507,7 +515,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
      /**
       * In closing sequence.
       *
-@@ -179,9 +297,30 @@
+@@ -179,9 +305,33 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -532,6 +540,9 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          (charBeforeClose === codes.comma && openWhitespace)
 +        if (openWhitespace === closeWhitespace) {
 +          if (destination) return nok(code)
++          // `($M) | Q4 ($M)` holds two units, not math: the text between them
++          // closes a parenthesis from before it and leaves another open.
++          if (closesOuter && depth) return nok(code)
 +          // A price before [routes/$id](...) must not consume the label.
 +          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
 +          return finish(code)

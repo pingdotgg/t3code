@@ -626,6 +626,11 @@ describe("wordsHast", () => {
         wordsHast("| [a](https://example.com/$x) | `$x` | y$ |\n| --- | --- | --- |", options),
       ),
     ).toContain("<table ");
+    const units = toHtml(
+      wordsHast("| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |", options),
+    );
+    expect(units).toContain("<table ");
+    expect(units).not.toContain("<svg ");
   });
 
   it.each([

@@ -81,6 +81,17 @@ describe("chat math parsing", () => {
     }
   });
 
+  it("keeps dollar units in parentheses as text", () => {
+    for (const unit of ["$M", "$", "$/mo", "US$M"]) {
+      expect(formulas(`| Q3 (${unit}) | Q4 (${unit}) |\n| --: | --: |\n| 18 | 21 |`)).toEqual([]);
+      expect(formulas(`From Q3 (${unit}) to Q4 (${unit}).`)).toEqual([]);
+    }
+    expect(formulas("$[0,1) \\cup (1,2]$ and ($x$)")).toEqual([
+      ["inline", "[0,1) \\cup (1,2]"],
+      ["inline", "x"],
+    ]);
+  });
+
   it("only sends a `$` pair on one line, closed without a space, to the parser", () => {
     expect(mayContainMath("Pay $5\n$10, or $5\r\n$10.")).toBe(false);
     expect(mayContainMath("It costs $5 and $10.")).toBe(false);
