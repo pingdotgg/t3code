@@ -63,7 +63,7 @@
   "ee4d104c54e60bd3": "Ajanlar",
   "a3a757da09429992": "Arka plan çalışması",
   "ee013911cb499b1e": "Bağlı pull request'ler",
-  "ee6c5844f9bfa854": "Misafirle paylaş",
+  "ee6c5844f9bfa854": "Konukla paylaş",
   "338147cdb95ab166": "Başka bir makinede devam et",
   "73ec94623d406aa9": "Proje olmadan devam et",
   "498701a5b08b60f0": "Konuşmayı projeye taşı",
@@ -1229,7 +1229,7 @@
   "04455cce34bd64d6": "Kaydedilen yorumlar incelemenizi gönderene kadar gizli kalır.",
   "cd67e5a8864abc63": "Taslağı kaydet",
   "66673ba251a6b2e3": "Taslağı sil",
-  "f47a9a3eee9807b5": "Dal değişti. Mevcut farka dönün ve satırı tekrar seçin.",
+  "f47a9a3eee9807b5": "Dal değişti. Mevcut diff'e dönün ve satırı tekrar seçin.",
   "52e32ff8e57a6026": "Etiketleri değiştirmek için yeniden bağlanın.",
   "4e71c7ebffc1a640": "Bu sağlayıcı etiket değiştirmeyi desteklemiyor.",
   "d3ea21118ce2b4eb": "Etiketleri değiştirmek için bu depoda triage erişimi gerekir.",
@@ -2087,7 +2087,7 @@
   "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
   "6c1c9d5885e3d6a0": "Pull request'ler yüklenemedi.",
   "f8be452f9c548a18": "Seçim yok",
-  "542ece2a99201145": "Önce bir fark satırı veya aralığı seçin.",
+  "542ece2a99201145": "Önce bir diff satırı veya aralığı seçin.",
   "a1578428b5f6df44": "Dosya yorumu",
   "63db6c03731f2fdf": ["Satır ", ["first"], "-", ["last"]],
   "ec5cd28c3ec0c4fa": [
@@ -2114,31 +2114,31 @@
   ],
   "ccf0fba658268586": "Yorum bırakın...",
   "e0148ba13fb4142d": "Yorum yap",
-  "dc729a93802e996c": "Bu bağlantı yerel farkları okuyamıyor.",
+  "dc729a93802e996c": "Bu bağlantı yerel diff'leri okuyamıyor.",
   "7a7ce201c35ad042": "Konuşmanın klasörü yükleniyor",
   "5e23ec9df03ed48a": "Değişiklik yok",
   "43acfa8e58d393a5": "Commit edilmemiş değişiklik yok",
   "4638e55382990dda": [["range"], " için yorum yap"],
   "1a81ba3d88b688b6": "Aralık sonunu seçin",
   "73e8b461a9d43596": "Genişlet",
-  "59d42c3ba8e138fb": "Fark",
-  "eaddaf7b04ab7acf": "Bu fark tam olarak gösterilemeyecek kadar büyük.",
-  "1adacc19d5be9bbf": "Desteklenmeyen biçim. Fark içeriği kullanılamıyor.",
+  "59d42c3ba8e138fb": "Diff",
+  "eaddaf7b04ab7acf": "Bu diff tam olarak gösterilemeyecek kadar büyük.",
+  "1adacc19d5be9bbf": "Desteklenmeyen biçim. Diff içeriği kullanılamıyor.",
   "e2962d5b4c2f4d5d": "Bu dosya değişiklik yapılmadan yeniden adlandırıldı.",
   "f08d0c340f114844": "Eski ve yeni dosyaların sonunda yeni satır yok.",
   "aa9a4fcd17ffd3c9": "Yeni dosyanın sonunda yeni satır yok.",
   "126fbad19fa72d64": "Eski dosyanın sonunda yeni satır yok.",
   "fa236885773d64dd": "Bazı dosya içerikleri kullanılamıyor. Tüm değişiklikleri görmek için pull request'i sağlayıcısında açın.",
-  "7e7a4e7ffc8d6526": "Fark gösterilemeyecek kadar büyük. Yüklemek için dokunun.",
-  "fef84ac0cc0dd871": "Fark burada gösterilemeyecek kadar büyük.",
-  "fb7f161a96a63695": "Fark yükleniyor…",
-  "dc1b132c2317f2eb": "Bu fark yüklenemedi. Tekrar denemek için dokunun.",
+  "7e7a4e7ffc8d6526": "Diff gösterilemeyecek kadar büyük. Yüklemek için dokunun.",
+  "fef84ac0cc0dd871": "Diff burada gösterilemeyecek kadar büyük.",
+  "fb7f161a96a63695": "Diff yükleniyor…",
+  "dc1b132c2317f2eb": "Bu diff yüklenemedi. Tekrar denemek için dokunun.",
   "f989a9f66f567019": "Bu dosya için metin diff'i yok.",
   "ee6a5c96043bf82d": "Commit edilmemiş",
   "867c4eca1aa35e9d": "Değişiklikler",
   "9928b8d47dd6995d": "Hazırlanmış, hazırlanmamış ve izlenmeyen dosyalar",
   "47e42af053fd291e": ["Tur ", ["count"]],
-  "f4dc0aa066615c13": ["Fark ", ["status"]],
+  "f4dc0aa066615c13": ["Diff ", ["status"]],
   "2c0675cc4a73fd46": [
     [
       "count",
@@ -2151,13 +2151,13 @@
   ],
   "bd8ff8a574e0730c": "Temel dal kullanılamıyor",
   "4eeb60a196822842": "Metin olmayan dosya",
-  "d990a3001f66296a": "Bu dosya biçimi için fark önizlemesi kullanılamıyor.",
-  "ed784e2dac02f3b6": "Büyük fark",
-  "d7925c561ef211a6": "Büyük farklar varsayılan olarak görüntülenmez.",
+  "d990a3001f66296a": "Bu dosya biçimi için diff önizlemesi kullanılamıyor.",
+  "ed784e2dac02f3b6": "Büyük diff",
+  "d7925c561ef211a6": "Büyük diff'ler varsayılan olarak görüntülenmez.",
   "eeae993d86e0ba3b": "Diff'i yükle",
-  "a4af3e331ce6b0f1": "Fark çıktısı sunucu boyut sınırına ulaştı. Kullanılabilir kesit gösteriliyor.",
-  "28a1a0e55dfe76f7": "Fark tamamen ayrıştırılmadan önce kesildi. Ham kesit gösteriliyor.",
-  "faeae1a4eb3f9ca2": "Desteklenmeyen fark biçimi. Ham yama gösteriliyor.",
+  "a4af3e331ce6b0f1": "Diff çıktısı sunucu boyut sınırına ulaştı. Kullanılabilir kesit gösteriliyor.",
+  "28a1a0e55dfe76f7": "Diff tamamen ayrıştırılmadan önce kesildi. Ham kesit gösteriliyor.",
+  "faeae1a4eb3f9ca2": "Desteklenmeyen diff biçimi. Ham yama gösteriliyor.",
   "75e52cedfdbdcedd": "Yama ayrıştırılamadı. Ham yama gösteriliyor.",
   "03964e427345c66f": "Bu önizleme boyut sınırını aşıyor. Gösterilen değişiklikler eksik. Sayılar tüm değişiklikleri içerir.",
   "c935146ed628e321": "Bu önizleme boyut sınırını aşıyor. Gösterilen değişiklikler eksiktir.",
@@ -2286,7 +2286,7 @@
   "0fd6203341cdd1b0": [["size"], " pt"],
   "32021d835fb856bd": "Yazı tipi",
   "a7d79ed035f9a50a": "Eş aralıklı yazı tipi",
-  "5ca31f8a5e4fdd78": "Kod ve Farklar",
+  "5ca31f8a5e4fdd78": "Kod ve Diff'ler",
   "e69cef7d18483f7d": "Özel yazı tipi boyutu",
   "ba5546045af86fc2": "Yazı tipi boyutu",
   "65ff4c2423e824b4": "Sözcük bölme",
@@ -2529,7 +2529,7 @@
   "0302492a8e7eef53": "Yeni satır ekle",
   "e942d115da5043b7": [["returnKey"], " yeni satır ekler. ", ["sendKeys"], " mesajı gönderir."],
   "10de548c96c85de5": "Return tuşu",
-  "de336a36ed3702e1": "Donanım klavyesi bağlıyken mesaj yazma alanına uygulanır.",
+  "de336a36ed3702e1": "Donanım klavyesi bağlıyken oluşturucuya uygulanır.",
   "6fd8b0f580e69288": "Kısayollar",
   "3dd3065dbcc29dd1": "Komut paletini aç",
   "3c5d787d0d7f483a": "Konuşmaya atla",
@@ -2550,7 +2550,7 @@
   "bd96d1be6b0a3e4e": "Yeni konuşmalar",
   "9b342b6e545956b2": "Son projeyi kullan",
   "79f104850584367f": "Yeni konuşmaları bu cihazda kullandığınız son projede başlatın.",
-  "0dba4d3b48f689c8": "Sıraya al",
+  "0dba4d3b48f689c8": "Kuyruğa al",
   "956651298f452ba0": "Mesajınız bekler ve geçerli tur bittikten sonra çalışır.",
   "e36ec1053d6d6d48": "Yönlendir",
   "4f45df35356752d3": "Mesajınız ajana hemen ulaşır ve üzerinde çalıştığı şeyi değiştirir.",
@@ -3687,8 +3687,8 @@
   "80495e728ff94d05": [["statusLabel"], ". Kendi başına çalışır ve mesaj alamaz."],
   "5de8bd442d1af980": "Çalışma",
   "43d4ed1d0f0b2b36": "Üst öğeyi aç",
-  "79439ef13d052933": "Sıra duraklatıldı",
-  "9df6e76c54408bf3": "Sırayı sürdür",
+  "79439ef13d052933": "Kuyruk duraklatıldı",
+  "9df6e76c54408bf3": "Kuyruğu sürdür",
   "5ac735f4140f3a07": ["Kuyruktaki mesaj gönderilemedi. ", ["reason"]],
   "6d49600afc9dede2": "Bu kuyrukta bekleyen mesaj yok.",
   "509a461bc24d0107": "Ekler",
@@ -4038,10 +4038,10 @@
   "e83195b8efce45d6": "Yan sohbet artık kullanılamıyor.",
   "9f2c6d51d49ab51c": "Yan sohbetin izin modu ayarlanamadı.",
   "ca4a81232e0343af": "Yan sohbet mesajı gönderilemedi.",
-  "f79e35cb72c72980": "Sıraya al",
+  "f79e35cb72c72980": "Kuyruğa al",
   "106be1e8dc6f2be8": "Yönlendir",
   "c09ec4b564598a2f": "Yeniden başlat",
-  "ea582287833b8fde": "Sıraya al",
+  "ea582287833b8fde": "Kuyruğa al",
   "0f9ee33c83dbc5da": "Şimdi yönlendir",
   "ddc0929c7efc970d": "Turu yeniden başlat",
   "3b22f02b2bbd49c2": "Geçerli turdan sonra çalıştır",
@@ -4511,8 +4511,8 @@
   ],
   "02cf4a61e9322e9f": "Geri birleştirilemedi",
   "84d24bf68d37e3e5": "Depo worktree'leri",
-  "724655f2f371ad8d": "Tur farkları",
-  "6903fa29c0537efd": "Tur farkları ve worktree değişiklikleri",
+  "724655f2f371ad8d": "Tur diff'leri",
+  "6903fa29c0537efd": "Tur diff'leri ve worktree değişiklikleri",
   "95f83c7a8fca3def": "Kaynağa geri birleştir",
   "4cdb2df34a972b7a": "Bu konuşmanın son turunu kaynağına aktar",
   "2a91e070e09c10f2": "Commit, dallar, depolar",
@@ -7220,8 +7220,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " çekme isteği incelendi"],
-        "other": [["count"], " çekme isteği incelendi"]
+        "one": [["count"], " pull request incelendi"],
+        "other": [["count"], " pull request incelendi"]
       }
     ]
   ],
@@ -7230,8 +7230,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " çekme isteği incelenmeye çalışıldı"],
-        "other": [["count"], " çekme isteği incelenmeye çalışıldı"]
+        "one": [["count"], " pull request incelenmeye çalışıldı"],
+        "other": [["count"], " pull request incelenmeye çalışıldı"]
       }
     ]
   ],
@@ -7261,7 +7261,7 @@
   "cfa883244b228f98": "Proje simgesi",
   "5ddfcfbf50681002": "Dal ve worktree",
   "5f4b5c713e83e97f": "Çalışan terminaller",
-  "cf8ae88059c0f90f": "Çekme isteği",
+  "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Bağlı sorunlar",
   "f6ee86dff72ea9ff": "Sağlayıcı",
   "bbb06b41a032f146": "Çalışan alt ajanlar",
@@ -8618,12 +8618,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteği bağlandı",
-        "declined": "Bir çekme isteği bağlama reddedildi",
-        "failed": "Bir çekme isteği bağlanamadı",
-        "inProgress": "Bir çekme isteği bağlanıyor",
-        "other": "Bir çekme isteği bağlanıyor",
-        "stopped": "Bir çekme isteği bağlama durduruldu"
+        "completed": "Bir pull request bağlandı",
+        "declined": "Bir pull request bağlama reddedildi",
+        "failed": "Bir pull request bağlanamadı",
+        "inProgress": "Bir pull request bağlanıyor",
+        "other": "Bir pull request bağlanıyor",
+        "stopped": "Bir pull request bağlama durduruldu"
       }
     ]
   ],
@@ -8660,12 +8660,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteğinin bağlantısı kaldırıldı",
-        "declined": "Bir çekme isteğinin bağlantısını kaldırma reddedildi",
-        "failed": "Bir çekme isteğinin bağlantısı kaldırılamadı",
-        "inProgress": "Bir çekme isteğinin bağlantısı kaldırılıyor",
-        "other": "Bir çekme isteğinin bağlantısı kaldırılıyor",
-        "stopped": "Bir çekme isteğinin bağlantısını kaldırma durduruldu"
+        "completed": "Bir pull request'in bağlantısı kaldırıldı",
+        "declined": "Bir pull request'in bağlantısını kaldırma reddedildi",
+        "failed": "Bir pull request'in bağlantısı kaldırılamadı",
+        "inProgress": "Bir pull request'in bağlantısı kaldırılıyor",
+        "other": "Bir pull request'in bağlantısı kaldırılıyor",
+        "stopped": "Bir pull request'in bağlantısını kaldırma durduruldu"
       }
     ]
   ],
@@ -8716,12 +8716,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteği izleniyor",
-        "declined": "Bir çekme isteğini izleme reddedildi",
-        "failed": "Bir çekme isteği izlenemedi",
-        "inProgress": "Bir çekme isteği izleniyor",
-        "other": "Bir çekme isteği izleniyor",
-        "stopped": "Bir çekme isteğini izleme durduruldu"
+        "completed": "Bir pull request izleniyor",
+        "declined": "Bir pull request'i izleme reddedildi",
+        "failed": "Bir pull request izlenemedi",
+        "inProgress": "Bir pull request izleniyor",
+        "other": "Bir pull request izleniyor",
+        "stopped": "Bir pull request'i izleme durduruldu"
       }
     ]
   ],
@@ -8744,12 +8744,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteğini izleme durduruldu",
-        "declined": "Bir çekme isteğini izlemeyi durdurma reddedildi",
-        "failed": "Bir çekme isteğini izleme durdurulamadı",
-        "inProgress": "Bir çekme isteğinin izlenmesi sonlandırılıyor",
-        "other": "Bir çekme isteğinin izlenmesi sonlandırılıyor",
-        "stopped": "Bir çekme isteğinin izlenmesini sonlandırma durduruldu"
+        "completed": "Bir pull request'i izleme durduruldu",
+        "declined": "Bir pull request'i izlemeyi durdurma reddedildi",
+        "failed": "Bir pull request'i izleme durdurulamadı",
+        "inProgress": "Bir pull request'in izlenmesi sonlandırılıyor",
+        "other": "Bir pull request'in izlenmesi sonlandırılıyor",
+        "stopped": "Bir pull request'in izlenmesini sonlandırma durduruldu"
       }
     ]
   ],
@@ -10377,7 +10377,7 @@
     " karakterden uzun olduğu için T3 Code onu açmadı."
   ],
   "6c259b0d84925fb1": "Bu istem yalnızca gizli karakterler içeriyordu, bu yüzden kötü amaçlı olabilir. T3 Code onu açmadı.",
-  "5ce2e1997e265e92": "Bu bağlantı, T3 Code'un okuyamadığı bir çekme isteğine işaret ediyor.",
+  "5ce2e1997e265e92": "Bu bağlantı, T3 Code'un okuyamadığı bir pull request'e işaret ediyor.",
   "7e2a2a42f64ae9aa": "Bu bağlantıda istem yok.",
   "a1c2c8fb58478ef7": "Bu bağlantı, T3 Code'un okuyamadığı bir depoya işaret ediyor.",
   "f6dd82054d2c8b75": [
@@ -10392,9 +10392,9 @@
     ["provider"],
     " sağlayıcısına gönderir."
   ],
-  "dd12e4956281f080": "Çekme isteği bağla",
+  "dd12e4956281f080": "Pull request bağla",
   "ed7f90b692b42cde": "Çekme isteklerini bağla",
-  "766eecc1c2a407e8": "Çekme isteği bağlantısını kaldır",
+  "766eecc1c2a407e8": "Pull request bağlantısını kaldır",
   "9b207e808b17bba9": "Çekme isteklerinin bağlantısını duruma göre kaldır",
   "390ef0d79b238cff": "Bağlı pull request'leri kontrol et",
   "29489e2aaa5dfbda": "Bir pull request'i izle",
@@ -10952,7 +10952,7 @@
         "other": [
           "#",
           ["number"],
-          " çekme isteği ",
+          " pull request ",
           [
             "state",
             "select",
@@ -11061,7 +11061,7 @@
               "one": [
                 "Yığında ",
                 ["count"],
-                " çekme isteği, ",
+                " pull request, ",
                 [
                   "state",
                   "select",
@@ -11077,7 +11077,7 @@
               "other": [
                 "Yığında ",
                 ["count"],
-                " çekme isteği, ",
+                " pull request, ",
                 [
                   "state",
                   "select",
@@ -11184,7 +11184,7 @@
             {
               "one": [
                 ["count"],
-                " bağlı çekme isteği, genel durum ",
+                " bağlı pull request, genel durum ",
                 [
                   "state",
                   "select",
@@ -11199,7 +11199,7 @@
               ],
               "other": [
                 ["count"],
-                " bağlı çekme isteği, genel durum ",
+                " bağlı pull request, genel durum ",
                 [
                   "state",
                   "select",
@@ -11485,7 +11485,7 @@
   "ee277fa06d5b661e": "PR verilerini diğer etkinleştirilmiş ortamlarla paylaşın.",
   "37db37a785bc7fb1": "Oku ve işlem yap",
   "50b9cb99643f1b8c": "İşlemler, orijinal ortamdan daha geniş kaynak denetimi izinleri kullanabilir.",
-  "0598695e3535662b": "Çekme isteği yönlendirmesi",
+  "0598695e3535662b": "Pull request yönlendirmesi",
   "e91d7f236678f00d": [["environment"], " pull request yönlendirmesi"],
   "db1e3734340dd332": "Pull request yönlendirme izni kaydedilemedi",
   "f7b7925a1f069786": "Bu ekrandan ayrılmadan önce tekrar deneyin.",
@@ -11529,9 +11529,9 @@
   "93eb8ae0bf209025": "Çökme günlüğü okunuyor…",
   "4429ccae147b2b2f": "Raporu bir GitHub sorununa yapıştırın. Uygulama sürümünü, JavaScript hata mesajını ve bileşen yığınını içerir. Hata mesajları uygulamadan değerler içerebilir, bu nedenle paylaşmadan önce gözden geçirin.",
   "58df920ec2681250": "Uygulama çöktüğünde veya bir hatayla karşılaştığında hata mesajını, yığın izini, uygulama sürümünü, cihaz modelini ve işletim sistemi sürümünü T3 Code ekibine gönderir. Her başlatmada başlangıç zamanlamaları da gönderilir. Raporlar bu yükleme için rastgele bir kimlik taşır.",
-  "1dd993097b000338": "Fark görüntülenemedi",
-  "9f5803fbf9c4c9f2": "Fark görünümünü yeniden yüklemeyi deneyin.",
-  "6303d25312581389": "Farkı yeniden dene",
+  "1dd993097b000338": "Diff görüntülenemedi",
+  "9f5803fbf9c4c9f2": "Diff görünümünü yeniden yüklemeyi deneyin.",
+  "6303d25312581389": "Diff'i yeniden dene",
   "053322d31afcd8d2": "Dosya görüntüleyicide açılıyor...",
   "cf8945adc42c2347": "Kısmi dosya",
   "9aaf46b24c3eeb6f": "Önizleme ilk 1 MB ile sınırlıdır. Tamamını okumak için dosyayı kaydedin veya paylaşın.",
@@ -11641,7 +11641,7 @@
   "fcaa80e9ecc2d988": "bilinmeyen yazar",
   "911cf331aff7a987": "Etiketleri düzenle",
   "39fa04dde0548693": "Atananları düzenle",
-  "c8d9ad531533cb32": [["status"], " çekme isteği ", ["number"], ", ", ["title"]],
+  "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": [["title"], " konuşmasını aç"],
   "ccb1bd8c7385aa66": "Sorun yükleniyor",
   "dd9fcfe87ea82d44": [
@@ -11756,7 +11756,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " başlığı"
@@ -11768,7 +11768,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " açıklaması"
@@ -11811,7 +11811,7 @@
   "31de93afb846448c": "Test dosyaları dahil",
   "f7847c0b477ec483": [
     ["path"],
-    " için farkı görüntüle, ",
+    " için diff'i görüntüle, ",
     [
       "additions",
       "plural",
@@ -11833,7 +11833,7 @@
   ],
   "1e4d27a0e233f62a": [
     ["path"],
-    " için farkı görüntüle, ",
+    " için diff'i görüntüle, ",
     [
       "additions",
       "plural",
@@ -11879,7 +11879,7 @@
   "9717a51a17fd5411": "Yazar aramasını temizle",
   "1fc9cb5575a6829b": "Satır içi inceleme yorumu",
   "f286c9e7cc8566bc": "Kaydedilen yorumlar, incelemenizi gönderene kadar gizli kalır.",
-  "6abedddab8d0c2ae": "Dal değişti. Geçerli farka dönün ve satırı yeniden seçin.",
+  "6abedddab8d0c2ae": "Dal değişti. Geçerli diff'e dönün ve satırı yeniden seçin.",
   "7766a956419c9155": "Etiketleri kapat",
   "4c2d1fc98c26cca8": "Bu depoda burada listelenenden daha fazla etiket var. Kalanları sağlayıcıda uygulayın.",
   "966ec889649149e8": "Başarılı kontroller",
@@ -11896,7 +11896,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " ",
@@ -11905,7 +11905,7 @@
   "fd57edb494033050": ["yığın ", ["position"], " / ", ["size"]],
   "786ba7fdc0d8c3cb": "Açmak için çift dokunun. Hızlı işlemler için dokunup basılı tutun.",
   "66f3d1a4e9616bf6": ["Eki görüntüle: ", ["caption"]],
-  "9d1499418219e1eb": "Çekme isteği ayrıntıları yükleniyor",
+  "9d1499418219e1eb": "Pull request ayrıntıları yükleniyor",
   "ad14937d0c6903d6": "Düzenle",
   "67be8dbe33272c02": "Sağlayıcı bu işlemi tamamlayamadı. Tekrar deneyin.",
   "fa14a558fc13996b": "İnceleme özeti",
@@ -11924,7 +11924,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " yüklenemedi."
@@ -12092,7 +12092,7 @@
   "627487be0e11d5fd": "Ortam",
   "a33449919483e344": "Daha fazla pull request yükleniyor",
   "a589406d363b1dd7": "Daha fazla pull request yüklemeyi yeniden dene",
-  "a4eda188f4f06e36": "Daha fazla çekme isteği yükle",
+  "a4eda188f4f06e36": "Daha fazla pull request yükle",
   "247651a96f65337f": [
     {
       "i": 1,
@@ -12311,7 +12311,7 @@
     },
     " tuşunu basılı tutun."
   ],
-  "06cd6b2977eca575": "Donanım klavyesi bağlıyken mesaj düzenleyici için geçerlidir.",
+  "06cd6b2977eca575": "Donanım klavyesi bağlıyken oluşturucu için geçerlidir.",
   "594e7e2af13a8e52": "Telefonlarda etkinleştirilen ilk dört bölüm gösterilir; Android tablet gezinme çubuklarında ise etkinleştirilen tüm bölümler yer alır. Kalan bölümler Ayarlar'ın en üstünde görünür. Gizli bölümler yalnızca burada görünür. Ayarlar her zaman en sonda kalır. Bu cihazda kaydedilir.",
   "e4ae57e5f7524e2b": "Gezinmede hangi bağlantıların görüneceğini seçin. Ayarlar her zaman görünür kalır. Bu cihazda kaydedilir.",
   "36c7621ada1896ee": "Gezinme öğeleri",
@@ -12526,7 +12526,7 @@
   "caa740edef55246a": "Güncelleme denetimi zaman aşımına uğradı. Tekrar deneyin.",
   "843add799b088347": "yazı tipi boyutu",
   "96cc94129a2d07b1": "kod",
-  "6478d64cbee44450": "farklar",
+  "6478d64cbee44450": "diff'ler",
   "81ac12f0b3713148": "terminal",
   "88798c2afff03782": "matematik",
   "0d2a58ed73700173": "sohbette araç çağrıları",
@@ -12696,7 +12696,7 @@
       {
         "cr": ["Değişiklik isteği ", ["number"], ", ", ["title"]],
         "mr": ["Birleştirme isteği ", ["number"], ", ", ["title"]],
-        "other": ["Çekme isteği ", ["number"], ", ", ["title"]]
+        "other": ["Pull request ", ["number"], ", ", ["title"]]
       }
     ]
   ],
@@ -12820,7 +12820,7 @@
     ["owner"],
     " makinesine geri dönün veya taslaktan kaldırın."
   ],
-  "355c1fda8a1cc178": "Görev sıraya eklenemedi",
+  "355c1fda8a1cc178": "Görev kuyruğa eklenemedi",
   "5ed58f4bd714f5b2": "Görev giden kutusuna kaydedilemedi.",
   "e5a6480346fec1d3": "Bir worktree oluşturmadan önce temel bir dal seçin.",
   "b36dbdd5a03a16ad": "Paylaşılan içeriğin içe aktarılmasının bitmesini bekleyin.",
@@ -13170,7 +13170,7 @@
   "fc316c5cb7f4a88f": [["environmentLabel"], " ortamına bağlanılamadı: ", ["connectionError"]],
   "a30f05c0c2a88f23": [["environmentLabel"], " ortamına bağlanılamadı"],
   "0e1985c09057bc8d": [["environmentLabel"], " bağlı değil"],
-  "62ded9fcbceb5b7b": [["name"], " (misafir)"],
+  "62ded9fcbceb5b7b": [["name"], " (konuk)"],
   "e89422a28c0fd585": "Paylaşılan içerik artık gelen kutusunda değil.",
   "b0a1dc7cdfcb3222": "Sunucu ek desteği hâlâ yükleniyor.",
   "d8a3d4a23e206230": [
@@ -13782,7 +13782,7 @@
       {
         "cr": "URL veya numara ile değişiklik isteği ekle",
         "mr": "URL veya numara ile birleştirme isteği (MR) ekle",
-        "other": "URL veya numara ile çekme isteği (PR) ekle"
+        "other": "URL veya numara ile pull request ekle"
       }
     ]
   ],
@@ -14384,10 +14384,10 @@
     ]
   ],
   "bbf04c5214fca9bb": "İletim",
-  "cb6e80b32c4159b4": "Sıraya al",
+  "cb6e80b32c4159b4": "Kuyruğa al",
   "a49146194dd37d55": "Geçerli turun bitmesini bekler, ardından yeni bir tur başlatır.",
   "db00c929f2ff47c0": "Yönlendir veya başlat",
-  "8f978068b714399f": "Yeni girdi alabildiğinde geçerli turu yönlendirir. Aksi halde konuşma boşta kaldığında yeni tur başlatan Sıraya al gibi çalışır.",
+  "8f978068b714399f": "Yeni girdi alabildiğinde geçerli turu yönlendirir. Aksi halde konuşma boşta kaldığında yeni tur başlatan Kuyruğa al gibi çalışır.",
   "ed38905fcb789a13": [["targetName"], " üzerindeki oturumunuz eşleştirme kodu oluşturamıyor."],
   "1ea17acfdb86b419": "Bunun yerine eşleştirme kodu kullanın",
   "0f383e3376d7de0b": [["target"], " üzerinde erişim denetleniyor…"],

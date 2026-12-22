@@ -2729,8 +2729,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " çekme isteği incelendi"],
-        "other": [["count"], " çekme isteği incelendi"]
+        "one": [["count"], " pull request incelendi"],
+        "other": [["count"], " pull request incelendi"]
       }
     ]
   ],
@@ -2739,8 +2739,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " çekme isteği incelenmeye çalışıldı"],
-        "other": [["count"], " çekme isteği incelenmeye çalışıldı"]
+        "one": [["count"], " pull request incelenmeye çalışıldı"],
+        "other": [["count"], " pull request incelenmeye çalışıldı"]
       }
     ]
   ],
@@ -2754,7 +2754,7 @@
   "276c164b589875ce": "Ortam",
   "5ddfcfbf50681002": "Dal ve worktree",
   "5f4b5c713e83e97f": "Çalışan terminaller",
-  "cf8ae88059c0f90f": "Çekme isteği",
+  "cf8ae88059c0f90f": "Pull request",
   "aa9d6b9fc5e5238a": "Bağlı sorunlar",
   "f6ee86dff72ea9ff": "Sağlayıcı",
   "bbb06b41a032f146": "Çalışan alt ajanlar",
@@ -4139,12 +4139,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteği bağlandı",
-        "declined": "Bir çekme isteği bağlama reddedildi",
-        "failed": "Bir çekme isteği bağlanamadı",
-        "inProgress": "Bir çekme isteği bağlanıyor",
-        "other": "Bir çekme isteği bağlanıyor",
-        "stopped": "Bir çekme isteği bağlama durduruldu"
+        "completed": "Bir pull request bağlandı",
+        "declined": "Bir pull request bağlama reddedildi",
+        "failed": "Bir pull request bağlanamadı",
+        "inProgress": "Bir pull request bağlanıyor",
+        "other": "Bir pull request bağlanıyor",
+        "stopped": "Bir pull request bağlama durduruldu"
       }
     ]
   ],
@@ -4181,12 +4181,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteğinin bağlantısı kaldırıldı",
-        "declined": "Bir çekme isteğinin bağlantısını kaldırma reddedildi",
-        "failed": "Bir çekme isteğinin bağlantısı kaldırılamadı",
-        "inProgress": "Bir çekme isteğinin bağlantısı kaldırılıyor",
-        "other": "Bir çekme isteğinin bağlantısı kaldırılıyor",
-        "stopped": "Bir çekme isteğinin bağlantısını kaldırma durduruldu"
+        "completed": "Bir pull request'in bağlantısı kaldırıldı",
+        "declined": "Bir pull request'in bağlantısını kaldırma reddedildi",
+        "failed": "Bir pull request'in bağlantısı kaldırılamadı",
+        "inProgress": "Bir pull request'in bağlantısı kaldırılıyor",
+        "other": "Bir pull request'in bağlantısı kaldırılıyor",
+        "stopped": "Bir pull request'in bağlantısını kaldırma durduruldu"
       }
     ]
   ],
@@ -4237,12 +4237,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteği izleniyor",
-        "declined": "Bir çekme isteğini izleme reddedildi",
-        "failed": "Bir çekme isteği izlenemedi",
-        "inProgress": "Bir çekme isteği izleniyor",
-        "other": "Bir çekme isteği izleniyor",
-        "stopped": "Bir çekme isteğini izleme durduruldu"
+        "completed": "Bir pull request izleniyor",
+        "declined": "Bir pull request'i izleme reddedildi",
+        "failed": "Bir pull request izlenemedi",
+        "inProgress": "Bir pull request izleniyor",
+        "other": "Bir pull request izleniyor",
+        "stopped": "Bir pull request'i izleme durduruldu"
       }
     ]
   ],
@@ -4265,12 +4265,12 @@
       "status",
       "select",
       {
-        "completed": "Bir çekme isteğini izleme durduruldu",
-        "declined": "Bir çekme isteğini izlemeyi durdurma reddedildi",
-        "failed": "Bir çekme isteğini izleme durdurulamadı",
-        "inProgress": "Bir çekme isteğinin izlenmesi sonlandırılıyor",
-        "other": "Bir çekme isteğinin izlenmesi sonlandırılıyor",
-        "stopped": "Bir çekme isteğinin izlenmesini sonlandırma durduruldu"
+        "completed": "Bir pull request'i izleme durduruldu",
+        "declined": "Bir pull request'i izlemeyi durdurma reddedildi",
+        "failed": "Bir pull request'i izleme durdurulamadı",
+        "inProgress": "Bir pull request'in izlenmesi sonlandırılıyor",
+        "other": "Bir pull request'in izlenmesi sonlandırılıyor",
+        "stopped": "Bir pull request'in izlenmesini sonlandırma durduruldu"
       }
     ]
   ],
@@ -5875,7 +5875,7 @@
     " karakterden uzun olduğu için T3 Code onu açmadı."
   ],
   "6c259b0d84925fb1": "Bu istem yalnızca gizli karakterler içeriyordu, bu yüzden kötü amaçlı olabilir. T3 Code onu açmadı.",
-  "5ce2e1997e265e92": "Bu bağlantı, T3 Code'un okuyamadığı bir çekme isteğine işaret ediyor.",
+  "5ce2e1997e265e92": "Bu bağlantı, T3 Code'un okuyamadığı bir pull request'e işaret ediyor.",
   "7e2a2a42f64ae9aa": "Bu bağlantıda istem yok.",
   "a1c2c8fb58478ef7": "Bu bağlantı, T3 Code'un okuyamadığı bir depoya işaret ediyor.",
   "f6dd82054d2c8b75": [
@@ -5890,9 +5890,9 @@
     ["provider"],
     " sağlayıcısına gönderir."
   ],
-  "dd12e4956281f080": "Çekme isteği bağla",
+  "dd12e4956281f080": "Pull request bağla",
   "ed7f90b692b42cde": "Çekme isteklerini bağla",
-  "766eecc1c2a407e8": "Çekme isteği bağlantısını kaldır",
+  "766eecc1c2a407e8": "Pull request bağlantısını kaldır",
   "9b207e808b17bba9": "Çekme isteklerinin bağlantısını duruma göre kaldır",
   "390ef0d79b238cff": "Bağlı pull request'leri kontrol et",
   "29489e2aaa5dfbda": "Bir pull request'i izle",
@@ -6617,7 +6617,7 @@
       {
         "cr": "Değişiklik isteğine",
         "mr": "Birleştirme isteğine",
-        "other": "Çekme isteğine"
+        "other": "Pull request'e"
       }
     ],
     " geç"
@@ -6653,8 +6653,8 @@
   "69b3ec0f3fd7f23b": "Uygulamayı aç",
   "1ddb7b8a0c05f4ba": "Görevi aç/kapat",
   "cdb305d7c5065a39": "Konuşma",
-  "51739a26cade1165": "Çekme isteği bağlanamadı",
-  "18d85c7136c84604": "Çekme isteği bağlantısı kaldırılamadı",
+  "51739a26cade1165": "Pull request bağlanamadı",
+  "18d85c7136c84604": "Pull request bağlantısı kaldırılamadı",
   "4a2528bddfc4b083": "İstek başarısız oldu.",
   "89345e9a975112a8": "Mermaid diyagramı",
   "075797c48575b7e8": "Markdown kaynağını göster",
@@ -6819,7 +6819,7 @@
   "646a8bc95b317f8c": "Konuşmayı kopyala",
   "a9d175e987c826db": "Pull request'i konuşmaya bağla",
   "521642b9445bb6f1": "Bağlı öğeleri göster",
-  "ee6c5844f9bfa854": "Misafirle paylaş",
+  "ee6c5844f9bfa854": "Konukla paylaş",
   "2d3d7b18b952105e": "Ajan oturumunu yeniden başlat",
   "9f8126ae246984b2": "Ajan oturumu yeniden başlatılacak",
   "d9bbb9ad8b910a4f": "Sonraki mesajınız ajanı yeniden başlatır. Bu sohbet korunur.",
@@ -7029,8 +7029,8 @@
   "3ca50086601d8df1": "Yolu kopyala",
   "9698567b5b6edd9d": ["Genişlet: ", ["path"]],
   "9bb84864bf7631b3": ["Daralt: ", ["path"]],
-  "a9432f05227b9193": "Farkı genişlet",
-  "db284bdce8444503": "Farkı daralt",
+  "a9432f05227b9193": "Diff'i genişlet",
+  "db284bdce8444503": "Diff'i daralt",
   "7dab178ea6843399": "Otomatik",
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "dd2bf8db8f44ab76": "Commit edilmemiş",
@@ -7039,16 +7039,16 @@
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Son tur",
   "44ef16f15cee8fc2": "Proje klasörü",
-  "e1672565cc9545a3": "Araç çağrısı farkı yükleniyor...",
-  "fe4b289ff5686116": "Kontrol noktası farkı yükleniyor...",
+  "e1672565cc9545a3": "Araç çağrısı diff'i yükleniyor...",
+  "fe4b289ff5686116": "Kontrol noktası diff'i yükleniyor...",
   "8fa199f02cb1cd36": "Commit edilmemiş değişiklikler yükleniyor...",
   "77db329b7ed9ed27": "Commit yükleniyor...",
   "3f0383fb3807f7e0": "Değişiklikler yükleniyor...",
-  "6a04fa75dce373d6": "Bu seçim için fark dosyası içerikleri kullanılamıyor.",
-  "9f481f15058d36fd": ["Fark kapsamı: ", ["scope"]],
+  "6a04fa75dce373d6": "Bu seçim için diff dosyası içerikleri kullanılamıyor.",
+  "9f481f15058d36fd": ["Diff kapsamı: ", ["scope"]],
   "796b2a85a59aadcf": ["Commit'i aç: ", ["sha"]],
   "faf75f6f50358378": "Dosya erişimi kontrol ediliyor...",
-  "dc729a93802e996c": "Bu bağlantı yerel farkları okuyamıyor.",
+  "dc729a93802e996c": "Bu bağlantı yerel diff'leri okuyamıyor.",
   "7415081303b3f0f8": [
     [
       "count",
@@ -7064,16 +7064,16 @@
   "8b9b279bf2affa77": ["Karşılaştırma hedefini değiştirin. Şu an: ", ["base"]],
   "cc12394d7d358d10": [["ref"], " için uzak sürümü kullan"],
   "16a6f79120a3515c": "Yalnızca uzak",
-  "8188ab76f4bf694c": "Fark yenileniyor",
-  "3858a2a5c20c7612": "Farkı yenile",
-  "465febf92b6bed6c": "Fark yenileniyor…",
+  "8188ab76f4bf694c": "Diff yenileniyor",
+  "3858a2a5c20c7612": "Diff'i yenile",
+  "465febf92b6bed6c": "Diff yenileniyor…",
   "a815cf9061406c28": "Tüm dosyaları genişlet",
   "b0d9a093a0157f79": "Tüm dosyaları daralt",
-  "19951ac86bb7bbd7": "Fark düzeni",
-  "f134aa83fccea1fb": "Üst üste fark görünümü",
-  "ea5235830fac560a": "Bölünmüş fark görünümü",
-  "61fb244a5bcd94ed": "Farkta satır kaydırmayı devre dışı bırak",
-  "e3bb0984fbe0d8db": "Farkta satır kaydırmayı etkinleştir",
+  "19951ac86bb7bbd7": "Diff düzeni",
+  "f134aa83fccea1fb": "Üst üste diff görünümü",
+  "ea5235830fac560a": "Bölünmüş diff görünümü",
+  "61fb244a5bcd94ed": "Diff'te satır kaydırmayı devre dışı bırak",
+  "e3bb0984fbe0d8db": "Diff'te satır kaydırmayı etkinleştir",
   "14971f92754134f4": "Satır kaydırmayı devre dışı bırak",
   "a03251d945b936ec": "Satır kaydırmayı etkinleştir",
   "8efc1a41d8bcc24f": "Boşluk değişikliklerini göster",
@@ -7419,7 +7419,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " işlemlerini etkinleştirmek için bir dal oluşturup geçiş yapın."
@@ -7700,7 +7700,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " #",
@@ -7713,7 +7713,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " konuşması hazırlanamadı."
@@ -7726,7 +7726,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " URL'si, checkout komutu yapıştırın veya 123 / #123 girin."
@@ -7739,7 +7739,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " URL'si, checkout komutu, 123 veya #123 kullanın."
@@ -7754,7 +7754,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " çözümleyin, ardından ana repoda veya özel bir worktree'de taslak konuşmayı oluşturun."
@@ -7766,7 +7766,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ]
   ],
@@ -7801,7 +7801,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " çözümleniyor..."
@@ -7985,7 +7985,7 @@
   "b94750dcbef2bb4d": ["Sabitlemeyi kaldır (", ["count"], ")"],
   "652b166e9c350086": "Onay Bekliyor",
   "1fa6718f54a57470": "Girdi Bekliyor",
-  "058666c8064ee0d4": "Misafir İsteği",
+  "058666c8064ee0d4": "Konuk İsteği",
   "81637e5d81ca080e": "Bağlanılıyor",
   "290697130e4e1406": "Yeniden bağlanılıyor",
   "63017a5a1c6eb4e8": "Çevrimdışı",
@@ -8164,7 +8164,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, açık"
@@ -8178,7 +8178,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, açık"
@@ -8200,7 +8200,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, taslak"
@@ -8214,7 +8214,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, taslak"
@@ -8236,7 +8236,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, kapalı"
@@ -8250,7 +8250,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, kapalı"
@@ -8272,7 +8272,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, birleştirildi"
@@ -8286,7 +8286,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yığını, birleştirildi"
@@ -8497,7 +8497,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ]
         ],
@@ -8510,7 +8510,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ]
         ]
@@ -9134,7 +9134,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ]
   ],
@@ -9186,8 +9186,8 @@
   "094eb44f1a7fd0a1": "Pull request bağlantısı panoya kopyalanamadı.",
   "4bb536911ff6387f": "Konuşma kopyalanırken Pano API'si kullanılamıyor.",
   "c9a0425e19eb9812": "Konuşma panoya kopyalanamadı.",
-  "7f7093c3dd4d29db": "Fark yüklendikten sonra bu dosya değişti. Genişletmek için farkı yenileyin.",
-  "faeae1a4eb3f9ca2": "Desteklenmeyen fark biçimi. Ham yama gösteriliyor.",
+  "7f7093c3dd4d29db": "Diff yüklendikten sonra bu dosya değişti. Genişletmek için diff'i yenileyin.",
+  "faeae1a4eb3f9ca2": "Desteklenmeyen diff biçimi. Ham yama gösteriliyor.",
   "75e52cedfdbdcedd": "Yama ayrıştırılamadı. Ham yama gösteriliyor.",
   "d74d5325a3450db5": "Taslak geri yüklenemedi",
   "ecdd89d2fc0f7e4b": "Taslakta yeni içerik var.",
@@ -9338,7 +9338,7 @@
   "78d84dfb70888176": "Ortam isteği başarısız oldu.",
   "aaef714545c093db": "Depo başlatılıyor",
   "19002185afc9bed1": "Depo yayımlanıyor",
-  "a77f3a8c8a54e566": "Çekme isteği konuşması hazırlanıyor",
+  "a77f3a8c8a54e566": "Pull request konuşması hazırlanıyor",
   "516ba3b741c07f77": "Geçersiz terminal başlatma girdisi",
   "49413c094f376c9d": "Bu ortam kullanım bilgisini bildiremedi.",
   "78a3c5c5e2ef4710": "Bu bağlantı konuşmaları veya projeleri değiştiremez.",
@@ -9603,7 +9603,7 @@
   "986d460ef539bde2": "Mesaj alanını genişlet",
   "8c0b1d41a7ce30df": "Ayarlar'dan bir sağlayıcı etkinleştirin",
   "409d88c5c6a1eabc": "İstediğinizi sorun...",
-  "5f51a8d065816bd0": "Çekme isteği aranıyor...",
+  "5f51a8d065816bd0": "Pull request aranıyor...",
   "c1f54d3646d691c0": "Çalışma alanı becerileri aranıyor...",
   "162c2231ff3c1679": "Çalışma alanı dosyaları aranıyor...",
   "e5dfaa50846e9451": [["title"], " için mesaj yaz"],
@@ -9912,7 +9912,7 @@
   "2835d616ab00b6b4": "Saklanan istemi sil",
   "ce0cbeabf2f6e711": "Henüz saklanan bir şey yok.",
   "5a5592b3c14b2ce4": [
-    "İstemi saklamak için düzenleyicide bir istem varken ",
+    "İstemi saklamak için oluşturucuda bir istem varken ",
     {
       "i": 1,
       "v": "v"
@@ -10463,8 +10463,8 @@
   "145ee126152c5479": "Bu komutu kuyruğun başına taşı",
   "e22cc8c6ea3fcab1": "Mevcut tura gönder",
   "916d94493a523a44": "Kuyruktaki mesajı düzenlemeyi iptal et",
-  "a9c0add2f73225a3": ["Mesaj kutusunda düzenle (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Mesaj kutusunda düzenle",
+  "a9c0add2f73225a3": ["Oluşturucuda düzenle (", ["shortcut"], ")"],
+  "36a859115a6595f4": "Oluşturucuda düzenle",
   "d636ea8968d17cf4": "Kuyruktaki mesajı düzenle",
   "2dc9aa6d357cd5bd": "Kuyruktaki mesajı kaldır",
   "c40dd083ef2241c1": "Daha az göster",
@@ -10482,7 +10482,7 @@
   "5582011065039481": "Ajan",
   "d506b798402041ab": "Şimdi gönder",
   "0a390286be34ef82": "Kaydediliyor",
-  "aa48b4d278b7fae5": "Mesaj kutusunda düzenleniyor",
+  "aa48b4d278b7fae5": "Oluşturucuda düzenleniyor",
   "49414ffb9aed57ab": "Kuyruktan kaldır",
   "de5c52c3f47ff209": "T3 Code tarafından gönderildi",
   "ded43a280aed9f20": "Konuşmayı aç",
@@ -10680,7 +10680,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " #",
@@ -10697,7 +10697,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " #",
@@ -10712,7 +10712,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " #",
@@ -11069,7 +11069,7 @@
   "071df873d735b899": "Ajan",
   "a15d535be88d2ed9": "Anlık görüntü kopyalanamayacak kadar büyük.",
   "dfcaa7a8efd41b6e": "Siz",
-  "62ded9fcbceb5b7b": [["name"], " (misafir)"],
+  "62ded9fcbceb5b7b": [["name"], " (konuk)"],
   "2f61fd8d7d7dc60d": "Ajanın bunu okuması bekleniyor. Yönlendirmeler adımlar arasında, çalışan bir komut tamamlandıktan sonra okunur.",
   "90005ecaf617a07c": "Başlangıçta sıraya alındı, ardından etkin turu yönlendirmek üzere yükseltildi",
   "ad7ed8b0d622f0f2": "Etkin turu yönlendirdi",
@@ -11290,8 +11290,8 @@
       "v": "v"
     }
   ],
-  "55b936e3014e16c8": "Farkı aç",
-  "0a669d9783403000": "Farkı aç",
+  "55b936e3014e16c8": "Diff'i aç",
+  "0a669d9783403000": "Diff'i aç",
   "61ec59d311a6d89f": "Kuyrukta",
   "faafe7a671300409": "Çalışıyor",
   "38d6f9a6c39ef905": "Bekliyor",
@@ -11403,7 +11403,7 @@
   "bfc21e2e57c739c5": "Yeniden denemeye izin ver",
   "63add4da61975ae9": "Önceki istek zaten çalışıyor olabilir. Önce ilgili konuşmayı kontrol edin. Yinelenen bir konuşma oluşturabilecek başka bir gönderime izin verilsin mi?",
   "a715ce72da3d53da": "Geri sarmadan önce eklerin hazırlanmasının bitmesini bekleyin.",
-  "980cff31e6185c9d": "Geri sarmadan önce düzenleyicide bu mesajın ekleri için yer açın.",
+  "980cff31e6185c9d": "Geri sarmadan önce oluşturucuda bu mesajın ekleri için yer açın.",
   "102105bfd68eab6e": "Bazı depolar geri sarılmadı",
   "e93f78005207c7b9": [
     [
@@ -11436,10 +11436,10 @@
   "599230b637e5b1a8": "Dosya eklerinin gönderilebilmesi için sunucu bekleniyor",
   "68c7c2b2ff49a6a3": "Bu sunucu şu anda dosya eklerini kabul etmiyor. Göndermek için dosyaları kaldırın.",
   "4de003568e8815a2": "Makine kaynakları kontrol ediliyor",
-  "f78afb774a96163b": "Kaynak kontrolleri hâlâ sürüyor. Düzenleyicide bir makine seçebilirsiniz.",
+  "f78afb774a96163b": "Kaynak kontrolleri hâlâ sürüyor. Oluşturucuda bir makine seçebilirsiniz.",
   "07d96b279f79c972": "Devam etmek için bir makine seçin",
-  "bab76e798ed2c746": "Hiçbir makine eklenen tüm konuşmaları okuyamıyor. Düzenleyicide bir makine seçin veya konuşmaları kaldırın.",
-  "9c1ce0ddc95aba57": "Uygun makinelerin hiçbirinde kullanılabilir kaynak yok. Geçersiz kılmak için düzenleyicide bir makine seçin.",
+  "bab76e798ed2c746": "Hiçbir makine eklenen tüm konuşmaları okuyamıyor. Oluşturucuda bir makine seçin veya konuşmaları kaldırın.",
+  "9c1ce0ddc95aba57": "Uygun makinelerin hiçbirinde kullanılabilir kaynak yok. Geçersiz kılmak için oluşturucuda bir makine seçin.",
   "82421569f3db4125": "Onay reddedildi. Mesajınız değiştiği için gönderilmedi.",
   "7ffdc90d566b326e": "Mesajınız değiştiği için gönderilmedi.",
   "58d838478a049933": "Bir onay zaten yanıtlanıyor, bu nedenle mesajınız gönderilmedi.",
@@ -11608,8 +11608,8 @@
   "574819fc38a37ad1": "Sağlayıcı becerisini çalıştır",
   "aa0675d23935cd93": "Bu proje için çekme istekleri kullanılamıyor.",
   "610ce77f05bd78b8": "Bu proje için çekme istekleri okunamadı.",
-  "a43cf2a1a5360b1d": [["query"], " ile eşleşen çekme isteği yok."],
-  "44de1e00d6788061": "Bu depoda hiç çekme isteği bulunamadı.",
+  "a43cf2a1a5360b1d": [["query"], " ile eşleşen pull request yok."],
+  "44de1e00d6788061": "Bu depoda hiç pull request bulunamadı.",
   "3dfea5720723bed0": "Konuşma devam ettirilemedi.",
   "6d933a30db34b594": "Ek açıklama taslağa eklendi",
   "e6df81b10404ce9e": "Gönderme şu anda kullanılamıyor. Mevcut işlemi bitirin, ardından gönderin.",
@@ -11647,7 +11647,7 @@
   "6a9c2e98a1163321": "Göndermeden önce başarısız yüklemeleri yeniden deneyin veya kaldırın.",
   "95954cda3130bded": "Onay geri bildirimini ekler veya ek bağlam olmadan gönderin.",
   "71ee8b6390cd3633": "Hazır olduğunda tekrar gönderin.",
-  "a5437760533707ed": "Yeni bir yazma alanı açılamadı",
+  "a5437760533707ed": "Yeni bir oluşturucu açılamadı",
   "27b3fb9f9f6222c1": "Arka planda başlatıldı",
   "8165e9cbb12d15bc": "Aç",
   "2fc7da2ccaeffac9": "Mesaj gönderilmemiş olabilir",
@@ -11689,10 +11689,10 @@
     "Saklama alanı en fazla",
     " ",
     ["max"],
-    " istem tutar. Yer açmak için birini geri yükleyin veya silin; yazma alanı olduğu gibi bırakıldı."
+    " istem tutar. Yer açmak için birini geri yükleyin veya silin; oluşturucu olduğu gibi bırakıldı."
   ],
   "764c7366643304d9": "Bu istem saklanamadı",
-  "0b68737a04c562a8": "Tarayıcı depolaması yazma işlemini reddetti, bu yüzden yazma alanı olduğu gibi bırakıldı. Site verilerinde yer açıp tekrar deneyin.",
+  "0b68737a04c562a8": "Tarayıcı depolaması yazma işlemini reddetti, bu yüzden oluşturucu olduğu gibi bırakıldı. Site verilerinde yer açıp tekrar deneyin.",
   "d1138fa17117bacc": "Saklanan istem sayfa yenilemesinde korunmayacak",
   "c5e3b93b2b397f27": "Tarayıcı depolaması kullanılamıyor, bu nedenle bu saklanan öğe yalnızca bu oturum için bellekte tutulur.",
   "d326326309d2067c": "Saklanan görseller kaydedilmedi",
@@ -11756,7 +11756,7 @@
   ],
   "9a3de52550c8798e": "Mesajlar gönderilemedi.",
   "25bfc71fd9b92d9e": "Bir arka plan istemi gönderilemedi",
-  "a2a54b44fa627376": "Yeni taslağınız değiştirilmedi. Bu yazma alanı boş olduğunda başarısız istemi geri yükleyin.",
+  "a2a54b44fa627376": "Yeni taslağınız değiştirilmedi. Bu oluşturucu boş olduğunda başarısız istemi geri yükleyin.",
   "027e2932ddfe5c89": "İstemi geri yükle",
   "9dfc8e8321893f3b": "Geri yüklemeden önce özgün taslağa dönün ve mevcut istemini gönderin veya temizleyin.",
   "5fe5dba1cc9d4f85": "Ekler hazırlanırken yanıt değişti. İnceleyip tekrar gönderin.",
@@ -11764,7 +11764,7 @@
   "cf08e690c050c0af": "Kullanıcı girdisi gönderilemedi.",
   "23461ee9ffbb6b52": "Soru kapatılamadı.",
   "d048d81935bf7670": "Yazdığınız metin kenara ayrıldı",
-  "ef734a83cd2b189e": "Soru yanıtlandığında yazma alanına geri dönecek.",
+  "ef734a83cd2b189e": "Soru yanıtlandığında oluşturucuya geri dönecek.",
   "8b16abf8ce40a955": "Depo klonlanıyor",
   "12af31d8b5db6957": "Depo klonlanamadı",
   "5beb2a689598f6b9": "Dosyalar kopyalanıyor",
@@ -11781,12 +11781,12 @@
   "cdb30c93e57d9abc": "Bu mesaj hazırlanırken taslak değişti. İnceleyip tekrar kaydedin.",
   "dd96264098d16c6e": "Düzenlenen kuyruktaki mesaj kaydedilemedi.",
   "f26f56b87cc55f5d": "Kuyruktaki mesaj artık kuyrukta değil",
-  "fe30b5b63681a5f9": "Kaydedilmemiş düzenlemeniz yazma alanında korundu.",
+  "fe30b5b63681a5f9": "Kaydedilmemiş düzenlemeniz oluşturucuda korundu.",
   "42a8ae2c60084d5f": "Kaydedilmemiş düzenlemeniz atıldı.",
   "46adb030ee4e50d2": [
     "“",
     ["title"],
-    "” içindeki kaydedilmemiş düzenlemeniz yazma alanında korundu."
+    "” içindeki kaydedilmemiş düzenlemeniz oluşturucuda korundu."
   ],
   "93da381284a75ab3": ["“", ["title"], "” içindeki kaydedilmemiş düzenlemeniz atıldı."],
   "0550e4adbe79adcf": "Kuyruktaki mesaj saklananlara taşınamadı",
@@ -12361,9 +12361,9 @@
   "2460963f1dc69e20": [["rangeLabel"], " satırlarına yorum yap"],
   "be7ff035ead03fdb": ["Göndermek için ", ["shortcut"]],
   "e0148ba13fb4142d": "Yorum yap",
-  "fb7f161a96a63695": "Fark yükleniyor…",
-  "b69b7d542a6b90d3": "Farkı yüklemeyi yeniden dene",
-  "77b6eadd6d957a32": "Kısmi fark önizlemesi",
+  "fb7f161a96a63695": "Diff yükleniyor…",
+  "b69b7d542a6b90d3": "Diff'i yüklemeyi yeniden dene",
+  "77b6eadd6d957a32": "Kısmi diff önizlemesi",
   "d0cb6c38a4897276": "Bu dosya tam olarak gösterilemeyecek kadar büyük. Sayılar tüm değişiklikleri içerir.",
   "0b4cc8a51ae0f25f": "Tüm klasörleri daralt",
   "da8a86d407f89058": "Tüm klasörleri genişlet",
@@ -13632,7 +13632,7 @@
   "7c0f0bd5e505a698": "Bu konuşmayı aç",
   "f66c1ed8d17e4dd5": "Çalıştığı makineye bağlıysanız T3 Code'da açılır.",
   "cbc73ea0c2e9b6cb": "Konuşmalarınızdan birini açar.",
-  "368639f5fb5b6e49": ["Çekme isteği ", ["pullRequest"]],
+  "368639f5fb5b6e49": ["Pull request ", ["pullRequest"]],
   "b70691c3397cbb6f": ["Depo ", ["repository"]],
   "cd186c9e57ca07aa": ["Model ", ["model"]],
   "69ece49dd9a80d0f": [
@@ -13779,10 +13779,10 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
-    " bu konuşmanın yazma alanına ekler."
+    " bu konuşmanın oluşturucusuna ekler."
   ],
   "a08197c08bd1a19a": [
     "Hangi ",
@@ -13792,7 +13792,7 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
     " kastettiğinizi bilen bir konuşma açar."
@@ -13883,7 +13883,7 @@
         "b": {
           "mr": "birleştirme isteği",
           "cr": "değişiklik isteği",
-          "other": "çekme isteği"
+          "other": "pull request"
         },
         "t": "s"
       }
@@ -13910,7 +13910,7 @@
   ],
   "8052c2981bcf08c8": "Rebase ile güncelle",
   "1e849a5eb5bbdb8f": "Dalı güncelle",
-  "6b608cfb8e3d6161": "Katmanlı çekme isteği",
+  "6b608cfb8e3d6161": "Katmanlı pull request",
   "c0e81fa527a62d47": [["baseBranch"], " üzerine katmanlı"],
   "8af62738f800a882": "Değişiklikler sorunsuz birleştirilebilir.",
   "ef8d60e92c2f08a2": "Döküm yükleniyor",
@@ -13920,7 +13920,7 @@
   "3f0916d8b927f5ff": ["Açık denetimler: ", ["summary"]],
   "fa82bf44ddb6ac2b": ["Denetimler: ", ["summary"]],
   "cb116c139cdace98": "Bildirilen denetim yok",
-  "60b56e201607c7ec": "Denetim ayrıntıları güncel değil. Güncellemek için çekme isteğini yenileyin.",
+  "60b56e201607c7ec": "Denetim ayrıntıları güncel değil. Güncellemek için pull request'i yenileyin.",
   "bdcf2d9ad92a7764": "Satırları kesilmiş bir dosyada değişmemiş satırlar görüntülenemez.",
   "9d7869aadd7bd073": "Daha fazla yorum yüklenemedi",
   "1ddeb314d934b01f": "Yanıt gönderilemedi",
@@ -13958,7 +13958,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " diff'i yükleniyor..."
@@ -13971,7 +13971,7 @@
       {
         "cr": "değişiklik isteğinde",
         "mr": "birleştirme isteğinde",
-        "other": "çekme isteğinde"
+        "other": "pull request'te"
       }
     ],
     " dosya değişikliği yok."
@@ -14000,7 +14000,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " dosyaları"
@@ -14049,7 +14049,7 @@
       {
         "cr": "değişiklik isteğine",
         "mr": "birleştirme isteğine",
-        "other": "çekme isteğine"
+        "other": "pull request'e"
       }
     ],
     " yorum yap"
@@ -14072,7 +14072,7 @@
             {
               "cr": "Değişiklik isteğini",
               "mr": "Birleştirme isteğini",
-              "other": "Çekme isteğini"
+              "other": "Pull request'i"
             }
           ],
           " incele, ",
@@ -14086,7 +14086,7 @@
             {
               "cr": "Değişiklik isteğini",
               "mr": "Birleştirme isteğini",
-              "other": "Çekme isteğini"
+              "other": "Pull request'i"
             }
           ],
           " incele, ",
@@ -14103,7 +14103,7 @@
       {
         "cr": "Değişiklik isteğini",
         "mr": "Birleştirme isteğini",
-        "other": "Çekme isteğini"
+        "other": "Pull request'i"
       }
     ],
     " incele"
@@ -14115,7 +14115,7 @@
       {
         "cr": "Değişiklik isteğine",
         "mr": "Birleştirme isteğine",
-        "other": "Çekme isteğine"
+        "other": "Pull request'e"
       }
     ],
     " yorum yap"
@@ -14127,7 +14127,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " oluşturucusu"
@@ -14157,7 +14157,7 @@
         "b": {
           "mr": "birleştirme isteğini",
           "cr": "değişiklik isteğini",
-          "other": "çekme isteğini"
+          "other": "pull request'i"
         },
         "t": "s"
       }
@@ -14182,7 +14182,7 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
     " sunucuda aç"
@@ -14190,7 +14190,7 @@
   "02f1d50d9fd962cd": [["repository"], " deposunu aç"],
   "2b55951478b71805": "Çekme isteklerine dön",
   "48338ee42b00c5bc": "şuradan değişiklik alır:",
-  "552cd1d8b82c5688": "Çekme isteği sekmeleri",
+  "552cd1d8b82c5688": "Pull request sekmeleri",
   "0b8c80d71e19239f": [
     "Bu ",
     [
@@ -14199,7 +14199,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " birleştirilemedi"
@@ -14214,7 +14214,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " kapatılamadı"
@@ -14227,7 +14227,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " yeniden açılamadı"
@@ -14243,7 +14243,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " açılamadı"
@@ -14265,7 +14265,7 @@
       {
         "cr": "değişiklik isteğinin",
         "mr": "birleştirme isteğinin",
-        "other": "çekme isteğinin"
+        "other": "pull request'in"
       }
     ],
     " sunucuda birleştirilmiş olduğunu kontrol edin."
@@ -14290,7 +14290,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " referansı kopyalanırken Clipboard API kullanılamıyor."
@@ -14302,7 +14302,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " referansı panoya kopyalanamadı."
@@ -14315,7 +14315,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " açıldı"
@@ -14330,7 +14330,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " oluşturucuda. Sorunuzu yazıp gönderin."
@@ -14345,7 +14345,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " checkout hazırlanıyor..."
@@ -14358,7 +14358,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " checkout'u hazırlanamadı"
@@ -14373,7 +14373,7 @@
       {
         "cr": "değişiklik isteğinin",
         "mr": "birleştirme isteğinin",
-        "other": "çekme isteğinin"
+        "other": "pull request'in"
       }
     ],
     " dalında."
@@ -14386,7 +14386,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     ", üzerinde açık bir konuşma ile kendi worktree'sinde."
@@ -14407,7 +14407,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " checkout komutu kopyalanırken Clipboard API kullanılamıyor."
@@ -14419,7 +14419,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " checkout komutu panoya kopyalanamadı."
@@ -14434,7 +14434,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " panelini daralt"
@@ -14458,7 +14458,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " dalını kopyala"
@@ -14514,7 +14514,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " #",
@@ -14529,7 +14529,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " yerine bir sorun olabilir ya da bu hesap bunu göremiyor olabilir."
@@ -14552,7 +14552,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " yükleniyor"
@@ -14564,7 +14564,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " işlemleri yükleniyor"
@@ -14580,7 +14580,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " tartışması yükleniyor"
@@ -14620,10 +14620,10 @@
   "40aef797726fc7a7": ["Tüm sunucularda “", ["query"], "” aranıyor"],
   "0cded91bcc813e54": "Kontrol ediliyor...",
   "90d5841d810ade3e": "Bu filtrelerle eşleşen sonuç yok",
-  "9c5012ffad51f359": "Çekme isteği yok",
+  "9c5012ffad51f359": "Pull request yok",
   "60cc693d94033735": "Daha fazlasını görmek için durum, katılım veya proje filtresini genişletin.",
   "03b0426dac770d80": "Bu çalışma alanındaki tüm projelerin çekme istekleri burada görünür.",
-  "a4eda188f4f06e36": "Daha fazla çekme isteği yükle",
+  "a4eda188f4f06e36": "Daha fazla pull request yükle",
   "45084f66eb18094b": "Bu çalışma alanında proje yok",
   "12caa5f714eef2d1": "Bir proje eklediğinizde deposundaki çekme istekleri burada görünür.",
   "f93c662f9f98d7b3": [
@@ -14681,7 +14681,7 @@
   "3f3beaaa9958fb00": "Proje",
   "be82c3e203203181": "Herkes",
   "fcc675dbe55a5611": "Yazar",
-  "a11d1a8b55c4f3d4": "Çekme isteği videosu",
+  "a11d1a8b55c4f3d4": "Pull request videosu",
   "308e55392bd026ba": [
     "Eki ",
     {
@@ -14796,7 +14796,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     " için hızlı işlemler"
@@ -14809,7 +14809,7 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
     " açın"
@@ -14863,7 +14863,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           ")"
@@ -14882,7 +14882,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           ")"
@@ -14904,7 +14904,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " birleştirilsin mi?"
@@ -14918,7 +14918,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " birleştirilsin mi?"
@@ -14940,7 +14940,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " otomatik birleştirilsin mi?"
@@ -14954,7 +14954,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " otomatik birleştirilsin mi?"
@@ -14976,7 +14976,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yeniden temellendirilsin mi?"
@@ -14990,7 +14990,7 @@
             {
               "cr": "değişiklik isteği",
               "mr": "birleştirme isteği",
-              "other": "çekme isteği"
+              "other": "pull request"
             }
           ],
           " yeniden temellendirilsin mi?"
@@ -15103,7 +15103,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " açıklaması"
@@ -15116,7 +15116,7 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
     " açıklayın"
@@ -15188,7 +15188,7 @@
       {
         "cr": "Değişiklik isteğinin",
         "mr": "Birleştirme isteğinin",
-        "other": "Çekme isteğinin"
+        "other": "Pull request'in"
       }
     ],
     " bağlantısı kaldırılamadı"
@@ -15200,7 +15200,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " bağlanamadı"
@@ -15215,7 +15215,7 @@
         "b": {
           "mr": "Birleştirme isteğini",
           "cr": "Değişiklik isteğini",
-          "other": "Çekme isteğini"
+          "other": "Pull request'i"
         },
         "t": "s"
       }
@@ -15252,7 +15252,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " açıldı"
@@ -15264,7 +15264,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " birleştirildi"
@@ -15276,7 +15276,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " kapatıldı"
@@ -15310,7 +15310,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " başlığı"
@@ -15331,7 +15331,7 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " bağlantısı kopyalanırken Pano API kullanılamıyor."
@@ -15343,13 +15343,13 @@
       {
         "cr": "Değişiklik isteği",
         "mr": "Birleştirme isteği",
-        "other": "Çekme isteği"
+        "other": "Pull request"
       }
     ],
     " bağlantısı panoya kopyalanamadı."
   ],
   "a29603c0eaad2794": "Pull request'lerde ara veya label:bug",
-  "15ee8bc75c1646fe": "Önce bir çekme isteği seçin",
+  "15ee8bc75c1646fe": "Önce bir pull request seçin",
   "73b5306b70c02abc": "Çekme istekleri yükleniyor…",
   "7b70b87449bbc2ac": "Çekme isteklerine göz atmak için T3 Code sunucularınızı güncelleyin.",
   "afacf4f25b6a2a2a": [["error"], " Son yüklenen çekme istekleri gösteriliyor."],
@@ -15360,8 +15360,8 @@
   "fa32ec58bd3d6125": "Tüm sunucular",
   "adb95d3bb4905033": "Pull request'leri sırala",
   "096c369a6b22480b": "Sırala",
-  "78ed532fd774df56": "Daha fazla çekme isteği yükle",
-  "406cdde8249ecb16": "Daha fazla çekme isteği bulmak için aramanızı daraltın.",
+  "78ed532fd774df56": "Daha fazla pull request yükle",
+  "406cdde8249ecb16": "Daha fazla pull request bulmak için aramanızı daraltın.",
   "8101d1c902969bf7": "Çekme istekleri yüklenemedi",
   "90084d8fffa782d8": "Sizin tarafınızdan bağlandı",
   "d7ed527e069220cf": "Bu konuşmadan oluşturuldu",
@@ -15395,7 +15395,7 @@
       {
         "cr": "değişiklik isteği",
         "mr": "birleştirme isteği",
-        "other": "çekme isteği"
+        "other": "pull request"
       }
     ],
     "."
@@ -15439,7 +15439,7 @@
     " ",
     "eşitlendi"
   ],
-  "7d160729d1afcd58": "Çekme isteği bağla",
+  "7d160729d1afcd58": "Pull request bağla",
   "55faeb9d7bd3c7ba": "Görüntülenen dosyalar güncellenemedi",
   "9c7f39f0755f6d53": "Geçiş yapıldı ancak en son commit'te olduğu doğrulanamadı",
   "1a4a339d41cca074": [
@@ -15450,7 +15450,7 @@
       {
         "cr": "değişiklik isteğinin",
         "mr": "birleştirme isteğinin",
-        "other": "çekme isteğinin"
+        "other": "pull request'in"
       }
     ],
     " en son commit'inde olduğu doğrulanamadı; bu nedenle kodu farklılık gösterebilir. Yerel commit'ler veya commit'lenmemiş çalışmalar, mevcut çalışma kopyasını bulunduğu noktada tutar."
@@ -15476,7 +15476,7 @@
       {
         "cr": "değişiklik isteğini",
         "mr": "birleştirme isteğini",
-        "other": "çekme isteğini"
+        "other": "pull request'i"
       }
     ],
     " açtı"
@@ -15485,7 +15485,7 @@
   "458fa3d4db5c5285": [["providerName"], " hız sınırına ulaşıldı"],
   "be50a89e36ec3759": [
     ["providerName"],
-    " istekleri geçici olarak sınırlıyor, bu nedenle bu fark yüklenemedi. Sınır sıfırlandıktan sonra tekrar deneyin veya değişiklikleri ",
+    " istekleri geçici olarak sınırlıyor, bu nedenle bu diff yüklenemedi. Sınır sıfırlandıktan sonra tekrar deneyin veya değişiklikleri ",
     ["providerName"],
     " üzerinde görüntüleyin."
   ],
@@ -15957,13 +15957,13 @@
   "409e93ab18470e6c": "Arayüz genelindeki renklerin ve kenarlıkların kontrastını ayarlayın.",
   "08e2a3703f431839": "Kontrastı varsayılana sıfırla",
   "8f3d078ad0b3d58a": "Kontrast",
-  "1ec7e7bb272d81c4": "Daha yüksek değerler menüleri, iletişim kutularını ve ileti alanını daha opak hale getirir.",
+  "1ec7e7bb272d81c4": "Daha yüksek değerler menüleri, iletişim kutularını ve oluşturucuyu daha opak hale getirir.",
   "2fa3191da06ef7ad": "Cam opaklığını varsayılana sıfırla",
   "0652b727552bc684": "Cam opaklığı",
   "b782e83d7a9d58a7": "Her konuşmada aynı sağ panel genişliğini kullanın. Kapalıyken her konuşma kendi genişliğini korur.",
   "73002d07c97d5cdf": "Paylaşılan panel genişliğini varsayılana sıfırla",
   "7617d40445b3d64c": "Her konuşmada aynı sağ panel genişliğini kullan",
-  "1813954669ddaa0c": "Mesajların ve ileti alanının büyük ekranlarda ne kadar genişleyebileceğini ayarlayın.",
+  "1813954669ddaa0c": "Mesajların ve oluşturucunun büyük ekranlarda ne kadar genişleyebileceğini ayarlayın.",
   "7f4b166614d1fe7c": "Sohbet genişliğini varsayılana sıfırla",
   "32c32aa9d218981f": "Sohbet genişliği",
   "178bafafeb9d19bb": "Rahat (varsayılan)",
@@ -15971,7 +15971,7 @@
   "1c8dbd99150e8f2e": "HTML önizleme genişliğini varsayılana sıfırla",
   "42f01328ce4aba60": "HTML önizleme genişliği",
   "c940675f5257fa3a": "Sohbetle eşleştir (varsayılan)",
-  "00364d9cedf7c909": "Akıl yürütme düzeyini ileti alanında Yüksek gibi adıyla veya çubuklar halinde gösterin.",
+  "00364d9cedf7c909": "Akıl yürütme düzeyini oluşturucuda Yüksek gibi adıyla veya çubuklar halinde gösterin.",
   "8945d4f46f6f548f": "Çaba gösterimini varsayılana sıfırla",
   "ed11c79aa6b8865d": "Çaba gösterimi",
   "09e3374ce6e149d0": "Kelime (varsayılan)",
@@ -15983,9 +15983,9 @@
   "2d88cd7fbd517a40": "Panel animasyonlarını varsayılana sıfırla",
   "8e7e8ecec78893de": "Ortam tanımlamasını varsayılana sıfırla",
   "1c5bd1c48e01c189": "Ortam tanımlaması",
-  "505798f02721ab9f": "Bir konuşma başladıktan sonra branch ve worktree denetimlerini ileti alanının altında tutun.",
+  "505798f02721ab9f": "Bir konuşma başladıktan sonra branch ve worktree denetimlerini oluşturucunun altında tutun.",
   "ce581268956c79c1": "İleti alanı bağlamını varsayılana sıfırla",
-  "b5b841f1f227da08": "Etkin konuşmalarda ileti alanı bağlamını görünür tut",
+  "b5b841f1f227da08": "Etkin konuşmalarda oluşturucu bağlamını görünür tut",
   "23b9335e655cc1be": "Arşivden çıkar",
   "da15b6249d6f5e8c": [["title"], " öğesini arşivden çıkar"],
   "ac6cda4a07280973": "Konuşma arşivden çıkarılamadı",
@@ -17526,7 +17526,7 @@
   "e0d104c2adfd66b8": "Özel",
   "962a7e8880b61bed": "Proje",
   "f5293dc1049d47c1": "Oluşturucu",
-  "356ea4cc1804d63c": "Önizleme ve fark",
+  "356ea4cc1804d63c": "Önizleme ve diff",
   "4b286598d9c558e5": "Diğer",
   "4a8e8711b4bc9801": "Oluşturucu: Karşıt Kuyruk veya Yönlendirme Eylemi",
   "e576e5296c0e150a": "Oluşturucu: Arka Planda Başlat",
@@ -17551,7 +17551,7 @@
   "034609141b80bfb0": "Sağ Panel: Büyütmeyi Aç/Kapat",
   "7cdfefe912b362f2": "Sağ Panel: Kapat",
   "f2d73578c953931c": "Pull Request: Numarayı Kopyala",
-  "d12fb55031575b0c": "Fark: Aç/Kapat",
+  "d12fb55031575b0c": "Diff: Aç/Kapat",
   "b7b65f4451c1812c": "Önizleme: Aç/Kapat",
   "66466e3e705b50e2": "Önizleme: Yenile",
   "4f8c1ef245d85427": "Önizleme: Yakınlaştır",
@@ -17684,7 +17684,7 @@
   "a8db80235fa5f820": "Saklanan atlanan çalıştırmaları varsayılana sıfırla",
   "b02798098387a77e": "Saklanan atlanan çalıştırmalar",
   "bb45f1f3e73b1a88": "Karışık",
-  "8c876bf61f962449": "Destekleyen sağlayıcılar için bir turdan sonra boş mesaj kutusunda tahmin edilen sonraki mesajı gösterin. Web ve masaüstünde Tab, mobilde Space ile kullanılır. Her biri planınızda ek bir önbellekli istek sayılır. Açık konuşmaların değişikliği alması için yeniden başlatılması gerekebilir.",
+  "8c876bf61f962449": "Destekleyen sağlayıcılar için bir turdan sonra boş oluşturucuda tahmin edilen sonraki mesajı gösterin. Web ve masaüstünde Tab, mobilde Space ile kullanılır. Her biri planınızda ek bir önbellekli istek sayılır. Açık konuşmaların değişikliği alması için yeniden başlatılması gerekebilir.",
   "ab8c13ed56c1c28b": "Sonraki istemi öner",
   "bfe8496c33b2169d": "Arka plan sıkıştırması",
   "4674823505f89562": "Ajanlar HTTP MCP sunucularına T3 Code üzerinden erişir; T3 Code oturum açma işlemini yapar ve kimlik bilgilerini ajanın yapılandırmasının dışında tutar. Başka bir yerde oturum açılmış sunucularda burada yeniden oturum açılır. Açık konuşmalar, ajanları yeniden başlatıldığında geçiş yapar.",
@@ -19222,7 +19222,7 @@
   "660d62a2c17be79f": "Tema",
   "0acdabe0cc54abe7": "Sistemi takip et",
   "a0e2f0f6d62630a3": "Tema karışımı",
-  "7be755d463d8e89c": "Fark renkleri",
+  "7be755d463d8e89c": "Diff renkleri",
   "8093a166374c3111": "Panel animasyonları",
   "4289aa2fe13992f5": "Dil",
   "3ac964c639e5b2de": "Saat biçimi",
@@ -19240,10 +19240,10 @@
   "50ae4184e50fc9f0": "Mesaj yazıcı bağlamı",
   "1774ab1bf4f8947d": "Paylaşılan panel genişliği",
   "5b0e2687bc15a535": "Kenar çubuğu konuşma satırları",
-  "7ab7e47220db2448": "Varsayılan fark dosya durumu",
+  "7ab7e47220db2448": "Varsayılan diff dosya durumu",
   "705185649eb930eb": "Farktaki boşluk değişiklikleri",
   "086390aaf8ac8864": "Becerileri / menüsünde göster",
-  "a8b9148b7c375981": "Zengin metin yazma alanı",
+  "a8b9148b7c375981": "Zengin metin oluşturucu",
   "707775b217e0ff0b": "Gönderme kısayolu",
   "606a5e428d8689d7": "Takip mesajı davranışı",
   "a31a6194d7041928": "Alt ajanları ve yan sohbetleri şurada aç",
@@ -19299,24 +19299,24 @@
   "5330d83faeb09d76": "/ menüsündeki becerileri varsayılana sıfırla",
   "35e215c75ee4d42c": "Takip mesajları",
   "1f17a69cfdc736ab": [
-    "Ajan çalışırken takip mesajlarını sıraya alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere tek satırlı istemlerde ",
+    "Ajan çalışırken takip mesajlarını kuyruğa alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere tek satırlı istemlerde ",
     ["modifier"],
     " + Enter, çok satırlı istemlerde ",
     ["modifier"],
     " + Shift + Enter tuşlarına basın."
   ],
   "c799dfbe897ec20c": [
-    "Ajan çalışırken takip mesajlarını sıraya alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere ",
+    "Ajan çalışırken takip mesajlarını kuyruğa alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere ",
     ["modifier"],
     " + Shift + Enter tuşlarına basın."
   ],
   "8c117d69555d4a8d": [
-    "Ajan çalışırken takip mesajlarını sıraya alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere ",
+    "Ajan çalışırken takip mesajlarını kuyruğa alın veya mevcut çalışmayı yönlendirin. Tek bir mesaj için tersini yapmak üzere ",
     ["modifier"],
     " + Enter tuşlarına basın."
   ],
   "37efd4f10442a105": "Takip davranışını varsayılana sıfırla",
-  "a30cf22729b62ba6": "Sıraya al",
+  "a30cf22729b62ba6": "Kuyruğa al",
   "e8b66ff2206124b3": "Yönlendir",
   "1559fec0d1a30de3": "Alt ajanlar ve yan sohbetler",
   "0b70e2dcdd9de738": [
@@ -19340,17 +19340,17 @@
   "e105b889a58b66db": "Uygulamalar arasında geçiş yaptığınızda ekran okuyucuların önce bunları okuması için pencere başlığını Onay gerekiyor gibi konuşma durumuyla ve konuşma adıyla başlatın. Görev çubukları, paylaşılan ekranlar ve zaman izleyiciler de bunu görür.",
   "ca90d2aed2c19d8e": "Ekran okuyucu pencere başlığını varsayılana sıfırla",
   "a97964cc6a5c7b10": "Değişiklik sayıları dahil eklemeler ve silmeler için renkleri seçin.",
-  "6f943acc4c3b13f1": "Fark renklerini varsayılana sıfırla",
+  "6f943acc4c3b13f1": "Diff renklerini varsayılana sıfırla",
   "18b4948181700915": "Mavi ve turuncu",
   "fe215b38cb1b07f6": "Kırmızı ve yeşil",
-  "f3a2a928169c154f": "Farklar",
-  "d499634575de03f6": "Farkları alt alta veya yan yana gösterin. Fark araç çubuğundaki düğme de bu ayarı değiştirir.",
-  "d33f7093cbebf21c": "Fark düzenini varsayılana sıfırla",
-  "4bc8c3519ef58ed0": "Fark panelinin varsayılan olarak yalnızca boşluk içeren düzenlemeleri yoksayıp yoksaymayacağını ayarlayın.",
-  "98342a19dc0f7bb5": "Fark boşluk değişikliklerini varsayılana sıfırla",
+  "f3a2a928169c154f": "Diff'ler",
+  "d499634575de03f6": "Diff'leri alt alta veya yan yana gösterin. Diff araç çubuğundaki düğme de bu ayarı değiştirir.",
+  "d33f7093cbebf21c": "Diff düzenini varsayılana sıfırla",
+  "4bc8c3519ef58ed0": "Diff panelinin varsayılan olarak yalnızca boşluk içeren düzenlemeleri yoksayıp yoksaymayacağını ayarlayın.",
+  "98342a19dc0f7bb5": "Diff boşluk değişikliklerini varsayılana sıfırla",
   "3938ffd87b2fa1a5": "Boşluk değişikliklerini varsayılan olarak gizle",
-  "53ae361d4ac01e63": "Farkları veya bir çekme isteğinin Kod sekmesini açarken dosyaları genişletilmiş ya da daraltılmış olarak başlatın.",
-  "ff16061e72d7207b": "Fark dosyalarının varsayılan durumunu sıfırla",
+  "53ae361d4ac01e63": "Diff'leri veya bir pull request'in Kod sekmesini açarken dosyaları genişletilmiş ya da daraltılmış olarak başlatın.",
+  "ff16061e72d7207b": "Diff dosyalarının varsayılan durumunu sıfırla",
   "2af9803f8d97f2e2": "Daraltılmış",
   "0f2f621b14cb9594": "Genişletilmiş",
   "04f0afcb696860e0": "Proaktif panelleri varsayılana sıfırla",
@@ -19365,12 +19365,12 @@
   "537b13fd9a0e132a": "Kullanım limitleri sıfırlandığında konuşmaları otomatik olarak devam ettirin. Otomatik devam ettirmeyi her konuşmada iptal edebilirsiniz.",
   "a2311e0445c5d648": "Kullanım limitleri sıfırlanana kadar konuşmaları erteleyin. Sıfırlamadan sonra ajanın devam etmesi için otomatik devam ettirmeyi etkinleştirin.",
   "c3f360650bc87130": "Otomatik sonuçlandırma",
-  "228fbe1ed8abbc08": "Çekme isteği birleştirildiğinde konuşmayı sonuçlandırın. Kapatılan çekme istekleri yine otomatik olarak sonuçlandırılır.",
+  "228fbe1ed8abbc08": "Pull request'i birleştirildiğinde konuşmayı sonuçlandırın. Kapatılan pull request'ler yine otomatik olarak sonuçlandırılır.",
   "044afcb0ca6a65e0": "Birleştirmede otomatik sonuçlandırmayı varsayılana sıfırla",
   "b15891e39aabdcdc": "Kenar çubuğunda bu süre boyunca etkinliği olmayan konuşmalar otomatik olarak sonuçlandırılır.",
   "f04a742044ab187f": "Otomatik sonuçlandırmayı varsayılana sıfırla",
   "35529621835469c0": "Herhangi bir yeni etkinlik konuşmanın sonuçlandırılmış durumunu otomatik olarak kaldırır.",
-  "a615ef88ebb1a9d0": "Etkinlik olmaması, çekme isteği içeren konuşmaları sonuçlandırmaz. Birleştirme ve kapatma işlemleri ise sonuçlandırır.",
+  "a615ef88ebb1a9d0": "Etkinlik olmaması, pull request içeren konuşmaları sonuçlandırmaz. Birleştirme ve kapatma işlemleri ise sonuçlandırır.",
   "2817cd8f9d90912d": "Metin oluşturma",
   "2853fd05d87932f7": "Konuşma başlıkları ve oluşturulan diğer metinler içindir. Kaynak denetiminin kendi ayarı vardır. Sağlayıcılardan gelen metin oluşturucular da burada görünür.",
   "539e8eba01e1978b": "Metin oluşturma modelini varsayılana sıfırla",
@@ -21331,7 +21331,7 @@
   "0ece23c84a555473": "Bu checkout'un ortamı artık kullanılabilir değil.",
   "236a3358c0e50ed0": "Genel",
   "009cca2f3dd7fb4d": "Sohbet",
-  "057b5e3a90013be0": "Farklar ve pull request'ler",
+  "057b5e3a90013be0": "Diff'ler ve pull request'ler",
   "6cc80e231e32f6d3": "Klavye kısayolları",
   "c1d65ff684515b18": "Zamanlanmış görevler",
   "6d094f19f872ffda": "Araçlar",
@@ -21379,11 +21379,11 @@
   "083607c9731cf2e5": "dev nightly latest kanal görsel rozet etiket gizle yok",
   "d63f5cf5fed19b5b": "tipografi aile boyut sistem sans",
   "12133f2f0cd67b83": "tipografi aile boyut oluşturucu giriş",
-  "f6fb2301f2796641": "tipografi aile boyut eş aralıklı kod blokları farklar dosya önizlemeleri",
+  "f6fb2301f2796641": "tipografi aile boyut eş aralıklı kod blokları diff'ler dosya önizlemeleri",
   "a129ff57c65b1a19": "tipografi aile boyut eş aralıklı çıktı",
   "31ca09a5a167e0ab": "tipografi gelişmiş istem kod terminal yazı tipi ailesi boyutu ayrı ayrı",
   "a21b972592cbd8b3": "tipografi metin gri tonlama kenar yumuşatma macos ince",
-  "11d55d2e33a6a8b3": "uzun satırlar kod blokları farklar dosya önizlemeleri",
+  "11d55d2e33a6a8b3": "uzun satırlar kod blokları diff'ler dosya önizlemeleri",
   "0a29678f5952bd2d": "sağ yan panel diff değişiklikler tarayıcı yeniden boyutlandırma boyut her tüm konuşmalar",
   "c545435b9a68df44": "eşleşen depoları birleştir ortamlar kenar çubuğu",
   "39194bef4bf64ce3": "gizle göster kenar çubuğu sekmeler pull request sorunlar kullanım",
@@ -21399,7 +21399,7 @@
   "87826b0c9c56666e": "araç çağrılarını gizle komutlar düzenlemeler aramalar çalışma günlüğü etkinlik sessiz sohbet zen yalnızca son yanıtlar",
   "c5fe746ec731243f": "erişilebilirlik a11y ekran okuyucu nvda jaws voiceover orca narrator konuşma duyur sesli oku mesajlar etkinlik adımlar",
   "6a6e92b79568d715": "erişilebilirlik a11y ekran okuyucu nvda jaws voiceover orca narrator pencere başlığı sekme başlığı alt tab görev çubuğu konuşma durumu sıra çalışıyor onay",
-  "88a0f175a2ee5030": "beta paylaş misafir davet bağlantısı ekip arkadaşı izle t3 connect tünel",
+  "88a0f175a2ee5030": "beta paylaş konuk davet bağlantısı ekip arkadaşı izle t3 connect tünel",
   "250a9fc4b7e8bbda": "beta iş akışı kalıcı çalıştırmalar otomasyon adımlar zamanlama webhook klasör",
   "ad9c3407cab83d7a": "iş akışı geçmişi saklama eski atlanan çalıştırmaları sil webhook",
   "ab8f35e31aabf233": "beta sıkıştır sıkıştırma bağlam penceresi özetle duraklat codex claude pi opencode",
@@ -21437,13 +21437,13 @@
   "5ac8ffe5a0115823": "yerel ayar dil çeviri türkçe english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c07429ef849c64c3": "zaman damgası saat yerel ayar sistem tarayıcı işletim sistemi 12 saat 24 saat",
   "91e5a5c66217e7d0": "çıktı token paragraf arabellekli bekleme tur eski",
-  "70b8c36ffa9244b8": "fark diff boşlukları yoksay düzenlemeler varsayılan",
+  "70b8c36ffa9244b8": "diff boşlukları yoksay düzenlemeler varsayılan",
   "3d6868c98d7d9bc1": "daraltılmış genişletilmiş daralt genişlet dosyalar pull request pr kod sekmesi",
   "569646fa8c570d95": "yığılmış bölünmüş yan yana birleşik satır içi görünüm",
   "4a474a930795b92a": "komut menüsü dolar $ eğik çizgi /",
-  "6f260bda07e34519": "düzenleyici zengin metin tiptap kalın italik markdown biçimli wysiwyg",
-  "6aa85bf2d9d5f5e1": "enter return command ctrl çok satırlı istem yeni satır düzenleyici",
-  "f4746c09bca05263": "kuyruk yönlendirme çalışan tur gönder varsayılan davranış düzenleyici",
+  "6f260bda07e34519": "oluşturucu zengin metin tiptap kalın italik markdown biçimli wysiwyg",
+  "6aa85bf2d9d5f5e1": "enter return command ctrl çok satırlı istem yeni satır oluşturucu",
+  "f4746c09bca05263": "kuyruk yönlendirme çalışan tur gönder varsayılan davranış oluşturucu",
   "638e14382e89a758": "alt ajan yan sohbet bağlantılı konuşma tıklama sağ panel yan panel ana görünüm command ctrl orta tıklama",
   "dc537c6650e2c7b3": "yüklü cli sürümleri daha yeni mevcut codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "devam et çalışan etkin kesintiye uğrayan iş yeniden başlatma yeniden yükleme makine çökme masaüstü güncelleme otomatik",
@@ -23056,14 +23056,14 @@
         "one": [
           "kaldırılan kod, ",
           ["total"],
-          " fark satırından ",
+          " diff satırından ",
           ["shown"],
           " tanesi gösteriliyor"
         ],
         "other": [
           "kaldırılan kod, ",
           ["total"],
-          " fark satırından ",
+          " diff satırından ",
           ["shown"],
           " tanesi gösteriliyor"
         ]
@@ -23075,8 +23075,8 @@
       "total",
       "plural",
       {
-        "one": [["total"], " fark satırından ", ["shown"], " tanesi gösteriliyor"],
-        "other": [["total"], " fark satırından ", ["shown"], " tanesi gösteriliyor"]
+        "one": [["total"], " diff satırından ", ["shown"], " tanesi gösteriliyor"],
+        "other": [["total"], " diff satırından ", ["shown"], " tanesi gösteriliyor"]
       }
     ]
   ],
@@ -23109,7 +23109,7 @@
       "i": 4,
       "v": "v"
     },
-    " satırları yüklenen farkta yok."
+    " satırları yüklenen diff'te yok."
   ],
   "400e883fd0e1a9b6": "Code'da aç",
   "67d8d81163c601bc": [
@@ -23145,8 +23145,8 @@
   "8c1c30d4693ca746": "Sonraki durak",
   "e939b82d11ab1f54": "Ayrıca bu durakta",
   "9dcb18a39ba4ef62": "Bu duraktaki dosyalar",
-  "82e38af285845cd4": "Fark yükleniyor...",
-  "834913554fc51dd1": "Bu dosya yüklenen farkta yok.",
+  "82e38af285845cd4": "Diff yükleniyor...",
+  "834913554fc51dd1": "Bu dosya yüklenen diff'te yok.",
   "272aeef8deaa6a25": "Bir ajana sor: ",
   "d288c7daac339ced": [
     "Durak ",
@@ -23171,7 +23171,7 @@
   ],
   "dc51df37e4ab575c": "İncelemeyi bitir",
   "ecf7a70f99c95a3a": [
-    "Fark yüklenemediği için alıntılar eksik: ",
+    "Diff yüklenemediği için alıntılar eksik: ",
     {
       "i": 1,
       "v": "v"
@@ -23538,7 +23538,7 @@
   "56a3cb02e961194c": "Henüz alt ajan yok",
   "1108860eb12b1a2c": "Alt ajanlar, pull request'ler ve değişiklikler panellerini proaktif olarak aç",
   "5343a6d5a58c9fee": "Önce etkin alt ajanları ve bağlı pull request'leri açar. Aksi halde, en az 3 dosya veya 50 satırlık düzenlemeler için Değişiklikler'i açar.",
-  "03f05e395eb0ecad": "proaktif otomatik aç alt ajanlar ajanlar fark pull request pr sağ panel ajan tamamlama",
+  "03f05e395eb0ecad": "proaktif otomatik aç alt ajanlar ajanlar diff pull request pr sağ panel ajan tamamlama",
   "c3a48b9bbe9004ae": "Tüketilen kullanımı göster",
   "3c6389b97a0c96f7": "Kullanım sınırı çubuklarını kalan kotayı azaltmak yerine %0'dan %100 kullanıma doğru doldurur.",
   "c63e9a5eafa16acb": "kullanım sınırları çubuklar yön kullanılan kalan kota yüzde",
@@ -23568,7 +23568,7 @@
   "291741e84bb0c0fd": "Görsel eklerini yeniden boyutlandır",
   "0385e3e3daecde0e": "Eklenen görselleri en uzun kenarı en fazla 2000px olacak şekilde ölçekler. 10 MB'a kadar orijinal boyutları korumak için kapatın; bazı sağlayıcılar uzun konuşmalarda aşırı büyük görselleri reddeder. Bu cihazda kaydedilir.",
   "1665f300c7036112": "Görsel eki yeniden boyutlandırmayı varsayılana sıfırla",
-  "299583213d216715": "küçült ölçekle 2000px orijinal tam çözünürlük fotoğraf ekran görüntüsü yükleme düzenleyici",
+  "299583213d216715": "küçült ölçekle 2000px orijinal tam çözünürlük fotoğraf ekran görüntüsü yükleme oluşturucu",
   "ade31d8f3cd4a6ba": [
     [
       "term",
@@ -23618,10 +23618,10 @@
   "10f133661b6c6ca9": "Bağlantıyı Kopyala: Sağ Panel veya Konuşma",
   "a18ad75272919742": "Son Konuşmalar: Sonraki",
   "ce5ca2a15e248983": "Son Konuşmalar: Önceki",
-  "cb6e80b32c4159b4": "Sıraya al",
+  "cb6e80b32c4159b4": "Kuyruğa al",
   "a49146194dd37d55": "Geçerli turun bitmesini bekler, ardından yeni bir tur başlatır.",
   "db00c929f2ff47c0": "Yönlendir veya başlat",
-  "8f978068b714399f": "Yeni girdi alabildiğinde geçerli turu yönlendirir. Aksi halde konuşma boşta kaldığında yeni tur başlatan Sıraya al gibi çalışır.",
+  "8f978068b714399f": "Yeni girdi alabildiğinde geçerli turu yönlendirir. Aksi halde konuşma boşta kaldığında yeni tur başlatan Kuyruğa al gibi çalışır.",
   "7434809c62781474": "Kuyrukta",
   "bbf04c5214fca9bb": "İletim",
   "0f383e3376d7de0b": [["target"], " üzerinde erişim denetleniyor…"],
