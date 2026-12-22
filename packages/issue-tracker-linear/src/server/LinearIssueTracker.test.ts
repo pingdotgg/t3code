@@ -326,10 +326,11 @@ describe("LinearIssueTracker", () => {
         });
         const rows = yield* (yield* tracker).getIssueSummaries({
           ...target,
-          keys: ["ENG-1", "ENG-2", "ENG-3", "ENG-4"],
+          keys: Array.from({ length: 30 }, (_, n) => `ENG-${n + 1}`),
         });
         expect(rows.map((row) => row.key)).toEqual(["ENG-1"]);
-        expect(tried).toEqual(["ENG-2", "ENG-3"]);
+        expect(tried).toContain("ENG-3");
+        expect(tried).not.toContain("ENG-30");
       }),
   );
 

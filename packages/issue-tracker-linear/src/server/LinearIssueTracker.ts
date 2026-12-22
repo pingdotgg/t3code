@@ -70,6 +70,7 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 };
 
 const COMMENTS_PAGE = 50;
+const LINKED_LOOKUP_CONCURRENCY = 4;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 /** The order Linear lists a workflow in; within a type, its own `position` decides. */
 const STATE_TYPE_ORDER = [
@@ -522,21 +523,24 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
         const byKey = new Map(rows.map((issue) => [issue.identifier.toUpperCase(), issue]));
         // Filtering by current team and number misses old identifiers after a move.
         // A failed lookup must not discard resolved neighbors. Stop on account-wide failures.
-        for (const id of identifiers) {
-          if (byKey.has(id)) continue;
-          const result = yield* Effect.result(linear.linkedIssue(id, limit));
-          if (Result.isFailure(result)) {
-            if (
+        let stopped: IssueTrackerError | undefined;
+        yield* Effect.forEach(
+          identifiers.filter((id) => !byKey.has(id)),
+          Effect.fnUntraced(function* (id) {
+            if (stopped !== undefined) return;
+            const result = yield* Effect.result(linear.linkedIssue(id, limit));
+            if (Result.isSuccess(result)) {
+              byKey.set(id, result.success);
+            } else if (
               result.failure.reason === "rate-limited" ||
               result.failure.reason === "unauthenticated"
             ) {
-              if (byKey.size === 0) return yield* result.failure;
-              break;
+              stopped = result.failure;
             }
-            continue;
-          }
-          byKey.set(id, result.success);
-        }
+          }),
+          { concurrency: LINKED_LOOKUP_CONCURRENCY, discard: true },
+        );
+        if (stopped !== undefined && byKey.size === 0) return yield* stopped;
         return [...requested].flatMap(([key, identifier]) => {
           const issue = byKey.get(identifier);
           return issue === undefined

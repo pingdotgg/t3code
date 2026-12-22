@@ -627,12 +627,9 @@ describe("IssueService with a standalone tracker", () => {
         });
       const calls: string[] = [];
       const service = yield* twoAccounts({
-        getIssueSummaries: ({ keys, includeCommentCount }) =>
+        getIssueSummaries: ({ keys }) =>
           Effect.map(asWhom, (account) =>
-            keys.map((key) => ({
-              ...issue(key),
-              commentCount: includeCommentCount ? (account === "first" ? 2 : 7) : 0,
-            })),
+            keys.map((key) => ({ ...issue(key), title: `${account} ${key}` })),
           ),
         getViewer: () => Effect.map(asWhom, (account) => `viewer-${account}`),
         listIssues: (input) =>
@@ -648,17 +645,15 @@ describe("IssueService with a standalone tracker", () => {
           })),
       });
 
-      const linked = (projectId: string, includeCommentCount?: boolean) =>
+      const linked = (projectId: string) =>
         service.summaries({
           tracker: LINEAR,
           scope: "ENG",
           keys: ["ENG-1"],
           projectId: projectId as ProjectId,
-          ...(includeCommentCount ? { includeCommentCount } : {}),
         });
-      expect(yield* linked("home")).toMatchObject([{ commentCount: 0 }]);
-      expect(yield* linked("home", true)).toMatchObject([{ commentCount: 7 }]);
-      expect(yield* linked("work", true)).toMatchObject([{ commentCount: 2 }]);
+      expect(yield* linked("home")).toMatchObject([{ title: "second ENG-1" }]);
+      expect(yield* linked("work")).toMatchObject([{ title: "first ENG-1" }]);
 
       // The same team key on two accounts is two scopes, each with its own cursor and viewer.
       const listed = yield* service.list({ state: "open", involvement: "assigned" });

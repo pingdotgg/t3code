@@ -56,6 +56,12 @@ function supportsIssueSummaries(
 
 type SummaryRef = IssueRef & { readonly includeCommentCount?: true };
 
+type SummaryError =
+  | Effect.Error<RpcSession["initialConfig"]>
+  | Effect.Error<ReturnType<typeof currentSession>>
+  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
+  | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesDetail>>>;
+
 class IssueSummaryRequest extends Request.Class<
   {
     ref: SummaryRef;
@@ -365,7 +371,15 @@ export function createIssueEnvironmentAtoms<R, E>(
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
-    execute: Effect.fnUntraced(function* (ref: SummaryRef) {
+    execute: Effect.fnUntraced(function* (
+      ref: SummaryRef,
+      emit,
+      previous: Option.Option<IssueSummary | null>,
+    ): Effect.fn.Return<
+      IssueSummary | null,
+      SummaryError,
+      EnvironmentSupervisor.EnvironmentSupervisor | AtomRegistry.AtomRegistry
+    > {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
       // Mounted badges can outlive a reconnect to a server without Linear summaries.
@@ -375,7 +389,26 @@ export function createIssueEnvironmentAtoms<R, E>(
           ? yield* requestInSession(session, WS_METHODS.issuesDetail, detailRef(ref))
           : null;
       }
-      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
+      let known = Option.getOrNull(previous);
+      if (known === null && ref.includeCommentCount) {
+        // Show the state the badge already read while the count loads.
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const badge = summary({
+          environmentId: supervisor.target.environmentId,
+          input: detailRef(ref),
+        });
+        const cache = badge.initialValueTarget ?? badge;
+        if (registry.getNodes().has(cache)) {
+          known = AsyncResult.getOrElse(registry.get(cache), () => null);
+          if (known !== null) yield* emit(known);
+        }
+      }
+      const answer = yield* Effect.request(
+        new IssueSummaryRequest({ ref, session, supervisor }),
+        resolver,
+      );
+      // Linear omits a key whose own lookup failed, which must not blank a known state.
+      return answer ?? (ref.tracker === "linear" ? known : null);
     }),
   });
   function* cachedSummaries(target: IssueTarget, registry: AtomRegistry.AtomRegistry) {
