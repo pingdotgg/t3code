@@ -1251,6 +1251,7 @@ const layerMakeServer = Layer.unwrap(
     const config = yield* ServerConfig.ServerConfig;
     // Before anything opens the database: one server per T3 home.
     const ownership = yield* ServerOwnership.acquireServerOwnership(config.serverRuntimeStatePath);
+    yield* ServerOwnership.claimServerOwnerMachine(config.serverRuntimeStatePath);
     const strictNoise = yield* NoiseIngress.noiseOnly;
     const activation = yield* Deferred.make<void>();
     const awaitActivation = Deferred.await(activation);
