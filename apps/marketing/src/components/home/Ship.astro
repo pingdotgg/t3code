@@ -22,7 +22,10 @@ const t = messagesFor(locale).home;
     <p>{t.gitBody}</p>
   </div>
   <div class="ship-pr tilt"><PrCard locale={locale} /></div>
-  <div class="ship-term tilt"><ForkTerminal /></div>
+  <div class="ship-left">
+    <div class="ship-term tilt"><ForkTerminal /></div>
+    <div class="ship-loud tilt"><TweetLink tweet={tweetBy("VicVijayakumar")} /></div>
+  </div>
   <div class="ship-fork">
     <h2>{t.openTitle}</h2>
     <p class="ship-lead">{t.openLead}</p>
@@ -74,7 +77,9 @@ const t = messagesFor(locale).home;
 
   .ship-git { grid-column: 1 / 6; }
   .ship-pr { --r: 3deg; grid-column: 6 / 13; align-self: end; margin: 0 -48px -70px 12px; }
-  .ship-term { --r: -4deg; grid-column: 1 / 8; z-index: 1; margin: 52px -20px 0 -12px; }
+  .ship-left { grid-column: 1 / 8; z-index: 1; margin: 52px -20px 0 -12px; }
+  .ship-term { --r: -4deg; }
+  .ship-loud { --r: 1.5deg; --tweet-size: 25px; --tweet-leading: 1.25; max-width: 500px; margin: 96px 0 0 14%; }
   .ship-quote { margin-top: 36px; }
 
   .ship-source {
@@ -115,7 +120,8 @@ const t = messagesFor(locale).home;
     .ship { display: flex; flex-direction: column; padding-top: 110px; }
     .ship-pr { align-self: stretch; margin: 36px -14px 0 0; }
     .ship-fork { margin: 88px 0 0; }
-    .ship-term { order: 1; margin: 34px 12px 0 -12px; }
+    .ship-left { order: 1; margin: 34px 12px 0 -12px; }
+    .ship-loud { --tweet-size: 21px; margin: 64px 0 0 12%; }
     .ship h2, .ship p { max-width: 560px; }
   }
 </style>

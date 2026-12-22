@@ -18,18 +18,18 @@ const screens = ["threads", "thread", "review", "terminal"] as const;
 const quotes = [
   tweetBy("mvanhorn"),
   tweetBy("greenzeta"),
-  tweetBy("ryanrhughes", "2093051708939059204"),
+  tweetBy("kneath"),
 ];
 ---
 
 <section class="phones">
   <div class="phones-head">
-    <h2 style={`--fit: ${fitLines(t.phonesTitle, messagesFor("en").home.phonesTitle)}`}>
+    <h2 id="phones-title" style={`--fit: ${fitLines(t.phonesTitle, messagesFor("en").home.phonesTitle)}`}>
       {t.phonesTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
     </h2>
     <p>{t.phonesBody}</p>
   </div>
-  <div class="phones-row">
+  <div class="phones-row" role="region" aria-labelledby="phones-title" tabindex="0">
     {screens.map((screen) => (
       <figure class="tilt">
         <figcaption>{t.phoneCaptions[screen]}</figcaption>
@@ -74,6 +74,8 @@ const quotes = [
     justify-content: center;
     margin: 36px calc(var(--gutter) * -1) 0;
   }
+
+  .phones-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
   figure {
     display: flex;

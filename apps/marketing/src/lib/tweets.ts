@@ -7,6 +7,46 @@ export type Tweet = {
 
 export const tweets = [
   {
+    handle: "EvanOtero",
+    content: "@theo We can’t say this enough. Pls use antigravity and neon in T3 Code it’s great:)",
+    excerpt: "...Pls use antigravity and neon in T3 Code it’s great:)",
+    link: "https://x.com/EvanOtero/status/2129135628130631683",
+  },
+  {
+    handle: "MatthewBerman",
+    content: "UI/UX rankings:\n\nT3 …………… > Codex > AGY > Claude",
+    excerpt: "UI/UX rankings:\nT3\u00a0…………… >\u00a0Codex >\u00a0AGY >\u00a0Claude",
+    link: "https://x.com/MatthewBerman/status/2133817355407138832",
+  },
+  {
+    handle: "enesakar",
+    content:
+      "I used Claude Code Desktop and Codex before.\n\nI can easily say @t3dotcodes is much better than both.\n\nIt gives hope to startups and entrepreneurs to see a bunch of open source devs build a better product than trillion-dollar giants.",
+    excerpt: "...a bunch of open source devs build a better product than trillion-dollar giants.",
+    link: "https://x.com/enesakar/status/2133079607293477329",
+  },
+  {
+    handle: "daniel_mac8",
+    content:
+      "I installed @t3dotcodes on Friday and it’s actually great?\n\nWTF?\n\nI’m sorry @theo, I was not familiar with your game.",
+    excerpt:
+      "I installed @t3dotcodes on Friday and it’s actually great? WTF? I’m sorry @theo, I was not familiar with your game.",
+    link: "https://x.com/daniel_mac8/status/2124500273506705442",
+  },
+  {
+    handle: "kneath",
+    content:
+      "If you’re still stuck on TUIs and Slack, I highly recommend trying an actual ADE hosted on an always-on machine.\n\nThen you could be like me, fixing bugs in my iPad app, on my iPad. With the embedded iPad simulator. And shipping a build back over Wi-Fi. All without leaving the hot tub.\n\n@t3dotcodes + Tailscale + Basement Mac is a really, really great experience right now.",
+    excerpt: "...fixing bugs in my iPad app, on my iPad... All without leaving the hot tub.",
+    link: "https://x.com/kneath/status/2130732816958943554",
+  },
+  {
+    handle: "VicVijayakumar",
+    content:
+      "I was raving about @t3dotcodes at work and this guy said “but I really dislike Theo” - which is fair - and I had to be like okay you should download the project off of github and change it and I bet Theo just hates that",
+    link: "https://x.com/VicVijayakumar/status/2124623470755549661",
+  },
+  {
     handle: "milos_gis",
     content:
       "Installed T3 Code today and was blown away by its core functionalities: one of them being support for major providers (Anthropic/Cursor/OpenAI) and automatic connection to all of my accounts, including Git and GitHub!\n\nOn top of that, T3 Code consumes several times less RAM than either Claude ot Codex desktop apps. I found my new IDE and I'm not going back to memory eaters. Thank you for developing and open-sourcing this power machine",
