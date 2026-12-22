@@ -2851,11 +2851,15 @@ const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
 // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 // to reach for t3_background_wait.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+### Waiting
 
-### Background work you wait on
-
-To wait for a background command or Monitor, call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
+To wait for background work (not dev servers), call \`t3_background_wait\` before your turn ends. If only the user can end it (sign-in), add \`needsUserAction: true\`.
 `;
+
+// Claude Code words every `Query.backgroundTasks` move as the user's, and only T3 calls it.
+const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+
+"Manually backgrounded by user" means T3 Code moved it to deliver a message, not the user.`;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
@@ -3074,6 +3078,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
+          CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3CodeOrchestrationInstructions({
