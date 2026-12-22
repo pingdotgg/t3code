@@ -4,8 +4,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ThreadId } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -61,13 +63,20 @@ function makeTinyPng(r: number, g: number, b: number, width = 8, height = 8): Ui
   return Buffer.concat([sig, chunk("IHDR", ihdr), idat, chunk("IEND", new Uint8Array(0))]);
 }
 
-function installFakeFfmpeg(): { readonly dir: string; readonly prev: string | undefined } {
+function installFakeFfmpeg(encoder = "libx264"): {
+  readonly dir: string;
+  readonly prev: string | undefined;
+} {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-fake-ffmpeg-"));
   const bin = NodePath.join(dir, "fake-ffmpeg.mjs");
   NodeFS.writeFileSync(
     bin,
     `#!${process.execPath}
 import fs from "node:fs";
+if (process.argv.includes("-encoders")) {
+  console.log(" V....D ${encoder} H.264");
+  process.exit(0);
+}
 const out = process.argv[process.argv.length - 1];
 const iIdx = process.argv.indexOf("-i");
 const concat = iIdx >= 0 ? fs.readFileSync(process.argv[iIdx + 1], "utf8") : "";
@@ -86,9 +95,9 @@ function restoreFakeFfmpeg(state: { readonly dir: string; readonly prev: string 
   NodeFS.rmSync(state.dir, { recursive: true, force: true });
 }
 
-const withFakeFfmpeg = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+const withFakeFfmpeg = <A, E, R>(effect: Effect.Effect<A, E, R>, encoder?: string) =>
   Effect.acquireUseRelease(
-    Effect.sync(installFakeFfmpeg),
+    Effect.sync(() => installFakeFfmpeg(encoder)),
     () => effect,
     (state) => Effect.sync(() => restoreFakeFfmpeg(state)),
   );
@@ -101,6 +110,40 @@ const testLayer = SurfaceProofRecorder.layer.pipe(
 
 describe("SurfaceProofRecorder", () => {
   it.layer(testLayer)("records MediaHub frames, enforces allowFrame, and cleans up", (it) => {
+    it.effect("declines an unusable encoder before watching and allows retry", () =>
+      Effect.gen(function* () {
+        const hub = yield* SurfaceMediaHub.SurfaceMediaHub;
+        const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
+        const streamId = "computer:local";
+        const key = "computer:retry";
+        const start = recorder.startMediaHub({
+          key,
+          streamId,
+          threadId: ThreadId.make("retry"),
+          surface: "computer",
+        });
+        const failure = yield* withFakeFfmpeg(Effect.flip(start), "libx264rgb");
+        expect(failure.code).toBe("encode_failed");
+        expect(failure.message).toContain("libx264");
+        expect(yield* recorder.hasActive(key)).toBe(false);
+        expect(yield* hub.subscriberCount(streamId)).toBe(0);
+        yield* withFakeFfmpeg(
+          Effect.gen(function* () {
+            const pending = yield* start.pipe(
+              Effect.flip,
+              Effect.forkChild({ startImmediately: true }),
+            );
+            yield* recorder.abortThread(ThreadId.make("retry"));
+            expect((yield* Fiber.join(pending)).code).toBe("not_active");
+            expect(yield* hub.subscriberCount(streamId)).toBe(0);
+            yield* start;
+          }),
+        );
+        expect(yield* hub.subscriberCount(streamId)).toBe(1);
+        yield* recorder.abort(key);
+      }),
+    );
+
     it.effect("gates frames with allowFrame, tracks checkpoints, encodes mp4, and cleans up", () =>
       withFakeFfmpeg(
         Effect.gen(function* () {
@@ -180,6 +223,42 @@ describe("SurfaceProofRecorder", () => {
       ),
     );
 
+    it.effect(
+      "a slow first picture does not shift later pictures away from their checkpoints",
+      () =>
+        withFakeFfmpeg(
+          Effect.gen(function* () {
+            const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
+            const key = "device:slow";
+            let picture: Uint8Array | null = null;
+            yield* recorder.startPolling({
+              key,
+              threadId: ThreadId.make("slow"),
+              surface: "device",
+              intervalMs: 30_000,
+              captureFrame: () => Effect.sync(() => picture),
+            });
+            yield* TestClock.adjust("2 seconds");
+            picture = makeTinyPng(255, 0, 0);
+            yield* recorder.checkpoint({ key, title: "First page" });
+            yield* TestClock.adjust("1 second");
+            picture = makeTinyPng(0, 0, 255);
+            const changed = yield* recorder.checkpoint({ key, title: "Second page" });
+            yield* TestClock.adjust("1 second");
+            const video = yield* recorder.stop({ key });
+            const fs = yield* FileSystem.FileSystem;
+            const manifest = yield* fs.readFileString(video.path);
+            const holds = Array.from(
+              manifest.matchAll(/duration ([\d.]+)/g),
+              ([, seconds]) => Number(seconds) * 1000,
+            );
+            expect(holds).toEqual([3000, 1000]);
+            expect(changed.offsetMs).toBe(holds[0]);
+            expect(video.durationMs).toBe(4000);
+          }),
+        ),
+    );
+
     it.effect("polls device frames and cleans up via abortThread", () =>
       Effect.gen(function* () {
         const recorder = yield* SurfaceProofRecorder.SurfaceProofRecorder;
@@ -188,22 +267,24 @@ describe("SurfaceProofRecorder", () => {
         let calls = 0;
         let cleaned = false;
 
-        yield* recorder.startPolling({
-          key,
-          threadId,
-          surface: "device",
-          title: "iOS onboarding",
-          intervalMs: 500,
-          captureFrame: () =>
-            Effect.sync(() => {
-              calls += 1;
-              return makeTinyPng(40, 200, 90);
-            }),
-          onStopCleanup: () =>
-            Effect.sync(() => {
-              cleaned = true;
-            }),
-        });
+        yield* withFakeFfmpeg(
+          recorder.startPolling({
+            key,
+            threadId,
+            surface: "device",
+            title: "iOS onboarding",
+            intervalMs: 500,
+            captureFrame: () =>
+              Effect.sync(() => {
+                calls += 1;
+                return makeTinyPng(40, 200, 90);
+              }),
+            onStopCleanup: () =>
+              Effect.sync(() => {
+                cleaned = true;
+              }),
+          }),
+        );
 
         expect(calls).toBeGreaterThanOrEqual(1);
         expect(yield* recorder.hasActive(key)).toBe(true);
