@@ -194,6 +194,35 @@ describe("orderDiffFilesForReview", () => {
     }
   });
 
+  it("follows a relative require.resolve call only where it is code", () => {
+    for (const line of [
+      'const p = require.resolve("./z.js");',
+      "new Worker(require.resolve('./z'))",
+      "const s = `${[1].map((n) => `${n}`)}`; require.resolve('./z');",
+    ]) {
+      expect(order([file("src/a.js", [line]), file("src/z.js")]), line).toEqual([
+        "src/z.js",
+        "src/a.js",
+      ]);
+    }
+    const caller = file("src/a.js", ["const z = require('./z');"]);
+    for (const lines of [
+      ["const example = `", "require.resolve('./a')", "`;"],
+      ["/*", "require.resolve('./a')", "*/"],
+      ["const s = \"require.resolve('./a')\";"],
+      ["run(); // require.resolve('./a')"],
+    ]) {
+      expect(order([caller, file("src/z.js", lines)]), lines.join("\n")).toEqual([
+        "src/z.js",
+        "src/a.js",
+      ]);
+    }
+    expect(order([file("src/a.js", ['require.resolve("z");']), file("src/z.js")])).toEqual([
+      "src/a.js",
+      "src/z.js",
+    ]);
+  });
+
   it("distinguishes ES module fragments from literal hashes in CommonJS filenames", () => {
     const commonJs = file("src/a.cjs", ['require("./z#v.cjs");']);
     expect(order([commonJs, file("src/z#v.cjs")])).toEqual(["src/z#v.cjs", "src/a.cjs"]);

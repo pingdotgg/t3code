@@ -63,7 +63,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 // Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
 const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
 const IMPORT_SPECIFIER = new RegExp(
-  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  String.raw`(?:\bfrom|\bimport|\brequire(?:\s*\.\s*resolve)?\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
 // A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
@@ -72,6 +72,7 @@ const IMPORT_SPECIFIER = new RegExp(
 const COMMENT_LINE = new RegExp(
   String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
 );
+const REQUIRE_RESOLVE = /^require\s*\./;
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
@@ -85,6 +86,78 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
+type LexicalMode = "code" | "lineComment" | "blockComment" | "template" | '"' | "'";
+
+// Answers whether a position in one side of a file is code, not a comment, a string or the text of
+// a template literal left open by an earlier line. Positions must be asked for in order: each
+// character is read once, and nothing is read until the first question. A hunk starts in code
+// because the lines before it are not in the diff.
+function codePositions(
+  file: OrderableDiffFile,
+  lines: ReadonlyArray<string>,
+  hunkStart: "additionLineIndex" | "deletionLineIndex",
+): (line: number, column: number) => boolean {
+  let hunkStarts: ReadonlySet<number> | undefined;
+  let line = 0;
+  let column = 0;
+  let mode: LexicalMode = "code";
+  // Brace depth of each `${` expression that is open around the current position.
+  const expressions: Array<number> = [];
+  return (targetLine, targetColumn) => {
+    hunkStarts ??= new Set(file.hunks?.map((hunk) => hunk[hunkStart]));
+    while (line < targetLine || (line === targetLine && column < targetColumn)) {
+      const text = lines[line]!;
+      if (column >= text.length) {
+        line++;
+        column = 0;
+        if (mode === "lineComment" || mode === '"' || mode === "'") mode = "code";
+        if (hunkStarts.has(line)) {
+          mode = "code";
+          expressions.length = 0;
+        }
+        continue;
+      }
+      const char = text[column]!;
+      const pair = char + (text[column + 1] ?? "");
+      column++;
+      if (mode === "lineComment") {
+        column = text.length;
+      } else if (mode === "blockComment") {
+        if (pair === "*/") {
+          mode = "code";
+          column++;
+        }
+      } else if (mode !== "code") {
+        if (char === "\\") column++;
+        else if (mode === "template" && pair === "${") {
+          expressions.push(0);
+          mode = "code";
+          column++;
+        } else if (char === (mode === "template" ? "`" : mode)) mode = "code";
+      } else if (pair === "//") {
+        mode = "lineComment";
+      } else if (pair === "/*") {
+        mode = "blockComment";
+        column++;
+      } else if (char === '"' || char === "'") {
+        mode = char;
+      } else if (char === "`") {
+        mode = "template";
+      } else if (expressions.length > 0 && char === "{") {
+        expressions[expressions.length - 1]!++;
+      } else if (expressions.length > 0 && char === "}") {
+        if (expressions.at(-1) === 0) {
+          expressions.pop();
+          mode = "template";
+        } else {
+          expressions[expressions.length - 1]!--;
+        }
+      }
+    }
+    return mode === "code";
+  };
+}
+
 function importedPaths(
   path: string,
   files: ReadonlyArray<OrderableDiffFile>,
@@ -93,7 +166,13 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (line: string) => {
+  // `column` is where `line` starts in the diff line at `index`: negative for a rewritten line.
+  const scan = (
+    line: string,
+    index: number,
+    column: number,
+    isCode: (line: number, column: number) => boolean,
+  ) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
@@ -102,6 +181,11 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
+      // Followed only as a call on a relative path: a package name, or example code in a comment,
+      // a string or a template literal, would invent a dependency.
+      if (REQUIRE_RESOLVE.test(match[0]) && !(isRelative && isCode(index, column + match.index))) {
+        continue;
+      }
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
@@ -138,13 +222,15 @@ function importedPaths(
     lines: ReadonlyArray<string>,
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
+    const isCode = codePositions(file, lines, hunkStart);
     lines.forEach((line, index) => {
       const continuesImport =
         index > 0 &&
         QUOTED_LINE_START.test(line) &&
         DANGLING_IMPORT.test(lines[index - 1]!) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
-      scan(continuesImport ? `import ${line.trimStart()}` : line);
+      const scanned = continuesImport ? `import ${line.trimStart()}` : line;
+      scan(scanned, index, line.length - scanned.length, isCode);
     });
   };
   for (const file of files) {
