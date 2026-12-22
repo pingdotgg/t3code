@@ -10993,7 +10993,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         recovery.runs.map((run) => run.id),
         [firstRunId, secondRunId],
       );
-      assert.lengthOf(statements, 2);
+      assert.lengthOf(statements, 1);
+      assert.include(statements[0]!, "orchestration_v2_projection_threads");
       for (const statement of statements.filter((query) => query.includes("turn_items"))) {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(
           `EXPLAIN QUERY PLAN ${statement}`,
