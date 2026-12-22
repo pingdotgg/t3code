@@ -161,16 +161,21 @@ function findStandaloneIssueUrl(trackers: ReadonlyArray<StandaloneIssueTrackerAp
   return null;
 }
 
+function bindingQualifier(project: ProjectTrackerBinding): ReadonlyArray<string> {
+  return [
+    ...(project.requestHost === project.host ? [] : [project.requestHost]),
+    ...(project.accountId === null ? [] : [project.accountId]),
+  ];
+}
+
 /** Lower case, so a scope keeps its cursor whichever project's spelling is read. Clients group by the leading host. */
 function listCursorKey(project: ProjectTrackerBinding): string {
-  const scope = project.scope.toLowerCase();
-  return project.accountId === null
-    ? `${project.host} ${scope}`
-    : `${project.host} ${project.accountId}/${scope}`;
+  return `${project.host} ${[...bindingQualifier(project), project.scope.toLowerCase()].join("/")}`;
 }
 
 function viewerKey(project: ProjectTrackerBinding): string {
-  return project.accountId === null ? project.host : `${project.host} ${project.accountId}`;
+  const qualifier = bindingQualifier(project).join("/");
+  return qualifier.length === 0 ? project.host : `${project.host} ${qualifier}`;
 }
 
 function isTrackerUnusable(error: IssueTrackerError): boolean {
