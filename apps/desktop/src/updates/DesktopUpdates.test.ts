@@ -227,9 +227,12 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect("offers but does not download in the background on a metered network", () => {
+  it.effect.each([
+    ["on a metered network", { metered: true }],
+    ["on a machine that is not always on", { alwaysOn: false }],
+  ] as const)("offers but does not download in the background %s", ([, options]) => {
     const harness = makeHarness({
-      metered: true,
+      ...options,
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
       downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
     });

@@ -104,6 +104,8 @@ export const relayManagedEndpointAllocations = pgTable(
     recoveryEnabledAt: varchar("recovery_enabled_at", { length: 64 }),
     recoveryEnvironmentPublicKey: text("recovery_environment_public_key"),
     tunnelReleasedAt: varchar("tunnel_released_at", { length: 64 }),
+    // Sealed with the Worker's connector token key; see ManagedEndpointConnectorTokens.ts.
+    connectorToken: text("connector_token"),
     origin: jsonb("origin").$type<RelayManagedEndpointOrigin>(),
     generation: integer("generation").notNull().default(0),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
