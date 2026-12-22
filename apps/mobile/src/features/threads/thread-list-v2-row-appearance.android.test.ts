@@ -80,7 +80,6 @@ describe("thread-list-row-appearance.android", () => {
     expect(base.metaIconSize).toBe(16);
     expect(base.statusIconSize).toBe(16);
     expect(base.providerIconSize).toBe(16);
-    expect(base.earlierProviderIconSize).toBe(16);
     expect(base.trailingBadgeIconSize).toBe(16);
     expect(base.sectionChevronSize).toBe(16);
     expect(base.leadingGap).toBe(12);
@@ -124,7 +123,6 @@ describe("thread-list-row-appearance.android", () => {
     expect(iosIcons.metaIconSize).toBe(12);
     expect(iosIcons.statusIconSize).toBe(13);
     expect(iosIcons.providerIconSize).toBe(14);
-    expect(iosIcons.earlierProviderIconSize).toBe(12);
     expect(iosIcons.trailingBadgeIconSize).toBe(11);
     expect(iosIcons.sectionChevronSize).toBe(10);
     expect(iosIcons.leadingGap).toBe(8);
