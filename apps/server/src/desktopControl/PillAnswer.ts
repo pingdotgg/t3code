@@ -22,6 +22,19 @@ export const pillTitle = (request: string) => {
   return `${(space > TITLE_CHARS / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
 };
 
+const LINE_CHARS = 90;
+
+/** An answer as the pill's single line: its first line, cut at a word with "…" when too long. */
+export const pillLine = (answer: string) => {
+  const line = (answer.split("\n").find((part) => part.trim() !== "") ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (line.length <= LINE_CHARS) return line;
+  const cut = line.slice(0, LINE_CHARS);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > LINE_CHARS / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
+};
+
 /** Whether a batch opens the answer callout, clears it, or neither (the last such line wins). */
 export const answerCalloutChange = (
   commands: ReadonlyArray<DesktopCommand>,

@@ -444,17 +444,24 @@ describe("DesktopControl", () => {
             text: "What's the Muse Glimmer thread doing",
           });
 
-          // With no card open, a reply goes under the pill as before.
+          // With no card open there is no card under the pill either: a short answer is the
+          // pill's last line once the turn ends, as in Skydive.
           yield* Queue.offer(answers, {
             threadId: session,
             text: "It is waiting on review of #118.",
           });
           yield* TestClock.adjust("200 millis");
-          expect(replies.at(-1)).toEqual("It is waiting on review of #118.");
           expect(callouts).toHaveLength(2);
           yield* Queue.offer(runs, { threadId: session, status: "running" });
           yield* Effect.yieldNow;
           expect(statuses.at(-1)?.text).toEqual("What's the Muse Glimmer thread doing");
+          yield* Queue.offer(runs, { threadId: session, status: "completed" });
+          yield* Effect.yieldNow;
+          expect(statuses.at(-1)).toEqual({
+            working: false,
+            text: "It is waiting on review of #118.",
+          });
+          expect(replies.filter((text) => text !== "")).toEqual([]);
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -511,7 +518,7 @@ describe("DesktopControl", () => {
             text: "and add lunch on Friday",
           });
 
-          // The session's answer shows under the pill as it streams; other threads' don't.
+          // The session's answer becomes the pill's last line; other threads' don't.
           const answer = (threadId: string, text: string) =>
             Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
           yield* answer("thread-new", "Done.");
@@ -521,7 +528,7 @@ describe("DesktopControl", () => {
           yield* answer("thread-new", "Lunch is");
           yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");
           yield* TestClock.adjust("200 millis");
-          expect(replies.filter((text) => text !== "")).toEqual(["Lunch is on Friday at 12:00."]);
+          expect(replies.filter((text) => text !== "")).toEqual([]);
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
@@ -532,7 +539,7 @@ describe("DesktopControl", () => {
             { working: true, text: "Now email it to Bryant" },
             { working: true, text: "Open my calendar" },
             { working: true, text: "And add lunch on Friday" },
-            { working: false, text: "Done" },
+            { working: false, text: "Lunch is on Friday at 12:00." },
           ]);
         }).pipe(Effect.provide(layer));
       }),
