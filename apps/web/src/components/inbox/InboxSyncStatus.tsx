@@ -1,7 +1,7 @@
 import { T, useGT, useMessages } from "gt-react";
 import { CloudCheckIcon, CloudOffIcon, CloudSyncIcon, CloudAlertIcon } from "lucide-react";
 
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -46,7 +46,7 @@ export function InboxSyncStatus() {
         ? gt`Syncing…`
         : syncedAt !== undefined
           ? gt`Synced ${{
-              time: formatRelativeTimeLabel(new Date(syncedAt).toISOString(), undefined, messages),
+              time: formatRelativeTimeLabel(new Date(syncedAt).toISOString(), messages),
             }}`
           : gt`Synced`;
   return (
@@ -94,11 +94,7 @@ export function InboxSyncStatus() {
                   <>
                     {source.rateLimited || source.offline || source.stale ? " · " : null}
                     <time dateTime={new Date(source.syncedAt).toISOString()}>
-                      {formatRelativeTimeLabel(
-                        new Date(source.syncedAt).toISOString(),
-                        undefined,
-                        messages,
-                      )}
+                      {formatRelativeTimeLabel(new Date(source.syncedAt).toISOString(), messages)}
                     </time>
                   </>
                 ) : source.rateLimited || source.offline || source.stale ? null : (

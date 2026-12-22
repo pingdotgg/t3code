@@ -21,7 +21,7 @@ import { AllSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
@@ -1025,6 +1025,27 @@ it.each([true])(
     await vi.waitFor(() => expect(editor.getText()).toBe("DrXaft"));
   },
 );
+
+it("syncs the code block language picker with the composer editable state", async () => {
+  const ui = (disabled: boolean) => (
+    <Composer value={"```ts\nconst x = 1\n```"} richTextEnabled skills={[]} disabled={disabled} />
+  );
+  await using screen = await render(ui(true));
+  const editor = editorIn(screen.container);
+  const picker = screen.getByRole("combobox", { name: /Code language:/ });
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await expect.element(picker).toBeEnabled();
+  await screen.rerender(ui(true));
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await picker.click();
+  const python = page.getByRole("option", { name: "Python" });
+  await expect.element(python).toBeVisible();
+  await screen.rerender(ui(true));
+  await python.click();
+  expect(editor.state.doc.firstChild?.attrs.language).toBe("ts");
+});
 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
 it.each([

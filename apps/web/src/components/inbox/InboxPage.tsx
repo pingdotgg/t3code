@@ -44,7 +44,7 @@ import {
   TYPE_TO_FOCUS_EDITABLE_SELECTOR,
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "../chat/composerFocusRedirect";
-import { loadIssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
+import { IssueDetailPanel, loadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { IssueGlyph } from "../issue/issuePresentation";
 import {
   PULL_REQUEST_PAGE_ROW_CLASS,
@@ -67,7 +67,6 @@ import { InboxOfflinePreview, useInboxPriority } from "./InboxOffline";
 
 const InboxChanges = lazy(async () => ({ default: (await import("./InboxChanges")).InboxChanges }));
 
-const IssueDetailPanel = lazy(loadIssueDetailPanel);
 const PullRequestDetailPanel = lazy(loadPullRequestDetailPanel);
 const tracker = IssueTrackerKind.make("github");
 

@@ -20,6 +20,7 @@ import {
   hasPendingKeys,
   movePendingKeys,
 } from "./components/chat/pendingKeys";
+import { countPreparingComposerImages } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
 import { elementContextToPreviewAnnotation } from "./lib/elementContext";
 import {
@@ -180,6 +181,11 @@ function readStoredComposerDraftState(): PersistedComposerDraftStoreState | null
   } catch {
     return null;
   }
+}
+
+/** Drafts saved by every tab, including ones this tab never loaded into memory. */
+export function readStoredComposerDrafts() {
+  return Object.values(readStoredComposerDraftState()?.draftsByThreadKey ?? {});
 }
 
 function mergeDraftRecord<V>(
@@ -734,7 +740,7 @@ interface ComposerDraftStoreState {
    * "Open draft" toast) after the draft is gone. In memory only, one small entry per sent draft.
    */
   promotedDraftRedirects: Record<string, ScopedThreadRef>;
-  /** Content cleared by a send that is still uploading, saved in place of an empty draft until then. */
+  /** Content cleared by a send that has not left yet, saved in place of an empty draft until then. */
   sendingDraftsByThreadKey: Record<string, ComposerThreadDraftState>;
   rewindingThreadKeys: ReadonlySet<string>;
   stickyModelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
@@ -3295,6 +3301,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ) &&
               !isDraftThreadPromoting(previousDraftThread) &&
               !hasPendingKeys(previousThreadKeyForLogicalProject) &&
+              countPreparingComposerImages(previousThreadKeyForLogicalProject) === 0 &&
               !composerDraftHasUserContent(
                 state.draftsByThreadKey[previousThreadKeyForLogicalProject],
               ) &&

@@ -74,6 +74,7 @@ import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayou
 import { PullRequestEditButton } from "../pullRequest/PullRequestEditButton";
 import {
   PullRequestMarkdown,
+  PullRequestMarkdownContext,
   PullRequestMarkdownPanelContext,
 } from "../pullRequest/PullRequestMarkdown";
 import { PullRequestMarkdownEditor } from "../pullRequest/PullRequestMarkdownEditor";
@@ -225,7 +226,7 @@ function IssueLabelPicker({
               {candidate.description ? (
                 <span className="text-muted-foreground">
                   {" "}
-                  · <bdi>{candidate.description}</bdi>
+                  · <bdi dir={textDirection(candidate.description)}>{candidate.description}</bdi>
                 </span>
               ) : null}
             </span>
@@ -582,6 +583,13 @@ export function IssueDetailPanel({
     return <IssueDetailGhost seed={listEntry} />;
   }
 
+  const markdownContext = {
+    extensions: { mediaPage: { provider: detail.tracker, url: detail.url } },
+    lineBreaks: false,
+    threadRef,
+    repository: null,
+  };
+
   const access = issueWriteAccess(detail, canWrite, messages);
   const { blocked } = access;
   const canComment = access.comment;
@@ -912,12 +920,16 @@ export function IssueDetailPanel({
                 onCancel={() => cancelEditing("body")}
               />
             ) : (
-              <PullRequestMarkdown
-                text={detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`}
-                cwd={cwd}
-                environmentId={environmentId}
-                threadRef={threadRef}
-              />
+              <PullRequestMarkdownContext value={markdownContext}>
+                <PullRequestMarkdown
+                  text={
+                    detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`
+                  }
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  threadRef={threadRef}
+                />
+              </PullRequestMarkdownContext>
             )}
             {detail.reactions !== undefined ? (
               <IssueReactionBar
@@ -1086,13 +1098,15 @@ export function IssueDetailPanel({
                       )}
                     </PullRequestMetaLine>
                   </h3>
-                  <PullRequestCommentBody
-                    expandedKey={`${scrollKey}:${item.comment.id}`}
-                    text={item.comment.body}
-                    cwd={cwd}
-                    environmentId={environmentId}
-                    threadRef={threadRef}
-                  />
+                  <PullRequestMarkdownContext value={markdownContext}>
+                    <PullRequestCommentBody
+                      expandedKey={`${scrollKey}:${item.comment.id}`}
+                      text={item.comment.body}
+                      cwd={cwd}
+                      environmentId={environmentId}
+                      threadRef={threadRef}
+                    />
+                  </PullRequestMarkdownContext>
                   {item.comment.reactions !== undefined ? (
                     <IssueReactionBar
                       reactions={item.comment.reactions}

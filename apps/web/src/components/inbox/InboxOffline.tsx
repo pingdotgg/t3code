@@ -30,12 +30,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, type AtomRegistry } from "effect/reactivity";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useContext, useEffect, useEffectEvent, useRef } from "react";
 
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { pullRequestEnvironment } from "~/state/pullRequests";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { PREVIEW_BYTES, type Preview } from "./inboxPreviewStorage";
 import type { InboxItem } from "./inbox";
 import {
@@ -445,6 +445,7 @@ export function InboxPatch({ patch }: { patch: string }) {
 }
 
 export function InboxOfflinePreview({ item }: { item: InboxItem }) {
+  const messages = useMessages();
   const entry = savedPreview(useAtomValue(snapshots).get(item.environmentId), item);
   const preview = entry?.preview;
   const partial =
@@ -491,7 +492,7 @@ export function InboxOfflinePreview({ item }: { item: InboxItem }) {
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="font-medium">{comment.author}</span>
                     <time className="text-muted-foreground" dateTime={comment.createdAt}>
-                      {formatRelativeTimeLabel(comment.createdAt)}
+                      {formatRelativeTimeLabel(comment.createdAt, messages)}
                     </time>
                   </div>
                   {comment.path ? (

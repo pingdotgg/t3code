@@ -34,8 +34,9 @@ function header(title: string, coordinationProjectTitle?: string) {
         isServerThread
         activeProject={null}
         coordinationProjectTitle={coordinationProjectTitle}
-        parentThreadLink={null}
-        onOpenThread={() => {}}
+        originTitle={null}
+        originDescription={null}
+        onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />

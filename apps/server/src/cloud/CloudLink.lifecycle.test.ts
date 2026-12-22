@@ -130,6 +130,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     readonly respond?: () => Response;
     readonly address?: HttpServer.HttpServer["Service"]["address"];
     readonly respondEffect?: Effect.Effect<Response>;
+    readonly forgetAwarenessLink?: Effect.Effect<void>;
   }
 
   const writeLauncherState = (update: ServiceUpdateRecord) =>
@@ -191,6 +192,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           requestRecovery: () => Effect.void,
           restartConnector: () => Effect.succeed(false),
           tunnelConnected: Stream.empty,
+          tunnelWanted: Stream.empty,
           inspectConnector: Effect.succeed(null),
           readinessChanged: Stream.empty,
           withLinkStateLock: (effect) => effect,
@@ -227,7 +229,10 @@ describe("releaseManagedTunnelOnShutdown", () => {
           }),
         ),
       );
-      const layerCloudLink = CloudLink.layerWithAwarenessCatchUp().pipe(
+      const layerCloudLink = CloudLink.layerWithAwarenessCatchUp(
+        undefined,
+        harness.forgetAwarenessLink,
+      ).pipe(
         Layer.provide(EnvironmentKeys.layer),
         Layer.provide(layerManagedPolicy),
         Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
@@ -303,6 +308,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
             challenge,
             environmentId: "env_123",
             scopes: ["agent_activity_notifications"],
+            mintKeyAlgorithms: ["EdDSA", "ML-DSA-65"],
           });
         }).pipe(provideReleaseHarness({ store, applyConfigCalls: [], requests: [] }));
       });
@@ -597,6 +603,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
     ]);
     const cloudMintPublicKey =
       "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----";
+    let awarenessLinkForgets = 0;
 
     return Effect.gen(function* () {
       const link = yield* CloudLink.CloudLink;
@@ -634,6 +641,7 @@ describe("releaseManagedTunnelOnShutdown", () => {
           "fresh-credential",
         );
         expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(cloudUserId === "user-123");
+        expect(awarenessLinkForgets).toBe(1);
       } else {
         expect(Option.getOrThrow(result)).toBeInstanceOf(CloudLink.CloudLinkAccountMismatchError);
         expect(yield* link.linkState()).toMatchObject({
@@ -641,12 +649,16 @@ describe("releaseManagedTunnelOnShutdown", () => {
           linkRevoked: revoked,
         });
         expect(values.has(CLOUD_CLI_DESIRED_LINK_SECRET)).toBe(true);
+        expect(awarenessLinkForgets).toBe(0);
       }
     }).pipe(
       provideReleaseHarness({
         store,
         applyConfigCalls: [],
         requests: [],
+        forgetAwarenessLink: Effect.sync(() => {
+          awarenessLinkForgets += 1;
+        }),
         respond: () =>
           Response.json({
             challenge: "challenge-1",
@@ -666,6 +678,43 @@ describe("releaseManagedTunnelOnShutdown", () => {
           }),
       }),
     );
+  });
+
+  it.effect("a relink that fails partway leaves the machine unlinked, not half replaced", () => {
+    const { store, values } = makeMemorySecretStore([
+      [RELAY_URL_SECRET, "https://relay.example.test"],
+      [CLOUD_LINKED_USER_ID, "user-123"],
+      [RELAY_ENVIRONMENT_CREDENTIAL_SECRET, "old-credential"],
+    ]);
+    let storageFails = true;
+    const failingStore = ServerSecretStore.ServerSecretStore.of({
+      ...store,
+      set: (name, value) =>
+        storageFails && name === RELAY_ENVIRONMENT_CREDENTIAL_SECRET
+          ? Effect.fail(
+              new ServerSecretStore.SecretStorePersistError({ resource: name, cause: "disk full" }),
+            )
+          : store.set(name, value),
+    });
+    const config = {
+      relayUrl: "https://other-relay.example.test",
+      cloudUserId: "user-123",
+      environmentCredential: "fresh-credential",
+      cloudMintPublicKey:
+        "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqZ2u2LjMoAyG2QTHXmITJ9w6RzZtVUAv394XCcPV0zE=\n-----END PUBLIC KEY-----",
+      endpointRuntime: null,
+    };
+    return Effect.gen(function* () {
+      const link = yield* CloudLink.CloudLink;
+      yield* Effect.flip(link.applyRelayConfig(config));
+      expect(yield* link.linkState()).toMatchObject({ linked: false });
+      // The old credential must not outlive the URL it belonged to.
+      expect(values.has(RELAY_ENVIRONMENT_CREDENTIAL_SECRET)).toBe(false);
+
+      storageFails = false;
+      yield* link.applyRelayConfig(config);
+      expect(yield* link.linkState()).toMatchObject({ linked: true, relayUrl: config.relayUrl });
+    }).pipe(provideReleaseHarness({ store: failingStore, applyConfigCalls: [], requests: [] }));
   });
 
   it.effect(

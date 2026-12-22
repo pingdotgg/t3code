@@ -61,7 +61,12 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "private.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      for (const html of [`<img src="${png}">`, `<p title="<head>">"${png}"</p>`]) {
+      for (const html of [
+        `<img src="${png}">`,
+        `<p title="<head>">"${png}"</p>`,
+        `<math><annotation-xml encoding="application/xml" title='Example encoding="text/html"'><title/></annotation-xml></math><img src="${png}">`,
+        `<svg><mi><title/></mi></svg><img src="${png}">`,
+      ]) {
         const error = yield* htmlRender.prepare(html, false).pipe(Effect.flip);
         expect(error._tag, html).toBe("HtmlRenderLocalImagesDeniedError");
       }
@@ -73,6 +78,10 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(
         `<title>Saved "${png}"</title><textarea>Saved "${png}" and '/t3-missing/a.png'</textarea><plaintext>Saved "${png}"`,
+        false,
+      );
+      yield* htmlRender.prepare(
+        `<svg><foreignObject><textarea/>Example: <img src="${png}"></textarea></foreignObject></svg>`,
         false,
       );
     }).pipe(Effect.provide(layerTest)),
@@ -629,6 +638,25 @@ describe("HtmlRender", () => {
 
       const uncHtml = `<img src="file:///\\server/share/a.png">`;
       expect(yield* htmlRender.prepare(uncHtml, true)).toContain(uncHtml);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("decodes a file:/// image URL before trying its literal path", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
+      const spaced = path.join(directory, "a b.png");
+      const GIF_BYTES = new TextEncoder().encode("GIF89a");
+      yield* fileSystem.writeFile(spaced, PNG_BYTES);
+      yield* fileSystem.writeFile(path.join(directory, "a%20b.png"), GIF_BYTES);
+
+      const prepared = yield* htmlRender.prepare(
+        `<img src="${NodeURL.pathToFileURL(spaced).href}">`,
+        true,
+      );
+      expect(prepared).toContain(`<img src="data:image/png;base64,${Base64.encode(PNG_BYTES)}">`);
     }).pipe(Effect.provide(layerTest)),
   );
 });
