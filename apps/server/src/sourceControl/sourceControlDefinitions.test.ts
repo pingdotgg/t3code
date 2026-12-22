@@ -37,6 +37,7 @@ it.each([
   ["glab mr merge https://gitlab.com/o/r/-/merge_requests/7", [7]],
   ["az repos pr update --id 19 --status completed", [19]],
   ["gh pr merge --squash", "any"],
+  ['zsh -lc "gh pr merge --squash " >merge.log && echo " 42 "', "any"],
   [`/bin/zsh -lc "gh pr merge --squash --body \\"Closes #19 because it's done\\""`, "any"],
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],

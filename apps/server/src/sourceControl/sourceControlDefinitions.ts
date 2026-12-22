@@ -7,10 +7,9 @@ export const isChangeRequestCloseCommand = (command: string) =>
     (definition) => definition.changeRequestCloseCommand?.test(command) === true,
   );
 
-// A quoted or bare shell word. An unclosed quote, as `cd x && /bin/zsh -lc "gh pr merge 19"`
-// leaves after the match, runs to the end. A closed one right after `=` stays in that word and is
-// unquoted before matching, so `--id="19"` names 19 and `--subject="20"` names none, while the
-// wrapper's closing quote in `-lc "gh pr merge 19" > "log"` still ends the word `19`.
+// A quoted or bare shell word, or a separator that ends the command. An unclosed quote runs to the
+// end. A closed one right after `=` stays in that word and is unquoted before matching, so
+// `--id="19"` names 19 and `--subject="20"` names none.
 const SHELL_WORD =
   /"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?|((?:\\[\s\S]|[^\s"'\\;&|])+(?:(?<==)(?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'))?)|([;&|\n])/gu;
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
@@ -20,6 +19,25 @@ const NAMED_CHANGE_REQUEST = /^(?:--id=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_req
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
+// Comments are matched too, so the apostrophe in `# don't wait` opens no quote.
+const QUOTED = /\\[\s\S]|(?<!\S)#.*|"((?:\\[\s\S]|[^"\\])*)"?|'([^']*)'?/gu;
+
+const unescapeDoubleQuoted = (text: string) => text.replace(/\\([\\"$`])/gu, "$1");
+
+/**
+ * The command text from `start`. Inside quotes it ends with them, so the words after the wrapper
+ * in `cd x && zsh -lc "gh pr merge" > log && echo 42` are not read as arguments.
+ */
+function scriptFrom(command: string, start: number): string {
+  for (const { 0: quoted, 1: double, 2: single, index } of command.matchAll(QUOTED)) {
+    if (index >= start) break;
+    if (index + quoted.length <= start) continue;
+    const offset = start - index - 1;
+    if (double !== undefined) return unescapeDoubleQuoted(double.slice(offset));
+    if (single !== undefined) return single.slice(offset);
+  }
+  return command.slice(start);
+}
 
 /**
  * The change request numbers a merge or close command names, or "any" when one names none, as a
@@ -30,16 +48,15 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
   const command =
     script === undefined
       ? input
-      : Array.from(
-          script.matchAll(SHELL_WORD),
-          ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
+      : Array.from(script.matchAll(SHELL_WORD), ([, double, single]) =>
+          double === undefined ? single : unescapeDoubleQuoted(double),
         ).join("");
   const named = new Set<number>();
   for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
-      const args = command.slice(match.index);
+      const args = scriptFrom(command, match.index);
       // Every host's merge and close takes one change request, so any later one is option text.
       let target: string | undefined;
       let end = -1;
@@ -55,8 +72,6 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // The tail of a word such as `"Fix for "19` is not a whole word.
         const continues = index === end;
         end = index + fragment.length;
-        // A wrapper's closing quote opens no word, as in `-lc "gh pr merge" && gh pr view 19`.
-        if (continues && /^["']\s*[;&|\n]/u.test(fragment)) break;
         if (continues) continue;
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
