@@ -813,7 +813,11 @@ function svgFits(svg: string) {
       (node) =>
         node.name === "svg:svg" &&
         Object.entries(node.attrs).some(
-          ([name, value]) => /^xmlns(?::|$)/.test(name) && value === "http://www.w3.org/2000/svg",
+          ([name, value]) =>
+            value === "http://www.w3.org/2000/svg" &&
+            (name === "xmlns"
+              ? /<svg[\s/>]/.test(svg)
+              : name.startsWith("xmlns:") && svg.includes(`<${name.slice(6)}:svg`)),
         ),
     );
   } catch {
