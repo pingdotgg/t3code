@@ -1,5 +1,6 @@
 import {
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2ProviderThread,
   type OrchestrationV2RunAttempt,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -19,6 +20,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly providerThread: OrchestrationV2ProviderThread;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -48,7 +50,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
               !item.textOmitted &&
               !isSlashCommandMessage({ role: "user", text: item.text }) &&
               (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-                ? [withMessageReferences(item, input.session, false)]
+                ? [
+                    withMessageReferences(item, {
+                      session: input.session,
+                      providerThread: input.providerThread,
+                      opensConversation: false,
+                    }),
+                  ]
                 : [],
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)

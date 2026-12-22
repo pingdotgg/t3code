@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderInstanceId, ProviderSessionId, type ThreadId } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  ProviderSessionId,
+  ScheduledTaskId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -454,6 +459,36 @@ describe("Regressions: Provider turn startup", () => {
       }),
     );
   });
+
+  it.effect(
+    "[#62899] Codex gets a reference to a scheduled prompt unless it names a skill or opens a fresh session",
+    () => {
+      const thread = Thread.ref("scheduled-receiver");
+      const body = `MARKER_SCHEDULED_BODY ${"recognizable prompt text ".repeat(80)}`;
+      const scheduledTaskId = ScheduledTaskId.make("scheduled-task:example");
+      return Story.make({
+        name: "scheduled-receiver",
+        providers: { codex: { prefersMessageReferences: true } },
+      })(
+        Story.runningTurn(thread, "Baseline"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, body, { scheduledTaskId })),
+        Story.turnStarts(
+          thread,
+          /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:scheduled-receiver%3Asend%3A2"/,
+        ),
+        Story.projection(thread, ({ messages }) => {
+          assert.ok(messages.some((message) => message.text === body));
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, `${body}Use \`$pr-audit\` on each.`, { scheduledTaskId })),
+        Story.turnStarts(thread, /MARKER_SCHEDULED_BODY[\s\S]*\$pr-audit/),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, body, { scheduledTaskId, freshContext: true })),
+        Story.turnStarts(thread, /MARKER_SCHEDULED_BODY/),
+      );
+    },
+  );
 
   it.effect("[#59206] Codex does not get another thread's full message as user input", () => {
     const thread = Thread.ref("inter-thread-receiver");

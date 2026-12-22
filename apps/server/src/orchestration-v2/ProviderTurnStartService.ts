@@ -1865,7 +1865,14 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensThread);
+      const promptMessage = withMessageReferences(providerMessage, {
+        session,
+        providerThread,
+        // A fresh session has nothing but this prompt, and its T3 tools have not started yet.
+        opensConversation:
+          opensThread ||
+          (followUp.freshContext === true && providerMessage.scheduledTaskId !== undefined),
+      });
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (
         items: ReadonlyArray<ProjectionStore.ProviderSwitchHistoryItem>,
@@ -1885,6 +1892,7 @@ export const layer: Layer.Layer<
         providerMessage: promptMessage,
         manualResume,
         session,
+        providerThread,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =

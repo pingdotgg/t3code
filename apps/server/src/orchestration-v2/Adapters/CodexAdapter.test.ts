@@ -2415,6 +2415,50 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("[#62899] hands out message references only while T3's tools are reachable", () =>
+    Effect.gen(function* () {
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "message-references-t3-mcp",
+        ensureThread: false,
+      });
+      const threadId = ThreadId.make("thread-references");
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("test"),
+        threadId,
+        providerSessionId: "references-session",
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+      });
+      const thread = yield* harness.ensureThread({ threadId });
+      const providerThread = thread.currentProviderThread();
+      const nativeThreadId = providerThread.nativeThreadRef!.nativeId;
+      const prefers = () => harness.session.prefersMessageReferences?.(providerThread);
+      const report = (status: "starting" | "ready" | "failed") =>
+        controller.emitNotification("mcpServer/startupStatus/updated", {
+          threadId: nativeThreadId,
+          name: "t3-code",
+          status,
+          error: status === "failed" ? "MCP client for `t3-code` failed to start" : null,
+          failureReason: null,
+        });
+      assert.isTrue(prefers());
+      yield* report("failed");
+      assert.isFalse(prefers(), "a failed T3 server cannot serve the read the reference names");
+      yield* report("starting");
+      assert.isFalse(prefers());
+      yield* report("ready");
+      assert.isTrue(prefers());
+      assert.isFalse(
+        harness.session.prefersMessageReferences?.({
+          ...providerThread,
+          nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "never-loaded" },
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("stops asking for commands the user allowed for the session", () =>
     Effect.gen(function* () {
       const decisions: Array<[string, unknown]> = [];

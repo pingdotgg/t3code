@@ -190,7 +190,7 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
-        prefersMessageReferences: input.config.prefersMessageReferences === true,
+        prefersMessageReferences: () => input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true

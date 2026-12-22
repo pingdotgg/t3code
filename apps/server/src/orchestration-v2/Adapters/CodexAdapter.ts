@@ -3056,6 +3056,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // starting counts its MCP servers.
         const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
+        // T3's own servers that last reported anything but ready, by native thread: while one is
+        // listed, a message reference could name a tool the thread cannot call.
+        const unreadyT3McpServers = new Map<string, Set<string>>();
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
           | { readonly phase: string; readonly threadId: ThreadId }
@@ -4443,6 +4446,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Startup can arrive before Codex identifies the thread as a child.
             startingMcpServers.delete(input.nativeThreadId);
             pendingMcpStartup.delete(input.nativeThreadId);
+            unreadyT3McpServers.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -6266,7 +6270,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               startingMcpServers.delete(payload.threadId);
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
-            if (CODEX_T3_MCP_SERVERS.has(payload.name)) return;
+            if (CODEX_T3_MCP_SERVERS.has(payload.name)) {
+              const unready = unreadyT3McpServers.get(payload.threadId) ?? new Set<string>();
+              if (payload.status === "ready") unready.delete(payload.name);
+              else unready.add(payload.name);
+              if (unready.size === 0) unreadyT3McpServers.delete(payload.threadId);
+              else unreadyT3McpServers.set(payload.threadId, unready);
+              return;
+            }
             const pending =
               pendingMcpStartup.get(payload.threadId) ?? new Map<string, boolean | null>();
             if (payload.status !== "failed" && payload.status !== "ready") {
@@ -6607,6 +6618,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
+            unreadyT3McpServers.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -10153,7 +10165,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
-          prefersMessageReferences: true,
+          prefersMessageReferences: (providerThread) => {
+            const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+            return (
+              nativeThreadId != null &&
+              loadedConfig.get(nativeThreadId)?.hasT3Mcp === true &&
+              !unreadyT3McpServers.has(nativeThreadId)
+            );
+          },
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {

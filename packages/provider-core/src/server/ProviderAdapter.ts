@@ -990,10 +990,11 @@ export interface ProviderAdapterSessionRuntime {
     prepared: ProviderAdapterPreparedCompaction,
   ) => Effect.Effect<void>;
   /**
-   * Compaction retains user input verbatim, so delegated results and other threads' messages
-   * arrive as references the agent reads with a tool.
+   * Compaction retains user input verbatim, so delegated results, other threads' messages and
+   * scheduled prompts arrive as references the agent reads with a T3 tool. False for a thread
+   * that cannot be known to reach T3's tools: it gets the text itself.
    */
-  readonly prefersMessageReferences?: boolean;
+  readonly prefersMessageReferences?: (providerThread: OrchestrationV2ProviderThread) => boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
