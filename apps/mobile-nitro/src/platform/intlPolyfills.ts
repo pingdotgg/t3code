@@ -18,6 +18,7 @@ import "@formatjs/intl-pluralrules/locale-data/pt";
 import "@formatjs/intl-pluralrules/locale-data/ru";
 import "@formatjs/intl-pluralrules/locale-data/sv";
 import "@formatjs/intl-pluralrules/locale-data/zh";
+import "@formatjs/intl-pluralrules/locale-data/ar";
 
 import { markStartupPhase } from "./startupTrace.ts";
 

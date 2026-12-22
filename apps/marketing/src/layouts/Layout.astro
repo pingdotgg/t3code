@@ -69,7 +69,7 @@ const socialImageAlt = t.socialImageAlt;
 const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
 ---
 
-<html lang={locale}>
+<html lang={locale} dir={locale === "ar" ? "rtl" : "ltr"}>
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -268,6 +268,13 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   html {
     color-scheme: dark;
     scroll-behavior: smooth;
+  }
+
+  /* Commands read left-to-right on RTL pages too; otherwise a leading "$" lands at the end. */
+  code,
+  pre {
+    direction: ltr;
+    unicode-bidi: isolate;
   }
 
   body {
@@ -558,8 +565,10 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
   .nav-lang-menu {
     position: absolute;
     top: calc(100% + 6px);
-    right: 0;
+    inset-inline-end: 0;
     min-width: 200px;
+    max-height: calc(100dvh - 80px);
+    overflow-y: auto;
     padding: 6px;
     list-style: none;
     border: 1px solid var(--border-strong);
@@ -688,10 +697,9 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
       padding: 0 8px;
     }
 
-    /* The trigger sits near the left on narrow screens, so the menu opens rightward. */
+    /* The trigger sits near the leading edge on narrow screens, so the menu opens toward the trailing one. */
     .nav-lang-menu {
-      right: auto;
-      left: 0;
+      inset-inline: 0 auto;
     }
 
     .footer {

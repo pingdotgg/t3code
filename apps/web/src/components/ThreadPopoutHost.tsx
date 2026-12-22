@@ -154,6 +154,8 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   return createPortal(
     <div
       className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
+      // The window copies <html dir>, which GT flips for RTL locales; chrome is pinned with physical edges.
+      dir="ltr"
       data-panel-animations={panelAnimations.active ? "true" : "false"}
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
     >
