@@ -67,11 +67,13 @@ function buildZip(parts: Readonly<Record<string, string>>): {
 }
 
 describe("DocumentText", () => {
-  it.effect("preserves Word Symbol characters in attachment text", () =>
+  it.effect("preserves Word Symbol and Wingdings characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const documents = yield* DocumentText.DocumentText;
       const path = NodePath.join(config.attachmentsDir, "symbols.docx");
+      const wingdings =
+        "f0fe f0a8 F06F F0FD F0FB 00FC F0DF F0E0 F0E7 F0E8 F0F3 F04A F04B F04C".split(" ");
       const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
       const { local, central, end } = buildZip({
         "word/styles.xml":
@@ -100,16 +102,17 @@ describe("DocumentText", () => {
           '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
           '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol" d:val="superscript"/></d:rPr><d:t>2</d:t></d:r>' +
-          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p></d:body></d:document>',
+          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p>' +
+          `<d:p><d:r>${wingdings.map((char) => `<d:sym s:font="Wingdings" s:char="${char}"/>`).join("")}</d:r></d:p></d:body></d:document>`,
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const stale = path + "-v26.txt";
       NodeFS.writeFileSync(stale, "= 52");
       const expected =
-        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
+        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²\n☑☐☐☒✗✓←→⬅➡⬄☺😐☹";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
@@ -229,7 +232,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -265,10 +268,77 @@ describe("DocumentText", () => {
       const expected = "## Slide 1\nAngle α = 5±2 \uf0ae\uf0e0\uf0e0\uf081";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v27.txt");
+      expect(sidecar).toBe(path + "-v28.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect.each<[string, string, Record<string, string>, string?]>([
+    [
+      "the shape's list style",
+      '<a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></a:lstStyle><a:p>',
+      {},
+    ],
+    [
+      "the paragraph's default run properties",
+      '<a:p><a:pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:pPr>',
+      {},
+    ],
+    [
+      "the layout's placeholder",
+      "<a:lstStyle/><a:p>",
+      {
+        "ppt/slideLayouts/slideLayout1.xml":
+          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:lstStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></a:lstStyle></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>',
+      },
+    ],
+    [
+      "the master's body style",
+      "<a:lstStyle/><a:p>",
+      {
+        "ppt/slideLayouts/slideLayout1.xml":
+          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
+        "ppt/slideMasters/slideMaster1.xml":
+          '<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:txStyles><p:bodyStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></p:bodyStyle></p:txStyles></p:sldMaster>',
+      },
+    ],
+    [
+      "the master's other text style, in a plain text box",
+      "<a:lstStyle/><a:p>",
+      {
+        "ppt/slideLayouts/slideLayout1.xml":
+          '<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"/>',
+        "ppt/slideLayouts/_rels/slideLayout1.xml.rels":
+          '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>',
+        "ppt/slideMasters/slideMaster1.xml":
+          '<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:txStyles><p:otherStyle><a:lvl1pPr><a:defRPr><a:latin typeface="Symbol"/></a:defRPr></a:lvl1pPr></p:otherStyle></p:txStyles></p:sldMaster>',
+      },
+      "",
+    ],
+  ])(
+    "decodes PowerPoint characters in a Symbol font inherited from %s",
+    ([, opening, templates, placeholder = '<p:ph type="body" idx="1"/>']) =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const path = NodePath.join(config.attachmentsDir, "inherited-symbol.pptx");
+        const { local, central, end } = buildZip({
+          "ppt/presentation.xml":
+            '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="a"/></p:sldIdLst></p:presentation>',
+          "ppt/_rels/presentation.xml.rels":
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>',
+          "ppt/slides/slide1.xml": `<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr>${placeholder}</p:nvPr></p:nvSpPr><p:txBody>${opening}<a:r><a:rPr lang="en-US"/><a:t>\uf061</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`,
+          "ppt/slides/_rels/slide1.xml.rels":
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="a" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>',
+          ...templates,
+        });
+        NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".pptx"))).toBe(
+          "## Slide 1\nα",
+        );
+      }).pipe(Effect.provide(layer)),
   );
 
   it.effect("keeps ODT form control values in attachment text", () =>
@@ -429,7 +499,7 @@ describe("DocumentText", () => {
         "☐ todo item\nmore detail\n☒ done item\nplain bullet\n☒ nested done\n☒ overridden done\nbox: ☐ boxed todo\nparent\nchild\nunstyled";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v24.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
     }).pipe(Effect.provide(layer)),
   );
@@ -460,7 +530,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v24.txt");
+      expect(sidecar).toBe(path + "-v25.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -503,6 +573,24 @@ describe("DocumentText", () => {
           "5\u00b12",
         );
       }
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps ODT Symbol font numbers raised or lowered", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "symbol-scripts.odt");
+      const { local, central, end } = buildZip({
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles>' +
+          '<style:style style:name="Sup" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="super 58%"/></style:style>' +
+          '<style:style style:name="Sub" style:family="text"><style:text-properties fo:font-family="Symbol" style:text-position="sub 58%"/></style:style>' +
+          '</office:automatic-styles><office:body><office:text><text:p>10<text:span text:style-name="Sup">\uf032</text:span> H<text:span text:style-name="Sub">\uf032</text:span>O x<text:span text:style-name="Sup">\uf02d</text:span></text:p></office:text></office:body></office:document-content>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
+        "10\u00b2 H\u2082O x\u207b",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -825,8 +913,8 @@ describe("DocumentText", () => {
           "libreoffice-symbol-font",
           // LibreOffice writes Symbol-font text as U+F020 to U+F0FF; Wingdings, OpenSymbol and unmapped U+F080 keep theirs.
           String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0\froman\fprq2\fcharset0 Times New Roman;}{\f1\froman\fprq2\fcharset2{\*\panose 05050102010706020507}Symbol;}{\f5\fnil\fprq0\fcharset2 Symbol;}{\f6\fnil\fprq2\fcharset2 Wingdings;}{\f7\fnil\fprq2\fcharset2 OpenSymbol;}}` +
-            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
-          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
+            String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}{ 10}{\f5\super\u-4051\'3f\u-4046\'3f}{ H}{\f5\sub\u-4046\'3f}{O}\par }`,
+          "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061 10⁻² H₂O",
         ],
         [
           "list-bullets",
@@ -1261,7 +1349,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v34.txt" : "-v27.txt");
+        const current = path + (word ? "-v35.txt" : "-v28.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1846,17 +1934,17 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v24.txt"
+              ? path + "-v25.txt"
               : item.ext === "odp"
-                ? path + "-v12.txt"
+                ? path + "-v13.txt"
                 : item.ext === "ods"
-                  ? path + "-v7.txt"
+                  ? path + "-v8.txt"
                   : item.ext === "xlsx"
                     ? path + "-v8.txt"
                     : item.ext === "docx"
-                      ? path + "-v34.txt"
+                      ? path + "-v35.txt"
                       : item.ext === "pptx"
-                        ? path + "-v27.txt"
+                        ? path + "-v28.txt"
                         : item.ext === "epub"
                           ? path + "-v27.txt"
                           : extractedTextPath(path);
@@ -2138,7 +2226,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v34.txt");
+        expect(docxSidecar).toBe(docxPath + "-v35.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
@@ -2159,7 +2247,7 @@ describe("DocumentText", () => {
         const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v24.txt");
+        expect(odtSidecar).toBe(odtPath + "-v25.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
