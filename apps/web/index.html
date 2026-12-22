@@ -445,6 +445,42 @@
         object-fit: contain;
       }
 
+      /* Shown by delay alone, so a slow first download explains itself before any script runs. */
+      .boot-shell-waiting {
+        position: absolute;
+        top: calc(100% + 8px);
+        margin: 0;
+        width: min(280px, 80vw);
+        text-align: center;
+        font: 13px/1.5 system-ui;
+        opacity: 0;
+        animation: boot-shell-waiting 200ms ease-out 2s forwards;
+      }
+
+      #boot-shell-waiting-first {
+        animation:
+          boot-shell-waiting 200ms ease-out 2s forwards,
+          boot-shell-waiting 200ms ease-in 8s reverse forwards;
+      }
+
+      #boot-shell-waiting-longer {
+        animation-delay: 8.2s;
+      }
+
+      #boot-shell-progress:not([hidden]) ~ .boot-shell-waiting {
+        display: none;
+      }
+
+      @keyframes boot-shell-waiting {
+        from {
+          opacity: 0;
+        }
+
+        to {
+          opacity: 0.7;
+        }
+      }
+
       #boot-shell-progress {
         position: absolute;
         top: calc(100% + 8px);
@@ -756,6 +792,10 @@
               This step can take a while with a lot of chat history. T3 Code opens when it's done.
             </p>
           </div>
+          <p class="boot-shell-waiting" id="boot-shell-waiting-first">Loading T3 Code…</p>
+          <p class="boot-shell-waiting" id="boot-shell-waiting-longer">
+            Still loading. The first time takes longer; after that it opens at once.
+          </p>
         </div>
       </div>
     </div>
