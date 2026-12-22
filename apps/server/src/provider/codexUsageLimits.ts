@@ -220,13 +220,14 @@ export function codexUsageLimitResetAt(
   const fromMessage = codexMessageResetAt(text.message, text.failedAt, text.zone);
   if (fromMessage === null) return null;
   const candidateMs = Date.parse(fromMessage);
+  const failedMs = DateTime.toEpochMillis(text.failedAt);
   // Error text drops seconds and rounds up a minute; don't let that revive an expired snapshot.
   const matchesExpiredSnapshot =
     snapshot !== undefined &&
     planUsageWindows("codex", codexRateLimitsToWindows(snapshot)).some((window) => {
       if (window.usedPercent < 100 || !window.resetsAt) return false;
       const resetMs = Date.parse(window.resetsAt);
-      return resetMs >= candidateMs - 60_000 && resetMs < candidateMs;
+      return resetMs <= failedMs && resetMs >= candidateMs - 60_000 && resetMs < candidateMs;
     });
   return matchesExpiredSnapshot ? null : fromMessage;
 }

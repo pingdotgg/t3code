@@ -295,6 +295,24 @@ describe("codexUsageLimitResetAt", () => {
         },
       ),
     ).toBe("2026-12-22T06:17:59.000Z");
+    // A window resetting after failedAt in the same minute must not suppress a valid parsed reset
+    // when another exhausted window omits resetsAt.
+    expect(
+      codexUsageLimitResetAt(
+        {
+          primary: { usedPercent: 100 },
+          secondary: {
+            usedPercent: 100,
+            resetsAt: Math.floor(Date.parse("2026-12-22T06:17:59Z") / 1000),
+          },
+        },
+        {
+          message: sameMinuteMessage,
+          failedAt,
+          zone: chicago,
+        },
+      ),
+    ).toBe("2026-12-22T06:18:00.000Z");
   });
 });
 
