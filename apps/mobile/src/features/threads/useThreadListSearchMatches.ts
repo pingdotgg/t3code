@@ -19,7 +19,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { useMemo, useState } from "react";
 
-import { scopedProjectKey } from "../../lib/scopedEntities";
+import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadSearch } from "../../state/queries";
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch & { readonly leads: boolean }> =
@@ -40,6 +40,7 @@ export function useThreadListSearchMatches(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly query: string;
+  readonly selectedThreadKey: string | null;
 }) {
   const [now] = useState(() => Date.now());
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
@@ -100,6 +101,13 @@ export function useThreadListSearchMatches(input: {
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
     canLead: (key) => isStrongMessageMatch(matchByKey.get(key), search.query, input.query),
+    isOpen: (key) => {
+      const match = matchByKey.get(key);
+      return (
+        match !== undefined &&
+        scopedThreadKey(match.environmentId, match.threadId) === input.selectedThreadKey
+      );
+    },
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {

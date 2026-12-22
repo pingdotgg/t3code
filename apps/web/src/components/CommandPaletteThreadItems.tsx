@@ -321,6 +321,7 @@ export function useCommandPaletteThreadItems(input: {
           messageSearch.query,
           threadSearchQuery,
         ),
+      isOpen: (value) => messageItemByValue.get(value)?.secondary === true,
     },
   );
   if (order !== shownOrder) setShownOrder(order);

@@ -9,6 +9,8 @@ export interface SearchThread {
   readonly daysAgo?: number;
   /** The machine it runs on, which search also matches when there are several. */
   readonly machine?: string;
+  /** The thread the user searches from. */
+  readonly open?: boolean;
 }
 
 export interface SearchCase {
@@ -72,6 +74,28 @@ export const cases: ReadonlyArray<SearchCase> = [
         project: "ops",
         daysAgo: 1,
         messages: ["Update Acmelytics to include the new models."],
+      },
+    ],
+    expect: { thread: "Model rollout", within: VISIBLE_ROWS },
+  },
+  {
+    id: "searching-from-a-thread-that-mentions-it-too",
+    kind: "bad",
+    source: "The same report was typed in a thread that also held the word.",
+    query: "acmelytics",
+    threads: [
+      ...dashboardThreads,
+      {
+        title: "Model rollout",
+        project: "ops",
+        daysAgo: 1,
+        messages: ["Update Acmelytics to include the new models."],
+      },
+      {
+        title: "Search is worse",
+        project: "app",
+        open: true,
+        messages: ["I search for acmelytics and nothing shows.", "Try acmelytics yourself."],
       },
     ],
     expect: { thread: "Model rollout", within: VISIBLE_ROWS },

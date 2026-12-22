@@ -701,6 +701,8 @@ function OpenCommandPaletteContent() {
     {
       locked: selection !== null || search.isSettled,
       canLead: (key) => isStrongMessageMatch(contentMatchByKey.get(key), search.query, query),
+      isOpen: (key) =>
+        activeThread != null && key === scopedKey(activeThread.environmentId, activeThread.id),
     },
   );
   if (messageOrder !== shownOrder) setShownOrder(messageOrder);

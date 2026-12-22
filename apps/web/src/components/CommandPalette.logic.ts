@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import {
   filterSearchableThreads,
+  insertLead,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
@@ -775,14 +776,7 @@ export function filterCommandPaletteGroups(
     ...groups.map((group) =>
       lead === undefined || group.value !== "threads-search"
         ? group
-        : {
-            ...group,
-            items: [
-              ...group.items.filter((item) => !trails(item)),
-              lead,
-              ...group.items.filter(trails),
-            ],
-          },
+        : { ...group, items: insertLead(group.items, lead, trails) },
     ),
     ...(otherMessages.length > 0
       ? [{ value: "threads-messages", label, items: otherMessages }]

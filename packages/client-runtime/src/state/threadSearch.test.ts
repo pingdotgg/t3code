@@ -329,6 +329,14 @@ it("chooses the leading match only while unlocked, so a late one cannot move the
   expect(lead(weak, "acme", ["b", "weak"], true).lead).toBeNull();
   expect(lead(null, "acme", ["b"], true).lead).toBeNull();
 
+  // The open thread never takes the place of the one being looked for, but opening the lead keeps it.
+  const isOpen = (key: string) => key === "a";
+  const options = { canLead, isOpen };
+  expect(nextShownOrder(null, "acme", ["a", "b"], 10, { ...options, locked: false }).lead).toBe(
+    "b",
+  );
+  expect(nextShownOrder(fast, "acme", ["a", "b"], 10, { ...options, locked: true }).lead).toBe("a");
+
   // Results for a shorter query stay up while the next ones load; a lead they no longer hold drops.
   expect(nextShownOrder(fast, "acme", ["a"], 10, { locked: true, canLead: () => false }).lead).toBe(
     null,

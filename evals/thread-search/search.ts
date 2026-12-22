@@ -45,6 +45,8 @@ interface PaletteItem {
   readonly run: () => Promise<void>;
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadContentMatch?: object;
+  /** The open thread, which a palette lists last. */
+  readonly secondary?: boolean;
 }
 
 interface PaletteSubmenu extends Omit<PaletteItem, "kind" | "run"> {
@@ -197,6 +199,9 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
   const search = yield* ThreadSearch.ThreadSearch;
   const { query } = entry;
   const machines = new Map(entry.threads.map(({ title, machine }) => [title, machine]));
+  const openTitles = new Set<string>(
+    entry.threads.flatMap(({ title, open }) => (open ? [title] : [])),
+  );
   const machineOf = (thread: { readonly title: string }) => machines.get(thread.title) ?? null;
 
   const { threads: shells } = yield* yield* projections.readShellSnapshot({ location: "active" });
@@ -226,7 +231,10 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       query,
       ranked.map((match) => match.threadId),
       limit,
-      { canLead: (id) => isStrongMessageMatch(matchByThread.get(id), query, query) },
+      {
+        canLead: (id) => isStrongMessageMatch(matchByThread.get(id), query, query),
+        isOpen: (id) => openTitles.has(id),
+      },
     );
   const palette = shownOrder(rankMessages({ withoutTitleMatches: true }), PALETTE_MESSAGE_LIMIT);
   const messageKeys = palette.keys.slice(0, palette.shown);
@@ -240,6 +248,7 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
     icon: null,
     run: async () => undefined,
     threadSearch: subjects.get(thread.id)!,
+    secondary: openTitles.has(thread.title),
   }));
   const webThreadById = new Map(webThreads.map((item) => [item.value, item]));
   const projectItems = (prefix: string, titleOf: (title: string) => string) =>
@@ -300,6 +309,7 @@ export const searchRows = Effect.fn("threadSearch.searchRows")(function* (entry:
       title: thread.title,
       searchTerms: [],
       threadSearch: subjects.get(thread.id)!,
+      secondary: openTitles.has(thread.title),
       run: () => undefined,
     })),
   ];
@@ -359,6 +369,7 @@ export const grade = (
     return {
       surface,
       row: index === -1 ? null : index + 1,
-      passed: index !== -1 && index < within && (other === -1 || index < other),
+      passed:
+        index !== -1 && index < within && (above === undefined || (other !== -1 && index < other)),
     };
   });

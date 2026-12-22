@@ -1598,6 +1598,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       locked: isSearchHighlightMoved || threadSearch.isSettled,
       canLead: (key) =>
         isStrongMessageMatch(serverMatchByKey.get(key), threadSearch.query, threadSearchQuery),
+      isOpen: (key) => {
+        const match = serverMatchByKey.get(key);
+        return (
+          match !== undefined &&
+          scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)) === routeRowThreadKey
+        );
+      },
     },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);

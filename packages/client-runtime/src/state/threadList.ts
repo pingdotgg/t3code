@@ -11,6 +11,7 @@ import {
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
 import {
+  insertLead,
   threadSearchMatchKey,
   threadSearchSubject,
   type ThreadSearchShell,
@@ -505,18 +506,16 @@ export function searchThreadList<
     if (leads) lead = thread;
     return [thread];
   });
-  const byName = titleMatches.filter(({ match }) => match.contextOnly);
-  if (lead === undefined || byName.length === 0) {
-    return {
-      results: [...titleMatches.map(({ item }) => item), ...contentMatches],
-      contentMatches,
-    };
+  const titled = titleMatches.map(({ item }) => item);
+  const byName = new Set(
+    titleMatches.flatMap(({ item, match }) => (match.contextOnly ? [item] : [])),
+  );
+  if (lead === undefined || byName.size === 0) {
+    return { results: [...titled, ...contentMatches], contentMatches };
   }
   return {
     results: [
-      ...titleMatches.filter(({ match }) => !match.contextOnly).map(({ item }) => item),
-      lead,
-      ...byName.map(({ item }) => item),
+      ...insertLead(titled, lead, (thread) => byName.has(thread)),
       ...contentMatches.filter((thread) => thread !== lead),
     ],
     contentMatches,

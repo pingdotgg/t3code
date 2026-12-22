@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { insertLead } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
@@ -132,14 +133,13 @@ export function filterCommandPaletteItems(
   const firstThread = ranked.findIndex((item) => item.kind === "thread");
   const threads = ranked.filter((item) => item.kind === "thread");
   // The open thread stays last among the threads, even when its title matches.
-  const trails = (item: CommandPaletteResult) => item.secondary || item.contextOnly;
+  const trails = (item: CommandPaletteResult) =>
+    item.secondary === true || item.contextOnly === true;
   return [
     ...wholeNames,
     ...phrases,
     ...ranked.slice(0, firstThread),
-    ...threads.filter((item) => !trails(item)),
-    { ...lead, leads: true },
-    ...threads.filter(trails),
+    ...insertLead(threads, { ...lead, leads: true }, trails),
     ...ranked.slice(firstThread + threads.length),
     ...fromMessages.filter((item) => item !== lead),
   ];

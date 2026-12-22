@@ -472,6 +472,7 @@ function useThreadListSearchMatches(input: {
     readonly projectId: ProjectId;
   }> | null;
   readonly query: string;
+  readonly selectedThreadKey: string | null;
   readonly projectTitleByKey: ReadonlyMap<string, string>;
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined;
 }) {
@@ -513,6 +514,13 @@ function useThreadListSearchMatches(input: {
   const order = nextShownOrder(shownOrder, search.query, rankedKeys, Number.POSITIVE_INFINITY, {
     locked: search.isSettled,
     canLead: (key) => isStrongMessageMatch(matchByKey.get(key), search.query, input.query),
+    isOpen: (key) => {
+      const match = matchByKey.get(key);
+      return (
+        match !== undefined &&
+        `${match.environmentId}:${match.threadId}` === input.selectedThreadKey
+      );
+    },
   });
   if (order !== shownOrder) setShownOrder(order);
   const searchMatches = useMemo(() => {
@@ -805,6 +813,7 @@ function ChatsContent() {
     environmentIds: searchEnvironmentIds,
     projectRefs,
     query,
+    selectedThreadKey,
     projectTitleByKey: searchProjectTitleByKey,
     environmentLabelById: searchEnvironmentLabelById,
   });

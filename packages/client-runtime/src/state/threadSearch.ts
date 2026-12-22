@@ -454,6 +454,18 @@ const LATE_ROOM = 3;
 export const THREAD_SEARCH_SETTLE_MS = 250;
 
 /**
+ * `rows` with the leading message match above those that trail it: threads matched only by project
+ * or environment name, and in a palette the open one.
+ */
+export function insertLead<T>(
+  rows: ReadonlyArray<T>,
+  lead: T,
+  trails: (row: T) => boolean,
+): ReadonlyArray<T> {
+  return [...rows.filter((row) => !trails(row)), lead, ...rows.filter(trails)];
+}
+
+/**
  * Re-ranks freely until `locked` (the settle window or user interaction), so faster environments
  * never lock out slower ones. Then shown rows and the lead hold their places, since a late result
  * above them would move the pointer or keyboard target. Reuses `previous` when unchanged.
@@ -463,14 +475,20 @@ export function nextShownOrder(
   query: string,
   ranked: ReadonlyArray<string>,
   limit: number,
-  options?: { readonly locked?: boolean; readonly canLead?: (key: string) => boolean },
+  options?: {
+    readonly locked?: boolean;
+    readonly canLead?: (key: string) => boolean;
+    /** The open thread is never chosen: the user searches for another one. */
+    readonly isOpen?: (key: string) => boolean;
+  },
 ): ShownOrder {
   const locked = options?.locked ?? previous?.query === query;
-  const candidate = (locked ? previous?.lead : ranked[0]) ?? null;
   const lead =
-    candidate !== null && ranked.includes(candidate) && options?.canLead?.(candidate) === true
-      ? candidate
-      : null;
+    ranked.find(
+      (key) =>
+        (locked ? key === previous?.lead : options?.isOpen?.(key) !== true) &&
+        options?.canLead?.(key) === true,
+    ) ?? null;
   if (previous?.query !== query || options?.locked === false) {
     const shown = Math.min(limit, ranked.length);
     if (
