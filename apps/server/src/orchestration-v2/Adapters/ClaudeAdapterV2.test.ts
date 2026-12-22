@@ -18393,6 +18393,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #63203 Claude Code reports T3's own move as "manually backgrounded by user"
+  it.effect("tells Claude that T3 can cause a move reported as backgrounded by the user", () =>
+    Effect.gen(function* () {
+      const moves: Array<string> = [];
+      const h = yield* makeClaudeHarness({
+        query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
+      });
+      const turn = yield* h.startTurn("Run the slow build in the foreground.");
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-build", name: "Bash", input: { command: "sleep 60" } },
+          { userMessageUuids: [h.claude.promptUuid(0)] },
+        ),
+      );
+      yield* h.steerTurn(turn, "The docs build is green.", { creationSource: "server" });
+      yield* TestClock.adjust("3 seconds");
+      assert.deepEqual(moves, ["toolu-build"]);
+
+      const systemPrompt = h.claude.latestOptions()?.systemPrompt as { readonly append?: string };
+      const told = [systemPrompt.append, encodeJsonString(h.claude.offers())].join("\n");
+      assert.match(told, /backgrounded by (the )?user/i);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   const openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame = Effect.fnUntraced(function* (
     name: string,
     firstQueryExit: Stream.Stream<
