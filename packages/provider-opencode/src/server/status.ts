@@ -623,10 +623,17 @@ export const makeOpenCode2CatalogLoader = <E>(
     let lastLoaded: OpenCode2Catalog = emptyCatalog;
     return Effect.suspend(() => {
       let latest: OpenCode2Catalog = emptyCatalog;
+      let lastAgents: ReadonlyArray<OpenCode2Agent> = [];
       const tracked = list.pipe(
         Effect.tap((catalog) =>
           Effect.sync(() => {
-            if (catalog.models.length > 0) latest = catalog;
+            if (catalog.agents.length > 0) lastAgents = catalog.agents;
+            if (catalog.models.length > 0) {
+              latest =
+                catalog.agents.length === 0 && lastAgents.length > 0
+                  ? { ...catalog, agents: lastAgents }
+                  : catalog;
+            }
           }),
         ),
       );
@@ -679,6 +686,7 @@ const WATCHED_DIRECTORIES = 16;
 interface WatchedCatalog {
   readonly read: Effect.Effect<OpenCode2Catalog, OpenCodeRuntime.OpenCodeRuntimeError>;
   previous: string | undefined;
+  lastAgents: ReadonlyArray<OpenCode2Agent>;
 }
 
 /**
@@ -708,10 +716,16 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
   ) =>
     read.pipe(
       Effect.flatMap((catalog) => {
-        const fingerprint = catalogFingerprint(catalog);
+        // A timed-out agent read returns no agents; keep the last known list.
+        const preserved =
+          catalog.agents.length === 0 && watched.lastAgents.length > 0
+            ? { ...catalog, agents: watched.lastAgents }
+            : catalog;
+        if (preserved.agents.length > 0) watched.lastAgents = preserved.agents;
+        const fingerprint = catalogFingerprint(preserved);
         if (fingerprint === undefined || fingerprint === watched.previous) return Effect.void;
         watched.previous = fingerprint;
-        return changed(catalog);
+        return changed(preserved);
       }),
       // A stopped server fails every read; that must not discard the catalog it had listed.
       Effect.retry({ times: 3, schedule: Schedule.spaced("1 second") }),
@@ -741,14 +755,22 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
           : following!;
         following = watching;
         if (directory === undefined) {
-          watching.machine = { read, previous: watching.machine?.previous };
+          watching.machine = {
+            read,
+            previous: watching.machine?.previous,
+            lastAgents: watching.machine?.lastAgents ?? [],
+          };
         } else {
           const { cwd, settled } = directory;
           const previous = settled
             ? catalogFingerprint(settled)
             : watching.directories.get(cwd)?.previous;
           watching.directories.delete(cwd);
-          watching.directories.set(cwd, { read, previous });
+          watching.directories.set(cwd, {
+            read,
+            previous,
+            lastAgents: settled?.agents ?? watching.directories.get(cwd)?.lastAgents ?? [],
+          });
           for (const oldest of watching.directories.keys()) {
             if (watching.directories.size <= WATCHED_DIRECTORIES) break;
             watching.directories.delete(oldest);
