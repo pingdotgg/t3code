@@ -36,7 +36,11 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
+// `/(home)/` and `report(1).pdf` are names. A group that ends the URL is not: `a.cs(3,7)` is a position.
+const FILE_URL_PATTERN = new RegExp(
+  String.raw`file://(?:[^\s"'\x60<>()]|\([^\s"'\x60<>()]*\)(?=[${WORD}%/\\\-]|\.[${WORD}]))+(?<![.,:;!?*])`,
+  "giu",
+);
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
@@ -67,10 +71,15 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   for (const { 0: text, index: start } of line.matchAll(URL_PATTERN))
     links.push({ kind: "url", text, start, end: start + text.length });
   for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
-    const text = url.replace(/:(\d+)(?::(\d+))?$/u, (_, row: string, column?: string) =>
-      column ? `#L${row}C${column}` : `#L${row}`,
+    const end = start + url.length;
+    const [, row, column, lineRow] =
+      (!/#|:\d+$/u.test(url) && POSITION_AFTER_PATH_PATTERN.exec(line.slice(end))) || [];
+    const position = (row ?? lineRow) ? `:${row ?? lineRow}${column ? `:${column}` : ""}` : "";
+    const text = `${url}${position}`.replace(
+      /:(\d+)(?::(\d+))?$/u,
+      (_, row: string, column?: string) => (column ? `#L${row}C${column}` : `#L${row}`),
     );
-    links.push({ kind: "path", text, start, end: start + url.length });
+    links.push({ kind: "path", text, start, end });
   }
   const urls = [...links];
   const addPath = (path: string, start: number) => {

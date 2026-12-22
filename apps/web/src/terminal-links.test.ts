@@ -40,6 +40,7 @@ describe("extractTerminalLinks", () => {
     ["routes/$id.tsx", ["routes/$id.tsx"]],
     ["گزارش‌ها/界.md", ["گزارش‌ها/界.md"]],
     [String.raw`C:\repo\a.ts:3`, [String.raw`C:\repo\a.ts:3`]],
+    ["file:///repo/a.ts(foo/bar)", ["file:///repo/a.ts", "foo/bar"]],
   ])("finds the paths in %j", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
@@ -53,6 +54,11 @@ describe("extractTerminalLinks", () => {
     ["a.cs(3,7): error", "a.cs:3:7"],
     ["    at main (/repo/a.js:2:9)", "/repo/a.js:2:9"],
     ["    at file:///repo/a%20b.mjs:2:9", "file:///repo/a%20b.mjs#L2C9"],
+    ["    at f (file:///repo/(home)/a.mjs:2:9)", "file:///repo/(home)/a.mjs#L2C9"],
+    ["[file](file:///repo/report(1).pdf).", "file:///repo/report(1).pdf"],
+    ['open("file:///repo/a(b")', "file:///repo/a"],
+    ["file:///repo/a.cs(3,7): error", "file:///repo/a.cs#L3C7"],
+    ["file:///repo/a.cs(3, 7): error", "file:///repo/a.cs#L3C7"],
     ['  File "main.py", line 12, in f', "main.py:12"],
     ["./run.sh: line 3: foo", "./run.sh:3"],
     ["run.sh: line 3: foo", "run.sh:3"],
