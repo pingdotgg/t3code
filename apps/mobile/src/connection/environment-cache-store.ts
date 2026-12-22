@@ -3,9 +3,11 @@ import {
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   decodeStoredThreadSnapshot,
   Persistence,
+  makeServerConfigReuse,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -143,6 +145,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     yieldToHost: yieldToScrollIdle,
   });
   const encodeStoredServerConfig = makeStoredServerConfigEncoder();
+  const serverConfigReuse = makeServerConfigReuse();
   const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
     format: "compact",
     yieldToHost: yieldToScrollIdle,
@@ -210,30 +213,65 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     saveThread: Effect.fn("MobileEnvironmentCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      const isLatest = threadWriteOrder.beginSave(environmentId, threadId);
-      yield* waitUntilScrollIdle;
-      if (!isLatest()) return;
-      const payload = yield* encodeStoredThreadSnapshot({
-        environmentId,
-        threadId,
-        snapshot,
-      }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
-      if (!isLatest()) return;
-      yield* waitUntilScrollIdle;
-      if (!isLatest()) return;
-      // An older copy of a thread now too large to keep would paint stale on reopen.
-      yield* Option.match(payload, {
-        onNone: () => database.removeCache(environmentId, "thread", threadId),
-        onSome: (encoded) =>
-          database.saveCache(
+      yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+        Effect.gen(function* () {
+          yield* waitUntilScrollIdle;
+          if (!isLatest()) return;
+          const payload = yield* encodeStoredThreadSnapshot({
+            environmentId,
+            threadId,
+            snapshot,
+          }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+          if (!isLatest()) return;
+          yield* waitUntilScrollIdle;
+          if (!isLatest()) return;
+          // An older copy of a thread now too large to keep would paint stale on reopen.
+          yield* Option.match(payload, {
+            onNone: () => database.removeCache(environmentId, "thread", threadId),
+            onSome: (encoded) =>
+              database.saveCache(
+                environmentId,
+                "thread",
+                threadId,
+                COMPACT_THREAD_CACHE_SCHEMA_VERSION,
+                encoded,
+              ),
+          }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        }),
+      );
+    }),
+    saveThreadIfNewer: Effect.fn("MobileEnvironmentCache.saveThreadIfNewer")(
+      function* (environmentId, snapshot, wanted) {
+        const threadId = snapshot.projection.thread.id;
+        yield* waitUntilScrollIdle;
+        if (!wanted()) return false;
+        const payload = yield* encodeStoredThreadSnapshot({
+          environmentId,
+          threadId,
+          snapshot,
+        }).pipe(Effect.mapError((cause) => persistenceError("save-thread", cause)));
+        if (Option.isNone(payload)) return false;
+        const stored = yield* database
+          .loadCache(environmentId, "thread", threadId)
+          .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        // This app is the store's only writer, and `wanted` rules out its own readers.
+        if (
+          !wanted() ||
+          !storedThreadIsOlderThan(Option.getOrUndefined(stored), snapshot.snapshotSequence)
+        )
+          return false;
+        yield* database
+          .saveCache(
             environmentId,
             "thread",
             threadId,
             COMPACT_THREAD_CACHE_SCHEMA_VERSION,
-            encoded,
-          ),
-      }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
-    }),
+            payload.value,
+          )
+          .pipe(Effect.mapError(mapDatabaseError("save-thread")));
+        return true;
+      },
+    ),
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return database
@@ -247,9 +285,15 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         kind: "server-config",
         cacheKey: "config",
         operation: "load-server-config",
-        decode: decodeStoredServerConfig,
-        select: (stored) =>
-          stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
+        decode: (raw) =>
+          serverConfigReuse.load(environmentId, raw, (text) =>
+            decodeStoredServerConfig(text).pipe(
+              Effect.map((stored) =>
+                stored.environmentId === environmentId ? Option.some(stored.config) : Option.none(),
+              ),
+            ),
+          ),
+        select: (config) => config,
       }),
     ),
     saveServerConfig: Effect.fn("MobileEnvironmentCache.saveServerConfig")(
@@ -270,6 +314,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
             payload,
           )
           .pipe(Effect.mapError(mapDatabaseError("save-server-config")));
+        serverConfigReuse.forget(environmentId);
       },
     ),
     loadVcsRefs: Effect.fn("MobileEnvironmentCache.loadVcsRefs")((environmentId, cwd) =>
@@ -313,6 +358,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
     ),
     clear: Effect.fn("MobileEnvironmentCache.clear")((environmentId) => {
       threadWriteOrder.clearEnvironment(environmentId);
+      serverConfigReuse.forget(environmentId);
       return Effect.promise(() => projectFaviconDatabaseCache.clearEnvironment(environmentId)).pipe(
         Effect.andThen(database.clearEnvironmentCache(environmentId)),
         Effect.mapError(mapDatabaseError("clear-environment")),

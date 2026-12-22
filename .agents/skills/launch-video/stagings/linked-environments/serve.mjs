@@ -25,7 +25,6 @@ const tailnetName = JSON.parse(
   NodeChildProcess.execFileSync("tailscale", ["status", "--json"], { encoding: "utf8" }),
 ).Self.DNSName.replace(/\.$/, "");
 
-const linked = { linkedEnvironmentsEnabled: true };
 // Generated thread titles; text generation runs the CLI with --json-schema.
 const title = (text, match = "") => ({
   match: `"title"[\\s\\S]*${match}`,
@@ -43,7 +42,6 @@ const E2E_OUTPUT = `Running 144 tests using 8 workers
   142 passed (1.9m)`;
 prepareHome(NodePath.join(root, "macbook"), {
   label: "MacBook",
-  settings: linked,
   claude: [
     title("Run the e2e suite on devbox"),
     {
@@ -77,7 +75,6 @@ prepareHome(NodePath.join(root, "macbook"), {
 prepareHome(NodePath.join(root, "devbox"), {
   label: "devbox",
   machine: "cloud",
-  settings: linked,
   claude: [
     title("E2E suite"),
     {

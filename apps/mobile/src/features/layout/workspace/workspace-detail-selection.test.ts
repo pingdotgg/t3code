@@ -82,8 +82,6 @@ describe("selectWorkspaceDetail", () => {
 
   it.each([
     ["a page drilled into from the thread", (state: State) => push(state, "ThreadFiles")],
-    ["a linked thread", (state: State) => push(state, "Thread", threadB.params)],
-    ["a pull request opened from the thread", (state: State) => push(state, "PullRequest")],
     ["a sheet", (state: State) => push(state, "GitOverview")],
   ])("leaves only the selection when %s is on top", (_, drillIn) => {
     const thread = select(home(), threadA);
@@ -110,17 +108,39 @@ describe("selectWorkspaceDetail", () => {
       index: 2,
     });
   });
+});
 
-  it("never reuses the page native Back is popping", () => {
-    const thread = select(home(), threadA);
-    setNativelyPoppingWorkspaceRoute(thread.routes[1]!.key);
+describe("pushing a pull request", () => {
+  it("updates the one already on top instead of stacking a copy", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    const target = { ...pullRequest.params, navigationUrl: "u", navigationId: 1 };
+    const again = push(shown, pullRequest.name, target);
+    expect(page(again)).toEqual({ names: ["Home", "Thread", "PullRequest"], index: 2 });
+    expect(again.routes[2]?.key).toBe(shown.routes[2]?.key);
+    expect(again.routes[2]?.params).toEqual(target);
+  });
+
+  it("opens a new page over the one native Back is popping", () => {
+    const shown = push(select(home(), threadA), pullRequest.name, pullRequest.params);
+    setNativelyPoppingWorkspaceRoute(shown.routes[2]?.key ?? null);
     try {
-      const selected = select(thread, threadA);
-      expect(page(selected)).toEqual({ names: ["Home", "Thread"], index: 1 });
-      expect(selected.routes[1]?.key).not.toBe(thread.routes[1]?.key);
+      const opened = push(shown, pullRequest.name, pullRequest.params);
+      expect(page(opened)).toEqual({
+        names: ["Home", "Thread", "PullRequest", "PullRequest"],
+        index: 3,
+      });
     } finally {
       setNativelyPoppingWorkspaceRoute(null);
     }
+  });
+
+  it("still opens over a sheet covering the same pull request", () => {
+    const shown = push(select(home(), pullRequest), "GitOverview");
+    const opened = push(shown, pullRequest.name, pullRequest.params);
+    expect(page(opened)).toEqual({
+      names: ["Home", "PullRequest", "GitOverview", "PullRequest"],
+      index: 3,
+    });
   });
 });
 

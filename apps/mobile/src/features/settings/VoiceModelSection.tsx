@@ -1,22 +1,25 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { T, useGT, useLocale, Var } from "gt-react-native";
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
+import { useMessages, T, useGT, useLocale, Var } from "gt-react-native";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   cancelEnvironmentSpeechModelDownload,
   installEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  unloadEnvironmentSpeechModel,
 } from "@t3tools/client-runtime/voice-input";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
   type EnvironmentSpeechModel,
+  type SpeechBenchmarkTier,
 } from "@t3tools/contracts";
-import { speechModelDownloadPercent } from "@t3tools/shared/speech";
+import { chooseSetupSpeechModel, speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactNode, useEffect, useState } from "react";
 import { Platform, Text as NativeText, View } from "react-native";
-import { m } from "../../i18n/messages";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -24,12 +27,15 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { Progress } from "../../components/ui/Progress";
-import { formatBytes } from "../../lib/formatBytes";
+import { formatBytes } from "@t3tools/shared/formatBytes";
 import { useEnvironmentScope } from "../../state/session";
+import { SettingsSection } from "./components/SettingsSection";
 import {
   runSpeech,
   voiceConnectionAtom,
+  voiceSpeechBenchmarksAtom,
   voiceSpeechModelsAtom,
   voiceSpeechStatusAtom,
 } from "../voice-input/voiceDestination";
@@ -38,11 +44,13 @@ const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
 
 export function useVoiceModels(environmentId: EnvironmentId, label: string) {
+  const m = useMessages();
   const gt = useGT();
   const connection = useAtomValue(voiceConnectionAtom(environmentId));
   const statusAtom = voiceSpeechStatusAtom(environmentId);
   const modelsAtom = voiceSpeechModelsAtom(environmentId);
-  const status = AsyncResult.getOrElse(useAtomValue(statusAtom), () => null);
+  const statusResult = useAtomValue(statusAtom);
+  const status = AsyncResult.getOrElse(statusResult, () => null);
   const modelsResult = useAtomValue(modelsAtom);
   const refreshStatus = useAtomRefresh(statusAtom);
   const refreshModels = useAtomRefresh(modelsAtom);
@@ -81,7 +89,11 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     connection,
     status,
     models,
-    loading: modelsResult._tag === "Initial",
+    loading:
+      modelsResult._tag === "Initial" ||
+      (AsyncResult.isFailure(modelsResult) && modelsResult.waiting),
+    failed: AsyncResult.isFailure(modelsResult) && !modelsResult.waiting,
+    retry: refreshModels,
     canManage,
     requested,
     busy,
@@ -113,23 +125,23 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
       );
     },
+    refreshStatus,
+    statusWaiting: statusResult.waiting,
+    unload: () => {
+      if (!ready) return;
+      void run(gt`Could not unload the model`, () =>
+        runSpeech(unloadEnvironmentSpeechModel(connection)),
+      );
+    },
   };
 }
 
 export type VoiceModels = ReturnType<typeof useVoiceModels>;
 
-const languageNames = new Map<string, Intl.DisplayNames>();
-function languageLabel(code: string, locale: string) {
-  if (typeof Intl.DisplayNames !== "function") return code.toUpperCase();
-  let names = languageNames.get(locale);
-  if (!names)
-    languageNames.set(locale, (names = new Intl.DisplayNames([locale], { type: "language" })));
-  return names.of(code) ?? code.toUpperCase();
-}
-
 function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly language: string }) {
   const { model, language } = props;
   const locale = useLocale();
+  const decimal = new Intl.NumberFormat(useFormattingLocale(), { maximumFractionDigits: 2 });
   const data = model.benchmark;
   const code = !data
     ? undefined
@@ -143,11 +155,11 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
           [
             "score",
             <T key="score">
-              <Var>{languageLabel(code, locale)}</Var>{" "}
+              <Var>{speechLanguageLabel(code, locale)}</Var>{" "}
               <Text className="font-t3-medium text-foreground">
                 <Var>{score.grade}</Var>
               </Text>{" "}
-              (<Var>{score.errorPercent}</Var>% error)
+              (<Var>{decimal.format(score.errorPercent)}</Var>% error)
             </T>,
           ],
         ] as const)
@@ -158,7 +170,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
             "speed",
             <>
               <Text className="font-t3-medium text-foreground">
-                {Number(data.secondsPer30s.accelerated.toFixed(2))} s
+                {decimal.format(data.secondsPer30s.accelerated)} s
               </Text>{" "}
               / 30 s
             </>,
@@ -184,7 +196,7 @@ function ModelStats(props: { readonly model: EnvironmentSpeechModel; readonly la
         ] as const)
       : score
         ? []
-        : ([["languages", languageLabel(model.languages[0] ?? "", locale)]] as const)),
+        : ([["languages", speechLanguageLabel(model.languages[0] ?? "", locale)]] as const)),
     ["size", formatBytes(model.size)],
   ];
   return (
@@ -337,6 +349,167 @@ export function LocalModelChoice(props: {
         // Switching to an installed model needs no further step.
         if (props.selected || !active) open();
       }}
+    />
+  );
+}
+
+/** Frees the environment's loaded model on demand; it stays installed and reloads on next use. */
+export function ModelMemorySection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const voice = useVoiceModels(props.environmentId, props.label);
+  const focused = useIsFocused();
+  const { status, refreshStatus, statusWaiting } = voice;
+  const disabled = !voice.canManage || voice.busy || voice.downloading;
+  const loadState = status?.supported ? status.modelLoadState : undefined;
+  const tracked = status?.supported === true && status.modelLoadState !== undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- model memory changes on the environment while this screen is open
+  useEffect(() => {
+    if (!tracked || disabled || !focused || statusWaiting) return;
+    // Wait for each request to finish: refreshing cancels a pending one.
+    const timer = setTimeout(refreshStatus, 1_000);
+    return () => clearTimeout(timer);
+  }, [tracked, disabled, focused, statusWaiting, refreshStatus]);
+  if (!voice.connection || !tracked) return null;
+  return (
+    <SettingsSection title={gt`Model memory`}>
+      <ListActionRow
+        icon="brain"
+        label={gt`Unload now`}
+        description={
+          loadState === "busy"
+            ? gt`The speech engine is busy.`
+            : loadState === "unloaded"
+              ? gt`No speech model is loaded.`
+              : gt`The model reloads the next time you transcribe.`
+        }
+        loading={voice.busy}
+        disabled={disabled || loadState !== "loaded"}
+        onPress={voice.unload}
+      />
+    </SettingsSection>
+  );
+}
+
+/** The device's language, which the recommended model must transcribe. */
+export const deviceSpeechLanguage = () =>
+  new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]!.toLowerCase();
+
+/** A row that only reports, styled like the pressable rows around it. */
+export function VoiceStatusRow(props: Parameters<typeof ListRowLayout>[0]) {
+  return (
+    <View accessible className="bg-grouped-card">
+      <ListRowLayout {...props} />
+    </View>
+  );
+}
+
+/** What the environment's local model will do now, with the one step it needs next. */
+export function EnvironmentVoiceStatus(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const voice = useVoiceModels(props.environmentId, props.label);
+  const { status } = voice;
+  const language = deviceSpeechLanguage();
+  const openModels = () =>
+    navigation.navigate("SettingsVoiceModels", { environmentId: props.environmentId });
+  if (!voice.connection || !status || !status.supported)
+    return (
+      <VoiceStatusRow
+        label={gt`Local model`}
+        description={
+          !voice.connection
+            ? gt`Not available on this environment`
+            : status?.supported === false
+              ? status.reason
+              : gt`Checking…`
+        }
+      />
+    );
+  const pending = voice.models.find(
+    (model) => isDownloading(model) || voice.requested === model.id,
+  );
+  if (pending)
+    return <VoiceModelRow model={pending} voice={voice} separated={false} language={language} />;
+  // The polled list sees a model chosen elsewhere before the status is asked again.
+  const active =
+    voice.models.find((model) => model.active && model.state === "installed")?.name ??
+    (status.state !== "missing-model" ? status.model : undefined);
+  if (active !== undefined)
+    return (
+      <ListRow
+        label={active}
+        description={gt`Ready on ${{ environment: props.label }}`}
+        onPress={openModels}
+      />
+    );
+  if (!voice.canManage)
+    return (
+      <VoiceStatusRow
+        label={gt`Local model`}
+        description={gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`}
+      />
+    );
+  return (
+    <RecommendedModelRow
+      environmentId={props.environmentId}
+      voice={voice}
+      selectedModelId={status.modelId}
+      benchmarkTier={status.benchmarkTier}
+      language={language}
+      onChoose={openModels}
+    />
+  );
+}
+
+/** Offers the model the device language needs, so setup takes one tap. */
+function RecommendedModelRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly voice: VoiceModels;
+  readonly selectedModelId: string;
+  readonly benchmarkTier: SpeechBenchmarkTier;
+  readonly language: string;
+  readonly onChoose: () => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const catalog = AsyncResult.getOrElse(
+    useAtomValue(voiceSpeechBenchmarksAtom(props.environmentId)),
+    () => null,
+  );
+  const choice = catalog
+    ? chooseSetupSpeechModel(catalog.models, {
+        selectedModelId: props.selectedModelId,
+        intent: "auto",
+        preferred: [props.language],
+        benchmarkTier: props.benchmarkTier,
+      })
+    : undefined;
+  if (!choice)
+    return (
+      <ListRow
+        label={gt`Local model`}
+        description={gt`No model installed · Choose one to download`}
+        onPress={props.onChoose}
+      />
+    );
+  const size = formatBytes(choice.model.size);
+  return (
+    <ListActionRow
+      icon="tray.and.arrow.down"
+      label={gt`Download ${{ model: choice.model.name }}`}
+      description={
+        choice.language
+          ? gt`Recommended for ${{ language: speechLanguageLabel(choice.language, locale) }} · ${{ size }}`
+          : size
+      }
+      disabled={props.voice.busy || props.voice.downloading}
+      onPress={() => props.voice.download(choice.model)}
     />
   );
 }

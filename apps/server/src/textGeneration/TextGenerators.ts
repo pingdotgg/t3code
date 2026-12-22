@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
@@ -69,8 +69,11 @@ export const make = Effect.gen(function* () {
   const readConfig = Effect.fn("TextGenerators.readConfig")(function* (id: ProviderInstanceId) {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.mapError(
-        () =>
-          new TextGeneratorRequestError({ detail: "Couldn't read this environment's settings." }),
+        (cause) =>
+          new TextGeneratorRequestError({
+            detail: "Couldn't read this environment's settings.",
+            cause,
+          }),
       ),
     );
     return textGeneratorForSelection(settings, id);
@@ -166,8 +169,11 @@ export const make = Effect.gen(function* () {
         // An explicit test sends one tiny request: some APIs list models without checking the key.
         const model =
           input.model ??
-          (models.find((candidate) => /haiku|mini|flash|nano/i.test(candidate.id)) ?? models[0])
-            ?.id;
+          (
+            models.find((candidate) =>
+              /(?:^|[^a-z])(?:haiku|mini|flash|nano)(?:$|[^a-z])/i.test(candidate.id),
+            ) ?? models[0]
+          )?.id;
         if (model === undefined) {
           return yield* new TextGeneratorRequestError({
             detail: `${connection.label} lists no models to test with.`,
@@ -190,5 +196,5 @@ export const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(TextGenerators, make).pipe(
-  Layer.provide([SecretResolverLayer.layer, FetchHttpClient.layer]),
+  Layer.provide(SecretResolverLayer.layer),
 );

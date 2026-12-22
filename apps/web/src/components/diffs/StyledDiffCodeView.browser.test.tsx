@@ -2,7 +2,6 @@ import type { CodeViewHandle } from "@pierre/diffs/react";
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import { useState, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 
@@ -12,7 +11,7 @@ vi.mock(import("../../hooks/useTheme"), async (original) => ({
 }));
 
 import { buildFileDiffEntries, getRenderablePatch } from "../../lib/diffRendering";
-import { getDiffHeaderClickAction } from "./diffHeaderClick";
+import { getDiffHeaderClickAction, getDiffHeaderFileKey } from "./diffHeaderClick";
 import { StyledDiffCodeView } from "./StyledDiffCodeView";
 
 /** Records each worker pool's initialization so the test can wait for highlighting. */
@@ -151,52 +150,18 @@ describe("repeated diff blocks", () => {
   });
 });
 
-/** The text Chromium's accessibility tree gives a screen reader, in reading order. */
-async function screenReaderText() {
-  const session = cdp();
-  const { frameTree } = await session.send("Page.getFrameTree");
-  const frame = [frameTree, ...(frameTree.childFrames ?? [])].find(
-    (tree) => tree.frame.url === location.href,
-  );
-  const { nodes } = await session.send("Accessibility.getFullAXTree", {
-    frameId: frame!.frame.id,
-  });
-  return nodes
-    .filter((node) => !node.ignored && node.role?.value === "StaticText")
-    .map((node) => String(node.name?.value ?? ""))
-    .join("");
-}
+it("finds a header's file when its shadow root belongs to a pop-out's window", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const view = frame.contentWindow as Window & typeof globalThis;
+  const host = document.createElement("div");
+  host.innerHTML = '<button data-diff-file-key="a.ts"></button>';
+  const header = document.createElement("div");
+  const root = host.attachShadow({ mode: "open" });
+  root.append(header);
+  // After a garbage collection, a pop-out's event recreates the root as its own window's class.
+  Object.setPrototypeOf(root, view.ShadowRoot.prototype);
 
-it("tells a screen reader which lines were removed and which were added", async () => {
-  const parsed = getRenderablePatch(
-    [
-      "diff --git a/limits.ts b/limits.ts",
-      "--- a/limits.ts",
-      "+++ b/limits.ts",
-      "@@ -1,2 +1,2 @@",
-      " export const name = 1;",
-      "-const limit = 10;",
-      "+const limit = 20;",
-      "",
-    ].join("\n"),
-  );
-  if (parsed?.kind !== "files") throw new Error("Expected file diffs");
-  await using _screen = await render(
-    <StyledDiffCodeView
-      className="h-[600px] w-[800px]"
-      items={buildFileDiffEntries(parsed.files).map(({ fileDiff, fileKey, fileVersion }) => ({
-        type: "diff",
-        id: fileKey,
-        fileDiff,
-        version: fileVersion,
-      }))}
-      options={{ theme: "pierre-dark", diffStyle: "unified" }}
-    />,
-    // This viewer fixture does not navigate or read router state.
-    { router: false },
-  );
-  await vi.waitFor(async () => {
-    const text = await screenReaderText();
-    expect(text).toContain("export const name = 1;Removedconst limit = 10;Addedconst limit = 20;");
-  });
+  expect(getDiffHeaderFileKey(header)).toBe("a.ts");
 });
