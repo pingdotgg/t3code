@@ -3089,6 +3089,19 @@
   "91f39260b17d267c": "Mention de licence",
   "49cdf81a7cacba8c": "Mentions légales",
   "7ab6ee084822c3f4": ["Configurer ", ["product"]],
+  "d5110e041bd41b25": "Options de report",
+  "95ba7b971c0adee5": "Choix de chaque menu de report. Un jour de la semaine désigne le prochain après aujourd’hui.",
+  "66a753ad66627601": "Déjà passé aujourd’hui",
+  "39ec5f23729e7744": "Doublon d’une option ci-dessus",
+  "63bd95277a1e654f": "Même heure qu’une option ci-dessus",
+  "7e8f4609463adb0e": ["Jusqu’à ", ["count"], " options"],
+  "3b29ab7c1f208190": "Ajouter une option",
+  "afdaed9cb0f89a4b": "Réinitialiser les options de report à la valeur par défaut",
+  "f58ff73750aa6f7f": ["Option ", ["number"]],
+  "ddeef0c04500cfb2": "Quand",
+  "a9d12fc831bed0a8": "Quantité",
+  "dfaf91038762f8cb": "Unité",
+  "0c37ef17d532f64e": "Heure au format 24 h, par ex. 08:30",
   "4167f1bf8f061fad": "Les paramètres n’ont pas pu être enregistrés.",
   "3de25d9875977472": "Fournisseurs de gestion de versions",
   "fafcf022ae34940d": "Relancer l’analyse",
@@ -8179,6 +8192,38 @@
   "bea831d808c58a30": "Échec de la mise à jour du serveur :",
   "806f44c2bf6a1aa6": "Outils T3 Code",
   "4794fd5ae2302a97": ["Toujours autorisés : ", ["count"]],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "minute",
+        "other": "minutes"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "heure",
+        "other": "heures"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "jour",
+        "other": "jours"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "Dans",
+  "449d7c48b8113f6a": "Aujourd’hui",
   "7d58eea9b7b3617b": "Impossible de synchroniser les données de l’environnement.",
   "1f18ce565b54190e": [
     [
@@ -12607,6 +12652,8 @@
   "a8d3f1c412a28aa6": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " sur ", ["count"]],
   "a71ffae963a09dca": "Sélectionnez un paramètre",
+  "278d44d3935722d1": ["Supprimer l’option de report ", ["number"]],
+  "acc34a308a337ee9": "Quantité",
   "d7b41088e0164ff1": "Faites glisser un élément ici pour le masquer.",
   "e350a6fa48c9b2f8": "Faites glisser un élément ici.",
   "98394a42ecdf8dd7": ["Déplacer ", ["item"], " plus tôt"],

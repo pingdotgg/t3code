@@ -50,6 +50,8 @@ import {
 } from "./settings-scoped-server";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
+import { SnoozePresetsSection } from "./SnoozePresetsSection";
+import { sameSnoozePresets } from "@t3tools/client-runtime/state/snooze-preset-editor";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -440,6 +442,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     onValueChange={(value) => write({ enableAgentBrowserAccess: value })}
                   />
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SnoozePresetsSection
+                    presets={reference.settings.snoozePresets}
+                    mixed={
+                      pendingWrites === 0 &&
+                      displayTargets.some(
+                        (target) =>
+                          !sameSnoozePresets(
+                            target.settings.snoozePresets,
+                            reference.settings.snoozePresets,
+                          ),
+                      ) ? (
+                        <MixedValuesLabel projectSelected={false} />
+                      ) : null
+                    }
+                    footer={managed("snoozePresets")}
+                    disabled={disabledFor("snoozePresets")}
+                    onChange={(snoozePresets) => write({ snoozePresets })}
+                  />
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 {rememberedApprovals.length > 0 ? (
                   <SettingsSection>

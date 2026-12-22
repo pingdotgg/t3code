@@ -3072,6 +3072,19 @@
   "91f39260b17d267c": "Aviso de licencia",
   "49cdf81a7cacba8c": "Legal",
   "7ab6ee084822c3f4": ["Configurar ", ["product"]],
+  "d5110e041bd41b25": "Opciones de posponer",
+  "95ba7b971c0adee5": "Opciones de cada menú de posponer. Los días de la semana indican el próximo después de hoy.",
+  "66a753ad66627601": "Ya pasó por hoy",
+  "39ec5f23729e7744": "Duplicado de una opción de arriba",
+  "63bd95277a1e654f": "Misma hora que una opción de arriba",
+  "7e8f4609463adb0e": ["Hasta ", ["count"], " opciones"],
+  "3b29ab7c1f208190": "Añadir opción",
+  "afdaed9cb0f89a4b": "Restablecer las opciones de posponer al valor predeterminado",
+  "f58ff73750aa6f7f": ["Opción ", ["number"]],
+  "ddeef0c04500cfb2": "Cuándo",
+  "a9d12fc831bed0a8": "Cantidad",
+  "dfaf91038762f8cb": "Unidad",
+  "0c37ef17d532f64e": "Hora en formato de 24 horas, como 08:30",
   "4167f1bf8f061fad": "No se pudieron guardar los ajustes.",
   "3de25d9875977472": "Proveedores de control de versiones",
   "fafcf022ae34940d": "Volver a escanear",
@@ -8132,6 +8145,38 @@
   "bea831d808c58a30": "Falló la actualización del servidor:",
   "806f44c2bf6a1aa6": "Herramientas de T3 Code",
   "4794fd5ae2302a97": ["Siempre permitidas: ", ["count"]],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "minuto",
+        "other": "minutos"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "hora",
+        "other": "horas"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "día",
+        "other": "días"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "En",
+  "449d7c48b8113f6a": "Hoy",
   "7d58eea9b7b3617b": "No se pudieron sincronizar los datos del entorno.",
   "1f18ce565b54190e": [
     [
@@ -12557,6 +12602,8 @@
   "a8d3f1c412a28aa6": "La entrada de voz usa el primer micrófono conectado de esta lista. Un micrófono con cable o Bluetooth se añade por su nombre la primera vez que dictas con él conectado; hasta entonces aparece en Otros. Desliza hacia la izquierda sobre un micrófono con nombre para olvidarlo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
   "a71ffae963a09dca": "Selecciona un ajuste",
+  "278d44d3935722d1": ["Quitar la opción de posponer ", ["number"]],
+  "acc34a308a337ee9": "Cantidad",
   "d7b41088e0164ff1": "Arrastra un elemento aquí para ocultarlo.",
   "e350a6fa48c9b2f8": "Arrastra un elemento aquí.",
   "98394a42ecdf8dd7": ["Mover ", ["item"], " antes"],

@@ -692,6 +692,10 @@
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
     },
+    "./state/snooze-preset-editor": {
+      "types": "./src/state/snoozePresetEditor.ts",
+      "default": "./src/state/snoozePresetEditor.ts"
+    },
     "./state/thread-search": {
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"

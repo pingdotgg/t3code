@@ -3173,6 +3173,19 @@
   "91f39260b17d267c": "Nota licencyjna",
   "49cdf81a7cacba8c": "Informacje prawne",
   "7ab6ee084822c3f4": ["Skonfiguruj ", ["product"]],
+  "d5110e041bd41b25": "Opcje uśpienia",
+  "95ba7b971c0adee5": "Opcje w każdym menu uśpienia. Dzień tygodnia oznacza najbliższy po dzisiejszym.",
+  "66a753ad66627601": "Minione na dzisiaj",
+  "39ec5f23729e7744": "Duplikat opcji powyżej",
+  "63bd95277a1e654f": "Ta sama godzina co opcja powyżej",
+  "7e8f4609463adb0e": ["Do ", ["count"], " opcji"],
+  "3b29ab7c1f208190": "Dodaj opcję",
+  "afdaed9cb0f89a4b": "Zresetuj opcje uśpienia do domyślnych",
+  "f58ff73750aa6f7f": ["Opcja ", ["number"]],
+  "ddeef0c04500cfb2": "Kiedy",
+  "a9d12fc831bed0a8": "Ilość",
+  "dfaf91038762f8cb": "Jednostka",
+  "0c37ef17d532f64e": "Czas 24-godzinny, np. 08:30",
   "4167f1bf8f061fad": "Nie udało się zapisać ustawień.",
   "3de25d9875977472": "Dostawcy kontroli wersji",
   "fafcf022ae34940d": "Skanuj ponownie",
@@ -8868,6 +8881,44 @@
   "bea831d808c58a30": "Aktualizacja serwera nie powiodła się:",
   "806f44c2bf6a1aa6": "Narzędzia T3 Code",
   "4794fd5ae2302a97": ["Zawsze dozwolone: ", ["count"]],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "minuty",
+        "many": "minut",
+        "one": "minutę",
+        "other": "minut"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "godziny",
+        "many": "godzin",
+        "one": "godzinę",
+        "other": "godzin"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "dni",
+        "many": "dni",
+        "one": "dzień",
+        "other": "dni"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "Za",
+  "449d7c48b8113f6a": "Dzisiaj",
   "7d58eea9b7b3617b": "Nie udało się zsynchronizować danych środowiska.",
   "1f18ce565b54190e": [
     [
@@ -13574,6 +13625,8 @@
   "a8d3f1c412a28aa6": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " z ", ["count"]],
   "a71ffae963a09dca": "Wybierz ustawienie",
+  "278d44d3935722d1": ["Usuń opcję uśpienia ", ["number"]],
+  "acc34a308a337ee9": "Ilość",
   "d7b41088e0164ff1": "Przeciągnij tu element, aby go ukryć.",
   "e350a6fa48c9b2f8": "Przeciągnij tu element.",
   "98394a42ecdf8dd7": ["Przesuń ", ["item"], " wcześniej"],
