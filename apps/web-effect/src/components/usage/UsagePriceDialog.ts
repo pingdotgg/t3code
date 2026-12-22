@@ -102,6 +102,7 @@ export const UsagePriceDialog = (
   h: H,
   options: {
     readonly m: M;
+    readonly locale: string;
     readonly dialog: PriceDialog;
     /** The environments "Apply to" picked. */
     readonly selected: ReadonlyArray<PriceTarget>;
@@ -116,7 +117,12 @@ export const UsagePriceDialog = (
   const { m, dialog, saving, selected } = options;
   const failed = dialog.results.filter((result) => result.status === "failed");
   const locked = saving || failed.length > 0;
-  const { errors, waiting } = usagePriceRowErrors(dialog.rows, selected, m);
+  const { errors, waiting, incomplete } = usagePriceRowErrors(
+    dialog.rows,
+    selected,
+    m,
+    options.locale,
+  );
   const customModels = dialog.rows.flatMap((row) => (row.original === null ? [] : [row.original]));
   const models = [...new Set([...customModels, ...options.usageModels])].toSorted();
   const destination =
@@ -226,7 +232,12 @@ export const UsagePriceDialog = (
                                 m,
                                 row,
                                 locked,
-                                waiting.has(row.id) ? undefined : errors.get(row.id),
+                                // A missing price waits until focus leaves the row, so Input →
+                                // Output is not flagged.
+                                waiting.has(row.id) ||
+                                  (incomplete.has(row.id) && dialog.editingRowId === row.id)
+                                  ? undefined
+                                  : errors.get(row.id),
                               ),
                             ),
                       ),
@@ -344,6 +355,8 @@ const PriceRow = (h: H, m: M, row: UsagePriceRow, saving: boolean, error: string
   const alias = row.alias.trim();
   return Table.Row(h)
     .key(row.id)
+    .on("focusin", () => UsageMessage.FocusedPriceRow({ id: row.id }))
+    .on("focusout", () => UsageMessage.LeftPriceRow({ id: row.id }))
     .children(
       Table.Cell(h, { wrap: true }).children(
         isNew

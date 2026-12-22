@@ -56,3 +56,33 @@ it("clearing a rate on a shared row passes mapped environments, and typing one d
     usagePriceRowErrors([edit("1", shared)], pricedAndMapped, mSource).errors.get(shared.id),
   ).toBe('c maps this model. Remove it from "Apply to" or clear its mapping first.');
 });
+
+it("names environments in a row's error only when the issue is not on all of them, as apps/web (#61857)", () => {
+  const target = (label: string, aliases: Record<string, string> = {}) => ({
+    label,
+    unavailable: null,
+    prices: {},
+    aliases,
+  });
+  const newRow = { ...emptyPriceRow("new:1", "new-model"), inputCostPerMillionTokens: "0.09" };
+  const notANumber = {
+    ...emptyPriceRow("new:2", "other-model"),
+    inputCostPerMillionTokens: " .",
+  };
+  const fresh = usagePriceRowErrors([newRow, notANumber], [target("a"), target("b")], mSource);
+  expect(fresh.errors).toEqual(
+    new Map([
+      ["new:1", "Output is required."],
+      ["new:2", "Use non-negative numbers for prices."],
+    ]),
+  );
+  expect(fresh.incomplete).toEqual(new Set(["new:1"]));
+
+  const targets = [target("a"), target("b", { example: "other-model" }), target("c")];
+  const [row] = mergedPriceRows(targets);
+  if (row === undefined) throw new Error("missing row");
+  const edited = { ...row, cacheReadCostPerMillionTokens: "1" };
+  expect(usagePriceRowErrors([edited], targets, mSource, "en").errors.get(row.id)).toBe(
+    'Input is required on a and c. b maps this model. Remove it from "Apply to" or clear its mapping first.',
+  );
+});

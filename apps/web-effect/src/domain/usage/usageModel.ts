@@ -127,6 +127,8 @@ export const PriceDialog = Schema.Struct({
   applyMenuOpen: Schema.Boolean,
   /** The last save's outcome in each environment it went to. */
   results: Schema.Array(PriceSaveResult),
+  /** The row holding focus: a price it is still missing waits until focus leaves it. */
+  editingRowId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type PriceDialog = typeof PriceDialog.Type;
 
@@ -189,6 +191,8 @@ export const UsageMessage = UiSchema.TaggedEnum({
   RequestedCloseSegment: {},
   PressedSetModelPrice: { model: Schema.String },
   RequestedClosePriceDialog: {},
+  FocusedPriceRow: { id: Schema.String },
+  LeftPriceRow: { id: Schema.String },
   PressedAddPriceRow: {},
   PressedRemovePriceRow: { id: Schema.String },
   UpdatedPriceField: { id: Schema.String, field: Schema.String, value: Schema.String },

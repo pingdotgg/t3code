@@ -785,6 +785,14 @@ const UsageViewBase = Html.component({
         return $.evolve({ selectedModel: null, priceDialog: dialog }).run(...loads);
       },
       RequestedClosePriceDialog: ($) => $.evolve({ priceDialog: null }),
+      FocusedPriceRow: ($, { id }) =>
+        $.model.priceDialog === null
+          ? $
+          : $.evolve({ priceDialog: { ...$.model.priceDialog, editingRowId: id } }),
+      LeftPriceRow: ($, { id }) =>
+        $.model.priceDialog?.editingRowId !== id
+          ? $
+          : $.evolve({ priceDialog: { ...$.model.priceDialog, editingRowId: null } }),
       PressedDiscardPriceChanges: ($) =>
         $.evolve({
           priceDialog: (dialog) =>
@@ -1618,6 +1626,7 @@ const UsageViewBase = Html.component({
                         ? null
                         : UsagePriceDialog(h, {
                             m,
+                            locale: h.reads.i18n.locale,
                             dialog: model.priceDialog,
                             selected: pricedTargets(model.priceDialog),
                             changed: priceDialogChanged(model.priceDialog),
