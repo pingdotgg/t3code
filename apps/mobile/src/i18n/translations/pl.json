@@ -15882,5 +15882,6 @@
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
   "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
-  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]],
+  "40ed2b4067c0f799": "Pierwotna odpowiedź"
 }

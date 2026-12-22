@@ -14766,5 +14766,6 @@
   "35191466396e93e0": ["+", ["percent"], " % ahora"],
   "eb1790e015a8b351": ["+", ["percent"], " % Se restablece en un momento"],
   "8e371011c030c973": ["+", ["percent"], " % en ", ["duration"]],
-  "69b9a667f6add019": ["Referencia en ", ["source"]]
+  "69b9a667f6add019": ["Referencia en ", ["source"]],
+  "40ed2b4067c0f799": "Respuesta original"
 }

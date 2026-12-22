@@ -167,6 +167,7 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
+  STOP_HOOK_CONTINUATION_SUMMARY,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -13261,10 +13262,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
                 type: "notification",
                 status: "completed",
-                title: "Stop hook asked Claude to continue",
+                title: STOP_HOOK_CONTINUATION_SUMMARY,
                 source: { kind: "system" },
                 outcome: "updated",
-                summary: "Stop hook asked Claude to continue",
+                summary: STOP_HOOK_CONTINUATION_SUMMARY,
                 detail: stopHookFeedback.trim(),
                 startedAt: now,
                 completedAt: now,
