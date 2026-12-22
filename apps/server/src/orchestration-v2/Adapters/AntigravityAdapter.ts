@@ -192,6 +192,7 @@ export function makeAntigravityAcpAdapterFlavor(
   options: AntigravityAdapterOptions & AntigravityFlavorServices,
 ): AcpAdapterFlavor {
   const { profileDirectory } = options;
+  const resetReads = new WeakMap<AcpSessionRuntime.AcpSessionRuntime["Service"], () => void>();
   const antigravityClientFileRoots = (cwd: string | null, extraRoots: ReadonlyArray<string>) => [
     ...(cwd === null ? [] : [cwd]),
     ...extraRoots,
@@ -242,7 +243,7 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
-      return {
+      const wrapped = {
         ...runtime,
         handleReadTextFile: (handler) =>
           runtime.handleReadTextFile((request, context) =>
@@ -276,7 +277,6 @@ export function makeAntigravityAcpAdapterFlavor(
           promptOptions?: Parameters<typeof runtime.prompt>[1],
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
-            reads.reset();
             return yield* prompt(payload, promptOptions);
           }
           // A steer sent while the first prompt starts up must reach agy after that prompt.
@@ -309,7 +309,6 @@ export function makeAntigravityAcpAdapterFlavor(
                 }
                 profileMcpChecked = true;
               }
-              reads.reset();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
               const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
@@ -390,6 +389,8 @@ export function makeAntigravityAcpAdapterFlavor(
           ),
         ),
       } satisfies typeof runtime;
+      resetReads.set(wrapped, reads.reset);
+      return wrapped;
     },
     Effect.provideService(SecureRandom.SecureRandom, options.random),
     Effect.mapError((cause): EffectAcpErrors.AcpError =>
@@ -410,6 +411,8 @@ export function makeAntigravityAcpAdapterFlavor(
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
     makeRuntime,
+    // Each new turn settles earlier rows; a steer keeps the turn's open reads.
+    onTurnPrompt: (runtime) => resetReads.get(runtime)?.(),
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
         input: text,

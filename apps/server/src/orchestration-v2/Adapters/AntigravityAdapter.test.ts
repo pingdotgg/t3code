@@ -2093,6 +2093,58 @@ describe("AntigravityAdapter work after the prompt ends", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a served read completed when a steer precedes its step error", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const target = path.join(process.cwd(), "package.json");
+      const agy = yield* openRunningCommand(
+        {},
+        {
+          agentVersion: "1.5.11",
+          holdsFirstPrompt: true,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_read",
+              title: "Running client_view_file",
+              kind: "read",
+              status: "in_progress",
+              rawInput: { absolute_path: target },
+              locations: [{ path: target }],
+            },
+          ],
+        },
+      );
+      const turn = yield* agy.thread.startTurn("read the manifest");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.nativeItemRef?.nativeId === "call_read",
+      );
+      yield* agy
+        .controller()
+        .readTextFile({ sessionId: "subagent-conversation", path: target })
+        .pipe(Effect.orDie);
+      yield* turn.steer("Also check the tests");
+      assert.lengthOf(agy.prompts, 2);
+      yield* agy.send({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "call_read",
+        status: "failed",
+        rawOutput: "Unrelated step error",
+      });
+      yield* agy.send(AGY_USAGE);
+      yield* agy.releaseSteer;
+      yield* turn.awaitTerminal();
+      const read = agy.harness
+        .turnItems(turn)
+        .find((item) => item.nativeItemRef?.nativeId === "call_read");
+      assert.deepEqual(
+        read?.type === "dynamic_tool" ? { status: read.status, output: read.output } : undefined,
+        { status: "completed", output: undefined },
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #45844 coordinator wakes idle swarm worker and waits on board
   it.effect(
     "keeps a silent coordinator turn open while a woken swarm worker makes progress or runs a background command, and retires once that work ends",
