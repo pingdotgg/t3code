@@ -2959,6 +2959,37 @@ function hasVisibleText(node: XmlNode): boolean {
   });
 }
 
+// A reader draws the numbers that steps and cross-references name; the file only has their items.
+// Contents lists in a <nav> show no numbers.
+function numberListItems(root: XmlNode) {
+  for (const list of all(root, "ol", ["nav"])) {
+    numberListItems(list);
+    if ((list.attrs.type ?? "1") !== "1" || /list-style[^;]*none/iu.test(list.attrs.style ?? ""))
+      continue;
+    const items = children(list).filter((child) => child.name === "li");
+    const step = list.attrs.reversed === undefined ? 1 : -1;
+    let next = Number.parseInt(list.attrs.start ?? "", 10);
+    if (Number.isNaN(next)) next = step === 1 ? 1 : items.length;
+    for (const item of items) {
+      const value = Number.parseInt(item.attrs.value ?? "", 10);
+      if (!Number.isNaN(value)) next = value;
+      if (item.hasText) {
+        // The number shares the line of the item's first paragraph.
+        let line = item;
+        for (;;) {
+          const first = line.children.find((child) =>
+            typeof child === "string" ? child.trim() : hasCellText(child),
+          );
+          if (typeof first !== "object" || !/^(?:p|div|section|h[1-6])$/.test(first.name)) break;
+          line = first;
+        }
+        line.children.unshift(`${next}. `);
+      }
+      next += step;
+    }
+  }
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.imageDescription !== undefined || node.mathExpression || node.epubSvgLabelBreak) {
@@ -4535,6 +4566,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         }
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
+        numberListItems(chapter);
         yield* separateMathExpressions(paragraphs(chapter));
         endIfCut(chapter);
       }

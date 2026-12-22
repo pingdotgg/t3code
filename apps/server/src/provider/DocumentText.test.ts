@@ -650,8 +650,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v27.txt");
-        expect(NodeFS.readFileSync(path + "-v27.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v28.txt");
+        expect(NodeFS.readFileSync(path + "-v28.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -1946,7 +1946,7 @@ describe("DocumentText", () => {
                       : item.ext === "pptx"
                         ? path + "-v29.txt"
                         : item.ext === "epub"
-                          ? path + "-v27.txt"
+                          ? path + "-v28.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
