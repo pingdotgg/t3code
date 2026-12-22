@@ -98,8 +98,7 @@ struct ProjectThreadDefaults: Equatable, Sendable {
 
     init?(config: JSON) {
         let settings = config["settings"]
-        guard config["environment"]["capabilities"]["projectSettingsOverrides"] == true,
-              settings["projectSettingsFolded"] == true else { return nil }
+        guard config["environment"]["capabilities"]["projectSettingsOverrides"] == true else { return nil }
         let managed = config["managedPolicy"]
         policy = ["organization": managed["organization"], "lockedSettings": managed["lockedSettings"],
                   "maxRuntimeMode": managed["limits"]["maxRuntimeMode"]]
@@ -118,8 +117,7 @@ struct ProjectThreadDefaults: Equatable, Sendable {
     // Merge unrelated changes from the latest read.
     func patch(projectID: String, original: JSON, edits: [Field: JSON?], settings: JSON,
                permissions: Set<String>, allowedModes: Set<String>) throws -> JSON? {
-        guard settings["projectSettingsFolded"] == true,
-              let entries = settings["projectSettingsOverrides"].object else { throw Self.changed }
+        guard let entries = settings["projectSettingsOverrides"].object else { throw Self.changed }
         let live = entries[projectID] ?? [:]
         guard var next = live.object else { throw Self.changed }
         func checkDefault(_ field: Field) throws {

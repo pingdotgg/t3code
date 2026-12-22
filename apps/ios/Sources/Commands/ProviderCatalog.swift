@@ -128,7 +128,6 @@ struct ChatProvider: Identifiable, Equatable, Sendable {
     var status: String?
     var checkingModels = false
     var favoriteAliases: [String: String] = [:]
-    var hiddenModelNames: [String: String] = [:]
 
     // Earlier mobile versions saved aliases. Resolve against the original inventory before
     // hiding or reordering rows. An exact slug wins, then the first model claiming the alias.
@@ -307,14 +306,9 @@ struct ProviderCatalog: Equatable, Sendable {
                 provider["nativeSessions"].object == nil && inventory.contains {
                     $0["slug"] == "default" && $0["isDefault"] == true && $0["isCustom"] != true
                 }
-            var hiddenNames: [String: String] = [:]
             var models = inventory.compactMap { raw -> ChatModel? in
-                guard let slug = raw["slug"].string else { return nil }
-                if hidden.contains(slug), raw["isCustom"].bool != true {
-                    // Another client can start a turn with a model hidden from this picker.
-                    hiddenNames[slug] = raw["name"].string
-                    return nil
-                }
+                guard let slug = raw["slug"].string,
+                      !hidden.contains(slug) || raw["isCustom"].bool == true else { return nil }
                 let descriptors = raw["capabilities"]["optionDescriptors"].array ?? []
                 return ChatModel(id: slug, name: raw["name"].string ?? slug,
                                  options: descriptors.compactMap(ChatOption.init),
@@ -337,7 +331,7 @@ struct ProviderCatalog: Equatable, Sendable {
                 machineCommands: ["slashCommands": provider["slashCommands"], "skills": provider["skills"],
                                   "driver": rule.driver.map(JSON.string) ?? .null],
                 status: provider["status"].string, checkingModels: checkingModels,
-                favoriteAliases: ChatProvider.favoriteAliases(in: inventory), hiddenModelNames: hiddenNames
+                favoriteAliases: ChatProvider.favoriteAliases(in: inventory)
             )
         }
         for (id, instance) in instances ?? [:] where access[id] == nil {

@@ -85,7 +85,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var draftIdentity = UUID()
     private var draft = ComposerDraft()
     private var current: ChatSelection?
-    private var runningModel: TurnModel?
     private var lastDefault: DraftModel?
     private var catalog: ProviderCatalog?
     private var catalogReady = false
@@ -177,7 +176,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         draftIdentity = UUID()
         loadViewIfNeeded()
         current = nil
-        runningModel = nil
         catalog = nil
         catalogReady = false
         lockedProviderID = nil
@@ -694,7 +692,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
 
     func update(catalog: ProviderCatalog?, selection: ChatSelection?, isRunning: Bool, canSend: Bool,
                 catalogReady: Bool = true, lockedProviderID: String? = nil, supportsSteer: Bool? = nil,
-                redirectingApproval: Bool = false, runningModel: TurnModel? = nil) {
+                redirectingApproval: Bool = false) {
         let selection = selection.flatMap { choice in
             threadID == nil && catalog?.matchesConfiguredModel(choice) == false ? nil : choice
         }
@@ -702,11 +700,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let problem = catalogReady ? nil : (parent as? ChatController)?.workspace?.catalogProblem
         guard self.catalog != catalog || self.catalogReady != catalogReady || catalogProblem != problem || current != selection ||
                 running != isRunning || enabled != canSend || self.supportsSteer != steer || self.lockedProviderID != lockedProviderID ||
-                self.redirectingApproval != redirectingApproval || self.runningModel != runningModel else {
+                self.redirectingApproval != redirectingApproval else {
             if isViewLoaded { updateSend() }
             return
         }
-        self.runningModel = runningModel
         self.redirectingApproval = redirectingApproval
         self.supportsSteer = steer
         if !catalogReady || self.catalog?.synchronizedSocketID != catalog?.synchronizedSocketID {
@@ -1512,19 +1509,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     private var modelOptionsTitle: String?
     private var showsPromptEffort: Bool?
 
-    // A restart can change the request. Only the provider can confirm what ran.
-    private var otherRunningModel: String? {
-        guard running, let runningModel else { return nil }
-        let key = runningModel.key.favoriteRow(in: catalog?.providers)
-        let choice = rawSelection.map { ComposerModelKey($0.instanceId, $0.model).favoriteRow(in: catalog?.providers) }
-        guard key != choice else { return nil }
-        let active = catalog?.providers.first { $0.id == key.provider }
-        let label = active?.models.first { $0.id == key.model }?.name ?? active?.hiddenModelNames[key.model]
-        var name = label ?? String(localized: "Unlisted model")
-        if let active, active.id != choice?.provider || label == nil { name = "\(active.name) · \(name)" }
-        return runningModel.reported ? String(localized: "Reported · \(name)") : String(localized: "Turn request · \(name)")
-    }
-
     private func updateModelOptions(_ list: ModelPickerController) {
         let menu = modelOptionsTitle.map { _ in
             UIMenu(children: [UIDeferredMenuElement.uncached { [weak self, draftIdentity] done in
@@ -1535,8 +1519,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                 done(modelItems())
             }])
         }
-        let heading = [destination, otherRunningModel].compactMap { $0 }.joined(separator: "\n")
-        list.setOptions(modelOptionsTitle, destination: heading.isEmpty ? nil : heading, menu: menu)
+        list.setOptions(modelOptionsTitle, destination: destination, menu: menu)
     }
 
     private func refreshPromptEffort() {
@@ -1567,16 +1550,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let detail = display.checking ? (display.name == nil ? nil : checking) : (needsChoice ? nil : effort)
         let account = provider?.name ?? (modelHint ?? pendingHint)?.providerName
         models.isEnabled = !savingEdit && (threadID == nil || enabled) && catalog?.providers.isEmpty == false
-        let active = otherRunningModel
-        let title = active == nil ? name : String(localized: "Draft · \(name)")
-        models.configuration = modelLabel(title, turn: active)
-        models.largeContentTitle = [title, active].compactMap { $0 }.joined(separator: "\n")
+        models.configuration = modelLabel(name)
+        models.largeContentTitle = name
         models.titleLabel?.adjustsFontSizeToFitWidth = true
         models.titleLabel?.minimumScaleFactor = 0.82
         models.accessibilityLabel = needsChoice || display.name == nil ? name : String(localized: "Model, \(name)")
-        if active != nil { models.accessibilityLabel = String(localized: "Draft model, \(name)") }
-        models.accessibilityValue = [active,
-                                     account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
+        models.accessibilityValue = [account == name ? nil : account, needsChoice ? draft.modelHint?.name : detail,
                                      plan ? String(localized: "Plan") : nil, accessLabel(access), destination]
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         stop.accessibilityValue = destination
@@ -1626,18 +1605,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         }]) : nil
     }
 
-    private func modelLabel(_ name: String, turn: String?) -> UIButton.Configuration {
+    private func modelLabel(_ name: String) -> UIButton.Configuration {
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
             for: .systemFont(ofSize: 14, weight: .medium), compatibleWith: traitCollection)
         var config = UIButton.Configuration.plain()
         config.attributedTitle = AttributedString(name, attributes: AttributeContainer().font(font))
         config.titleLineBreakMode = .byTruncatingMiddle
-        if let turn {
-            let caption = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traitCollection)
-            config.attributedSubtitle = AttributedString(turn, attributes: AttributeContainer().font(caption))
-            config.subtitleLineBreakMode = .byTruncatingMiddle
-            config.titleAlignment = .trailing
-        }
         config.image = models.isEnabled ? modelChevron : nil
         config.imagePlacement = .trailing
         config.imagePadding = 4

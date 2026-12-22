@@ -496,8 +496,6 @@ final class ThreadProjection {
         let previousLock = detail.lockedProviderID
         let run = detail.thread.activeRunId.flatMap { detail.rewindRuns[$0] }
         let turn = runHistory.runningTurn(for: run)
-        let previousModel = detail.reportedModel
-        detail.reportedModel = turn?["model"].string
         let providerID = run?["providerThreadId"].string ?? detail.thread.raw["activeProviderThreadId"].string
         let provider = providerThreads.first { $0["id"].string == providerID }
             ?? providerThreads.first { $0["appThreadId"].string == detail.thread.id && $0["providerSessionId"] != .null }
@@ -513,7 +511,7 @@ final class ThreadProjection {
         let canSwitch = session.map { $0["capabilities"]["sessions"]["supportsProviderSwitchingViaHandoff"] == true }
             ?? (detail.thread.activeRunId == nil && (detail.rewindRuns.isEmpty || detail.thread.raw["historyOrigin"] == "v1_import" || saved))
         detail.lockedProviderID = canSwitch ? nil : instance
-        let providerChanged = resumeChanged || previousModel != detail.reportedModel ||
+        let providerChanged = resumeChanged ||
             oldGoal != detail.goal || nonForkable != detail.nonForkableProviderThreadIDs ||
             previousLock != detail.lockedProviderID
         if let sessionID = active?["providerSessionId"].string {
