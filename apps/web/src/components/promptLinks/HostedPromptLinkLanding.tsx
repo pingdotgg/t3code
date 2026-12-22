@@ -272,7 +272,8 @@ function HostedPromptLinkLanding({
           onCheckedChange={(checked) => {
             setRememberNextChoice(checked);
             onOpenerChange(checked ? lastChoice : null);
-            if (checked && lastChoice === "app") startAutoClose();
+            if (!checked) setCloseAttempt(0);
+            else if (lastChoice === "app") startAutoClose();
           }}
         />
         <T>Remember my choice</T>
