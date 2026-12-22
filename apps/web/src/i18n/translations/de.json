@@ -349,6 +349,20 @@
   "961568ec31c542e9": [["first"], " und ", ["second"]],
   "ece098da718ddc46": [["first"], " und ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "681c3de76ac7cba4": "mncode hat bereits einen Server mit diesem Namen.",
+  "4c8fdccc2aa47bd4": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
+  "8adcfd90f83553fa": "Gib den Befehl ein, der den Server startet.",
+  "e7a5f92008d567ce": "Gib die URL des Servers ein.",
+  "aa8cc502f57e502a": "Gib eine http://- oder https://-URL ein.",
+  "a94333217d0fcbd4": "Gib die Client-ID ein, die du registriert hast.",
+  "77ce0bd6f40f4c08": "Gib ihm einen Namen ohne Leerzeichen.",
+  "ea8581ebb8f9741b": "Dieser Name wird oben bereits verwendet.",
+  "053e2daa6d09b84c": "Gib einen Wert ein oder entferne ihn.",
+  "d0ac7748c5bef346": [
+    "Schreibe ",
+    ["reference"],
+    ", um einen Wert aus den Variablen der Umgebung zu lesen, statt ihn hier zu speichern."
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -2977,6 +2991,9 @@
   "b069ded57ef01684": "Die Onboarding-Texte prüfen",
   "01f591cca48d38b4": "Den Editor auf die neue API umstellen",
   "10205cfa484b5416": "Herausfinden, warum die Seitenleiste springt, wenn das Fenster in der geteilten Ansicht skaliert wird",
+  "d8200ef30ab77a37": "Agenten in mncode laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
+  "4138417982c3a15d": "mncode meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
+  "3d58eeaf093a11a2": "Agenten erhalten ihn nicht mehr über mncode.",
   "cbf47c59b0ae22c4": "Angemeldet",
   "a41f942a5d5544d7": "Anmeldung erforderlich",
   "c7b3ae5f93e6f973": "Weitere Server",
@@ -2999,7 +3016,7 @@
   "599789f783e8fee1": "Keine Anmeldung",
   "c81395b5770debd2": "Braucht keine Anmeldung. Jeder Agent in diesem Projekt erhält ihn.",
   "9eac33b5dfe37339": "Braucht keine Anmeldung. Jeder Agent erhält ihn.",
-  "df44fd2648fe2216": "Läuft auf diesem Rechner; Agenten starten ihn selbst.",
+  "ad480c858a398334": "Läuft auf diesem Computer.",
   "326a66d0955b5d05": "Unverschlüsseltes HTTP zu einem anderen Rechner; mncode sendet keine Anmeldung dorthin.",
   "87f474254f5564fe": "In den Einstellungen deaktiviert.",
   "d6064ab3de2ceb9b": "Diesen Sendeversuch vergessen?",
@@ -3554,6 +3571,7 @@
   "0c2ec130fcde3ee4": [["host"], " hat eine inkompatible Serverkonfiguration gesendet."],
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
+  "80f2e896f90df81a": "Die Umgebung ist nicht verbunden.",
   "e8e07f50232cd188": "0 Byte",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],
@@ -3570,6 +3588,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
+  "77ba7f4af50fb562": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB über OpenConnect. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
+  "41bbc658cf19dbe0": [
+    "„",
+    ["name"],
+    "“ überschreitet das Anhanglimit von ",
+    ["limit"],
+    " MB für diese Verbindung. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ",
+    ["directLimit"],
+    " GB anzuhängen."
+  ],
   "b4761d662bed1fc9": "Ab der letzten Antwort kann kein Fork erstellt werden.",
   "62ec3d342830d0e5": "Diese Umgebung war mit diesem Konto über OpenConnect nicht erreichbar.",
   "2cab5cc58b8bf952": "Die Versionen der Geräte-Tools wurden nicht geprüft.",
@@ -3600,7 +3636,6 @@
   "1955a78180c8e479": "Der T3-Server dieser Umgebung wählt die Versionen der Geräte-Tools für sich und seine SSH-Hosts selbst. Aktualisiere diesen Server, um neuere Tool-Versionen zu erhalten; ein Update nur deines Browsers oder der mobilen App aktualisiert keinen Remote-Server.",
   "eb6ece736b73c30b": "Kein DPoP-Signierer verfügbar, um die Anfrage an die Umgebung zu autorisieren.",
   "1cc3606699b32265": "Der Autorisierungsnachweis für die Anfrage an die Umgebung konnte nicht erstellt werden.",
-  "80f2e896f90df81a": "Die Umgebung ist nicht verbunden.",
   "b99d23b1147d1483": "Kein Relay-Autorisierungsdienst für die Anfrage an die Umgebung verfügbar.",
   "4e2c7d3a46bfc1a4": "Die Anfrage an die Umgebung konnte nicht autorisiert werden.",
   "a38602a0ece3f34d": "Die Umgebung hat die erneuerte Sitzungsautorisierung abgelehnt.",
@@ -3834,7 +3869,6 @@
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " Min."],
   "87bf9917a9349f91": [["hours"], " Std. ", ["minutes"], " Min."],
-  "16fdda75ed209332": "Die Umgebung hat keine Sitzung.",
   "73697a9ce78c8797": "Die Quellumgebung ist nicht verbunden.",
   "a4737907fab5726a": "Der Ordner für Threads ohne Projekt ist noch nicht auf diesem Gerät angekommen. Versuche es erneut.",
   "6a34c0d17c259cc9": "Kein Projekt",
@@ -4025,6 +4059,7 @@
   "0a85b907cb9dc873": "Fertig",
   "7648cd8201317d85": "Fehlgeschlagen",
   "cfc3f175863ddf0f": "Gestoppt",
+  "24d9cbd49d4a3685": "Die Verbindung brach ab, bevor dies fertig war.",
   "630aaba85791b689": "Can resume",
   "2dc53aac46049551": "Needs you",
   "a80ee799783a82a4": "Waiting",
@@ -4222,6 +4257,7 @@
     ]
   ],
   "5b5ed7a7a3fd3c62": "Ziel festgelegt",
+  "16fdda75ed209332": "Die Umgebung hat keine Sitzung.",
   "50a7302620702fd1": "Feedback wird an OpenAI gesendet...",
   "56b08973f1be2a25": "Feedback an OpenAI gesendet",
   "46192a8d0101dc1d": ["Thread-ID: ", ["feedbackId"]],
@@ -7322,9 +7358,6 @@
   "01988d83c978dcb0": "Versuche, die Auswahl zu zitieren, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
   "b10f802fa3f8a882": "Versuche zu antworten, sobald die Verbindung oder ausstehende Eingabe geklärt ist.",
   "837993cecee361ca": "Unterhaltung",
-  "8199deb7ae65312b": "Übergeordneter Thread",
-  "0e6e50ef4a7327bf": "Schritt der Workflow-Ausführung",
-  "dbd3febb5f3e109a": "Ausführung öffnen",
   "687716a9a272fdbc": [["name"], " konnte nicht heruntergeladen werden"],
   "42c2b330d1501e1d": "Der Anhang ist nicht verfügbar.",
   "e4213495c52a2956": "Die aktuelle Runde konnte nicht unterbrochen werden.",
@@ -7332,6 +7365,14 @@
   "730483f0d07d3c11": "Das Eingabefeld ist beschäftigt; versuche es erneut, sobald es bereit ist.",
   "271a3606de81e9f3": "Nachrichten von Apps brauchen einen gestarteten Thread.",
   "94dd8557c6472b2a": "Die Nachricht der App konnte nicht gesendet werden.",
+  "b0cfab8608b4fb40": ["Workflow-Ausführung öffnen: ", ["title"]],
+  "06833c1a3d034eac": "Quell-Thread",
+  "8199deb7ae65312b": "Übergeordneter Thread",
+  "da7eaac788ee189c": ["Geforkt von ", ["title"]],
+  "9387a8ef7971f6fa": ["Gestartet von ", ["title"]],
+  "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
+  "0e6e50ef4a7327bf": "Schritt der Workflow-Ausführung",
+  "dbd3febb5f3e109a": "Ausführung öffnen",
   "25a950d77f966619": "Dieser Thread ist archiviert",
   "fb4844fc3855e8b4": "Stelle ihn wieder her, um die Unterhaltung fortzusetzen.",
   "ac6cda4a07280973": "Thread konnte nicht aus dem Archiv geholt werden",
@@ -8720,6 +8761,7 @@
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "Alle Projekte anzeigen",
   "2c9a9539e606d4fd": "Keine Threads in den ausgewählten Umgebungen",
+  "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
   "84fa7d3765db7e84": "Noch keine Threads",
   "5a1318ba39deca58": [
     {
@@ -9763,6 +9805,7 @@
   "9f6d295cdaf7958b": "Der Server dieser Umgebung unterstützt das Umsortieren angehefteter Threads noch nicht. Aktualisiere den Server, um sie umzusortieren.",
   "3b890173a6021412": "Aktualisiere den Server dieser Umgebung, um aktive Threads umzusortieren.",
   "705d2c620bd5c963": "Thread gelöscht, aber die Navigation ist fehlgeschlagen",
+  "4c0c891c91aca1dd": "Thread konnte nicht als ungelesen markiert werden",
   "e7948a6f2bea1555": "Archivieren konnte nicht rückgängig gemacht werden",
   "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
   "82c8341b89d7abbf": "Den Worktree auch löschen?",
@@ -10004,6 +10047,13 @@
   "de1be67854b45646": "Ungültiges Tastenkürzel.",
   "d8c1d99f74954d77": "Keine Umgebung ausgewählt.",
   "68a71b09cb86bb87": "Diese Verbindung kann den Ressourcenmonitor nicht neu starten.",
+  "dcc0fd24f848fc86": "Aus",
+  "990b6a78dc878559": "Minimal",
+  "d4c47b2921ebb786": "Vollständig",
+  "928306326d4ebe04": "Sendet keine Nutzungsdaten, Fehlerberichte oder Diagnosedaten.",
+  "e2975947d89f00fb": "Sendet grundlegende Nutzungsdaten, etwa welche Anbieter und Modelle du verwendest.",
+  "22f223ff60f70712": "Sendet zusätzlich Fehlerberichte, Leistungsdaten und die Namen eigener Modelle.",
+  "47acd86de9b8ddb5": "mncode ist Open Source. Die Telemetrie zeigt uns, wie viele Menschen es nutzen und welche Anbieter und Modelle sie verwenden.",
   "1a7617a039b685ae": ["Terminal „", ["label"], "“ schließen?"],
   "6d38a02add68cecc": "Dadurch wird der laufende Prozess gestoppt und sein Verlauf gelöscht.",
   "856b41668d12d886": [
@@ -10063,7 +10113,6 @@
   ],
   "5ac1024352ce36a5": "Inhalt der Einstellungen",
   "dc06ede61ff5d1cc": "Gerätestandards wiederherstellen",
-  "5a0125dd9241cdec": "Wird geladen…",
   "dc82afec0b71a847": [
     "Verbinde ",
     {
@@ -10077,8 +10126,8 @@
   "a8057ef0186be976": ["Appearance: ", ["appearance"]],
   "81f473568aa60ee9": ["Mikrofon ", ["number"]],
   "a4f79a86f16abbaf": "Die Sprachtranskription ist nicht vorbereitet.",
-  "23b31ad724242aba": "Verarbeitung des Mikrofons fehlgeschlagen.",
   "f6bc8f8c0e17ca35": "Das Mikrofon wurde getrennt.",
+  "23b31ad724242aba": "Verarbeitung des Mikrofons fehlgeschlagen.",
   "3e1df3d43cf21feb": "Die Mikrofonaufnahme wurde nicht beendet.",
   "2189dabefce2613a": "Sprachtranskription fehlgeschlagen. Prüfe das Ziel unter Einstellungen → Spracheingabe.",
   "e1c1bdc2166fee84": "Wähle ein OpenRouter-Modell unter Einstellungen → Spracheingabe.",
@@ -10504,7 +10553,7 @@
   "9d110fa1465c7b03": "Assigned projects",
   "81198102b891d72c": "No projects in this environment yet.",
   "c6e1d4f94545dc5a": "Archivieren",
-  "4fc630d6b2bf647f": "Restore",
+  "4fc630d6b2bf647f": "Wiederherstellen",
   "6d9005cd66f9fbf1": "Confirm delete",
   "aba29e77e52bca46": "Löschen",
   "8ba121c2c5b79207": "Create Bot",
@@ -10594,8 +10643,8 @@
   "d9775220248c14eb": "Dispatch failed.",
   "3a1290de3092ba2c": "Routine test dispatched",
   "d63496cd4cd3b5c8": "Routine title (e.g. Morning PR triage)",
-  "6eb8c88286666153": "Signature header (optional)",
-  "fc4f2ea1d1b082d0": "HMAC secret (optional)",
+  "a6d1945f6171f364": "Signatur-Header",
+  "9383478e4722c2a6": "Signaturgeheimnis",
   "04f07b1adea0bdf7": "Prompt to run when this routine triggers...",
   "e71b4bcce8d72d70": "Toggle routine enabled",
   "a4e7ceef70fc5949": "Delete routine",
@@ -10852,7 +10901,6 @@
   "bb5a5ea74c0d66a4": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
   "5ccdfad88d67abce": "Thread-Pfad",
-  "e250dd3ecc9f364a": ["Übergeordneten Thread öffnen: ", ["title"]],
   "8db02b98d4297404": ["Thread-Aktionen für ", ["title"]],
   "6776c8c65bce6d94": [
     "Neuer Thread in ",
@@ -11581,6 +11629,7 @@
   "1a0c999db1e9896a": "Anbieter hinzufügen",
   "d567966a45ff32be": "Arbeit der Subagenten",
   "4740c38b2edd194d": "Nur lesen. Diese Subagenten können keine Nachrichten annehmen.",
+  "5a0125dd9241cdec": "Wird geladen…",
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
@@ -12259,6 +12308,7 @@
   ],
   "14172f88d51d8511": "Fehlgeschlagen",
   "2a61b633ec5035a5": "Noch keine Agenten",
+  "ef739f0494c3851b": ["Thread ", ["title"], " öffnen"],
   "46a1f59b084a6fbe": "Startet",
   "9d5919ee08628e3e": "Läuft",
   "e5a415ec6e6134ad": "Eingereiht",
@@ -12283,13 +12333,8 @@
   "a0670e2dc3d3c7af": ["Auf ", ["label"], " öffnen"],
   "658f0fb266dfb29d": "Der übergeordnete Thread konnte nicht geöffnet werden",
   "7e2cba596d81ca14": "Der übergeordnete Thread wurde gelöscht",
-  "d31763024acacb68": [
-    "Delegiert von ",
-    ["label"],
-    ". Verbinde dich damit, um den übergeordneten Thread zu öffnen."
-  ],
-  "31c8f30f37ec949b": "Delegiert von einer verknüpften Umgebung. Verbinde dich damit, um den übergeordneten Thread zu öffnen.",
   "a11ac76703e592b9": ["Übergeordneten Agenten auf ", ["label"], " öffnen"],
+  "d888e308d64709c6": "Übergeordneten Agenten in einer verknüpften Umgebung öffnen",
   "2f1833ad03b2c8e2": "Frühere Agenten",
   "a5e8accd9ab1ecdd": "Zurückführen fehlgeschlagen",
   "23d9cb78e50a71b5": "Agentensitzung konnte nicht getrennt werden",
@@ -12409,11 +12454,14 @@
   "ff8499f923b0d7d6": "Thread verschoben von",
   "f58539dda26ef3a3": "Thread verschoben",
   "bec2ae5558e973aa": "von einem anderen Rechner",
+  "dd551f89d570c20b": "Ursprünglichen Thread öffnen",
   "dfcaa7a8efd41b6e": "Du",
   "071df873d735b899": "Agent",
   "a15d535be88d2ed9": "Der Snapshot ist zu groß zum Kopieren.",
   "62ded9fcbceb5b7b": [["name"], " (Gast)"],
+  "70e007bc58648755": "Abgebrochen",
   "2f61fd8d7d7dc60d": "Wartet darauf, dass der Agent dies liest. Er liest Umlenkungen zwischen Schritten, nachdem ein laufender Befehl beendet ist.",
+  "c200964be0b383bb": "Gestoppt, bevor der Agent das Lesen bestätigt hat. Die Nachricht wurde möglicherweise nicht zugestellt.",
   "90005ecaf617a07c": "Zuerst eingereiht, dann zum Umlenken der aktiven Runde vorgezogen",
   "ad7ed8b0d622f0f2": "Hat die aktive Runde umgelenkt",
   "5661986afecc9e5e": "Umlenkung · wartet darauf, gelesen zu werden",
@@ -12532,6 +12580,18 @@
     }
   ],
   "91aadfc843c600de": "Google-Konto bestätigen",
+  "0aee0f02b1b40ceb": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "beantwortet von"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Chat öffnen",
   "2188eee8f81b0f51": "Subagent öffnen",
   "3a02a2fef4bc8115": "Aktivität",
@@ -13851,6 +13911,7 @@
   "d0cb6c38a4897276": "Diese Datei ist zu groß für die vollständige Anzeige. Die Zahlen umfassen alle Änderungen.",
   "0b4cc8a51ae0f25f": "Alle Ordner einklappen",
   "da8a86d407f89058": "Alle Ordner ausklappen",
+  "9e0d01a5e08c6f0a": "Diese Zeile ist zu lang für Screenreader. Deaktiviere den Zeilenumbruch, um sie zu lesen.",
   "7e23a7462deca63c": "Entfernt",
   "9aea542ec6a53fc9": "Hinzugefügt",
   "3f2254956e8df58c": "Mermaid-Quelltext anzeigen",
@@ -13947,6 +14008,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[Blob: ", ["count"], " Byte]"],
+        "other": ["[Blob: ", ["count"], " Byte]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Vorschau auf das erste 1 MB begrenzt.",
   "ebd8fcabd21bedb9": "Schreibgeschützt. Bis zu 50 Spalten und 1.024 Zeichen pro Zelle. Blob-Inhalte werden ausgelassen.",
   "8962eefd148dc310": "Name",
@@ -14030,6 +14101,8 @@
   "bc03e11dd5872fd5": "Bild aus dem Arbeitsbereich kann nicht geladen werden.",
   "fa1583b41113bf2e": "Dateizugriff wird geprüft...",
   "94e68b57b9d38925": "Schreibgeschützte Verbindung. Nicht gespeicherte Änderungen bleiben erhalten, bis Schreibzugriff zurückkehrt.",
+  "5912d817be03247a": "Die Datei wurde auf der Festplatte geändert, während du sie bearbeitet hast. Speichern ersetzt diese Änderung.",
+  "0b1e6f5608826387": "Datei laden und meine Änderungen verwerfen",
   "4e6e18388a5ac6da": [
     "Versuchter Pfad",
     {
@@ -14201,6 +14274,11 @@
   "aaf2510c07249f3b": "Der Pfad verweist auf einen Ort außerhalb des Arbeitsbereichs.",
   "18f26fa9b4f77e2a": "Auf den Arbeitsbereichsordner konnte nicht zugegriffen werden.",
   "623482ca8f86ccef": "Auf die Datei konnte nicht zugegriffen werden, oder sie konnte nicht gelesen werden. Sie fehlt möglicherweise oder ist nicht zugänglich.",
+  "f05f9e7ce750bfdf": [
+    "„",
+    ["path"],
+    "“ wurde auf der Festplatte geändert, während du die Datei bearbeitet hast. Öffne sie erneut, um zu wählen, welche Version bleibt."
+  ],
   "ae5369a4ed8ad286": "Datei wird geladen",
   "e94ce5cca0d498b3": "Trotzdem laden",
   "f1437ead1647b865": "Die Datei konnte nicht geladen werden. Schließe sie und versuche es erneut.",
@@ -14411,7 +14489,15 @@
   "9d82ebf35bfb4043": "Hier ist noch nichts passiert.",
   "72676bb6ee0259c2": "Status",
   "b41dac24853bef0c": "Beteiligung",
-  "5bcb1854d06fdb27": [["hidden"], " ausgeblendet"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ausgeblendet"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Beliebig",
   "2b234896c0ffea22": [
     [
@@ -14876,8 +14962,8 @@
   ],
   "3ea437f214bc0c1d": "Zurück",
   "216ab7514aea1d61": "Ohne Agenten starten",
-  "b0064bbdc1efc05f": [
-    "mncode erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
+  "817d244d787b0c6e": [
+    "mncode erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Um die Stufe zu ändern oder sie auszuschalten, öffne die Einstellungen. Details stehen in der",
     " ",
     {
       "t": "a",
@@ -15440,7 +15526,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ Dateien"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ Dateien"],
+        "other": [["count"], "+ Dateien"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["in ", ["app"], " angesehen"],
   "b220feac2662ad6e": "angesehen",
   "5ed25b84783d8069": "Diese Häkchen werden hier gespeichert, nicht auf dem Host",
@@ -17570,9 +17665,7 @@
   "f0e943bdf993c7da": "Über sein Menü in der Seitenleiste.",
   "96e36e0333af5535": "Erledigte Threads",
   "ce399c8daf2eb57c": "Aus „Erledigt“ entfernt.",
-  "b248f0d328e78d43": "Archivierte Threads werden geladen",
   "27c561953cf60eb0": "Archivierte Threads konnten nicht geladen werden",
-  "d0091af66f464127": "Verbundene Umgebungen werden geprüft.",
   "a1cf50ddc345b7f3": "Archivierte Threads durchsuchen",
   "7396d44bd1e6a2d7": "Suche leeren",
   "926ffb9be24c6190": "Archivierte Nachrichten werden durchsucht…",
@@ -18295,7 +18388,7 @@
     "."
   ],
   "366db3049be070cc": "Auf allen Schnittstellen freigegeben.",
-  "e296d3b314d1ec4c": "Auf diesen Rechner beschränkt.",
+  "98edee3793dac407": "Nur dieser Rechner kann sich verbinden, und deine eigenen Geräte, wenn OpenConnect aktiviert ist.",
   "792ac45bbfe850bd": "Diese Verbindung kann die Netzwerkfreigabe weder anzeigen noch ändern.",
   "95fdc73f6ac30759": "Der Remote-Zugriff ist bereits konfiguriert. Ändere die Netzwerkfreigabe dort, wo der Server gestartet wird.",
   "a85d67300d52c648": "Nur dieser Rechner kann sich verbinden. Starte mit einem Nicht-Loopback-Host neu, um Remote-Kopplung zu ermöglichen.",
@@ -18367,226 +18460,141 @@
   "82af9c66caf2f40c": "HTTPS-Endpunkt",
   "3f48a92617b7e6ce": "Angeheftet",
   "f505b62311ba6476": "Andere Umgebungen",
-  "b3de789ffd3aa47a": "Agent Control Plane",
-  "2e6c8bbf82c2f407": "No environment connected.",
-  "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-  "9d468da2100dd80c": "Stretch continued",
-  "40d6186a0020ebf0": "Stretch already continued",
-  "f5a7d0bf7f408f01": "Could not continue stretch",
-  "bfdc114913c0659a": "Approval executed",
-  "2c756137e7cf44b0": "Refused at execution by live policy",
-  "6cde92d37f44ede3": "Approval recorded",
-  "d4981e1d3f3d5a4c": "Approval denied",
-  "dad6b23882e461f1": "Could not submit approval decision",
-  "ba751615cdab88fc": "Enter a root thread ID",
-  "59ac1736d6a6c5de": "Could not load thread tree usage",
-  "d761cb9f1d490d7d": "Title and body are required",
-  "a2e8ccdf78ab637b": "Memory note saved",
-  "14b7df4c939f4784": "Could not save memory note",
-  "9c85db94e05f4084": "Memory retracted",
-  "f3a86dd019c7f796": "Could not retract memory",
-  "61adcc55a3fece0c": "Memory restored",
-  "791f871339baef06": "Could not restore memory",
-  "37a1609bb4b7ed69": "Pending MCP Approvals",
-  "1c1d4ef38935f760": "Optional review note",
-  "df9786e099289143": "MCP Audit Trail",
-  "e4c4c2614c34f06d": "Filter by tool name (e.g. mn_worktree_delete)",
-  "7eaf9750e1e1aacb": "Filter audit by tool name",
-  "138788302b2dbbc7": "Filter by thread ID",
-  "09c487011519cd33": "Filter audit by thread ID",
-  "fef927c900e71440": "Thread Tree Usage Observatory",
-  "6ba1c8ecc10ba5c2": "Root thread ID",
-  "f8a2f6e0d706681d": "Agent Profiles",
-  "a1b878998787424e": "Provider Governance Capabilities",
-  "d58f9f82084038dd": "Add Owner Memory Note",
-  "8093e49109da3967": "Short title (e.g. Deploy target rules)",
-  "e9cf43def1fbb480": "Memory note title",
-  "77c50a1f69298ad2": "Write durable project context. Secrets and tokens are rejected automatically.",
-  "2cc852902fa3bbb6": "Memory note body",
-  "25d3ed7318620411": "Memory project scope",
-  "0aceaec518f56b60": "Provenance Memory Store",
-  "3c9debac2f565ea0": "Search memory notes",
+  "f9b2b1de6e5fba04": "Erlaubt",
+  "0f423413f13e65cf": "Testlauf erlaubt",
+  "9c3dbc6f7042f4bc": "Abgelehnt",
+  "699cbcbac2f4c670": "Ausgeführt",
+  "b3de789ffd3aa47a": "Agentensteuerung",
+  "2e6c8bbf82c2f407": "Keine Umgebung verbunden.",
+  "16039c3eb485fadd": "Verbinde eine Umgebung, um Agentenaktivitäten zu prüfen.",
+  "84935cc1727e803a": [["label"], " konnte nicht geladen werden"],
+  "a3ad5e87bc5d3116": [["label"], " wird geladen…"],
+  "6d9e35f578d63286": "Benutzer",
+  "7fb67bd2033ffe8f": "Geplante Aufgabe",
+  "976cd3d3c8b09688": "Externer Client",
+  "958e416e95908873": "Verknüpfte Umgebung",
+  "5f669cbff2d3e139": "Geschwärzte Argumente",
+  "8a2bea1df682031d": "Nutzungslimit",
+  "2db84795640c7099": "Verbindungsfehler",
+  "b993f5e0bf8da50f": "Durch einen Neustart unterbrochen",
+  "51c683140acb2fd9": "Vor dem Start abgebrochen",
+  "9f6c523d5c8281ea": "In Bearbeitung",
+  "d2713d1134c74a6a": "Nur Arbeitsbereich",
+  "391cc4ee5b551271": "Arbeitsbereich und Netzwerk",
+  "b70bc09e8ec91a36": "Vollzugriff auf den Computer",
+  "f1298b41206c5b45": "Thread nicht gefunden. Prüfe ID und Rechner.",
+  "46112fd002da2ab2": "Thread-Verbrauch",
+  "e24c48264412f331": "Wähle einen Thread für Tokenanzahl und geschätzte Kosten inklusive Unteragenten.",
+  "262c0d01ba0b1c2f": "Titel suchen oder ID des Hauptthreads einfügen",
+  "4291fba09a93985e": "Thread-Titel oder ID",
+  "6b80df774d02ec30": "Passende Threads",
+  "4f46e7ff1e98cfd0": "Letzte Threads",
+  "0899e92869f142b6": "Token insgesamt",
+  "0e01074cc43f8d7d": "Geschätzte Kosten",
   "48d5785b03c617fe": "Automatic continuity paused",
   "54cbeff4e6255218": "Automatic continuity resumed",
   "c8488994dac1fb05": "Could not update continuity settings",
+  "9d468da2100dd80c": "Lauf fortgesetzt",
+  "40d6186a0020ebf0": "Lauf bereits fortgesetzt",
+  "f5a7d0bf7f408f01": "Fortsetzen fehlgeschlagen",
+  "bfdc114913c0659a": "Aktion genehmigt und ausgeführt",
+  "2c756137e7cf44b0": "Aktuelle Richtlinie blockiert Ausführung",
+  "3a1e89fac7e26493": "Werkzeugverlauf",
+  "a7e15aa1ba53c823": "Werkzeugname",
+  "6cde92d37f44ede3": "Freigabe erfasst",
+  "d4981e1d3f3d5a4c": "Anfrage abgelehnt",
+  "95e03139e813f6bc": "Du kannst die Anfrage ablehnen, aber nicht ausführen.",
+  "d761cb9f1d490d7d": "Titel und Text sind erforderlich",
+  "a2e8ccdf78ab637b": "Notiz gespeichert",
+  "14b7df4c939f4784": "Notiz konnte nicht gespeichert werden",
+  "9c85db94e05f4084": "Notiz zurückgezogen",
+  "f3a86dd019c7f796": "Notiz konnte nicht zurückgezogen werden",
+  "61adcc55a3fece0c": "Notiz wiederhergestellt",
+  "791f871339baef06": "Notiz konnte nicht wiederhergestellt werden",
+  "d985565aaebede7b": "Alle Projekte (global)",
+  "396716b9d4cc1d0f": "Speichern in",
   "07dc86e4e3ce8130": "Thread continuity",
-  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
-  "590e17e8f63fd8d6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " attention items"
-  ],
-  "df4d75aad7ae671f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pending approvals"
-  ],
-  "12469ec077d28877": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " agent profiles"
-  ],
-  "9f5e8c7638f22425": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " memory notes"
-  ],
-  "3a758dc339527dde": "Some control plane data could not be loaded",
-  "449481926f7a3c08": [
-    "Check your access scopes on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " or refresh to retry."
-  ],
-  "64ad7a4e26665b06": [
-    "Attention (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "db0ec2782779111b": [
-    "Approvals & Audit (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "b57276a23d68d598": [
-    "Observatory & Profiles (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "11decf7f23a1a9cb": [
-    "Memory (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "1b6aa78f72b9dab7": "Attention inbox is clear",
-  "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
-  "44c232d1a9a3f7d3": [
-    "Thread: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b2078675d7eb4749": "Continue stretch",
-  "21b1182895e9b1a9": "No pending approvals",
-  "449857f3a668ae5e": "High-impact MCP tool calls gated by policy will pause here for review before execution.",
-  "5827fc8628c435a6": [
-    "Expires ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3b5c5ae41777fc89": "Why requested",
-  "1c5e7932dcf14fbe": "Risk / Counter-argument",
-  "4ed4f1c8e34802f3": "Redacted arguments preview",
-  "4a5ffe16106c8e40": "Approve & Execute",
-  "09e409a914e00842": "Filtern",
-  "93166628da740141": "No matching audit entries",
-  "db59c113f0d37b1c": "Governed MCP tool invocations are recorded here before execution.",
-  "8f6230667e3ad810": "Inspect tree",
-  "b451c905bf8d6b42": "Für einige Durchgänge fehlen Nutzungsdaten oder sie sind unvollständig.",
-  "7cd4b099507f217d": "Nicht gecachte Eingabe",
-  "7ea263c6ab5847e8": "Gecachte Eingabe",
-  "2508291fa7a57e1f": "Output / Reasoning",
-  "735b90450b209541": "Estimated USD",
-  "a580c0edb4e6f60b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads (",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " subagents)"
-  ],
-  "e69e34d4f44d4136": "Integriert",
-  "94106a5e154e5168": [
-    "Sandbox: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a20dcaf6c76305a7": [
-    "Network: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "30098cf83ea3bfca": [
-    "Subagent bounds: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "6bb82148b1197bac": "Fact",
-  "c5d1771a84191f08": "Decision",
-  "68196abfc18026cb": "Preference",
-  "cb74ae783fe753d1": "Lesson",
-  "b674186b6c83c493": "All projects (global)",
-  "36c6e69999cac2ae": "Save owner note",
-  "d05f56d2129e990b": "Suchen",
-  "cbd22b01b0edb0ea": "Show retracted",
-  "14dc9a3b2127a4fd": "No memory entries found",
-  "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
-  "f42b4be78f7bc99c": "Retracted",
-  "bf64be111f929813": "Retract",
+  "5e275683ed1d0dc4": "Nur beobachten",
+  "0325345a208bc875": "Aktiv",
+  "d846be4162ffc6c2": "Verhindert neue automatische Fortsetzungen auf diesem Rechner. Laufende Threads bleiben aktiv.",
+  "3d9938bbaff34281": "Dieser Rechner beobachtet Threads nur. Die Pause gilt, sobald automatisches Fortsetzen aktiviert wird.",
+  "de07e3151627b330": "Threads brauchen deine Aufmerksamkeit",
+  "4f63b4353aab2c8a": "Keine offenen Anfragen",
+  "c1a4a27439ba57d8": "Öffne die Kontinuitätsübersicht, um sie zu prüfen.",
+  "22c0d8c3d36f673b": "Hier erscheinen Fragen, Werkzeugfreigaben und pausierte Läufe.",
+  "58a56cb3f0905132": "Mehr anzeigen",
+  "df1fb90eb9a77fbf": "Geplante Aufgaben",
+  "1c1d4ef38935f760": "Optionale Anmerkung",
+  "7eaf9750e1e1aacb": "Nach Werkzeug filtern",
+  "09c487011519cd33": "Nach Thread-ID filtern",
+  "1aa38b4d51f73676": "Prüfprotokoll",
+  "510c4e53878712c8": "Keine Aufrufe für diese Filter.",
+  "df78c676d8824f5b": "Noch keine Werkzeugaufrufe erfasst.",
+  "e9cf43def1fbb480": "Notiztitel",
+  "77c50a1f69298ad2": "Halte wichtigen Projektkontext fest. Geheimnisse und Token werden automatisch abgelehnt.",
+  "2cc852902fa3bbb6": "Notiztext",
+  "25d3ed7318620411": "Projekt der Notizen",
+  "8291edd601f8134e": "Projekt nicht verfügbar",
+  "c9c2f5bd817ad329": "Speichernotizen",
+  "fde198404424e79e": "Notiztyp",
+  "b8280dcc9dac7ca8": "Titel",
+  "3c9debac2f565ea0": "Notizen durchsuchen",
+  "518d4bff7819f03e": "Zurückgezogene anzeigen",
+  "b812c47e5f0c89ca": "Keine Einträge gefunden",
+  "57fd6c6b8ceae8eb": "Speichere Entscheidungen, Fakten und Vorlieben für künftige Läufe.",
+  "4e3fc0fd5484575f": "Notiz hinzufügen",
+  "a1564880da862109": "Speichern in",
   "78d83393d689e746": "Open board",
-  "0d887f8d1ea399b8": [
+  "8ab5eb6aa1f4a1cf": "Fakt",
+  "e6a26e148e451b3e": "Entscheidung",
+  "4b809238e23ca1f6": "Präferenz",
+  "c76878d80e0b0727": "Erkenntnis",
+  "82e51b23022c7c0d": "Inhaber",
+  "c2413979fd912514": "Durch Test bestätigt",
+  "c9cd9ffc94a4b93c": "Nicht vertrauenswürdig",
+  "b2078675d7eb4749": "Lauf fortsetzen",
+  "cc56385c4822c684": "Abgelaufen",
+  "5827fc8628c435a6": [
+    "Läuft ab am ",
     {
       "i": 1,
       "v": "v"
-    },
-    " can resume"
+    }
   ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " need you"
+  "3b5c5ae41777fc89": "Begründung",
+  "9bc51ce3a6a91f42": "Risiko",
+  "a4041294c608e5de": "Anfrage prüfen",
+  "4a5ffe16106c8e40": "Freigeben und ausführen",
+  "09e409a914e00842": "Filtern",
+  "4f113bb0bc732b3d": "Zurücksetzen",
+  "982f5f4f2b183068": "Aktive Filter",
+  "3e9ac26310c6dfdc": "Regel",
+  "8513ed4c91b1f0ba": "Bis zu 50 Ergebnisse werden angezeigt.",
+  "e5d11939e8e67ec9": "Handlungsbedarf",
+  "d7fd5405856262ab": "Posteingang",
+  "8fcf5af51bd8eade": "Werkzeugfreigaben",
+  "7f421d9c537271f8": [
+    "Maximal ",
+    ["limit"],
+    " Einträge pro Liste. Weitere Einträge sind möglich."
   ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " waiting"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " running"
-  ],
+  "aa4c4a02bda432b0": "Letzte Probleme",
+  "05131f793a2bbaf4": "Du darfst die Nutzung nicht einsehen.",
+  "3741836e4eed5d42": "Suche unvollständig. Du kannst eine Thread-ID eingeben.",
+  "82d19e72f239570e": "Keine passenden Threads",
+  "b451c905bf8d6b42": "Für einige Durchgänge fehlen Nutzungsdaten oder sie sind unvollständig.",
+  "7d43b169865117a9": "Keine Agentenprofile",
+  "e69e34d4f44d4136": "Integriert",
+  "74e10e966c378336": "Sandbox",
+  "484c4258081a66fc": "Werkzeuggruppen",
+  "298ff7a5cf4e2568": "Nicht verfügbar",
+  "36c6e69999cac2ae": "Eigentümernotiz speichern",
+  "d05f56d2129e990b": "Suchen",
+  "cbd22b01b0edb0ea": "Zurückgezogene anzeigen",
+  "2f8fef2eb0af5981": "Enthält globale Notizen.",
+  "1e622c67e33d9d66": "Projekt nicht verfügbar",
+  "f42b4be78f7bc99c": "Zurückgezogen",
+  "bf64be111f929813": "Zurückziehen",
   "7925ae502ce5cf55": "Wert",
   "ed9c8f4da4edf8e3": "Auswahlwert",
   "05464c1206795a4e": "Auswahlbezeichnung",
@@ -19662,7 +19670,7 @@
   "b02798098387a77e": "Behaltene übersprungene Läufe",
   "bb45f1f3e73b1a88": "Gemischt",
   "bfe8496c33b2169d": "Komprimierung im Hintergrund",
-  "d91eeff7c03c9e1b": "Agenten erreichen HTTP-MCP-Server über mncode, das sie anmeldet und die Anmeldung aus der Konfiguration des Agenten heraushält. Anderswo angemeldete Server werden hier neu angemeldet. Offene Threads wechseln, sobald ihr Agent neu startet.",
+  "6b976ca7f2a73d1e": "mncode übernimmt die Anmeldung bei HTTP-MCP-Servern. Wenn du dich anderswo angemeldet hast, melde dich hier erneut an. Sobald mncode die Tools kennt, startet Claude Befehlsserver bei der ersten Nutzung. Soll ein Server bei jeder Sitzung starten, wähle ihn unter Einstellungen → Tools aus. Änderungen gelten nach dem Neustart des Agenten.",
   "889c35cc22f62748": "MCP-Gateway",
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "e672f20c70d426c6": "Auf einem Mac neue Worktrees aus einem im mncode-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
@@ -19890,15 +19898,6 @@
   "2645be659a9140fb": "Aussteller, falls nicht der des Servers",
   "7cdd2d273988c65d": "Token-Endpunkt, falls nicht unter der Adresse des Ausstellers",
   "ef9d2fa913e924e7": "Dieser MCP-Server existiert nicht mehr.",
-  "5f53110a69a0c583": "mncode hat bereits einen Server mit diesem Namen.",
-  "d5ae1220fef464ca": "Verwende Kleinbuchstaben, Ziffern, - und _, beginnend mit einem Buchstaben.",
-  "b8f689eb90bde889": "Gib den Befehl ein, der den Server startet.",
-  "5997d8db800cf069": "Gib die URL des Servers ein.",
-  "eed34bc76fe74838": "Gib eine http://- oder https://-URL ein.",
-  "7c9b0b2119661b39": "Gib die Client-ID ein, die du registriert hast.",
-  "c2ac0eee8da337ef": "Gib ihm einen Namen ohne Leerzeichen.",
-  "25a4a012dd886310": "Dieser Name wird oben bereits verwendet.",
-  "00d8e3b4b0df9b81": "Gib einen Wert ein oder entferne ihn.",
   "5528dc2da8d80128": "Geheim",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
   "77ed3a8ee4c895f3": [["name"], " nach oben verschieben"],
@@ -19988,7 +19987,6 @@
   "63e2c8e62b42ac1e": "Lizenzen durchsuchen",
   "c25215fb0fe7b236": "Open-Source-Hinweise sind nicht verfügbar",
   "dfabc4c20ab78d41": "Keine Lizenzen entsprechen dieser Suche.",
-  "a6f0345697704afa": "Open-Source-Hinweise werden geladen…",
   "b52370a0dcac31a2": "Vorschau der Panel-Animation erneut abspielen",
   "1ecf552066a9867c": [["signal"], " senden"],
   "7048eb1a797cac72": [
@@ -20193,7 +20191,6 @@
   "fcb5f3c4d4753326": "Über diese Verbindung lassen sich keine Befehle genehmigen. Verwende einen Client, der das Terminal verwenden darf.",
   "8e312c92e9aaa529": "Wähle ein Projekt, um Name, Symbol, Checkouts und Aktionen zu verwalten.",
   "1fc8349c3ff7e61a": "Deine Projekte",
-  "067beea7d8f6e2c9": "Alle Umgebungen anzeigen",
   "eb576a5feda7b535": "Öffnen",
   "e134599f9e75ef5e": "Farbton der Akzentfarbe",
   "340fc68974240080": "Eigene Akzentfarbe als Hex-Wert",
@@ -20295,6 +20292,13 @@
   "8b83001866770bbc": [["name"], " (removed)"],
   "d756b352c0ab8b98": "Inkompatibel",
   "cefb1c0307768675": "Nicht unterstützt",
+  "6baed3f72fae8556": "Agentenprofile",
+  "a8af0ec09fd6c01c": "Anbieterfunktionen",
+  "5737875718619901": "Sandbox",
+  "b104fc8450dff9f5": "Netzwerkisolation",
+  "a019422c81b14bde": "Grenzen für Unteragenten",
+  "6842ee6a5b76ebac": "ID suchen",
+  "0fdc2e47bbace99d": "Nutzung anzeigen",
   "bd07ccc79ad985fc": "Eingeschränkt unterstützt",
   "99bf362c59c64097": [["status"], ", Details anzeigen"],
   "2e8d6bb7d3ab294e": [["provider"], " auswählen"],
@@ -21140,6 +21144,14 @@
       "i": 1
     }
   ],
+  "95b576909ec269d0": [
+    "Geplant von",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "f2a687289f3b3c81": "Zustellungen",
   "fdf273ca647a967f": "Löschen",
   "bb8f728be563f991": [
@@ -21172,8 +21184,8 @@
   "dff69f5877b71ab0": "Per Webhook",
   "0d15db4c81851479": "Anfragen mit demselben Schlüssel werden innerhalb von 7 Tagen nur einmal ausgeführt.",
   "a844a27ea5562bea": "Beim Zusammenfassen wird die neueste Payload einmal ausgeführt, wenn das Zeitfenster ab der ersten Zustellung endet. Leere Schlüssel werden normal ausgeführt.",
-  "3251afd79525a3fd": "Signatur verlangen",
-  "c44384bc2871dca0": "Anfragen ohne gültige HMAC-SHA256-Signatur des Bodys ablehnen.",
+  "0e828785c4d69398": "Signatur",
+  "376b463396d7c4c2": "Führt nur Anfragen aus, deren Body mit HMAC-SHA256 signiert ist. Jeder Body läuft nur einmal, also füge eine ID oder eine Uhrzeit hinzu.",
   "b2c855fe7aff25cf": "Ausführen am",
   "aceef99b454c3fd2": "Ausführen um",
   "06c1387ed52a09c7": "am",
@@ -21463,6 +21475,7 @@
   "62510e88066336b3": "Sprache auf Standard zurücksetzen",
   "3f671ca6449aa067": "Uhrzeitformat auf Standard zurücksetzen",
   "f2450e56e5c042ec": "Zeitstempelformat",
+  "63d8ab81051a8bf2": "Datenschutz & Telemetrie",
   "76fe26bbd888a7eb": [["modifierLabel"], " + Enter für mehrzeilige Prompts"],
   "1c1ab7ec5097e10c": ["Immer ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Formatiertes Markdown beim Tippen anzeigen.",
@@ -22715,6 +22728,20 @@
       }
     }
   ],
+  "38b45c3faaa2f21d": ["Gesperrt durch ", ["source"]],
+  "7f88501bdc37dd74": "Ältere Version",
+  "91918dfbe73ab070": "Pausiert, bis die Login-Shell antwortet",
+  "97f824a265ee1e18": "Die Telemetrie ist auf diesem Computer ausgeschaltet.",
+  "6cbc054cf15f1091": "Telemetrie ausschalten?",
+  "c80d8d0fee52ffa6": ["Telemetriestufe „", ["level"], "“ verwenden?"],
+  "f9a8bf7a0e75f97a": ["Gilt für: ", ["names"], "."],
+  "da747dbbf25cb77b": ["Nicht geändert: ", ["names"], "."],
+  "688280f8a1e75025": "Ausschalten",
+  "0ee7299e06421f87": ["„", ["level"], "“ verwenden"],
+  "2521a9e6a981eb30": "Telemetriestufe",
+  "5fbc215fa4304404": "Auch mehr senden von",
+  "22b99825e8a1eb24": "Mehr erfahren",
+  "16d979b18d797ea4": "Überall anwenden",
   "9d751177d2dfe094": "Verbinden",
   "1be0173cb31a7f78": "Verwenden",
   "55691ca2a2110600": "Thread-Titel und andere generierte Texte",
@@ -23106,6 +23133,7 @@
   "69102d5924dc1601": "Bereits in mncode.",
   "d77ad2bcb791bb48": "Verwendet SSE, das mncode nicht unterstützt.",
   "c05d6d0dace18dc4": "Nur Agenten, die in diesem Projekt arbeiten, erhalten diese.",
+  "e3dc3aec2178d44a": "Mit jeder Claude-Sitzung starten",
   "d7bf7c4fdd617190": "MCP-Server werden geprüft …",
   "0b5843cf39b250c2": "MCP-Server konnten nicht geprüft werden",
   "91024f68f8908901": "Keine MCP-Server",
@@ -23114,9 +23142,6 @@
   "d2186474e9a34805": "Server",
   "e0f1789c4964d62c": "Adresse oder Befehl",
   "96a93da2b0cbb58c": "Labs öffnen",
-  "21dd6fd96deac892": "Agenten in mncode laden diesen Server nicht mehr. Die ursprüngliche Konfiguration bleibt erhalten. Unter „In deinen Agenten gefunden“ kannst du ihn wieder aktivieren.",
-  "8333a5ba8b2c40dd": "mncode meldet dich ab, sofern keine andere Konfiguration diese Anmeldung verwendet.",
-  "24bb5b94557dc12c": "Agenten erhalten ihn nicht mehr über mncode.",
   "ce3e67b64d87bb9c": "Wird abgemeldet …",
   "6e033e6754f40bdd": "Aktivieren",
   "994a3e1e70855343": "Server aus den eigenen Konfigurationen deiner Agenten. Beim Hinzufügen wird ein Eintrag nach mncode kopiert, ohne ihre Dateien zu ändern.",
@@ -24165,7 +24190,7 @@
   "057b5e3a90013be0": "Diffs & Pull Requests",
   "6cc80e231e32f6d3": "Tastenkürzel",
   "c304410ff9abd392": "Inference",
-  "af36b7fe2e8d5d9b": "Control plane",
+  "af36b7fe2e8d5d9b": "Steuerung",
   "c1d65ff684515b18": "Geplante Aufgaben",
   "6d094f19f872ffda": "Tools",
   "d539069ef50b4453": "Versionskontrolle & Issues",
@@ -24274,6 +24299,8 @@
   "0aa70bdc67e51816": "benachrichtigung ton still abschluss fertig genehmigung eingabe fehler",
   "01a419e11bbdf6df": "Maschine hinzufügen",
   "e53926e46882fb86": "benachrichtigung toast popup abschluss eingabe genehmigung fehler",
+  "6cb68f069d92ec24": "Telemetrie",
+  "5d54f2709400fd46": "datenschutz analyse nutzungsdaten tracking abmelden opt out diagnose absturzberichte aus minimal vollständig",
   "5ac8ffe5a0115823": "locale translation english deutsch german español spanish français french português portuguese brasil brazilian chinese 中文 japanese 日本語 korean 한국어 russian русский schwedisch swedish svenska sprache idioma langue 语言 言語 언어 язык",
   "c63e9a5eafa16acb": "Nutzung Limits Balken Richtung verbraucht verbleibend Kontingent Prozent",
   "c07429ef849c64c3": "zeitstempel uhr gebietsschema system browser betriebssystem 12 stunden 24 stunden",
@@ -24338,7 +24365,7 @@
   "dd06fe97a78e17c3": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "796e7139ee9208f9": "Training datasets",
   "11d4af03a9cc2a44": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
-  "438b6c707559b0f7": "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
+  "15aad3e0d6cc8ba8": "steuerung aufmerksamkeit posteingang budget stretch mcp freigaben",
   "dc6216835af673b6": "system prompt instructions orchestration subagents delegate_task preview device_open mcp tool descriptions compiled preview overrides",
   "455c3cbda2f8e95d": "agent rules curated default prompt instructions upstream strict mode reset overrides",
   "c7d523a8080278d1": "Nutzungsanbieter",
@@ -24594,6 +24621,7 @@
   "5b43574dce682f85": "Fehler aufgetreten",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "915c92ecde05b381": "Ausstehend",
+  "ccf9235ee09c7650": "Entscheidung nicht abgeschlossen",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -25305,6 +25333,20 @@
   "49d64133cd934a93": "Kosten pro Tag",
   "1970dd579f8318a4": "Verarbeitete Tokens",
   "30337227be32fc13": "Gecachte Eingabe",
+  "d3258321044cc575": "Cache-Erstellung",
+  "943f9282ef644966": "Ausgabe / Schlussfolgern",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ]
+  ],
+  "8b1043da9b164f49": "Unterstützt",
+  "19f5400af7eb10ec": "Teilweise",
   "75c9bfc379dc7215": "Nicht gecachte Eingabe",
   "4d2f2a8680252882": "Ausgabe",
   "3871b65032981a52": "Cache-Ersparnis",
@@ -25472,8 +25514,6 @@
   ],
   "d94eb9ab3201b641": "Löschen",
   "84c900d1ae72adc6": "Speichern",
-  "5912d817be03247a": "Die Datei wurde auf der Festplatte geändert, während du sie bearbeitet hast. Speichern ersetzt diese Änderung.",
-  "0b1e6f5608826387": "Datei laden und meine Änderungen verwerfen",
   "f47b4c06aeb77c1c": "Workflow-Dateien werden geladen…",
   "c7e4523200298174": [
     "Jede Datei in",

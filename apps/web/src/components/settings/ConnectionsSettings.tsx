@@ -44,6 +44,8 @@ import {
 } from "./ConnectionsSettings.logic";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
+import { LoadingLine } from "../LoadingLine";
+import { useEnvironmentPending } from "./useEnvironmentPending";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
@@ -446,6 +448,7 @@ function ConnectionsSettingsContent({
   const setDefaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.setDefaultAdvertisedEndpointKey,
   );
+  const accessPending = useEnvironmentPending(accessEnvironment);
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
@@ -1236,7 +1239,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Limited to this machine.`
+          gt`Only this machine can connect, plus your own devices when OpenConnect is on.`
         ) : (
           gt`Loading…`
         )
@@ -1377,116 +1380,124 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               ) : null
             }
           >
-            {accessServerConfig?.managedPolicy ? (
-              <div className="px-3 py-2 sm:px-4">
-                <ManagedByOrganization policy={accessServerConfig.managedPolicy} />
+            {accessPending ? (
+              <div className="px-3 py-3 sm:px-4">
+                <LoadingLine />
               </div>
-            ) : null}
-            {canManageLocalBackend ? (
-              <SettingsRow
-                title={gt`Version`}
-                description={
-                  primaryServerUpdateState.status !== "idle" ? (
-                    <ServerUpdateProgress state={primaryServerUpdateState} />
-                  ) : (
-                    [
-                      primaryServerConfig?.environment.serverVersion ?? null,
-                      primaryEnvironment?.displayUrl ?? null,
-                    ]
-                      .filter((value): value is string => value !== null)
-                      .join(" · ") || gt`Loading…`
-                  )
-                }
-                control={
-                  primaryVersionMismatch &&
-                  primaryEnvironmentId !== null &&
-                  primaryServerUpdateState.status !== "running" ? (
-                    <ServerUpdateAction
-                      size="sm"
-                      environmentId={primaryEnvironmentId}
-                      serverLabel={
-                        primaryEnvironment
-                          ? gt`${{ environment: primaryEnvironment.label }} server`
-                          : gt`server`
-                      }
-                      selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
-                      installation={
-                        primaryServerConfig?.environment.capabilities.serverInstallation
-                      }
-                      desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
-                      targetVersion={primaryVersionMismatch.clientVersion}
-                      label={
-                        primaryServerUpdateState.status === "failed"
-                          ? gt`Retry update`
-                          : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
-                      }
-                    />
-                  ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
-                    <LocalVersionStatusLabel />
-                  ) : undefined
-                }
-              />
-            ) : null}
-            {canManageLocalBackend && desktopBridge ? (
+            ) : (
               <>
-                {renderNetworkAccessRow()}
-                {renderEndpointRows()}
-                {renderTailscaleRow()}
-                {renderWslRow()}
-              </>
-            ) : canManageLocalBackend ? (
-              renderDisabledNetworkAccessRow()
-            ) : null}
-            {canReadRelay || canManageRelay ? (
-              <CloudLinkRow
-                environmentId={accessEnvironmentId}
-                canReadRelay={canReadRelay}
-                canManageRelay={canManageRelay}
-                connectDeviceApproval={
-                  accessServerConfig?.settings.requireConnectDeviceApproval === undefined
-                    ? null
-                    : {
-                        required: accessServerConfig.settings.requireConnectDeviceApproval,
-                        canManage: canWriteAccess,
-                      }
-                }
-              />
-            ) : null}
-            {isPrimaryAccess && accessEnvironment ? (
-              <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
-            ) : null}
-            {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
-              <SettingsRow
-                title={searchableSetting("preview-tunnel").title}
-                description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
-                managed={previewTunnelDenial}
-                control={
-                  <Switch
-                    checked={allowsPreviewTunnel(accessServerConfig)}
-                    disabled={!canWriteAccess}
-                    aria-label={gt`Allow the preview tunnel`}
-                    onCheckedChange={(enabled) =>
-                      void updateAccessSettings({ enablePreviewTunnel: enabled })
+                {accessServerConfig?.managedPolicy ? (
+                  <div className="px-3 py-2 sm:px-4">
+                    <ManagedByOrganization policy={accessServerConfig.managedPolicy} />
+                  </div>
+                ) : null}
+                {canManageLocalBackend ? (
+                  <SettingsRow
+                    title={gt`Version`}
+                    description={
+                      primaryServerUpdateState.status !== "idle" ? (
+                        <ServerUpdateProgress state={primaryServerUpdateState} />
+                      ) : (
+                        [
+                          primaryServerConfig?.environment.serverVersion ?? null,
+                          primaryEnvironment?.displayUrl ?? null,
+                        ]
+                          .filter((value): value is string => value !== null)
+                          .join(" · ") || gt`Loading…`
+                      )
+                    }
+                    control={
+                      primaryVersionMismatch &&
+                      primaryEnvironmentId !== null &&
+                      primaryServerUpdateState.status !== "running" ? (
+                        <ServerUpdateAction
+                          size="sm"
+                          environmentId={primaryEnvironmentId}
+                          serverLabel={
+                            primaryEnvironment
+                              ? gt`${{ environment: primaryEnvironment.label }} server`
+                              : gt`server`
+                          }
+                          selfUpdate={resolveServerSelfUpdateCapability(primaryServerConfig)}
+                          installation={
+                            primaryServerConfig?.environment.capabilities.serverInstallation
+                          }
+                          desktopAppUpdate={supportsDesktopAppUpdate(primaryServerConfig)}
+                          targetVersion={primaryVersionMismatch.clientVersion}
+                          label={
+                            primaryServerUpdateState.status === "failed"
+                              ? gt`Retry update`
+                              : gt`Update to ${{ version: primaryVersionMismatch.clientVersion }}`
+                          }
+                        />
+                      ) : primaryServerUpdateState.status === "idle" && primaryServerConfig ? (
+                        <LocalVersionStatusLabel />
+                      ) : undefined
                     }
                   />
-                }
-              />
-            ) : null}
-            {accessEnvironment ? (
-              <details className="group px-3 sm:px-4">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-                  <T>Permissions</T>
-                  <ChevronRightIcon
-                    aria-hidden
-                    className="size-3 text-muted-foreground group-open:rotate-90"
+                ) : null}
+                {canManageLocalBackend && desktopBridge ? (
+                  <>
+                    {renderNetworkAccessRow()}
+                    {renderEndpointRows()}
+                    {renderTailscaleRow()}
+                    {renderWslRow()}
+                  </>
+                ) : canManageLocalBackend ? (
+                  renderDisabledNetworkAccessRow()
+                ) : null}
+                {canReadRelay || canManageRelay ? (
+                  <CloudLinkRow
+                    environmentId={accessEnvironmentId}
+                    canReadRelay={canReadRelay}
+                    canManageRelay={canManageRelay}
+                    connectDeviceApproval={
+                      accessServerConfig?.settings.requireConnectDeviceApproval === undefined
+                        ? null
+                        : {
+                            required: accessServerConfig.settings.requireConnectDeviceApproval,
+                            canManage: canWriteAccess,
+                          }
+                    }
                   />
-                </summary>
-                <SessionPermissions
-                  environmentId={accessEnvironment.environmentId}
-                  connected={accessEnvironment.connection.phase === "connected"}
-                />
-              </details>
-            ) : null}
+                ) : null}
+                {isPrimaryAccess && accessEnvironment ? (
+                  <LocalEnvironmentMcpUrlRow entry={accessEnvironment.entry} />
+                ) : null}
+                {accessServerConfig?.environment.capabilities.previewTunnelSetting ? (
+                  <SettingsRow
+                    title={searchableSetting("preview-tunnel").title}
+                    description={gt`Lets other devices open this machine's local servers: browser tabs loaded on the device, Open on this device, and port forwarding. Off: browser tabs stream from this machine.`}
+                    managed={previewTunnelDenial}
+                    control={
+                      <Switch
+                        checked={allowsPreviewTunnel(accessServerConfig)}
+                        disabled={!canWriteAccess}
+                        aria-label={gt`Allow the preview tunnel`}
+                        onCheckedChange={(enabled) =>
+                          void updateAccessSettings({ enablePreviewTunnel: enabled })
+                        }
+                      />
+                    }
+                  />
+                ) : null}
+                {accessEnvironment ? (
+                  <details className="group px-3 sm:px-4">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                      <T>Permissions</T>
+                      <ChevronRightIcon
+                        aria-hidden
+                        className="size-3 text-muted-foreground group-open:rotate-90"
+                      />
+                    </summary>
+                    <SessionPermissions
+                      environmentId={accessEnvironment.environmentId}
+                      connected={accessEnvironment.connection.phase === "connected"}
+                    />
+                  </details>
+                ) : null}
+              </>
+            )}
           </SettingsSection>
 
           {canReadAccess || canWriteAccess ? (

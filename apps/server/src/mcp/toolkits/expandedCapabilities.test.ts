@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_WEBHOOK_SIGNATURE,
   EnvironmentId,
   EventId,
   MessageId,
@@ -467,7 +468,10 @@ it.effect(
             title: "Webhook task",
             prompt: "Run checks",
             enabled: true,
-            schedule: { type: "webhook" },
+            schedule: {
+              type: "webhook",
+              signature: { ...DEFAULT_WEBHOOK_SIGNATURE, secret: "hook-secret" },
+            },
             projectId: projAId,
             workspaceStrategy: { type: "root" },
             modelSelection,
@@ -600,7 +604,10 @@ it.effect(
             title: "TOCTOU Webhook",
             prompt: "Run checks",
             enabled: false,
-            schedule: { type: "webhook" },
+            schedule: {
+              type: "webhook",
+              signature: { ...DEFAULT_WEBHOOK_SIGNATURE, secret: "hook-secret" },
+            },
             projectId: projAId,
             workspaceStrategy: { type: "root" },
             modelSelection,
@@ -636,7 +643,10 @@ it.effect(
             title: "Bound Webhook",
             prompt: "Run checks",
             enabled: false,
-            schedule: { type: "webhook" },
+            schedule: {
+              type: "webhook",
+              signature: { ...DEFAULT_WEBHOOK_SIGNATURE, secret: "hook-secret" },
+            },
             projectId: projAId,
             threadId: boundFullAccessThreadId,
             threadMode: "continue",

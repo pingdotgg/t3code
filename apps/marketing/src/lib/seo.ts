@@ -1,6 +1,6 @@
 import { ANDROID_PLAY_STORE_URL, GITHUB_REPOSITORY_URL, IOS_APP_STORE_URL } from "./site";
 
-const SITE_ORIGIN = "https://t3.codes";
+export const SITE_ORIGIN = "https://t3.codes";
 const SITE_NAME = "mncode";
 export const SITE_TAGLINE = "The open-source control plane for coding agents";
 

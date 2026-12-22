@@ -361,6 +361,53 @@ describe("deriveMessagesTimelineRows", () => {
     });
   });
 
+  it("collapses adjacent non-failed compaction rows in the same active run", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const last = fixture.visibleTurnItems.at(-1)!;
+    const lastItem = last.item;
+    if (lastItem.type !== "assistant_message") throw new Error("Expected assistant fixture");
+    const item = <T extends Record<string, unknown>>(id: string, ordinal: number, fields: T) => ({
+      ...last,
+      sourceItemId: `${last.sourceItemId}:${id}` as typeof last.sourceItemId,
+      item: { ...lastItem, id: `${lastItem.id}:${id}` as typeof lastItem.id, ordinal, ...fields },
+    });
+    const compact = (id: string, ordinal: number, status: "completed" | "running" | "failed") =>
+      item(id, ordinal, { type: "compaction" as const, status, driver: null });
+    const cmd = item("cmd", 11, {
+      type: "command_execution" as const,
+      status: "completed" as const,
+      input: "ls",
+      output: "ok",
+      exitCode: 0,
+    });
+    const rows = (extra: ReadonlyArray<typeof cmd | ReturnType<typeof compact>>, zen = false) =>
+      deriveMessagesTimelineRows({
+        isWorking: true,
+        runningRunId: fixture.runId,
+        activeTurnStartedAt: fixture.time(5),
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        ...(zen ? { toolCallVisibility: "zen" as const } : {}),
+        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+          visibleTurnItems: [...fixture.visibleTurnItems.slice(0, -1), ...extra],
+          optimisticMessages: [],
+        }),
+      })
+        .filter((row) => row.kind === "context-compaction")
+        .map((row) => ({ active: row.active, failed: row.failed ?? false, label: row.label }));
+
+    expect(rows([compact("c1", 10, "completed"), compact("c2", 11, "running")])).toEqual([
+      { active: true, failed: false, label: "Compacting context" },
+    ]);
+    expect(rows([compact("c1", 10, "completed"), cmd, compact("c2", 12, "running")], true)).toEqual(
+      [{ active: true, failed: false, label: "Compacting context" }],
+    );
+    expect(rows([compact("c1", 10, "failed"), compact("c2", 11, "running")])).toEqual([
+      { active: false, failed: true, label: "Context compaction failed" },
+      { active: true, failed: false, label: "Compacting context" },
+    ]);
+  });
+
   it("rewinds the first visible run to thread start after a rewind", () => {
     const checkpoint = {
       runId: "turn-1" as never,

@@ -79,6 +79,34 @@ describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
     },
   );
 
+  it.effect("a side chat in a new fork lists every short command that fits its digest", () => {
+    const parent = Thread.ref("side-digest-parent");
+    const child = Thread.ref("side-digest-child");
+    const side = Thread.ref("side-digest-side");
+    return story(
+      Story.runningTurn(parent, "run every step"),
+      ...Array.from({ length: 257 }, (_, index) =>
+        Story.emit(
+          Provider.commandItem(parent, {
+            id: `side-digest-${index}`,
+            command: `step ${index}`,
+            status: "completed",
+          }),
+        ),
+      ),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, child, { title: "Fork" })),
+      Story.when(Thread.send(child, "keep going")),
+      Story.call(Provider.forkThread, { threadId: child }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(child, "keep going"),
+      // The fork has no finished run yet, so the side chat reads what the fork inherited.
+      Story.when(Thread.fork(child, side, { sideChat: true })),
+      Story.when(Thread.send(side, "side question")),
+      Story.turnStarts(side, /- Command: step 0\n[\s\S]*step 256\n[\s\S]*side question/),
+    );
+  });
+
   it.effect("leaves PR watching on the parent when a thread is forked", () => {
     const parent = Thread.ref("fork-pr-parent");
     const child = Thread.ref("fork-pr-child");

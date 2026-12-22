@@ -6,7 +6,7 @@ import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
 import { defineProject, type TestProjectInlineConfiguration } from "vite-plus/test/config";
 import "vite-plus/test/config";
-import { defineConfig, normalizePath, type Connect, type Plugin } from "vite-plus";
+import { defineConfig, normalizePath, type Connect, type Plugin, type Rolldown } from "vite-plus";
 import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
@@ -19,6 +19,7 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
+import { prebuiltBrotliPlugin } from "./vite/prebuiltBrotli";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -341,27 +342,32 @@ const ON_DEMAND_MODULES = [
   "/@pierre/diffs/dist/components/FileDiff.js",
 ];
 
+/** The chunks a first visit to a thread downloads: each root's chunk and all it statically imports. */
+function coldLoadChunks(bundle: Rolldown.OutputBundle): ReadonlySet<string> {
+  const chunks = Object.values(bundle).filter((output) => output.type === "chunk");
+  const reached = new Set<string>();
+  const visit = (fileName: string) => {
+    if (reached.has(fileName)) return;
+    reached.add(fileName);
+    const chunk = bundle[fileName];
+    if (chunk?.type === "chunk") for (const imported of chunk.imports) visit(imported);
+  };
+  for (const root of COLD_LOAD_ROOT_MODULES) {
+    const chunk = chunks.find((candidate) =>
+      candidate.moduleIds.some((id) => normalizePath(id).endsWith(root)),
+    );
+    if (!chunk) throw new Error(`No chunk contains cold-load root ${root}`);
+    visit(chunk.fileName);
+  }
+  return reached;
+}
+
 function onDemandModuleGuardPlugin(): Plugin {
   return {
     name: "t3code:on-demand-module-guard",
     apply: "build",
     generateBundle(_options, bundle) {
-      const chunks = Object.values(bundle).filter((output) => output.type === "chunk");
-      const roots = COLD_LOAD_ROOT_MODULES.map((root) => {
-        const chunk = chunks.find((candidate) =>
-          candidate.moduleIds.some((id) => normalizePath(id).endsWith(root)),
-        );
-        if (!chunk) this.error(`No chunk contains cold-load root ${root}`);
-        return chunk;
-      });
-      const reached = new Set<string>();
-      const visit = (fileName: string) => {
-        if (reached.has(fileName)) return;
-        reached.add(fileName);
-        const chunk = bundle[fileName];
-        if (chunk?.type === "chunk") for (const imported of chunk.imports) visit(imported);
-      };
-      for (const root of roots) visit(root.fileName);
+      const reached = coldLoadChunks(bundle);
       for (const fileName of reached) {
         const chunk = bundle[fileName];
         if (chunk?.type !== "chunk") continue;
@@ -527,6 +533,7 @@ export default defineConfig(({ command, mode }) => {
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       onDemandModuleGuardPlugin(),
+      prebuiltBrotliPlugin(coldLoadChunks),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
       builtDev

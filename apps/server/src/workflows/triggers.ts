@@ -1,5 +1,6 @@
 // What starts a run by itself. A trigger hands its workflow one value, so a workflow that lists
 // a trigger takes that value as its payload: `Tick` for a schedule, `WebhookRequest` for a hook.
+import { DEFAULT_WEBHOOK_SIGNATURE, ScheduledTaskWebhookSignature } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 
@@ -36,6 +37,7 @@ export interface WebhookTrigger {
   readonly kind: "webhook";
   readonly name: string;
   readonly key: ((request: WebhookRequest) => string | undefined) | undefined;
+  readonly signature: ScheduledTaskWebhookSignature;
 }
 /** New issues or pull requests of a project, which the engine looks for by itself. */
 export interface OpenedTrigger {
@@ -121,17 +123,30 @@ export const daily = (
   };
 };
 
+const decodeSignature = Schema.decodeUnknownSync(ScheduledTaskWebhookSignature);
+
 /**
- * A run for each request to this workflow's hook URL (`t3 workflow hooks` prints it). The run
- * decides what the request means, `stop` included. Two requests for which `key` gives the same
- * text are one run, which is how a sender's retries are told from new deliveries.
+ * A run for each signed request to this workflow's hook URL; `t3 workflow hooks` prints the URL and
+ * the secret. `signature` is for a sender that does not sign as GitHub does. Requests with one body,
+ * or for which `key` gives the same text, are one run, which is how a retry is told from new work.
  */
 export const webhook = (
   name: string,
-  options?: { readonly key?: (request: WebhookRequest) => string | undefined },
+  options?: {
+    readonly key?: (request: WebhookRequest) => string | undefined;
+    readonly signature?: ScheduledTaskWebhookSignature;
+  },
 ): Trigger<WebhookRequest> => {
-  checkOptions(`webhook("${name}")`, options, ["key"]);
-  return { kind: "webhook", name, key: options?.key };
+  checkOptions(`webhook("${name}")`, options, ["key", "signature"]);
+  return {
+    kind: "webhook",
+    name,
+    key: options?.key,
+    signature:
+      options?.signature === undefined
+        ? DEFAULT_WEBHOOK_SIGNATURE
+        : decodeSignature(options.signature),
+  };
 };
 
 /** Refuses two hooks of one name, or two triggers that would fire on the same thing. */

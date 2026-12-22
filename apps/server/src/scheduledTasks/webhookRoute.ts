@@ -94,7 +94,17 @@ export const layer = HttpApiBuilder.group(
       // The relay's delivery id and receive time count only with its signed
       // proof; the URL can also be called directly. The receive time matters
       // for requests the relay held while we were offline.
-      const relay = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
+      const delivery = yield* relayDeliveryProof.verify({ headers, hookId: params.hookId });
+      // The relay holds and redelivers on 503, keeping the delivery id and receive time.
+      if (delivery._tag === "Unavailable") {
+        return json(503, { error: "relay_proof_unavailable" }, "unavailable", {
+          "retry-after": "30",
+        });
+      }
+      const relay =
+        delivery._tag === "Relay"
+          ? Option.some({ deliveryId: delivery.deliveryId, receivedAt: delivery.receivedAt })
+          : Option.none();
       const relayDeliveryId = Option.isSome(relay) ? relay.value.deliveryId : undefined;
       const relayReceivedAt = Option.isSome(relay) ? relay.value.receivedAt : undefined;
 
@@ -118,6 +128,7 @@ export const layer = HttpApiBuilder.group(
               query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
               body: new TextDecoder().decode(body.value),
             },
+            body: body.value,
             ...(relayDeliveryId ? { deliveryId: `relay:${relayDeliveryId}` } : {}),
           })
           .pipe(Effect.result);
@@ -131,6 +142,11 @@ export const layer = HttpApiBuilder.group(
           }
           if (started.failure._tag === "WorkflowHookBusyError") {
             return json(429, { error: "rate_limited" }, "rate_limited", { "retry-after": "60" });
+          }
+          if (started.failure._tag === "WorkflowHookRefusedError") {
+            return started.failure.reason === "signature"
+              ? json(401, { error: "invalid_signature" }, "rejected_signature")
+              : json(410, { error: "delivery_too_old" }, "expired");
           }
           yield* Effect.logWarning("Workflow hook delivery failed", { hookId: params.hookId });
           return json(500, { error: "internal_error" }, "error");

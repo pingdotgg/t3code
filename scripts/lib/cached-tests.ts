@@ -116,7 +116,10 @@ export function cachedTestTasks(
     files.push(file);
   }
   const tasks: Record<string, CachedTestTask> = {};
-  const sorted = [...new Set(files)].sort();
+  const requested = [...new Set(files)];
+  // vp starts ready tasks in descending name order; a shard's request lists its slowest files first.
+  const priority = new Map(requested.map((file, index) => [file, requested.length - index]));
+  const sorted = requested.toSorted();
   const packages = new Map<string, Array<string>>();
   const owners = new Map<string, string>();
   for (const file of sorted) {
@@ -160,7 +163,8 @@ export function cachedTestTasks(
     for (const group of groups) {
       const key = NodeCrypto.createHash("sha256").update(group.join("\0")).digest("hex");
       const cached = !uncached.includes(group[0]!);
-      tasks[`test-cache:${key}`] = {
+      const lead = Math.max(...group.map((file) => priority.get(file) ?? 0));
+      tasks[`test-cache:${String(lead).padStart(6, "0")}:${key}`] = {
         dependsOn: [runTask],
         command: `${cached ? `${includeMarker}=1 ` : ""}${command} ${group.map((file) => `'${NodePath.relative(directory, NodePath.join(root, file)).replaceAll("'", "'\"'\"'")}'`).join(" ")}`,
         ...(directory === root ? {} : { cwd: NodePath.relative(root, directory) }),

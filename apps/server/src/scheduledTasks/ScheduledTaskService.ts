@@ -16,6 +16,7 @@ import {
   type ScheduledTaskListWebhookDeliveriesResult,
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
+  OrchestrationV2ThreadReference,
   type ScheduledTaskWebhookFilter,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
@@ -97,6 +98,7 @@ import {
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import * as ScheduledTaskDispatchHooks from "./ScheduledTaskDispatchHooks.ts";
+import { acceptWebhookBody, rememberWebhookBody, webhookBodyHash } from "./webhookReplay.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -117,6 +119,8 @@ const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
+const UNSIGNED_WEBHOOK =
+  "A webhook task needs a signature check before it can be turned on. Add a signing secret to it.";
 const GATE_TIMEOUT = "60 seconds";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -229,6 +233,9 @@ const decodeScheduleJson = Schema.decodeUnknownEffect(
 const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.workspaceStrategy),
 );
+const decodeCreatedFromJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ThreadReference),
+);
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
@@ -268,6 +275,7 @@ interface ScheduledTaskRow {
   readonly interaction_mode: string;
   readonly created_by: string;
   readonly creation_source: string;
+  readonly created_from_json: string | null;
   readonly created_at: string;
   readonly updated_at: string;
   readonly next_run_at: string | null;
@@ -498,6 +506,9 @@ const decodeRow = Effect.fnUntraced(
       interactionMode: row.interaction_mode,
       createdBy: row.created_by,
       creationSource: row.creation_source,
+      ...(row.created_from_json === null
+        ? {}
+        : { createdFrom: yield* decodeCreatedFromJson(row.created_from_json) }),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       nextRunAt: row.next_run_at,
@@ -737,6 +748,7 @@ export const layer = Layer.effect(
         interaction_mode,
         created_by,
         creation_source,
+        created_from_json,
         created_at,
         updated_at,
         next_run_at,
@@ -783,6 +795,7 @@ export const layer = Layer.effect(
         interaction_mode,
         created_by,
         creation_source,
+        created_from_json,
         created_at,
         updated_at,
         next_run_at,
@@ -861,7 +874,8 @@ export const layer = Layer.effect(
 
     // Run transitions own run-state columns; settings saves must not overwrite them.
     // Check existence in the write so edits cannot undo concurrent deletion.
-    const saveTask = (
+    const encodeTaskJson = (value: unknown) => JSON.stringify(value);
+    const saveTask = Effect.fn("saveTask")(function* (
       task: ScheduledTask,
       requireExisting: boolean,
       expectedGeneration: number | null,
@@ -875,20 +889,21 @@ export const layer = Layer.effect(
         readonly secret: string | null;
         readonly secretChanged: boolean;
       },
-    ) => {
-      const scheduleJson = JSON.stringify(task.schedule);
-      const workspaceStrategyJson = JSON.stringify(task.workspaceStrategy);
-      const modelSelectionJson = JSON.stringify(task.modelSelection);
-      const keptScheduleJson = keptSchedule === null ? null : JSON.stringify(keptSchedule);
+    ) {
+      const scheduleJson = encodeTaskJson(task.schedule);
+      const workspaceStrategyJson = encodeTaskJson(task.workspaceStrategy);
+      const modelSelectionJson = encodeTaskJson(task.modelSelection);
+      const createdFromJson =
+        task.createdFrom === undefined ? null : encodeTaskJson(task.createdFrom);
+      const keptScheduleJson = keptSchedule === null ? null : encodeTaskJson(keptSchedule);
       // Callers (upsert) already hold taskLifecycleLock; Effect Semaphore is non-reentrant.
-      return Effect.gen(function* () {
-        if (
-          requireExisting &&
-          (expectedGeneration === null || liveTaskGenerations.get(task.id) !== expectedGeneration)
-        ) {
-          return yield* taskError("Schedule task not found.", { taskId: task.id });
-        }
-        const rows = yield* sql<{ task_id: string }>`
+      if (
+        requireExisting &&
+        (expectedGeneration === null || liveTaskGenerations.get(task.id) !== expectedGeneration)
+      ) {
+        return yield* taskError("Schedule task not found.", { taskId: task.id });
+      }
+      const rows = yield* sql<{ task_id: string }>`
         INSERT INTO scheduled_tasks (
           task_id,
           title,
@@ -905,6 +920,7 @@ export const layer = Layer.effect(
           interaction_mode,
           created_by,
           creation_source,
+          created_from_json,
           created_at,
           updated_at,
           next_run_at,
@@ -932,6 +948,7 @@ export const layer = Layer.effect(
           ${task.interactionMode},
           ${task.createdBy},
           ${task.creationSource},
+          ${createdFromJson},
           ${task.createdAt},
           ${task.updatedAt},
           ${task.nextRunAt},
@@ -993,23 +1010,23 @@ export const layer = Layer.effect(
           END
         RETURNING task_id
       `.pipe(
-          Effect.mapError((cause) =>
-            taskError("Could not save schedule task.", { taskId: task.id, cause }),
-          ),
-        );
-        if (rows.length === 0) {
-          return yield* taskError("Schedule task not found.", { taskId: task.id });
-        }
-        if (!requireExisting) {
-          liveTaskGenerations.set(task.id, ++nextTaskGeneration);
-        }
-      });
-    };
+        Effect.mapError((cause) =>
+          taskError("Could not save schedule task.", { taskId: task.id, cause }),
+        ),
+      );
+      if (rows.length === 0) {
+        return yield* taskError("Schedule task not found.", { taskId: task.id });
+      }
+      if (!requireExisting) {
+        liveTaskGenerations.set(task.id, ++nextTaskGeneration);
+      }
+    });
 
     const deleteRow = (id: ScheduledTaskId) =>
       sql
         .withTransaction(
           sql`DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${id}`.pipe(
+            Effect.andThen(sql`DELETE FROM mncode_webhook_bodies WHERE scope = ${id}`),
             Effect.andThen(sql`DELETE FROM scheduled_tasks WHERE task_id = ${id}`),
           ),
         )
@@ -1678,9 +1695,13 @@ export const layer = Layer.effect(
                 ? "The task's trigger changed before this delivery ran."
                 : webhookPolicyBlock !== undefined
                   ? webhookPolicyBlock
-                  : !active.enabled
-                    ? "The task was paused before this delivery ran."
-                    : null;
+                  : // Older versions accepted unsigned requests, so check the task then and now.
+                    active.schedule.signature === null ||
+                      (task.schedule.type === "webhook" && task.schedule.signature === null)
+                    ? "The request was accepted without a signature."
+                    : !active.enabled
+                      ? "The task was paused before this delivery ran."
+                      : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
@@ -2472,17 +2493,28 @@ export const layer = Layer.effect(
                     return next;
                   });
                 }
+                const signature =
+                  input.schedule.type !== "webhook"
+                    ? null
+                    : input.schedule.signature === undefined
+                      ? existingTask?.schedule.type === "webhook"
+                        ? existingTask.schedule.signature
+                        : null
+                      : input.schedule.signature;
+                if (input.schedule.type === "webhook" && enabled && signature === null) {
+                  return yield* taskError(UNSIGNED_WEBHOOK, { taskId: id });
+                }
                 const schedule: ScheduledTask["schedule"] =
                   input.schedule.type === "webhook"
                     ? {
                         type: "webhook",
                         signature:
-                          input.schedule.signature == null
+                          signature === null
                             ? null
                             : {
-                                header: input.schedule.signature.header.toLowerCase(),
-                                encoding: input.schedule.signature.encoding,
-                                prefix: input.schedule.signature.prefix,
+                                header: signature.header.toLowerCase(),
+                                encoding: signature.encoding,
+                                prefix: signature.prefix,
                               },
                         maxDeliveryAgeMinutes: input.schedule.maxDeliveryAgeMinutes ?? null,
                         ...(input.schedule.dedupe === undefined
@@ -2514,13 +2546,13 @@ export const layer = Layer.effect(
                 if (input.schedule.type === "webhook") {
                   const existing = existingTask === null ? null : yield* findWebhookCredentials(id);
                   const token = existing?.token ?? (yield* newWebhookToken);
-                  const signature = input.schedule.signature;
+                  const sent = input.schedule.signature;
                   const replay = input.commandId !== undefined && existing?.secret != null;
                   const fromRef =
-                    signature?.secretRef === undefined
+                    sent?.secretRef === undefined
                       ? undefined
                       : yield* secretRequests
-                          .consume({ ref: signature.secretRef, projectId: input.projectId })
+                          .consume({ ref: sent.secretRef, projectId: input.projectId })
                           .pipe(
                             Effect.catch((error) =>
                               replay
@@ -2528,11 +2560,11 @@ export const layer = Layer.effect(
                                 : Effect.fail(taskError(error.message, { taskId: id })),
                             ),
                           );
-                  const provided = signature?.secretRef === undefined ? signature?.secret : fromRef;
-                  const secret = signature == null ? null : (provided ?? existing?.secret ?? null);
+                  const provided = sent?.secretRef === undefined ? sent?.secret : fromRef;
+                  const secret = signature === null ? null : (provided ?? existing?.secret ?? null);
                   const secretChanged =
-                    signature == null || provided !== undefined || existing === null;
-                  if (signature != null && secret === null) {
+                    signature === null || provided !== undefined || existing === null;
+                  if (signature !== null && secret === null) {
                     return yield* taskError("A webhook signature check needs a signing secret.", {
                       taskId: id,
                     });
@@ -2543,6 +2575,7 @@ export const layer = Layer.effect(
                 }
                 const gateScript =
                   input.gateScript === undefined ? existingTask?.gateScript : input.gateScript;
+                const { createdFrom } = existingTask ?? initial ?? input;
                 const task: ScheduledTask = {
                   id,
                   title: input.title,
@@ -2560,6 +2593,7 @@ export const layer = Layer.effect(
                   createdBy:
                     existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
                   creationSource: input.creationSource ?? "web",
+                  ...(createdFrom === undefined ? {} : { createdFrom }),
                   createdAt: existingTask?.createdAt ?? iso(now),
                   updatedAt: iso(now),
                   nextRunAt: scheduleUnchanged
@@ -2632,6 +2666,13 @@ export const layer = Layer.effect(
                   webhookPolicyBlock !== undefined
                 ) {
                   return yield* taskError(webhookPolicyBlock, { taskId: input.id });
+                }
+                if (
+                  input.enabled &&
+                  existing.schedule.type === "webhook" &&
+                  existing.schedule.signature === null
+                ) {
+                  return yield* taskError(UNSIGNED_WEBHOOK, { taskId: input.id });
                 }
                 const modeDenial =
                   input.enabled && existing.threadId === null
@@ -2810,6 +2851,7 @@ export const layer = Layer.effect(
                   yield* sql`
                     DELETE FROM scheduled_task_webhook_deliveries WHERE task_id = ${task_id}
                   `;
+                  yield* sql`DELETE FROM mncode_webhook_bodies WHERE scope = ${task_id}`;
                 }
                 return deletedRows.length > 0;
               }),
@@ -3385,36 +3427,42 @@ export const layer = Layer.effect(
               receivedAt: iso(receivedAt),
               request,
               outcome,
-              signatureVerified: details.signatureVerified ?? false,
+              signatureVerified: details.signatureVerified ?? true,
               missing: details.missing ?? [],
               renderedPrompt: details.renderedPrompt ?? null,
               ...(details.error === undefined ? {} : { error: details.error }),
             });
 
-          const signature = schedule.signature;
-          if (signature !== null) {
-            const verified =
-              row.webhook_secret !== null &&
-              (yield* verifyWebhookSignature({
-                signature,
-                secret: row.webhook_secret,
-                headers: request.headers,
-                body: request.body,
-              }).pipe(Effect.provideService(Mac.Mac, mac)));
-            if (!verified) {
-              // Throttle rejection log writes without letting unsigned floods starve signed deliveries.
-              const rejectionSlot = yield* takeRateSlot(
-                task.id,
-                DateTime.toEpochMillis(now),
-                webhookRejectedRateWindows,
-              );
-              if (rejectionSlot === "allowed") {
-                yield* log("rejected_signature");
-              }
-              yield* observe("rejected_signature");
-              return { _tag: "rejected_signature" as const };
+          // A task saved before signatures were required has none, so no request can start it.
+          const verified =
+            schedule.signature !== null &&
+            row.webhook_secret !== null &&
+            (yield* verifyWebhookSignature({
+              signature: schedule.signature,
+              secret: row.webhook_secret,
+              headers: request.headers,
+              body: request.body,
+            }).pipe(Effect.provideService(Mac.Mac, mac)));
+          if (!verified) {
+            // Throttle rejection log writes without letting unsigned floods starve signed deliveries.
+            const rejectionSlot = yield* takeRateSlot(
+              task.id,
+              DateTime.toEpochMillis(now),
+              webhookRejectedRateWindows,
+            );
+            if (rejectionSlot === "allowed") {
+              yield* log("rejected_signature", { signatureVerified: false });
             }
+            yield* observe("rejected_signature");
+            return yield* releaseClaim({ _tag: "rejected_signature" as const });
           }
+          const bodyHash = webhookBodyHash(request.body);
+          const seen = yield* rememberWebhookBody({
+            scope: task.id,
+            bodyHash,
+            now: DateTime.toEpochMillis(now),
+            acceptedBy: null,
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(dedupeError));
           if (!task.enabled) {
             if (yield* takeFilteredLogSlot(task.id, DateTime.toEpochMillis(now))) {
               yield* log("disabled");
@@ -3424,12 +3472,13 @@ export const layer = Layer.effect(
           }
           const maxAgeMinutes = schedule.maxDeliveryAgeMinutes ?? null;
           if (
-            maxAgeMinutes !== null &&
-            DateTime.toEpochMillis(now) - DateTime.toEpochMillis(receivedAt) >
-              maxAgeMinutes * 60_000
+            (seen.stale && seen.acceptedBy === null) ||
+            (maxAgeMinutes !== null &&
+              DateTime.toEpochMillis(now) - DateTime.toEpochMillis(receivedAt) >
+                maxAgeMinutes * 60_000)
           ) {
             if (yield* takeFilteredLogSlot(task.id, DateTime.toEpochMillis(now))) {
-              yield* log("expired", { signatureVerified: signature !== null });
+              yield* log("expired");
             }
             yield* observe("expired");
             return { _tag: "expired" as const };
@@ -3437,9 +3486,12 @@ export const layer = Layer.effect(
 
           const failedFilter = findFailedWebhookFilter(schedule.filters ?? [], request);
           if (failedFilter !== null) {
+            yield* acceptWebhookBody(task.id, bodyHash, deliveryId).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+              Effect.mapError(dedupeError),
+            );
             if (yield* takeFilteredLogSlot(task.id, DateTime.toEpochMillis(now))) {
               yield* log("filtered", {
-                signatureVerified: signature !== null,
                 error: describeFailedWebhookFilter(failedFilter),
               });
             }
@@ -3501,6 +3553,7 @@ export const layer = Layer.effect(
                     const outcome = yield* acceptWebhookDedupe(
                       task,
                       request,
+                      bodyHash,
                       deliveryId,
                       DateTime.toEpochMillis(now),
                       reserve,
@@ -3514,9 +3567,7 @@ export const layer = Layer.effect(
                       (outcome === "duplicate" &&
                         (yield* takeDedupeLogSlot(task.id, DateTime.toEpochMillis(now))))
                     )
-                      yield* log(outcome === "pending" ? "accepted" : outcome, {
-                        signatureVerified: signature !== null,
-                      });
+                      yield* log(outcome === "pending" ? "accepted" : outcome);
                     return outcome;
                   }),
                 );
@@ -3547,7 +3598,6 @@ export const layer = Layer.effect(
           // it is free.
           if (rendered.prompt.trim().length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
             yield* log("dispatch_failed", {
-              signatureVerified: signature !== null,
               missing: rendered.missing,
               renderedPrompt: rendered.prompt,
               error: PROMPT_TOO_LONG,
@@ -3588,16 +3638,16 @@ export const layer = Layer.effect(
               const outcome = yield* acceptImmediateWebhookDedupe(
                 task,
                 request,
+                bodyHash,
                 deliveryId,
                 DateTime.toEpochMillis(now),
                 reserveImmediate,
               ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
               if (outcome === "duplicate") {
                 if (yield* takeDedupeLogSlot(task.id, DateTime.toEpochMillis(now)))
-                  yield* log("duplicate", { signatureVerified: signature !== null });
+                  yield* log("duplicate");
               } else
                 yield* log("accepted", {
-                  signatureVerified: signature !== null,
                   missing: rendered.missing,
                   renderedPrompt: rendered.prompt,
                 });

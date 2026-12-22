@@ -195,6 +195,9 @@ const SERVER_GIT_CONFIG = [
   ["safe.bareRepository", "explicit"],
   ["maintenance.auto", "false"],
   ["gc.auto", "0"],
+  // A fetch checks the HEAD of every worktree, and up to Git 2.43 it fails at one that is still
+  // being made. Git before 2.41 ignores this setting.
+  ["fetch.hideRefs", "worktrees"],
 ] as const;
 
 export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>

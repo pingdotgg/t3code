@@ -16,6 +16,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
@@ -88,6 +89,13 @@ export const ScheduledTaskWebhookSignature = Schema.Struct(
   ScheduledTaskWebhookSignatureFields,
 ).annotate({ description: "HMAC-SHA256 check on the raw body." });
 export type ScheduledTaskWebhookSignature = typeof ScheduledTaskWebhookSignature.Type;
+
+/** How GitHub signs, which most senders with a secret of your choosing copy. */
+export const DEFAULT_WEBHOOK_SIGNATURE: ScheduledTaskWebhookSignature = {
+  header: "x-hub-signature-256",
+  encoding: "hex",
+  prefix: "sha256=",
+};
 
 /** Matches how long the relay holds a request for an offline environment. */
 export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
@@ -208,7 +216,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
       }),
     ),
   ).annotate({
-    description: "Omit for URL token only.",
+    description: "Required to enable the task. Omitted: keep stored.",
   }),
   maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),
@@ -295,6 +303,8 @@ export const ScheduledTask = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
+  /** The thread whose agent scheduled it, when a person did not. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   nextRunAt: Schema.NullOr(IsoDateTime),
@@ -363,6 +373,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Kept from the save that creates the task; later saves do not change it. */
+  createdFrom: Schema.optional(OrchestrationV2ThreadReference),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

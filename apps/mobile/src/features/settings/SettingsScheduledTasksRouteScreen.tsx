@@ -41,6 +41,8 @@ import {
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   webhookFilterDraftsChanged,
+  isWebhookSignatureIncomplete,
+  type WebhookSignatureDraft,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -71,6 +73,7 @@ import {
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
@@ -305,6 +308,69 @@ function SelectRow(props: {
         />
       </Pressable>
     </Menu>
+  );
+}
+
+function WebhookSignatureRows(props: {
+  readonly draft: WebhookSignatureDraft;
+  readonly hasSecret: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (patch: Partial<WebhookSignatureDraft>) => void;
+}) {
+  const gt = useGT();
+  const { signature } = props.draft;
+  return (
+    <>
+      <FormField
+        label={gt`Signature header`}
+        value={signature.header}
+        placeholder="x-hub-signature-256"
+        disabled={props.disabled}
+        borderTop
+        onChange={(header) => props.onChange({ signature: { ...signature, header } })}
+      />
+      <FormField
+        label={gt`Prefix`}
+        value={signature.prefix}
+        placeholder={gt`None`}
+        disabled={props.disabled}
+        borderTop
+        onChange={(prefix) => props.onChange({ signature: { ...signature, prefix } })}
+      />
+      <SelectRow
+        label={gt`Encoding`}
+        value={signature.encoding}
+        borderTop
+        actions={(["hex", "base64"] as const).map((encoding) => ({
+          id: encoding,
+          title: encoding,
+          state: encoding === signature.encoding ? ("on" as const) : undefined,
+        }))}
+        onSelect={(encoding) => {
+          if (props.disabled || (encoding !== "hex" && encoding !== "base64")) return;
+          props.onChange({ signature: { ...signature, encoding } });
+        }}
+      />
+      <View className="gap-2 border-t border-border-subtle px-4 py-3">
+        <Text className="text-sm text-foreground-muted">
+          <T>Signing secret</T>
+        </Text>
+        <SecretTextInput
+          accessibilityLabel={gt`Signing secret`}
+          value={props.draft.signatureSecret}
+          placeholder={props.hasSecret ? gt`Unchanged` : gt`Shared secret`}
+          editable={!props.disabled}
+          onChangeText={(signatureSecret) => props.onChange({ signatureSecret })}
+          onSubmitEditing={() => {}}
+        />
+        <Text className="text-sm text-foreground-muted">
+          <T>
+            Runs only requests signed with HMAC-SHA256 of the body. Each body runs once, so include
+            an ID or a time in it.
+          </T>
+        </Text>
+      </View>
+    </>
   );
 }
 
@@ -852,13 +918,7 @@ function TaskForm({
       draft.task?.schedule.type,
       liveTask?.schedule.type,
     );
-    // Preserve signatures edited on other clients by sending the task's current value.
-    const schedule = scheduleFromDraft(
-      draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
-        ? { ...draft.schedule, signature: liveTask.schedule.signature }
-        : draft.schedule,
-      sendWebhookSettings,
-    );
+    const schedule = scheduleFromDraft(draft.schedule, sendWebhookSettings, liveTask?.schedule);
     if (
       draft.schedule.mode === "webhook" &&
       parseMaxDeliveryAge(draft.schedule.maxDeliveryAgeMinutes) === undefined
@@ -892,6 +952,10 @@ function TaskForm({
         gt`Invalid webhook settings`,
         gt`Each dedupe key must contain a valid request placeholder. The coalesce window must be whole seconds from 10 to 3600, or blank.`,
       );
+      return;
+    }
+    if (schedule !== null && isWebhookSignatureIncomplete(schedule, liveTask)) {
+      Dialog.alert(gt`Signing secret is required`, gt`Enter the signature header and secret.`);
       return;
     }
     if (
@@ -1413,8 +1477,20 @@ function TaskForm({
                     ? (tasks.data.tasks.find((task) => task.id === draft.task?.id) ?? null)
                     : draft.task
                 }
-                signatureConfigured={draft.schedule.signature !== null}
                 disabled={!canOperate || saving || environmentUnavailable}
+              />
+              <WebhookSignatureRows
+                draft={draft.schedule}
+                hasSecret={
+                  draft.task?.schedule.type === "webhook" && draft.task.webhook?.hasSecret === true
+                }
+                disabled={saving}
+                onChange={(patch) =>
+                  setDraft((current) => ({
+                    ...current,
+                    schedule: { ...current.schedule, ...patch },
+                  }))
+                }
               />
               <FormField
                 label={gt`Skip requests older than (minutes)`}
@@ -1576,12 +1652,10 @@ function TaskForm({
 function WebhookScheduleDetails({
   environmentId,
   task,
-  signatureConfigured,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly signatureConfigured: boolean;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
@@ -1654,11 +1728,6 @@ function WebhookScheduleDetails({
           />
         </>
       )}
-      {signatureConfigured ? (
-        <Text className="text-sm text-foreground-muted">
-          <T>Signature check configured on desktop/web.</T>
-        </Text>
-      ) : null}
     </View>
   );
 }

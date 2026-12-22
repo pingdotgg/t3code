@@ -9,6 +9,7 @@ import {
   type ProviderInstanceId,
   type ProviderInteractionMode,
   type OrchestrationV2LinkedSender,
+  type OrchestrationV2ThreadReference,
   type RuntimeMode,
   type StretchInitiator,
   type ThreadId,
@@ -192,6 +193,12 @@ export interface McpInvocationScope {
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
+
+/** The thread whose agent is calling: one here, or a linked environment's calling through its link. */
+export const callerThread = (
+  scope: Pick<McpInvocationScope, "thread" | "client">,
+): OrchestrationV2ThreadReference | undefined =>
+  scope.thread === undefined ? scope.client?.senderThread : { threadId: scope.thread.threadId };
 
 /**
  * mncode renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so

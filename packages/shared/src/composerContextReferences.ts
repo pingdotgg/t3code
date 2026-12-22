@@ -369,9 +369,13 @@ function formatComposerContextProviderMarker(
 }
 
 // Escape envelope tags so payload text cannot close the envelope and forge records.
+// `.`, `:` and `-` continue a tag name, so `<Context.Provider>` and `<context-menu>` stay as written.
 function escapeComposerContextPayloadText(text: string): string {
   return text.replace(
-    new RegExp(String.raw`<(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`, "gi"),
+    new RegExp(
+      String.raw`<(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})(?![\w.:-]))`,
+      "gi",
+    ),
     "&lt;",
   );
 }

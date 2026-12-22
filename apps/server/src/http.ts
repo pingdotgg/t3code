@@ -574,6 +574,8 @@ interface ImmutableAsset {
   readonly size: number;
   readonly contentType: string;
   readonly read: Effect.Effect<Uint8Array, PlatformError.PlatformError>;
+  /** The build's own Brotli copy: far smaller than what is quick enough to encode per request. */
+  readonly prebuiltBrotli: Effect.Effect<Uint8Array, PlatformError.PlatformError>;
 }
 
 // The static route marks GET bodies of hashed build assets here. Compression is negotiated
@@ -594,7 +596,7 @@ const withImmutableAssetCache = (
     if (cached !== undefined) {
       return Effect.succeed(encodedResponse(response, algorithm, cached, asset.contentType));
     }
-    return asset.read.pipe(
+    const compressNow = asset.read.pipe(
       Effect.flatMap((bytes) =>
         compression
           .compressResponse(
@@ -616,6 +618,14 @@ const withImmutableAssetCache = (
           ),
       ),
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
+    );
+    if (algorithm !== "br") return compressNow;
+    return asset.prebuiltBrotli.pipe(
+      Effect.map((bytes) => {
+        asset.encodings.set(algorithm, bytes);
+        return encodedResponse(response, algorithm, bytes, asset.contentType);
+      }),
+      Effect.catch(() => compressNow),
     );
   },
 });
@@ -1480,6 +1490,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+    const fileSystem = yield* FileSystem.FileSystem;
     // The ETag names the file version, so a replaced file is compressed again. HEAD is left
     // out because its body is never read.
     const cacheEncodings = (
@@ -1499,11 +1510,11 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
         size,
         contentType,
         read,
+        prebuiltBrotli: fileSystem.readFile(`${filePath}.br`),
       });
       return response;
     };
     if (opened.file === null && request.method !== "HEAD") {
-      const fileSystem = yield* FileSystem.FileSystem;
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.
       const bytes = yield* fileSystem.readFile(filePath);
       const info = yield* fileSystem.stat(filePath);

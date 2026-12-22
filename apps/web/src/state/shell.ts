@@ -143,6 +143,13 @@ export function expectsPrimaryEnvironment(): boolean {
   return !isHostedStaticApp() && !isLocalEnvironmentDisabled();
 }
 
+/** True when a machine could not send its projects, so waiting for all of them may never end. */
+export const anyShellFailedAtom = Atom.make((get) =>
+  [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].some((environmentId) =>
+    Option.isSome(get(environmentShell.stateValueAtom(environmentId)).error),
+  ),
+).pipe(Atom.withLabel("web-any-shell-failed"));
+
 export const allReachableShellsLiveAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
   if (!catalogIsComplete(catalog, expectsPrimaryEnvironment())) return false;

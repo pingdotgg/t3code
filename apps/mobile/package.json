@@ -48,8 +48,7 @@
     "generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-uniwind-themes.mts",
     "generate:highlights": "node scripts/generate-highlights.mts",
     "generate:nitro": "cd modules/t3-highlights && nitrogen",
-    "eas-build-on-success": "node scripts/upload-sourcemaps.mts build",
-    "test": "vp test run --project unit --project react"
+    "eas-build-on-success": "node scripts/upload-sourcemaps.mts build"
   },
   "dependencies": {
     "@effect/atom-react": "catalog:",
@@ -117,7 +116,7 @@
     "expo-video": "58.0.14",
     "expo-web-browser": "~58.1.0",
     "expo-widgets": "58.0.29",
-    "gt-react-native": "12.0.0-samsara.21",
+    "gt-react-native": "12.0.0",
     "pele": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
@@ -136,14 +135,14 @@
     "react-native-worklets": "0.14.0",
     "remark-gfm": "catalog:",
     "remark-parse": "catalog:",
-    "tailwind-merge": "^3.5.0",
+    "tailwind-merge": "^3.7.3",
     "unified": "catalog:",
     "uniwind": "1.13.2"
   },
   "devDependencies": {
     "@babel/core": "^7.29.7",
     "@effect/vitest": "catalog:",
-    "@generaltranslation/compiler": "12.0.0-samsara.21",
+    "@generaltranslation/compiler": "12.0.0",
     "@pierre/highlights": "catalog:",
     "@pierre/trees": "catalog:",
     "@types/mdast": "^4.0.4",
@@ -151,7 +150,7 @@
     "@types/react-dom": "catalog:",
     "aws4fetch": "1.0.20",
     "babel-preset-expo": "~58.0.26",
-    "gt": "12.0.0-samsara.21",
+    "gt": "12.0.0",
     "jsdom": "^30.0.1",
     "nitrogen": "0.37.2",
     "tailwindcss": "^4.0.0"

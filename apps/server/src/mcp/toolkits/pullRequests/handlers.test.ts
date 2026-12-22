@@ -1200,6 +1200,63 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("does not pass off unsearched PRs as matches on a host without text search", () =>
+      Effect.gen(function* () {
+        const listWith = Effect.fn(function* (searchesOnHost: boolean) {
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            pullRequests: {
+              list: () =>
+                Effect.succeed({
+                  viewers: {},
+                  providers: [
+                    {
+                      host: "dev.azure.com",
+                      kind: SourceControlProviderKind.make("azure-devops"),
+                      searchesOnHost,
+                      actions: [],
+                      projectCount: 1,
+                      configured: true,
+                      detail: null,
+                    },
+                  ],
+                  entries: [
+                    {
+                      provider: SourceControlProviderKind.make("azure-devops"),
+                      host: "dev.azure.com",
+                      projectId: branchThread.projectId,
+                      projectTitle: "Project",
+                      repository: "org/project/repo",
+                      number: 7,
+                      title: "Unrelated change",
+                      url: "https://dev.azure.com/org/project/_git/repo/pullrequest/7",
+                      author: null,
+                      headBranch: "unrelated",
+                      baseBranch: "main",
+                      state: "open",
+                      isDraft: false,
+                      mergeability: "unknown",
+                      additions: 0,
+                      deletions: 0,
+                      createdAt: "2026-11-01T00:00:00Z",
+                      updatedAt: "2026-11-01T00:00:00Z",
+                      viewerReviewRequested: false,
+                      labels: [],
+                    },
+                  ],
+                  errors: [],
+                  truncated: true,
+                  nextCursors: {},
+                }),
+            },
+          });
+          return yield* harness.call("pull_request_list", { query: "TICKET-4711", limit: 1 });
+        });
+        // Dropping the row or saying the host did not search both satisfy this.
+        expect(yield* listWith(false)).not.toEqual(yield* listWith(true));
+      }),
+    );
+
     it.effect("reads the PR this thread opened before status sync reports it", () =>
       Effect.gen(function* () {
         const asked: Array<PullRequestRef> = [];

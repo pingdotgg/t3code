@@ -409,7 +409,7 @@ const hooksCommand = Command.make("hooks", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List the URL paths that start runs. Each holds its hook's secret; add the server's origin.",
+    "List the URL paths that start runs and the secret that signs each request body. Add the server's origin to a path.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -419,6 +419,9 @@ const hooksCommand = Command.make("hooks", {
         if (flags.json) return yield* printJson(hooks);
         for (const hook of hooks) {
           yield* Console.log(`${hook.workflow}  ${hook.name}  ${hook.path}`);
+          yield* Console.log(
+            `  ${hook.signature.header}: ${hook.signature.prefix}<${hook.signature.encoding} HMAC-SHA256>  secret ${hook.secret}`,
+          );
         }
       }),
     ).pipe(reportThreadErrors),

@@ -8,6 +8,8 @@
     ".": {
       // Keep vendored reference repositories outside the root project.
       "project": ["*.{js,mjs,cjs,ts,mts,cts}", ".github/**/*.cjs"],
+      // scripts/verify-tla.ts and TlaConformance.test.ts run its binary by path.
+      "ignoreDependencies": ["everystate"],
       "entry": [
         // CodeRabbit loads its configuration by filename.
         ".coderabbit.config.ts",

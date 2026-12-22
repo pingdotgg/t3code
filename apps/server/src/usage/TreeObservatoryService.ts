@@ -94,12 +94,25 @@ const makeRateEntry = (
 
 // Fallback pricing used when SQLite rollup runs without a live LiteLLM rate table fetch.
 const FALLBACK_RATE_TABLE: RateTable = parseRateTable({
-  "claude-opus-4-6": makeRateEntry(15, 75, 1.5, 18.75),
-  "claude-opus-4-5": makeRateEntry(15, 75, 1.5, 18.75),
+  "claude-fable-5-2": makeRateEntry(8, 40, 0.2, 10),
+  "claude-fable-5-1": makeRateEntry(10, 50, 0.25, 12.5),
+  "claude-fable-5": makeRateEntry(10, 50, 1, 12.5),
+  "claude-opus-5-6": makeRateEntry(4, 20, 0.2, 5),
+  "claude-opus-5-5": makeRateEntry(4, 20, 0.2, 5),
+  "claude-opus-5": makeRateEntry(5, 25, 0.5, 6.25),
+  "claude-opus-4-8": makeRateEntry(5, 25, 0.5, 6.25),
+  "claude-opus-4-7": makeRateEntry(5, 25, 0.5, 6.25),
+  "claude-opus-4-6": makeRateEntry(5, 25, 0.5, 6.25),
+  "claude-opus-4-5": makeRateEntry(5, 25, 0.5, 6.25),
+  "claude-sonnet-5-6": makeRateEntry(2, 10, 0.1, 2.5),
+  "claude-sonnet-5-5": makeRateEntry(2, 10, 0.1, 2.5),
+  "claude-sonnet-5": makeRateEntry(2, 10, 0.2, 2.5),
   "claude-sonnet-4-6": makeRateEntry(3, 15, 0.3, 3.75),
   "claude-sonnet-4-5": makeRateEntry(3, 15, 0.3, 3.75),
   "claude-3-5-sonnet": makeRateEntry(3, 15, 0.3, 3.75),
-  "claude-haiku-4-5": makeRateEntry(0.8, 4, 0.08, 1),
+  // A turn's total does not say how long each prompt was, so this is the rate up to 100,000 tokens.
+  "claude-haiku-5-5": makeRateEntry(0.1, 0.5, 0.01, 0.125),
+  "claude-haiku-4-5": makeRateEntry(1, 5, 0.1, 1.25),
   "claude-3-5-haiku": makeRateEntry(0.8, 4, 0.08, 1),
   "gpt-5": makeRateEntry(1.25, 10, 0.125, 1.25),
   "gpt-5.4": makeRateEntry(2.5, 15, 0.25, 2.5),

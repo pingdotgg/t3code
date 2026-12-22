@@ -3,6 +3,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  isWebhookSignatureIncomplete,
+  webhookSignatureDraft,
+  webhookSignatureInput,
+} from "@t3tools/client-runtime/scheduled-task-webhook";
 import type {
   BotRoutineSummary,
   BotWithLiveState,
@@ -24,6 +29,7 @@ import { Chip } from "../../../components/ui/Chip";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ErrorBanner } from "../../../components/ui/ErrorBanner";
 import { ListSection } from "../../../components/ui/ListSection";
+import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../../components/ui/SegmentedControl";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
@@ -88,6 +94,7 @@ export function BotRoutinesSection(props: {
   const [fixedTime, setFixedTime] = useState("09:00");
   const [fixedWeekdays, setFixedWeekdays] = useState<ReadonlyArray<number> | undefined>(undefined);
   const [onceIso, setOnceIso] = useState("");
+  const [webhookSignature, setWebhookSignature] = useState(() => webhookSignatureDraft(null));
   const [enabled, setEnabled] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<ScheduledTaskId | null>(null);
@@ -97,6 +104,8 @@ export function BotRoutinesSection(props: {
     projectId && availableProjects.some((p) => p.id === projectId)
       ? projectId
       : (availableProjects[0]?.id ?? null);
+
+  const editingTask = routines.find((r) => r.scheduledTaskId === editingTaskId)?.task;
 
   const resetForm = () => {
     setEditingTaskId(null);
@@ -108,6 +117,7 @@ export function BotRoutinesSection(props: {
     setFixedTime("09:00");
     setFixedWeekdays(undefined);
     setOnceIso("");
+    setWebhookSignature(webhookSignatureDraft(null));
     setEnabled(true);
     setErrorMessage(null);
   };
@@ -133,11 +143,19 @@ export function BotRoutinesSection(props: {
     } else {
       setFixedWeekdays(undefined);
     }
+    setWebhookSignature(
+      webhookSignatureDraft(schedule.type === "webhook" ? schedule.signature : null),
+    );
     setErrorMessage(null);
   };
 
   const buildSchedule = (): ScheduledTaskUpsertSchedule | null => {
-    if (scheduleKind === "webhook") return { type: "webhook" };
+    if (scheduleKind === "webhook") {
+      return {
+        type: "webhook",
+        signature: webhookSignatureInput(webhookSignature, editingTask?.schedule),
+      };
+    }
     if (scheduleKind === "interval") {
       const parsed = Number.parseInt(intervalMinutes.trim(), 10);
       if (!Number.isFinite(parsed) || parsed < 1) return null;
@@ -166,6 +184,10 @@ export function BotRoutinesSection(props: {
       return;
     }
     if (title.trim().length === 0 || prompt.trim().length === 0) return;
+    if (isWebhookSignatureIncomplete(schedule, editingTask)) {
+      setErrorMessage(gt`Enter the signature header and secret.`);
+      return;
+    }
     setSaving(true);
     setErrorMessage(null);
     const result = await upsertRoutine({
@@ -198,7 +220,7 @@ export function BotRoutinesSection(props: {
     const { schedule } = routine.task;
     const upsertSchedule: ScheduledTaskUpsertSchedule =
       schedule.type === "webhook"
-        ? { type: "webhook" }
+        ? { type: "webhook", signature: schedule.signature }
         : schedule.type === "interval"
           ? { type: "interval", everyMs: schedule.everyMs }
           : schedule.type === "fixed_time"
@@ -415,7 +437,39 @@ export function BotRoutinesSection(props: {
               className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
               placeholderTextColor="#888888"
             />
-          ) : null}
+          ) : (
+            <>
+              <TextInput
+                accessibilityLabel={gt`Signature header`}
+                value={webhookSignature.signature.header}
+                onChangeText={(header) =>
+                  setWebhookSignature((current) => ({
+                    ...current,
+                    signature: { ...current.signature, header },
+                  }))
+                }
+                placeholder={gt`Signature header`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
+                placeholderTextColor="#888888"
+              />
+              <SecretTextInput
+                accessibilityLabel={gt`Signing secret`}
+                value={webhookSignature.signatureSecret}
+                placeholder={
+                  editingTask?.schedule.type === "webhook" && editingTask.webhook?.hasSecret
+                    ? gt`Unchanged`
+                    : gt`Signing secret`
+                }
+                editable={!saving}
+                onChangeText={(signatureSecret) =>
+                  setWebhookSignature((current) => ({ ...current, signatureSecret }))
+                }
+                onSubmitEditing={() => {}}
+              />
+            </>
+          )}
 
           {availableProjects.length > 0 ? (
             <View className="gap-1.5">

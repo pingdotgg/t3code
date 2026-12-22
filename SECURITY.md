@@ -1,7 +1,10 @@
 # Security
 
-Report vulnerabilities to [security@t3.codes](mailto:security@t3.codes). The
-[security policy](.github/SECURITY.md) covers disclosure and safe harbor.
+Report vulnerabilities privately through
+[GitHub's advisory form](https://github.com/mneves75/mncode/security/advisories/new).
+The [security policy](.github/SECURITY.md) says what to include. For a lost device
+or a leaked credential, follow the
+[runbook](docs/operations/06_lost-device-or-leaked-credential.md).
 
 The rest of this file is for agents and maintainers auditing mncode or triaging
 reports. It defines who is trusted with what, which boundaries a real finding
@@ -23,21 +26,21 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 
 ## Principals
 
-| Principal                                                                                         | How it gets in                                                           | What it may do                                                                                                                                                                                                           |
-| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Anyone who reaches the port                                                                       | Network                                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
-| Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, OpenConnect device) | Pairing, token exchange, Connect mint                                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
-| Narrow client                                                                                     | Pairing link with explicit scopes                                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
-| MCP client (outside agent, subject `mcp-client`)                                                  | OAuth on `/mcp`                                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
-| Linked environment (peer link)                                                                    | OAuth client `t3code-peer-link`                                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
-| Agent run by mncode                                                                               | Thread's runtime mode and thread credential                              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
-| Guest link                                                                                        | HMAC token for one share                                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
-| Signed asset URL                                                                                  | Minted with `filesystem:read`                                            | One file, by device and inode identity, until it expires.                                                                                                                                                                |
-| Webhook sender                                                                                    | A task's webhook URL, plus its signing secret when the task requires one | Start that one task's run with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                                                                    |
-| OpenConnect relay                                                                                 | Environment link                                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
-| Machine asking to join (host request)                                                             | `t3 connect --for`, proofs signed by its environment key                 | File, poll and cancel its own request. It becomes a linked environment only after someone signed in with the addressed, verified email approves its exact key. It never receives an account credential.                  |
-| Managed policy                                                                                    | Admin-deployed file, read at startup                                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
-| Preview pages, HTML renders, file previews, agent output                                          | Rendered by clients                                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
+| Principal                                                                                         | How it gets in                                           | What it may do                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Anyone who reaches the port                                                                       | Network                                                  | Read the environment descriptor, pair with a valid one-time credential, run OAuth flows. Nothing else.                                                                                                                   |
+| Full-scope client (desktop, paired browser or phone, `t3 auth session issue`, OpenConnect device) | Pairing, token exchange, Connect mint                    | Everything the server's OS user can do. This is the default grant.                                                                                                                                                       |
+| Narrow client                                                                                     | Pairing link with explicit scopes                        | Only the RPCs and routes its scopes allow. Can never widen its own grant.                                                                                                                                                |
+| MCP client (outside agent, subject `mcp-client`)                                                  | OAuth on `/mcp`                                          | Only `/mcp`, within a read-only grant or a runtime-mode ceiling. Every other route rejects it.                                                                                                                           |
+| Linked environment (peer link)                                                                    | OAuth client `t3code-peer-link`                          | Work it starts carries its `linkOrigin` and never exceeds the access it was paired with. A thread moved here arrives the same way; only a user of this environment can adopt it, which lifts that limit for that thread. |
+| Agent run by mncode                                                                               | Thread's runtime mode and thread credential              | Within its runtime mode, managed policy, and the MCP access declared per tool.                                                                                                                                           |
+| Guest link                                                                                        | HMAC token for one share                                 | Read one thread and propose messages. Never a session; no RPC, WebSocket, or MCP path accepts it.                                                                                                                        |
+| Signed asset URL                                                                                  | Minted with `filesystem:read`                            | Until it expires: one file, or one workspace page with the styles, scripts, images, media and fonts in its folder. A media file opened by its absolute path is also pinned to that file's device and inode.              |
+| Webhook sender                                                                                    | A task's or a workflow hook's URL and its signing secret | Start that one task's or workflow's run, once for each signed body, with content of its choosing. Nothing in the request is trusted beyond the signature check.                                                          |
+| OpenConnect relay                                                                                 | Environment link                                         | Trusted broker for mint requests. It never sees environment session tokens. With `requireConnectDeviceApproval` on, a new device key also needs approval from someone with `access:write`.                               |
+| Machine asking to join (host request)                                                             | `t3 connect --for`, proofs signed by its environment key | File, poll and cancel its own request. It becomes a linked environment only after someone signed in with the addressed, verified email approves its exact key. It never receives an account credential.                  |
+| Managed policy                                                                                    | Admin-deployed file, read at startup                     | Ceilings and locks the server enforces for every client.                                                                                                                                                                 |
+| Preview pages, HTML renders, file previews, agent output                                          | Rendered by clients                                      | Untrusted content. It must never run script in the app's origin or reach Electron IPC or Node.                                                                                                                           |
 
 ## A real finding crosses one of these
 
@@ -86,9 +89,11 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   all others" removes them.
 - `filesystem:read` reads anything the server's OS user can read, including
   paths outside projects.
-- Plain HTTP on a LAN or tailnet is the user's choice. `t3 serve` warns when
-  advertising a non-loopback HTTP address. The iOS app allows arbitrary loads so
-  it can reach these addresses.
+- Plain HTTP on a LAN or tailnet. T3 Connect devices use it when they can reach
+  the host on a private network, unless `T3CODE_HOST` keeps the server on
+  loopback. DPoP protects their credentials there, not the traffic. `t3 serve`
+  warns when advertising a non-loopback HTTP address. The iOS app allows
+  arbitrary loads so it can reach these addresses.
 - `access-control-allow-origin: *` on the environment API. Auth is a bearer
   header, so the wildcard grants nothing a caller without a token lacks.
 - Rendered Markdown loads remote images and media from the host its author
@@ -102,15 +107,23 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   within the agent's mode is the provider's concern; one that lets it act above
   that mode is in scope (see 3).
 - A compromised relay signing key can mint for linked environments. That is
-  the stated trust assumption; device approval is the mitigation.
+  the stated trust assumption; device approval is the mitigation. An
+  environment trusts the key it pinned at link time, then the keys in the
+  newest key manifest it has followed, which must be signed by a key it already
+  trusts. A stolen key works until a new manifest from the relay drops it or
+  the environment relinks. It is a finding when a dropped key still verifies,
+  when an environment follows a manifest no trusted key signed, or when a
+  relink leaves keys from the earlier link trusted.
 - `T3CODE_DEV_AUTH_TOKEN` and dev startup URLs are administrative by design and
   ignored outside development servers.
-- A webhook URL is a credential for one task. Unless the task requires a
-  signature, whoever holds the URL can start that task's run, and the request's
+- A webhook URL and its signing secret are together a credential for one task or
+  one workflow hook. Whoever holds both can start its run, and the request's
   content, within the route's limits, is theirs to choose. It is a finding when
-  a request starts a different task, runs without a signature the task
-  requires, or has its values treated as anything but untrusted data. Tokens in
-  or around the request remain covered by 6.
+  a request starts anything else, runs without a valid signature of its body,
+  runs a body that already ran, or has its values treated as anything but
+  untrusted data. The signature covers the body only, so the query and the
+  headers are the word of whoever sent the request. Tokens in or around the
+  request remain covered by 6.
 - The machine owner's own configuration. Whoever sets a provider's launch
   arguments, an environment variable, a binary path, or the endpoint or file mncode
   points at already holds the OS account, so a value weakening their own
@@ -139,7 +152,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts), [`guest/http.ts`](apps/server/src/guest/http.ts)
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
-- OpenConnect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`cloud/EdgeTunnelUplink.ts`](apps/server/src/cloud/EdgeTunnelUplink.ts), [`infra/openconnect/src/identity/AuthCore.ts`](infra/openconnect/src/identity/AuthCore.ts), [`infra/openconnect/src/do/UserVaultDO.ts`](infra/openconnect/src/do/UserVaultDO.ts), [`infra/openconnect/src/do/EnvironmentEdgeDO.ts`](infra/openconnect/src/do/EnvironmentEdgeDO.ts), [`packages/client-runtime/src/rpc/e2eeSocket.ts`](packages/client-runtime/src/rpc/e2eeSocket.ts)
+- OpenConnect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`cloud/CloudMintKeys.ts`](apps/server/src/cloud/CloudMintKeys.ts), [`cloud/EdgeTunnelUplink.ts`](apps/server/src/cloud/EdgeTunnelUplink.ts), [`infra/openconnect/src/identity/AuthCore.ts`](infra/openconnect/src/identity/AuthCore.ts), [`infra/openconnect/src/do/UserVaultDO.ts`](infra/openconnect/src/do/UserVaultDO.ts), [`infra/openconnect/src/do/EnvironmentEdgeDO.ts`](infra/openconnect/src/do/EnvironmentEdgeDO.ts), [`packages/client-runtime/src/rpc/e2eeSocket.ts`](packages/client-runtime/src/rpc/e2eeSocket.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 
 ## How to audit and triage

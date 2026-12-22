@@ -52,6 +52,10 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./zip/tree": {
+      "types": "./src/zip/zipTree.ts",
+      "default": "./src/zip/zipTree.ts"
+    },
     "./project-entry-path": {
       "types": "./src/projectEntryPath.ts",
       "default": "./src/projectEntryPath.ts"
@@ -84,6 +88,10 @@
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"
     },
+    "./keybinding-when": {
+      "types": "./src/keybindingWhen.ts",
+      "default": "./src/keybindingWhen.ts"
+    },
     "./composer-shortcut-context": {
       "types": "./src/composerShortcutContext.ts",
       "default": "./src/composerShortcutContext.ts"
@@ -95,6 +103,14 @@
     "./contract-labels": {
       "types": "./src/contractLabels.ts",
       "default": "./src/contractLabels.ts"
+    },
+    "./mcp-server-form": {
+      "types": "./src/mcpServerForm.ts",
+      "default": "./src/mcpServerForm.ts"
+    },
+    "./typed-text": {
+      "types": "./src/typedText.ts",
+      "default": "./src/typedText.ts"
     },
     "./tools-settings": {
       "types": "./src/toolsSettings.ts",
@@ -203,6 +219,10 @@
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
+    },
+    "./thread-origin": {
+      "types": "./src/threadOrigin.ts",
+      "default": "./src/threadOrigin.ts"
     },
     "./unconfirmed-side-chat-fork": {
       "types": "./src/unconfirmedSideChatFork.ts",
@@ -332,6 +352,10 @@
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
     },
+    "./state/asset-image-cache-key": {
+      "types": "./src/state/assetImageCacheKey.ts",
+      "default": "./src/state/assetImageCacheKey.ts"
+    },
     "./state/assets": {
       "types": "./src/state/assets.ts",
       "default": "./src/state/assets.ts"
@@ -399,6 +423,10 @@
     "./state/models": {
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
+    },
+    "./state/new-thread-project": {
+      "types": "./src/state/newThreadProject.ts",
+      "default": "./src/state/newThreadProject.ts"
     },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",
@@ -1035,8 +1063,8 @@
     "emoji-regex": "10.6.0",
     "emojibase-data": "18.0.0",
     "entities": "8.1.0",
-    "gt-i18n": "12.0.0-samsara.21",
-    "jszip": "3.10.1",
+    "gt-i18n": "12.0.0",
+    "jszip": "3.10.2",
     "lucide": "0.564.0",
     "three": "0.180.0",
     "unbash": "^5.0.0"

@@ -422,6 +422,7 @@ describe("ControlPlaneToolkit + withMcpGovernance", () => {
           "bot_create",
           "bot_update",
         ]);
+        expect(yield* approvals.listPendingApprovals(10, ThreadId.make("thread-2"))).toEqual([]);
       }).pipe(Effect.provide(testLayer));
     },
   );

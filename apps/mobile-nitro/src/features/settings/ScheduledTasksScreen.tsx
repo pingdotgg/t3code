@@ -10,6 +10,8 @@ import {
   webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
+  isWebhookSignatureIncomplete,
+  type WebhookSignatureDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { nextLocalHour } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -68,7 +70,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
+import { copyText, pickDate, promptSecret, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
 import { ActionRow, Note, SettingsPage, Switch, TextBlock } from "./controls.tsx";
@@ -687,13 +689,7 @@ function ScheduledTaskEditor(props: {
       (currentSession?.key === sessionKey ? currentSession.base : currentDraft).schedule.mode,
       task?.schedule.type,
     );
-    // Preserve signatures edited on other clients by sending the task's current value.
-    const planned = scheduleFromDraft(
-      currentDraft.schedule.mode === "webhook" && task?.schedule.type === "webhook"
-        ? { ...currentDraft.schedule, signature: task.schedule.signature }
-        : currentDraft.schedule,
-      sendWebhookSettings,
-    );
+    const planned = scheduleFromDraft(currentDraft.schedule, sendWebhookSettings, task?.schedule);
     if (
       currentDraft.schedule.mode === "webhook" &&
       parseMaxDeliveryAge(currentDraft.schedule.maxDeliveryAgeMinutes) === undefined
@@ -737,6 +733,13 @@ function ScheduledTaskEditor(props: {
             "Each dedupe key must contain a valid request placeholder. The coalesce window must be whole seconds from 10 to 3600, or blank.",
           ),
         ),
+      );
+      return;
+    }
+    if (planned !== null && isWebhookSignatureIncomplete(planned, task)) {
+      void showAlert(
+        m(msg("Signing secret is required")),
+        m(msg("Enter the signature header and secret.")),
       );
       return;
     }
@@ -1300,8 +1303,20 @@ function ScheduledTaskEditor(props: {
               key="webhook"
               environmentId={environmentId}
               task={task}
-              signatureConfigured={draft.schedule.signature !== null}
               disabled={disabled}
+            />
+            <WebhookSignatureRows
+              key="signature"
+              draft={draft.schedule}
+              saved={base.schedule.signature}
+              hasSecret={task?.schedule.type === "webhook" && task.webhook?.hasSecret === true}
+              disabled={disabled}
+              onChange={(update) =>
+                updateDraft((current) => ({
+                  ...current,
+                  schedule: { ...current.schedule, ...update(current.schedule) },
+                }))
+              }
             />
             <Hairline key="max-age-separator" />
             <FormField
@@ -1424,7 +1439,6 @@ function ScheduledTaskEditor(props: {
 function WebhookScheduleDetails(props: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly signatureConfigured: boolean;
   readonly disabled: boolean;
 }) {
   const { environmentId, task } = props;
@@ -1498,11 +1512,6 @@ function WebhookScheduleDetails(props: {
           />
         </>
       )}
-      {props.signatureConfigured ? (
-        <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
-          {m(msg("Signature check configured on desktop/web."))}
-        </Text>
-      ) : null}
     </View>
   );
 }
@@ -1511,6 +1520,93 @@ function WebhookScheduleDetails(props: {
 function Hairline() {
   const theme = useTheme();
   return <View layout={{ height: 1, marginLeft: 18 }} style={{ background: theme.separator }} />;
+}
+
+function WebhookSignatureRows(props: {
+  readonly draft: WebhookSignatureDraft;
+  readonly saved: WebhookSignatureDraft["signature"];
+  readonly hasSecret: boolean;
+  readonly disabled: boolean;
+  readonly onChange: (
+    update: (current: WebhookSignatureDraft) => Partial<WebhookSignatureDraft>,
+  ) => void;
+}) {
+  const m = useMessages();
+  const { signature, signatureSecret } = props.draft;
+  const change = (patch: Partial<WebhookSignatureDraft["signature"]>) =>
+    props.onChange((current) => ({ signature: { ...current.signature, ...patch } }));
+  // The inline TextInput cannot mask what is typed, so the secret has its own prompt.
+  const enterSecret = async () => {
+    const secret = await promptSecret({
+      title: m(msg("Signing secret")),
+      placeholder: m(msg("Shared secret")),
+      confirmText: m(msg("Done")),
+    });
+    if (secret !== undefined) props.onChange(() => ({ signatureSecret: secret }));
+  };
+  return (
+    <View>
+      <Hairline />
+      <FormField
+        key={`header:${props.saved.header}`}
+        label={m(msg("Signature header"))}
+        placeholder="x-hub-signature-256"
+        defaultValue={signature.header}
+        disabled={props.disabled}
+        onChange={(header) => change({ header })}
+      />
+      <Hairline />
+      <FormField
+        key={`prefix:${props.saved.prefix}`}
+        label={m(msg("Prefix"))}
+        placeholder={m(msg("None"))}
+        defaultValue={signature.prefix}
+        disabled={props.disabled}
+        onChange={(prefix) => change({ prefix })}
+      />
+      <Hairline />
+      <ValueRow
+        label={m(msg("Encoding"))}
+        value={signature.encoding}
+        chevron="down"
+        disabled={props.disabled}
+        menu={
+          <MenuOverlay
+            items={(["hex", "base64"] as const).map((encoding) => ({
+              id: encoding,
+              title: encoding,
+              group: "encoding",
+              on: encoding === signature.encoding,
+            }))}
+            onSelect={(encoding) => {
+              if (encoding === "hex" || encoding === "base64") change({ encoding });
+            }}
+          />
+        }
+      />
+      <Hairline />
+      <ValueRow
+        label={m(msg("Signing secret"))}
+        value={
+          signatureSecret !== ""
+            ? "••••••••"
+            : props.hasSecret
+              ? m(msg("Unchanged"))
+              : m(msg("Required"))
+        }
+        chevron="right"
+        disabled={props.disabled}
+        onPress={() => void enterSecret()}
+      />
+      <Caption>
+        {m(
+          msg(
+            "Runs only requests signed with HMAC-SHA256 of the body. Each body runs once, so include an ID or a time in it.",
+          ),
+        )}
+      </Caption>
+    </View>
+  );
 }
 
 function WebhookFilterRows(props: {

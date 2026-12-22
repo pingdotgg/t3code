@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  DEFAULT_WEBHOOK_SIGNATURE,
   EnvironmentId,
   ProviderInstanceId,
   ThreadId,
@@ -127,7 +128,13 @@ it.effect("a caller below the broadest mode reads runs but does not start or cha
 it.effect("hook paths go only to a caller at the broadest mode", () =>
   Effect.gen(function* () {
     const hooks: ReadonlyArray<WorkflowHook> = [
-      { workflow: "release", name: "push", path: "/api/hooks/wf-release.push/token" },
+      {
+        workflow: "release",
+        name: "push",
+        path: "/api/hooks/wf-release.push/token",
+        signature: DEFAULT_WEBHOOK_SIGNATURE,
+        secret: "secret",
+      },
     ];
     const read = (client: McpInvocationContext.McpClientCaller) =>
       call({ action: "hooks" }).pipe(

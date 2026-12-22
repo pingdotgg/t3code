@@ -1,5 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isWebhookSignatureIncomplete,
+  webhookSignatureDraft,
+  webhookSignatureInput,
+} from "@t3tools/client-runtime/scheduled-task-webhook";
 import type {
   BotRoutineSummary,
   BotWithLiveState,
@@ -97,8 +102,7 @@ export function BotRoutinesTab({
     undefined,
   );
   const [onceRunAt, setOnceRunAt] = useState("");
-  const [webhookHeader, setWebhookHeader] = useState("");
-  const [webhookSecret, setWebhookSecret] = useState("");
+  const [webhookSignature, setWebhookSignature] = useState(() => webhookSignatureDraft(null));
   const [saving, setSaving] = useState(false);
   const [testingId, setTestingId] = useState<ScheduledTaskId | null>(null);
   const [copiedWebhookId, setCopiedWebhookId] = useState<ScheduledTaskId | null>(null);
@@ -135,9 +139,13 @@ export function BotRoutinesTab({
       ? projectId
       : (selectableProjects[0]?.id ?? "");
 
+  const editingTask = routinesQuery.data?.routines.find(
+    (routine) => routine.scheduledTaskId === editingTaskId,
+  )?.task;
+
   const closeForm = () => {
     setFormOpen(false);
-    setWebhookSecret("");
+    setWebhookSignature((current) => ({ ...current, signatureSecret: "" }));
   };
 
   const openNewForm = () => {
@@ -152,8 +160,7 @@ export function BotRoutinesTab({
     setTimeOfDay("09:00");
     setFixedTimeWeekdays(undefined);
     setOnceRunAt("");
-    setWebhookHeader("");
-    setWebhookSecret("");
+    setWebhookSignature(webhookSignatureDraft(null));
   };
 
   const openEditForm = (routine: BotRoutineSummary) => {
@@ -165,7 +172,7 @@ export function BotRoutinesTab({
     setPlaybookSlug(routine.playbookSlug ?? NO_PLAYBOOK_VALUE);
     setTriggerKind(routine.task.schedule.type);
     setFixedTimeWeekdays(undefined);
-    setWebhookSecret("");
+    setWebhookSignature((current) => ({ ...current, signatureSecret: "" }));
     if (routine.task.schedule.type === "interval") {
       setIntervalMinutes(String(Math.max(1, Math.round(routine.task.schedule.everyMs / 60_000))));
     } else if (routine.task.schedule.type === "fixed_time") {
@@ -174,7 +181,7 @@ export function BotRoutinesTab({
     } else if (routine.task.schedule.type === "once") {
       setOnceRunAt(routine.task.schedule.runAt);
     } else if (routine.task.schedule.type === "webhook") {
-      setWebhookHeader(routine.task.schedule.signature?.header ?? "");
+      setWebhookSignature(webhookSignatureDraft(routine.task.schedule.signature));
     }
   };
 
@@ -200,16 +207,7 @@ export function BotRoutinesTab({
     }
     return {
       type: "webhook",
-      ...(webhookHeader.trim().length > 0
-        ? {
-            signature: {
-              header: webhookHeader.trim(),
-              encoding: "hex" as const,
-              prefix: "sha256=",
-              ...(webhookSecret.trim().length > 0 ? { secret: webhookSecret.trim() } : {}),
-            },
-          }
-        : {}),
+      signature: webhookSignatureInput(webhookSignature, editingTask?.schedule),
     };
   };
 
@@ -231,6 +229,15 @@ export function BotRoutinesTab({
       toastManager.add({
         type: "error",
         title: gt`Invalid schedule configuration`,
+      });
+      return;
+    }
+
+    if (isWebhookSignatureIncomplete(schedule, editingTask)) {
+      toastManager.add({
+        type: "error",
+        title: gt`Signing secret is required`,
+        description: gt`Enter the signature header and secret.`,
       });
       return;
     }
@@ -259,7 +266,7 @@ export function BotRoutinesTab({
       });
       return;
     }
-    setWebhookSecret("");
+    setWebhookSignature((current) => ({ ...current, signatureSecret: "" }));
     setFormOpen(false);
     toastManager.add({ type: "success", title: gt`Routine saved` });
   };
@@ -510,17 +517,32 @@ export function BotRoutinesTab({
             <div className="grid gap-2 sm:grid-cols-2">
               <Input
                 size="sm"
-                value={webhookHeader}
-                onChange={(event) => setWebhookHeader(event.target.value)}
-                placeholder={gt`Signature header (optional)`}
+                aria-label={gt`Signature header`}
+                value={webhookSignature.signature.header}
+                onChange={(event) => {
+                  const header = event.target.value;
+                  setWebhookSignature((current) => ({
+                    ...current,
+                    signature: { ...current.signature, header },
+                  }));
+                }}
+                placeholder={gt`Signature header`}
               />
               <Input
                 size="sm"
                 type="password"
                 autoComplete="off"
-                value={webhookSecret}
-                onChange={(event) => setWebhookSecret(event.target.value)}
-                placeholder={gt`HMAC secret (optional)`}
+                aria-label={gt`Signing secret`}
+                value={webhookSignature.signatureSecret}
+                onChange={(event) => {
+                  const signatureSecret = event.target.value;
+                  setWebhookSignature((current) => ({ ...current, signatureSecret }));
+                }}
+                placeholder={
+                  editingTask?.schedule.type === "webhook" && editingTask.webhook?.hasSecret
+                    ? gt`Unchanged`
+                    : gt`Signing secret`
+                }
               />
             </div>
           )}

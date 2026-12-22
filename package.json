@@ -74,11 +74,12 @@
     "@effect/tsgo": "0.76.2",
     "@shadcn/lint": "0.1.5",
     "@types/node": "catalog:",
+    "everystate": "0.4.13",
     "knip": "6.53.0",
     "vite-plus": "catalog:"
   },
   "engines": {
-    "node": "26.14.0"
+    "node": "26.15.1"
   },
   "packageManager": "pnpm@12.26.0"
 }

@@ -103,6 +103,7 @@ describe("MncodeMigrations", () => {
             "mncode_stretch_budgets_live_delegates_idx",
             "mncode_stretch_budgets_paused_idx",
             "mncode_stretch_budgets_root_created_idx",
+            "mncode_webhook_bodies_accepted_idx",
             "mncode_workflow_mail_expires_idx",
             "mncode_workflow_signals_kept_idx",
             "mncode_workflow_steps_run_status_idx",
@@ -147,6 +148,7 @@ describe("MncodeMigrations", () => {
           [12, "ArchivedMessageSearch"],
           [13, "SubagentMessageSearch"],
           [14, "SearchTextLinkIndex"],
+          [15, "WebhookSigning"],
           [16, "CommandSearch"],
         ],
       );
@@ -170,6 +172,7 @@ describe("MncodeMigrations", () => {
           [12, "ArchivedMessageSearch"],
           [13, "SubagentMessageSearch"],
           [14, "SearchTextLinkIndex"],
+          [15, "WebhookSigning"],
           [16, "CommandSearch"],
         ],
       );

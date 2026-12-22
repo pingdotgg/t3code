@@ -3,8 +3,11 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -50,6 +53,7 @@ const { layerAll: layerPersistence } = makePersistenceLayers();
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly decorateThreads: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
@@ -77,7 +81,14 @@ function makeExecutorLayer(input: {
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
-    ProviderTurnControlService.layer.pipe(
+    Layer.effect(
+      ProviderTurnControlService.ProviderTurnControlServiceV2,
+      Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
+        ...control,
+        ...(input.steer === undefined ? {} : { steer: input.steer }),
+      })),
+    ).pipe(
+      Layer.provide(ProviderTurnControlService.layer),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
     ),
@@ -294,6 +305,75 @@ it.effect("settles a delegated child once its restart continuation fails for goo
       );
       assert.deepEqual(yield* Ref.get(recovered), [threadId]);
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a steer never reads every run of the thread", () =>
+  Effect.gen(function* () {
+    const timestamp = DateTime.formatIso(yield* DateTime.now);
+    const providerTurnId = ProviderTurnId.make("provider-turn:steer");
+    const steer: EffectOutbox.OrchestrationEffectV2 = {
+      id: "effect:steer",
+      commandId: CommandId.make("command:steer"),
+      threadId,
+      request: {
+        type: "provider-turn.steer",
+        providerSessionId: ProviderSessionId.make("provider-session:steer"),
+        providerThreadId,
+        providerTurnId,
+        messageId: MessageId.make("message:steer"),
+      },
+      status: "running",
+      attemptCount: 1,
+      availableAt: timestamp,
+      leaseOwner: "test-worker",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      completedAt: null,
+      lastError: null,
+    };
+    const readsAfter = Effect.fnUntraced(function* (
+      outcome: Effect.Effect<void, ProviderTurnControlService.ProviderTurnControlError>,
+    ) {
+      const reads = yield* Ref.make<ReadonlyArray<"every run" | "narrowed">>([]);
+      yield* Effect.gen(function* () {
+        const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+        yield* Effect.exit(executor.execute(steer, { willRetry: true }));
+      }).pipe(
+        Effect.provide(
+          makeExecutorLayer({
+            steer: () => outcome,
+            decorateThreads: (threads) => ({
+              ...threads,
+              getThreadRecords: (id, fields, filter) =>
+                Ref.update(reads, (current) => [
+                  ...current,
+                  fields.some((field) => field === "runs") &&
+                  filter?.runForMessageId === undefined &&
+                  filter?.runIds === undefined
+                    ? ("every run" as const)
+                    : ("narrowed" as const),
+                ]).pipe(Effect.andThen(threads.getThreadRecords(id, fields, filter))),
+            }),
+          }),
+        ),
+      );
+      return yield* Ref.get(reads);
+    });
+
+    const accepted = yield* readsAfter(Effect.void);
+    const turnEnded = yield* readsAfter(
+      Effect.fail(
+        new ProviderTurnControlService.ProviderTurnControlError({
+          threadId,
+          operation: "steer",
+          providerTurnId,
+          turnCompleted: true,
+        }),
+      ),
+    );
+    assert.notInclude(accepted, "every run");
+    assert.notInclude(turnEnded, "every run");
   }),
 );
 

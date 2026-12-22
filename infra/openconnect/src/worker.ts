@@ -35,6 +35,13 @@ const ENDPOINT_KEY_REGEX = /^[0-9a-f]{16}$/u;
 const MAX_WEBHOOK_BODY_BYTES = 1_048_576;
 const INTERNAL_HEADER = "x-openconnect-internal";
 const DEFAULT_RELEASE_VERSION = "0.1.15-pr.16076.56";
+// RFC 9116: a scanner ignores the file after `Expires`, so renew the date before it passes.
+const SECURITY_TXT = `Contact: https://github.com/mneves75/mncode/security/advisories/new
+Expires: 2027-12-01T00:00:00.000Z
+Preferred-Languages: en, pt
+Policy: https://github.com/mneves75/mncode/security/policy
+`;
+
 const DEFAULT_APPLE_APP_IDS: ReadonlyArray<string> = [];
 const DPOP_EXCHANGE_SCOPES = new Set([
   "environment:connect",
@@ -184,6 +191,12 @@ export function createOpenConnectFetchHandler(options?: {
         }),
         cors,
       );
+    }
+
+    if (request.method === "GET" && url.pathname === "/.well-known/security.txt") {
+      return new Response(SECURITY_TXT, {
+        headers: { "content-type": "text/plain; charset=utf-8" },
+      });
     }
 
     if (request.method === "GET" && url.pathname === "/.well-known/apple-app-site-association") {

@@ -23,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Scope from "effect/Scope";
 import * as Signature from "effect/crypto/Signature";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as HttpServer from "effect/http/HttpServer";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -102,6 +103,8 @@ export class CloudManagedEndpointRuntime extends Context.Service<
       stillDead: Effect.Effect<boolean>,
     ) => Effect.Effect<boolean>;
     readonly tunnelConnected: Stream.Stream<void>;
+    /** Whether OpenConnect serves this machine, even while its connector is down; current first. */
+    readonly tunnelWanted: Stream.Stream<boolean>;
     readonly withLinkStateLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   }
 >()("t3/cloud/ManagedEndpointRuntime/CloudManagedEndpointRuntime") {}
@@ -295,6 +298,7 @@ export const make = Effect.gen(function* () {
   const activeRef = yield* Ref.make<ActiveConnector | null>(null);
   const activeUplinkRef = yield* Ref.make<ActiveEdgeUplink | null>(null);
   const desiredConfigRef = yield* Ref.make<RelayManagedEndpointRuntimeConfig | null>(null);
+  const tunnelWanted = yield* SubscriptionRef.make(false);
   const recoveryRequests = yield* Queue.sliding<RelayManagedEndpointRuntimeConfig>(1);
   const tunnelConnections = yield* Queue.sliding<void>(1);
   const readinessChanges = yield* Queue.sliding<void>(1);
@@ -1458,6 +1462,7 @@ export const make = Effect.gen(function* () {
             yield* Ref.set(restartDelayRef, 0);
           }
           yield* Ref.set(desiredConfigRef, config);
+          yield* SubscriptionRef.set(tunnelWanted, config !== null);
           return yield* reconcileConfig(config, context);
         }),
       ),
@@ -1545,6 +1550,7 @@ export const make = Effect.gen(function* () {
     }),
     restartConnector,
     tunnelConnected: Stream.fromQueue(tunnelConnections),
+    tunnelWanted: SubscriptionRef.changes(tunnelWanted),
     withLinkStateLock: linkStateSemaphore.withPermits(1),
   });
 

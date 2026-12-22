@@ -12,6 +12,7 @@ import {
   useBotOverview,
   useBotsEnvironmentIds,
   useBotSummaries,
+  useBotSummariesPending,
   usePrimaryBotsEnvironmentId,
 } from "../../state/bots";
 import { useEnvironments } from "../../state/environments";
@@ -22,6 +23,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+import { LoadingLine } from "../LoadingLine";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { BotAvatar } from "./BotAvatar";
 import {
@@ -29,6 +31,7 @@ import {
   parseOptionalNonEmptyId,
   totalBotAttentionCount,
 } from "./botUiHelpers";
+import { isServerConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useHatchBotAction } from "./useHatchBotAction";
 
 export interface BotsIndexSearch {
@@ -39,7 +42,7 @@ export function BotsIndexPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const search = useSearch({ from: "/_chat/bots/" });
-  const { environments } = useEnvironments();
+  const { environments, isReady } = useEnvironments();
   const botsEnvIds = useBotsEnvironmentIds();
   const primaryBotsEnvId = usePrimaryBotsEnvironmentId();
   const openCreateDialog = useBotEditorDialogStore((store) => store.openCreate);
@@ -59,6 +62,9 @@ export function BotsIndexPage() {
   const botsEnvironments = environments.filter((env) => botsEnvIds.includes(env.environmentId));
   const summaries = useBotSummaries(environmentId, showArchived);
   const overview = useBotOverview(environmentId, false);
+  const listPending = useBotSummariesPending(environmentId);
+  const loading =
+    environmentId === null ? !isReady || environments.some(isServerConfigPending) : listPending;
   const visibleBots = showArchived
     ? summaries.filter((bot) => bot.archivedAt !== null)
     : summaries.filter((bot) => bot.archivedAt === null);
@@ -112,27 +118,31 @@ export function BotsIndexPage() {
             onClick={() => setShowArchived((value) => !value)}
           >
             <ArchiveIcon />
-            {showArchived ? <T>Active</T> : <T>Archived</T>}
+            <span className="max-sm:sr-only">{showArchived ? <T>Active</T> : <T>Archived</T>}</span>
           </Button>
 
-          {environmentId !== null ? (
+          {environmentId !== null || loading ? (
             <>
               <Button
                 variant="secondary"
                 size="xs"
                 disabled={isHatching || !canCreateBot}
-                onClick={() => void hatchBot(environmentId)}
+                onClick={() => environmentId !== null && void hatchBot(environmentId)}
               >
                 <EggIcon />
-                <T>Hatch a Bot</T>
+                <span className="max-sm:sr-only">
+                  <T>Hatch a Bot</T>
+                </span>
               </Button>
               <Button
                 size="xs"
                 disabled={!canCreateBot}
-                onClick={() => openCreateDialog(environmentId)}
+                onClick={() => environmentId !== null && openCreateDialog(environmentId)}
               >
                 <PlusIcon />
-                <T>New Bot</T>
+                <span className="max-sm:sr-only">
+                  <T>New Bot</T>
+                </span>
               </Button>
             </>
           ) : null}
@@ -140,7 +150,9 @@ export function BotsIndexPage() {
       </WorkspacePageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both p-6">
-        {environmentId === null ? (
+        {loading ? (
+          <LoadingLine />
+        ) : environmentId === null ? (
           <Empty size="hero">
             <EmptyHeader>
               <EmptyTitle>

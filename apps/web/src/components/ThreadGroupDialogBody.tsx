@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  searchableThreadGroups,
+  threadGroupName,
+  threadGroupSearch,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -28,7 +32,10 @@ import { Input } from "./ui/input";
 // The full Lucide set loads only when a group is edited.
 const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
 
-const EMPTY_THREAD_GROUPS_ATOM = Atom.make<ReadonlyArray<ThreadGroup>>(Object.freeze([]));
+const searchableGroupsAtom = Atom.make((get) =>
+  searchableThreadGroups(get(environmentThreadShells.listedThreadGroupsAtom)),
+);
+const EMPTY_SEARCHABLE_GROUPS_ATOM = Atom.make<Atom.Type<typeof searchableGroupsAtom>>([]);
 const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
 
 const visibleThreadsAtom = Atom.make((get) =>
@@ -51,10 +58,8 @@ export function ThreadGroupDialogBody({
   close: () => void;
 }) {
   const gt = useGT();
-  const groups = useAtomValue(
-    request.kind === "add"
-      ? environmentThreadShells.listedThreadGroupsAtom
-      : EMPTY_THREAD_GROUPS_ATOM,
+  const listedGroups = useAtomValue(
+    request.kind === "add" ? searchableGroupsAtom : EMPTY_SEARCHABLE_GROUPS_ATOM,
   );
   const memberCount = useAtomValue(
     request.kind === "rename"
@@ -72,6 +77,9 @@ export function ThreadGroupDialogBody({
       : undefined,
   );
   const [busy, setBusy] = useState(false);
+  // A new group is in the list before the reply, but the dialog that makes it must not offer it.
+  const [groups, setOfferedGroups] = useState(listedGroups);
+  if (!busy && groups !== listedGroups) setOfferedGroups(listedGroups);
   // After a partial failure, retry only the threads that did not move: the moved ones no longer
   // match their snapshot group, so resending them would fail the server's membership check.
   const [pendingThreads, setPendingThreads] = useState(
@@ -83,8 +91,9 @@ export function ThreadGroupDialogBody({
   // Match only offered groups so typing a name cannot silently reopen a settled group.
   const namedGroup =
     request.kind === "add"
-      ? groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase())
+      ? groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group
       : undefined;
+  const matchesSearch = threadGroupSearch(groupName ?? "");
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
@@ -161,7 +170,6 @@ export function ThreadGroupDialogBody({
             ) : removing ? null : (
               <Input
                 aria-label={gt`Group name`}
-                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}
@@ -174,10 +182,9 @@ export function ThreadGroupDialogBody({
                 {groups
                   .filter(
                     (g) =>
-                      request.threads.some((t) => t.group?.id !== g.id) &&
-                      g.name.toLowerCase().includes((groupName ?? "").toLowerCase()),
+                      request.threads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g),
                   )
-                  .map((g) => (
+                  .map(({ group: g }) => (
                     <button
                       key={g.id}
                       type="button"

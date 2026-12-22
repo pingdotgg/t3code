@@ -619,6 +619,12 @@ export function createBotEnvironmentAtoms<R, E>(
       return AsyncResult.isSuccess(result) ? result.value.bots : [];
     }).pipe(Atom.withLabel(`environment-data:bots:summaries:all:${environmentId}`)),
   );
+  // An empty list means "no bots" only once the stream has answered.
+  const summariesPendingAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.isInitial(get(live({ environmentId, input: ALL_BOTS_LIVE_INPUT }))),
+    ).pipe(Atom.withLabel(`environment-data:bots:summaries-pending:${environmentId}`)),
+  );
   const summariesAtom = Atom.family((key: string) => {
     const { environmentId, input } = JSON.parse(key) as {
       readonly environmentId: EnvironmentId;
@@ -931,6 +937,8 @@ export function createBotEnvironmentAtoms<R, E>(
     subscribePermissionAtom: subscribePermissions.permissionAtom,
     subscribeRequiredScopes: subscribePermissions.requiredScopes,
     botsEnabledAtom,
+    summariesPendingAtom: (environmentId: EnvironmentId | null) =>
+      environmentId === null ? disabledAtom : summariesPendingAtom(environmentId),
     summariesAtom: (
       environmentId: EnvironmentId | null,
       input: BotListInput = DEFAULT_BOT_LIST_INPUT,

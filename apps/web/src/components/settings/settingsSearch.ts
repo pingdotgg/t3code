@@ -394,7 +394,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
     targetId: "appearance",
   },
   {
@@ -634,7 +634,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
-    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+    searchTerms: [
+      msg("Opening threads"),
+      msg("scroll position anchor jump bottom end last message reply start reading"),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -738,6 +741,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+      msg("Speech provider"),
+      msg("Models"),
+      msg({ context: "text-to-speech model setting" })`Model`,
+      msg("Speed"),
+      msg("Skip code blocks"),
+      msg({ context: "noun, a sample of the voice" })`Preview`,
+      msg("Word timing"),
     ],
   },
   {
@@ -920,6 +930,16 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("In-app notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification toast popup completion input approval failure")],
+  },
+  {
+    id: "telemetry",
+    title: msg("Telemetry"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
+      ),
+    ],
   },
   {
     id: "language",
@@ -1353,13 +1373,45 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "control-plane-governance",
-    title: msg("Agent Control Plane"),
+    title: msg("Inbox"),
     to: "/settings/control-plane",
-    searchTerms: [
-      msg(
-        "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
-      ),
-    ],
+    targetId: "control-inbox",
+    searchTerms: [msg("control plane attention inbox stretch budget mcp approvals")],
+  },
+  {
+    id: "control-continuity",
+    title: msg("Thread continuity"),
+    to: "/settings/control-plane",
+    targetId: "control-continuity",
+    searchTerms: [msg("Pause automatic continuity")],
+  },
+  {
+    id: "control-audit",
+    title: msg("Audit log"),
+    to: "/settings/control-plane",
+    targetId: "control-audit",
+    searchTerms: [msg("Tool history")],
+  },
+  {
+    id: "control-usage",
+    title: msg("Thread usage"),
+    to: "/settings/control-plane",
+    targetId: "control-usage",
+    searchTerms: [msg("Tokens"), msg("Estimated cost")],
+  },
+  {
+    id: "control-agents",
+    title: msg("Agent profiles"),
+    to: "/settings/control-plane",
+    targetId: "control-agents",
+    searchTerms: [msg("Provider capabilities"), msg("Sandbox")],
+  },
+  {
+    id: "control-memory",
+    title: msg("Memory"),
+    to: "/settings/control-plane",
+    targetId: "control-memory",
+    searchTerms: [msg("Search memory notes"), msg("Show retracted")],
   },
   {
     id: "agent-rules",

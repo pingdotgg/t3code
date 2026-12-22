@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  DEFAULT_WEBHOOK_SIGNATURE,
   ProjectId,
   EnvironmentId,
   ProviderInstanceId,
@@ -164,7 +165,7 @@ describe("scheduledTaskDraft", () => {
       ...task,
       schedule: {
         type: "webhook",
-        signature: null,
+        signature: DEFAULT_WEBHOOK_SIGNATURE,
         filters: [{ path: "body.action", op: "equals", value: "opened" }],
       },
     } satisfies ScheduledTask;
@@ -185,7 +186,7 @@ describe("scheduledTaskDraft", () => {
     });
     expect(scheduleFromDraft(rebased.draft.schedule)).toStrictEqual({
       type: "webhook",
-      signature: null,
+      signature: DEFAULT_WEBHOOK_SIGNATURE,
       maxDeliveryAgeMinutes: 5,
       filters: [{ path: "body.action", op: "equals", value: "reopened" }],
     });
@@ -196,7 +197,7 @@ describe("scheduledTaskDraft", () => {
       ...task,
       schedule: {
         type: "webhook",
-        signature: null,
+        signature: DEFAULT_WEBHOOK_SIGNATURE,
         filters: [{ path: "body.action", op: "equals", value: "opened" }],
         dedupe: { replayKey: "{{headers.delivery-id}}" },
       },
@@ -249,7 +250,7 @@ describe("scheduledTaskDraft", () => {
     const dedupe = { replayKey: "{{headers.delivery-id}}" };
     const webhook = {
       ...task,
-      schedule: { type: "webhook", signature: null, filters, dedupe },
+      schedule: { type: "webhook", signature: DEFAULT_WEBHOOK_SIGNATURE, filters, dedupe },
     } satisfies ScheduledTask;
     const toSave = (session: ReturnType<typeof editorSession>, live: ScheduledTask) => {
       const rebased = rebaseScheduledTaskEditorSession(session, live);
@@ -272,7 +273,7 @@ describe("scheduledTaskDraft", () => {
     // Still a webhook on both sides: untouched settings stay out, so the server keeps its own.
     expect(toSave(aged, webhook)).toStrictEqual({
       type: "webhook",
-      signature: null,
+      signature: DEFAULT_WEBHOOK_SIGNATURE,
       maxDeliveryAgeMinutes: 5,
     });
 

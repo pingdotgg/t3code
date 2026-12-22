@@ -266,6 +266,24 @@
       }
     },
     {
+      "name": "@napi-rs/wasm-runtime",
+      "version": "1.2.2",
+      "sourceUrl": "https://github.com/napi-rs/napi-rs",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2020-present LongYinan"]
+      }
+    },
+    {
+      "name": "@tybys/wasm-util",
+      "version": "0.10.3",
+      "sourceUrl": "https://github.com/toyobayashi/wasm-util",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) 2022-present Toyobayashi"]
+      }
+    },
+    {
       "name": "xml-naming",
       "version": "0.1.0",
       "sourceUrl": "https://github.com/NaturalIntelligence/xml-naming",
