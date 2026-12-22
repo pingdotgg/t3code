@@ -184,6 +184,8 @@
   "cb27bf7770f47446": "Faire confiance et utiliser",
   "0b5b18ce5695dd0c": "L’identité du serveur de l’interface a changé",
   "15966797423d9820": "Faire confiance à ce serveur d’interface ?",
+  "2fbd421139ce3c29": "Revenir en arrière",
+  "c4828c33d09ed09c": "Avancer",
   "b98a6454af6f04d4": "En HTTP non chiffré, votre code et le trafic de rechargement à chaud peuvent être visibles. Utilisez HTTPS ou Tailscale sur les réseaux partagés.",
   "4a406815f8830c75": "Comparez cette empreinte à celle du terminal du serveur. Continuez uniquement si elles correspondent et si vous faites confiance au réseau.",
   "45e4a6de6b15817b": "Aucune suggestion",

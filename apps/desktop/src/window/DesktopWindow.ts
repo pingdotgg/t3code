@@ -832,6 +832,7 @@ export const make = Effect.gen(function* () {
     ): void => {
       if (contextMenuContents.has(contents)) return;
       contextMenuContents.add(contents);
+      let latestMenuRequest = 0;
       contents.on("context-menu", (event, params) => {
         event.preventDefault();
         if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
@@ -933,14 +934,67 @@ export const make = Effect.gen(function* () {
           },
         );
 
-        void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
-          }),
-        );
+        const request = ++latestMenuRequest;
+        const showMenu = () => {
+          if (
+            request !== latestMenuRequest ||
+            contents.isDestroyed() ||
+            ownerWindow.isDestroyed() ||
+            params.frame?.isDestroyed()
+          )
+            return;
+          void runPromise(
+            electronMenu.popupTemplate({
+              window: ownerWindow,
+              template: menuTemplate,
+              ...(params.frame ? { frame: params.frame } : {}),
+              source: Option.some(params.menuSourceType),
+            }),
+          );
+        };
+        if (contents !== window.webContents) {
+          showMenu();
+          return;
+        }
+
+        // Electron's navigationHistory does not reliably expose renderer pushState entries.
+        const navigate = (direction: "back" | "forward") => {
+          if (contents.isDestroyed()) return;
+          const code =
+            direction === "back"
+              ? "if (window.navigation?.canGoBack) window.history.back()"
+              : "if (window.navigation?.canGoForward) window.history.forward()";
+          void contents.executeJavaScriptInIsolatedWorld(1002, [{ code }]).catch(() => {
+            void runPromise(logWindowWarning("failed to navigate from context menu"));
+          });
+        };
+        void contents
+          .executeJavaScriptInIsolatedWorld(1002, [
+            {
+              code: "[window.navigation?.canGoBack === true, window.navigation?.canGoForward === true]",
+            },
+          ])
+          .then((state: unknown) => {
+            const history = Array.isArray(state) ? state : [];
+            menuTemplate.unshift(
+              {
+                label: m(msg("Go back")),
+                enabled: history[0] === true,
+                click: () => navigate("back"),
+              },
+              {
+                label: m(msg("Go forward")),
+                enabled: history[1] === true,
+                click: () => navigate("forward"),
+              },
+              { type: "separator" },
+            );
+            showMenu();
+          })
+          .catch(() => {
+            void runPromise(logWindowWarning("failed to read context-menu navigation history"));
+            showMenu();
+          });
       });
       contents.on("did-create-window", (popup) => {
         installContextMenu(popup, popup.webContents, isBrowserContents);
