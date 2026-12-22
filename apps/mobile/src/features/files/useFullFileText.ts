@@ -6,6 +6,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { useShownValue } from "../../lib/useShownValue";
 import { useAssetUrlState } from "../../state/assets";
 
 // Whole-file reads past this stay on the 1 MB RPC preview; a phone lays out every source row.
@@ -56,13 +57,14 @@ export function useFullFileText(input: {
         : { _tag: "media-file", threadId, path: absolutePath, disposition: "attachment" },
     [threadId, absolutePath],
   );
-  // Not kept through an outage: losing the URL drops a failed download, so the reconnect
-  // downloads again. The 1 MB preview stays on screen either way.
   const assetUrl = useAssetUrlState(input.environmentId, resource, input.revision);
   const uri = resource !== null && assetUrl._tag === "Success" ? assetUrl.url : null;
   const result = useAtomValue(
     uri === null ? noFullFileTextAtom : fullFileTextAtom(JSON.stringify([uri, input.revision])),
   );
   // The caller keeps showing the 1 MB preview and its partial-file notice.
-  return AsyncResult.isSuccess(result) ? result.value : null;
+  return useShownValue(
+    JSON.stringify([input.environmentId, resource, input.revision]),
+    AsyncResult.isSuccess(result) ? result.value : null,
+  );
 }

@@ -150,37 +150,19 @@ export function retainShownAssetUrl(
   return refused ? null : kept;
 }
 
-export interface OpenAssetUrl<S> {
-  readonly key: string;
-  readonly state: S;
-  /** The environment is away and `state` is what was last resolved, not what it says now. */
-  readonly kept: boolean;
-  /** Times a URL resolved again after being kept. */
-  readonly returns: number;
+export interface OpenAssetUrl {
+  readonly url: string | null;
+  readonly isLoaded: boolean;
 }
 
 /**
- * The URL an open file keeps, as {@link retainShownAssetUrl} keeps an image's: a dropped
- * connection must not close a viewer that already has the file. Before URLs were kept, the viewer
- * was closed while the environment was away and mounted again when it came back, which also
- * restarted a load the outage had cut. A viewer keys on `returns` to keep that restart.
+ * The URL an open file uses. One minted again, as after a reconnect, replaces it only while the
+ * file has not loaded, so what is on screen does not load a second time.
  */
-export function retainOpenAssetUrl<S extends { readonly url: string }>(
-  open: OpenAssetUrl<S> | null,
-  key: string,
-  resolved: S | null,
-  refused: boolean,
-): OpenAssetUrl<S> | null {
-  const previous = open?.key === key ? open : null;
-  if (resolved === null) {
-    if (previous === null || refused) return null;
-    return previous.kept ? previous : { ...previous, kept: true };
-  }
-  if (previous === null) return { key, state: resolved, kept: false, returns: 0 };
-  if (previous.kept) {
-    return { key, state: resolved, kept: false, returns: previous.returns + 1 };
-  }
-  return previous.state.url === resolved.url ? previous : { ...previous, state: resolved };
+export function retainLoadedAssetUrl(open: OpenAssetUrl, latest: string | null): OpenAssetUrl {
+  return latest === null || latest === open.url || open.isLoaded
+    ? open
+    : { url: latest, isLoaded: false };
 }
 
 type AssetUrlTarget = {

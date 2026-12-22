@@ -4,6 +4,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { PdfView } from "../../ui/PdfView.tsx";
@@ -19,10 +20,14 @@ function pdfInitialPage(url: string): number {
 }
 
 /** Native PDF viewer (PDFKit on iOS, PdfRenderer on Android) with password unlock support. */
-export function PdfFilePreview(props: {
+export function PdfFilePreview(props: { readonly url: string | null }) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <PdfDocument key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function PdfDocument(props: {
   readonly url: string | null;
-  /** A new value starts a load that failed or has not finished again; a loaded PDF stays. */
-  readonly restartKey?: number;
+  readonly onLoaded: (loaded: boolean) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -33,15 +38,6 @@ export function PdfFilePreview(props: {
   const [passwordPrompt, setPasswordPrompt] = useState<{ readonly incorrect: boolean } | null>(
     null,
   );
-  const [restartKey, setRestartKey] = useState(props.restartKey);
-  if (restartKey !== props.restartKey) {
-    setRestartKey(props.restartKey);
-    if (error !== null || (loading && passwordPrompt === null)) {
-      setError(null);
-      setLoading(true);
-      setAttempt((value) => value + 1);
-    }
-  }
 
   if (props.url === null) {
     return (
@@ -99,14 +95,17 @@ export function PdfFilePreview(props: {
         initialPage={pdfInitialPage(props.url)}
         layout={{ flex: 1 }}
         onLoadEnd={() => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt(null);
         }}
         onPasswordRequired={(incorrect) => {
+          props.onLoaded(true);
           setLoading(false);
           setPasswordPrompt({ incorrect });
         }}
         onError={(message) => {
+          props.onLoaded(false);
           setLoading(false);
           setError(message || m(msg("The PDF could not be loaded.")));
         }}

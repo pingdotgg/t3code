@@ -903,56 +903,6 @@ describe("workspace image previews", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
     await vi.waitFor(() => expect(image()).not.toBe(loaded));
   });
-
-  it("keeps an open image through a dropped connection and loads it again afterwards", async () => {
-    using _settings = setup();
-    const resolved = {
-      _tag: "Success",
-      url: "/favicon-16x16.png",
-      expiresAt: Number.MAX_SAFE_INTEGER,
-      fileRevision: "revision-1",
-    } as const;
-    state.assetUrl = resolved;
-    const image = () => screen.container.querySelector("img[src^='/favicon-16x16.png']");
-    await using screen = await render(filePreview("diagram.png", "mutation-1"));
-    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
-    const loaded = image();
-
-    // A dropped connection clears the route, so the URL state reports Loading.
-    // A new mutation id only makes the panel read the URL state again: the test above shows
-    // that it does not remount the image.
-    state.assetUrl = { _tag: "Loading" };
-    await screen.rerender(filePreview("diagram.png", "mutation-2"));
-    expect(image(), "the open image was closed by the dropped connection").toBe(loaded);
-
-    // The same URL comes back for an unchanged file; an image the outage cut must load again.
-    state.assetUrl = { ...resolved };
-    await screen.rerender(filePreview("diagram.png", "mutation-3"));
-    await vi.waitFor(() => expect(image()).not.toBeNull());
-    expect(image(), "the image was not loaded again after the reconnect").not.toBe(loaded);
-  });
-
-  it("loads audio again when the URL it failed on comes back after a dropped connection", async () => {
-    using _settings = setup();
-    const resolved = {
-      _tag: "Success",
-      url: "/missing-clip.mp3",
-      expiresAt: Number.MAX_SAFE_INTEGER,
-      fileRevision: "revision-1",
-    } as const;
-    state.assetUrl = resolved;
-    await using screen = await render(filePreview("clip.mp3", "mutation-1"));
-    await expect.element(screen.getByText("Unable to load audio.")).toBeVisible();
-
-    state.assetUrl = { _tag: "Loading" };
-    await screen.rerender(filePreview("clip.mp3", "mutation-2"));
-    state.assetUrl = { ...resolved };
-    await screen.rerender(filePreview("clip.mp3", "mutation-3"));
-    expect(
-      screen.container.querySelector("audio"),
-      "the failure of the earlier attempt hid the player",
-    ).not.toBeNull();
-  });
 });
 
 describe("open file in preview browser", () => {

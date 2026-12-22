@@ -5,6 +5,7 @@ import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -291,31 +292,34 @@ export function VideoPreviewScreen() {
   );
 }
 
-/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
-export function VideoFilePreview(props: {
+interface VideoFilePreviewProps {
   readonly url: string | null;
   readonly inline?: boolean;
   readonly autoplay?: boolean;
   readonly media?: UrlMediaInfo;
   /** The inline frame's corners; apps/mobile rounds a sent video like its other media. */
   readonly cornerRadius?: number;
-  /** A new value starts a load that failed again; a working player stays. */
-  readonly restartKey?: number;
-}) {
+}
+
+/** Native video player for workspace files, attachments, and inline markdown/forge videos. */
+export function VideoFilePreview(props: VideoFilePreviewProps) {
+  return props.inline ? <VideoFile {...props} /> : <OpenVideoFile {...props} />;
+}
+
+function OpenVideoFile(props: VideoFilePreviewProps) {
+  const file = useUnloadedAssetUrl(props.url);
+  return <VideoFile key={file.url} {...props} url={file.url} onLoaded={file.setLoaded} />;
+}
+
+function VideoFile(
+  props: VideoFilePreviewProps & { readonly onLoaded?: (loaded: boolean) => void },
+) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const controlsBottom = useFloatingBottom(12);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [restartKey, setRestartKey] = useState(props.restartKey);
-  if (restartKey !== props.restartKey) {
-    setRestartKey(props.restartKey);
-    if (error !== null) {
-      setError(null);
-      setAttempt((value) => value + 1);
-    }
-  }
   const [aspect, setAspect] = useState<number>(16 / 9);
   const [playing, setPlaying] = useState(props.autoplay ?? false);
   const radius = props.cornerRadius ?? 12;
@@ -430,9 +434,13 @@ export function VideoFilePreview(props: {
           showsControls
           layout={{ flex: 1 }}
           onReady={(width, heightPx) => {
+            props.onLoaded?.(true);
             if (width > 0 && heightPx > 0) setAspect(width / heightPx);
           }}
-          onError={(message) => setError(message || openElsewhereHint(m))}
+          onError={(message) => {
+            props.onLoaded?.(false);
+            setError(message || openElsewhereHint(m));
+          }}
         />
       )}
       {props.media ? (

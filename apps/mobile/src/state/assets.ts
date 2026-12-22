@@ -7,10 +7,9 @@ import {
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
-  isAssetUrlRefused,
   makeRevisionedAssetUrlFamily,
   type OpenAssetUrl,
-  retainOpenAssetUrl,
+  retainLoadedAssetUrl,
   retainShownAssetUrl,
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
@@ -59,8 +58,8 @@ export function useAssetUrlState(
 }
 
 /**
- * {@link useAssetUrlState} for an image shown in place: once resolved, the URL stays through a
- * dropped connection, so the loaded image stays on screen until the host refuses it.
+ * {@link useAssetUrlState} for an image or file shown in place: once resolved, the URL stays
+ * through a dropped connection, so what is loaded stays on screen until the host refuses it.
  */
 export function useImageAssetUrlState(
   environmentId: EnvironmentId | null,
@@ -78,34 +77,6 @@ export function useImageAssetUrlState(
   );
   if (next !== shown) setShown(next);
   return state._tag === "Success" ? state : (next?.state ?? state);
-}
-
-/**
- * {@link useAssetUrlState} for a file open in a viewer: once resolved, the URL stays through a
- * dropped connection, so the open file stays on screen until the host refuses it. The viewer
- * keys on `returns`, which mounts it again when the environment is back.
- */
-export function useOpenAssetUrlState(
-  environmentId: EnvironmentId | null,
-  resource: AssetResource | null,
-  revision?: string | null,
-): AssetUrlState & { readonly returns: number } {
-  const state = useDerivedAssetUrlState(environmentId, resource, revision, true);
-  const key = JSON.stringify([environmentId, resource]);
-  const [open, setOpen] = useState<OpenAssetUrl<
-    Extract<AssetUrlState, { readonly _tag: "Success" }>
-  > | null>(null);
-  const next = retainOpenAssetUrl(
-    open,
-    key,
-    state._tag === "Success" ? state : null,
-    state._tag === "Failure" && state.reason !== "disconnected",
-  );
-  if (next !== open) setOpen(next);
-  return {
-    ...(state._tag === "Success" ? state : (next?.state ?? state)),
-    returns: next?.returns ?? 0,
-  };
 }
 
 function useDerivedAssetUrlState(
@@ -275,6 +246,30 @@ const noFreshAssetUrl = Atom.make(
 ).pipe(Atom.withLabel("fresh-asset-url:none"));
 const noSessionGeneration = Atom.make(0);
 
+/** The URL of an open file (see `retainLoadedAssetUrl`), and whether the file has loaded. */
+export function useUnloadedAssetUrl(url: string | null) {
+  const [open, setOpen] = useState<OpenAssetUrl>({ url, isLoaded: false });
+  const next = retainLoadedAssetUrl(open, url);
+  if (next !== open) setOpen(next);
+  return {
+    url: next.url,
+    /** Call with false when the file fails after all. */
+    setLoaded: (isLoaded: boolean) =>
+      setOpen((current) => (current.isLoaded === isLoaded ? current : { ...current, isLoaded })),
+  };
+}
+
+/** Runs `onSession` each time the environment has connected again. */
+export function useNewSession(environmentId: EnvironmentId | null, onSession: () => void) {
+  const sessionGeneration =
+    environmentId === null
+      ? noSessionGeneration
+      : environmentCatalog.sessionGenerationAtom(environmentId);
+  // A listener alone does not compute the atom, so nothing would follow the connection.
+  useAtomMount(sessionGeneration);
+  useAtomSubscribe(sessionGeneration, onSession);
+}
+
 /**
  * A signed URL minted when the reader mounts, not a cached one: cached links can
  * expire while the client is suspended.
@@ -283,11 +278,7 @@ export function useFreshAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision: number,
-): {
-  readonly result: AsyncResult.AsyncResult<AuthorizedAssetUrl, Error>;
-  /** Times a URL was minted again after the open one was kept; the viewer keys on it. */
-  readonly returns: number;
-} {
+): AsyncResult.AsyncResult<AuthorizedAssetUrl, Error> {
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const atom =
@@ -296,34 +287,8 @@ export function useFreshAssetUrl(
       : freshAssetUrlFamily({ environmentId, resource, httpBaseUrl, revision });
   // Minting fails at once while the environment is unreachable; mint again once a new session is
   // up instead of keeping the error until Retry.
-  const sessionGeneration =
-    environmentId === null
-      ? noSessionGeneration
-      : environmentCatalog.sessionGenerationAtom(environmentId);
-  // A listener alone does not compute the atom, so nothing would follow the connection.
-  useAtomMount(sessionGeneration);
-  useAtomSubscribe(sessionGeneration, () => {
+  useNewSession(environmentId, () => {
     if (AsyncResult.isFailure(appAtomRegistry.get(atom))) appAtomRegistry.refresh(atom);
   });
-  const result = useAtomValue(atom);
-  const connectionPhase = useEnvironmentConnection(environmentId).connection?.phase;
-  // A file that is already open keeps its URL while the environment is away: only a mint the
-  // connected host answered with a failure says the file is gone.
-  const [open, setOpen] = useState<OpenAssetUrl<AuthorizedAssetUrl> | null>(null);
-  const next = retainOpenAssetUrl(
-    open,
-    JSON.stringify([environmentId, resource, revision]),
-    AsyncResult.isSuccess(result) && !result.waiting ? result.value : null,
-    httpBaseUrl !== null &&
-      isAssetUrlRefused(
-        AsyncResult.isFailure(result) ? { _tag: "Failure" } : { _tag: "Loading" },
-        connectionPhase,
-        result.waiting,
-      ),
-  );
-  if (next !== open) setOpen(next);
-  return {
-    result: next?.kept ? AsyncResult.success(next.state) : result,
-    returns: next?.returns ?? 0,
-  };
+  return useAtomValue(atom);
 }

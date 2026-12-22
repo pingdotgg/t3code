@@ -34,7 +34,6 @@ import {
   makeRevisionedAssetUrlFamily,
   createProjectFaviconUrlAtomFamily,
   isAssetUrlRefused,
-  retainOpenAssetUrl,
   retainShownAssetUrl,
 } from "./assets.ts";
 
@@ -541,33 +540,5 @@ describe("retainShownAssetUrl", () => {
       retainShownAssetUrl(shown, "image", denied, isAssetUrlRefused(denied, "offline", false)),
     ).toBeNull();
     expect(retainShownAssetUrl(shown, "other", { _tag: "Loading" }, false)).toBeNull();
-  });
-});
-
-describe("retainOpenAssetUrl", () => {
-  const first = { url: "https://host.test/file?sig=1" };
-  const open = retainOpenAssetUrl(null, "file", first, false);
-
-  it("keeps an open file's URL while the environment is away", () => {
-    const kept = retainOpenAssetUrl(open, "file", null, false);
-    expect(kept).toEqual({ key: "file", state: first, kept: true, returns: 0 });
-    expect(retainOpenAssetUrl(kept, "file", null, false)).toBe(kept);
-    expect(retainOpenAssetUrl(open, "file", { ...first }, false)).toBe(open);
-  });
-
-  it("counts a return even when the same URL resolves again", () => {
-    const kept = retainOpenAssetUrl(open, "file", null, false);
-    expect(retainOpenAssetUrl(kept, "file", { ...first }, false)).toEqual({
-      key: "file",
-      state: first,
-      kept: false,
-      returns: 1,
-    });
-  });
-
-  it("drops the URL when the host refuses the file or another file is read", () => {
-    const kept = retainOpenAssetUrl(open, "file", null, false);
-    expect(retainOpenAssetUrl(kept, "file", null, true)).toBeNull();
-    expect(retainOpenAssetUrl(kept, "other", null, false)).toBeNull();
   });
 });

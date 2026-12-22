@@ -60,9 +60,7 @@ export function useAssetUrlState(
   };
 }
 
-export const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(
-  undefined,
-);
+const NO_CONNECTION_PHASE_ATOM = Atom.make<EnvironmentConnectionPhase | undefined>(undefined);
 
 /**
  * `state` for an image shown in place: once resolved, the URL stays through a dropped
@@ -74,7 +72,7 @@ export function useShownImageAssetUrlState(
   state: AssetUrlState,
 ): AssetUrlState {
   const connectionPhase = useAtomValue(
-    environmentId === null
+    environmentId === null || state._tag !== "Failure"
       ? NO_CONNECTION_PHASE_ATOM
       : environmentPresentations.connectionPhaseAtom(environmentId),
   );

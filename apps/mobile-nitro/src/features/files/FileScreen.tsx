@@ -33,7 +33,7 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useOpenAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -240,7 +240,7 @@ interface FileProps {
 function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
-  const { url, returns } = useOpenAssetUrl(
+  const url = useAssetUrl(
     props.threadRef.environmentId,
     workspaceAssetResource(props.threadRef, props.cwd, props.path),
   );
@@ -274,17 +274,17 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
         }}
       />
       {props.view === "image" ? (
-        <FittedImage key={returns} url={url} />
+        <FittedImage url={url} />
       ) : props.view === "pdf" ? (
-        <PdfFilePreview key={returns} url={url} />
+        <PdfFilePreview url={url} />
       ) : props.view === "video" ? (
-        <VideoFilePreview key={returns} url={url} media={{ name: props.title }} />
+        <VideoFilePreview url={url} media={{ name: props.title }} />
       ) : props.view === "audio" ? (
-        <AudioFilePreview key={returns} url={url} />
+        <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (
-        <EpubFilePreview key={returns} url={url} name={props.title} />
+        <EpubFilePreview url={url} name={props.title} />
       ) : (
-        <ZipArchiveView key={returns} name={props.title} url={url} />
+        <ZipArchiveView name={props.title} url={url} />
       )}
     </View>
   );
@@ -310,7 +310,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
     input: { cwd, relativePath: path },
   });
   const previewsHtml = props.kind === "html" && rendered;
-  const { url: htmlUrl, returns: htmlReturns } = useOpenAssetUrl(
+  const htmlUrl = useAssetUrl(
     threadRef.environmentId,
     previewsHtml ? workspaceAssetResource(threadRef, cwd, path) : null,
   );
@@ -489,7 +489,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview key={htmlReturns} url={htmlUrl} />;
+    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;

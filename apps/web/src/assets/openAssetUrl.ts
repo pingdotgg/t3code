@@ -1,49 +1,25 @@
-import { useAtomValue } from "@effect/atom-react";
-import {
-  type AssetUrlState as RuntimeAssetUrlState,
-  isAssetUrlRefused,
-  type OpenAssetUrl,
-  retainOpenAssetUrl,
-} from "@t3tools/client-runtime/state/assets";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 
-import { environmentPresentations } from "~/state/presentation";
-
-import { type AssetUrlState, NO_CONNECTION_PHASE_ATOM, useAssetUrlState } from "./assetUrls";
+import { type AssetUrlState, useAssetUrlState, useShownImageAssetUrlState } from "./assetUrls";
 
 /**
- * {@link useAssetUrlState} for a file open in a viewer: once resolved, the URL stays through a
- * dropped connection, so the open file stays on screen until the host refuses it. The viewer
- * keys on `returns`, which mounts it again when the environment is back.
+ * {@link useAssetUrlState} for a file that is open: a dropped connection does not close it.
+ * `reconnects` counts the times its URL came back since, as what had not finished loading by then
+ * has to load again.
  */
 export function useOpenAssetUrlState(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
   revision?: string | null,
-): AssetUrlState & { readonly returns: number } {
-  const state = useAssetUrlState(environmentId, resource, revision);
-  const connectionPhase = useAtomValue(
-    environmentId === null
-      ? NO_CONNECTION_PHASE_ATOM
-      : environmentPresentations.connectionPhaseAtom(environmentId),
-  );
-  const [open, setOpen] = useState<OpenAssetUrl<
-    Extract<RuntimeAssetUrlState, { readonly _tag: "Success" }>
-  > | null>(null);
-  const next = retainOpenAssetUrl(
-    open,
-    JSON.stringify([environmentId, resource]),
-    state._tag === "Success" ? withoutWaiting(state) : null,
-    isAssetUrlRefused(state, connectionPhase, state.waiting === true),
-  );
-  if (next !== open) setOpen(next);
-  return {
-    ...(state._tag === "Success" ? state : (next?.state ?? state)),
-    returns: next?.returns ?? 0,
-  };
-}
-
-function withoutWaiting<S extends AssetUrlState>({ waiting: _, ...state }: S) {
-  return state;
+): { readonly assetUrl: AssetUrlState; readonly reconnects: number } {
+  const live = useAssetUrlState(environmentId, resource, revision);
+  const assetUrl = useShownImageAssetUrlState(environmentId, resource, live);
+  const [outage, setOutage] = useState({ isLost: false, reconnects: 0 });
+  if (!outage.isLost && live._tag !== "Success" && assetUrl._tag === "Success") {
+    setOutage({ isLost: true, reconnects: outage.reconnects });
+  } else if (outage.isLost && live._tag === "Success" && !live.waiting) {
+    setOutage({ isLost: false, reconnects: outage.reconnects + 1 });
+  }
+  return { assetUrl, reconnects: outage.reconnects };
 }
