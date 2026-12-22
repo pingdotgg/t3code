@@ -56,6 +56,9 @@ describe("resolveTimelineMinimapPreview", () => {
     expect(preview?.userText).toBe("Run the tests first.");
     expect(preview?.assistantText).toBe("Done. The cache is cold. [!TIP] Keep this.");
     expect(markdownPlainText("> \\[!NOTE\\]\n> Literal.")).toBe("[!NOTE] Literal.");
+    const question = ":::question_for_user{recommend=1}\nWeekly?\n:::";
+    expect(markdownPlainText(question)).toBe("Weekly?");
+    expect(markdownPlainText(question, { questions: false })).toBe(question.replace(/\n/g, " "));
   });
   it("runs the text inside inline HTML together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({

@@ -79,6 +79,7 @@ function citationSegments(
               text: citationText(
                 renderCodexInlineDirectivesAsMarkdown(
                   withReferenceDefinitions(segment.markdown, definitions),
+                  { questions: true },
                 ),
               ),
             },

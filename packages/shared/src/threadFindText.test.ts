@@ -410,4 +410,8 @@ it("excludes the delimiters of a Codex question block", () => {
   expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
     "How often?",
   ]);
+  const prompt = ":::question_for_user{recommend=1}";
+  expect(searchableMessageSegments({ role: "user", text: prompt, streaming: false })).toEqual([
+    prompt,
+  ]);
 });

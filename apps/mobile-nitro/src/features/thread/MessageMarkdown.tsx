@@ -863,6 +863,8 @@ interface MessageMarkdownProps {
   readonly text: string;
   readonly streaming?: boolean;
   readonly directory?: string | null;
+  /** Set for an assistant reply, whose Codex question blocks show without their delimiters. */
+  readonly questions?: boolean;
   /** The assistant reply the text is, whose agent's folders a relative file link can fall back to. */
   readonly reply?: MessageReply | undefined;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
@@ -960,7 +962,11 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     },
     [mentionTarget, openLink, navigation, threadRef],
   );
-  const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  const { questions = false } = props;
+  const text = useMemo(
+    () => renderCodexInlineDirectivesAsMarkdown(props.text, { questions }),
+    [props.text, questions],
+  );
 
   const mediaContext = useMemo<MessageImageContext>(
     () => ({

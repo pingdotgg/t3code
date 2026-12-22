@@ -16,7 +16,11 @@ import {
   type CodexArtifactTemplate,
 } from "./codexArtifactTemplates.ts";
 import { codexFileCitationMarkdown, resolveCodexFileCitationLink } from "./codexFileCitations.ts";
-import { blankCodexQuestionDelimiters } from "./codexQuestionBlocks.ts";
+import {
+  blankCodexQuestionDelimiters,
+  CODEX_QUESTION_MARKER,
+  CODEX_QUESTION_NAME,
+} from "./codexQuestionBlocks.ts";
 import { remarkEndAutolinksAtScriptPunctuation } from "./markdownScriptPunctuationAutolinks.ts";
 
 const COLON = 58;
@@ -25,6 +29,8 @@ const UNDERSCORE = 95;
 const CODEX_FILE_CITATION_NAME = "codex-file-citation";
 const CODEX_FOLLOW_UP_NAME = "codex-followup";
 const CODEX_ARTIFACT_TEMPLATE_NAME = "artifact-template";
+// Starts both inline names, so replies are searched once for them.
+const INLINE_DIRECTIVE_PREFIX = ":codex-f";
 
 interface MarkdownPosition {
   readonly start: { readonly offset?: number };
@@ -116,15 +122,20 @@ function restrictedDirective(construct: Construct, markerCount: number, name: st
   };
 }
 
-function codexDirectiveSyntax(): Extension {
-  const genericSyntax = directive();
-  const textDirective = asConstruct(genericSyntax.text?.[COLON], CODEX_FILE_CITATION_NAME);
+function leafDirectiveConstruct(genericSyntax: Extension): Construct {
   const flowDirectives = genericSyntax.flow?.[COLON];
   const leafDirective = Array.isArray(flowDirectives)
     ? flowDirectives.find((construct) => construct.concrete !== true)
     : flowDirectives;
   if (!leafDirective)
     throw new Error(`Missing ${CODEX_ARTIFACT_TEMPLATE_NAME} directive construct`);
+  return leafDirective;
+}
+
+function codexDirectiveSyntax(): Extension {
+  const genericSyntax = directive();
+  const textDirective = asConstruct(genericSyntax.text?.[COLON], CODEX_FILE_CITATION_NAME);
+  const leafDirective = leafDirectiveConstruct(genericSyntax);
 
   return {
     text: {
@@ -293,6 +304,36 @@ const gfmDirectiveParser = unified()
   .use(remarkCodexDirectives)
   .freeze();
 
+const questionProbeParser = unified()
+  .use(remarkParse)
+  .use(function (this: Processor) {
+    const data = this.data();
+    (data.micromarkExtensions ??= []).push({
+      flow: {
+        [COLON]: restrictedDirective(leafDirectiveConstruct(directive()), 2, CODEX_QUESTION_NAME),
+      },
+    });
+    (data.fromMarkdownExtensions ??= []).push(CODEX_DIRECTIVE_FROM_MARKDOWN);
+  })
+  .freeze();
+
+function questionProbeIds(probe: string) {
+  const ids: Array<string | null | undefined> = [];
+  const visit = (node: MarkdownAstNode) => {
+    if (node.type === "leafDirective") ids.push(node.attributes?.probe);
+    node.children?.forEach(visit);
+  };
+  visit(questionProbeParser.parse(probe) as MarkdownAstNode);
+  return ids;
+}
+
+/** An assistant reply with the delimiters of its Codex question blocks blanked. */
+export function blankCodexQuestions(markdown: string, fill?: " " | ""): string {
+  return markdown.includes(CODEX_QUESTION_MARKER)
+    ? blankCodexQuestionDelimiters(markdown, questionProbeIds, fill)
+    : markdown;
+}
+
 function parseCodexMarkdown(markdown: string, gfm = false): MarkdownAstNode {
   const parser = gfm ? gfmDirectiveParser : directiveParser;
   return parser.runSync(parser.parse(markdown), {
@@ -356,19 +397,15 @@ function renderDirectiveMatches(
 
 /**
  * `gfm` parses as chat does. Native mobile renderers read a GFM footnote's indented continuation
- * as code, so they keep CommonMark and leave a directive there as written.
+ * as code, so they keep CommonMark and leave a directive there as written. `questions` is for
+ * assistant replies: elsewhere a question block's delimiters are text someone wrote.
  */
 export function renderCodexInlineDirectivesAsMarkdown(
   markdown: string,
-  { gfm = false }: { gfm?: boolean } = {},
+  { gfm = false, questions = false }: { gfm?: boolean; questions?: boolean } = {},
 ): string {
-  markdown = blankCodexQuestionDelimiters(markdown);
-  if (
-    !markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
-    !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`)
-  ) {
-    return markdown;
-  }
+  if (questions) markdown = blankCodexQuestions(markdown);
+  if (!markdown.includes(INLINE_DIRECTIVE_PREFIX)) return markdown;
 
   return renderDirectiveMatches(
     markdown,
@@ -382,7 +419,7 @@ export function renderCodexInlineDirectivesAsMarkdown(
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {
-  markdown = blankCodexQuestionDelimiters(markdown, "");
+  markdown = blankCodexQuestions(markdown, "");
   if (!hasCodexDirectiveMarker(markdown)) return markdown;
 
   return renderDirectiveMatches(markdown, (match) => {

@@ -9,7 +9,11 @@ import { decodeHTML, decodeHTMLAttribute } from "entities";
 import { find, html as htmlSchema, svg as svgSchema } from "property-information";
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
-import { blankCodexQuestionDelimiters } from "@t3tools/shared/codexQuestionBlocks";
+import {
+  blankCodexQuestionDelimiters,
+  CODEX_QUESTION_MARKER,
+  CODEX_QUESTION_NAME,
+} from "@t3tools/shared/codexQuestionBlocks";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
@@ -81,6 +85,8 @@ export interface WordsHastOptions {
   readonly escapeHtml: boolean;
   /** `★ Insight ───` blocks render as insight callouts. */
   readonly insights: boolean;
+  /** False outside assistant replies, where a Codex question block's delimiters are text. */
+  readonly questions?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -1676,9 +1682,43 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
+/** Whether a paragraph starts or ends with a question block's opening line, which Words shows as text. */
+function showsCodexQuestion(tree: Root): boolean {
+  return tree.children.some((node) => {
+    if (!isElement(node, "p")) return false;
+    const first = node.children[0];
+    if (first?.type === "text" && first.value.startsWith(CODEX_QUESTION_MARKER)) return true;
+    const last = node.children.at(-1);
+    return (
+      last?.type === "text" &&
+      last.value.startsWith(CODEX_QUESTION_MARKER, last.value.lastIndexOf("\n") + 1)
+    );
+  });
+}
+
+/** An assistant reply with the delimiters of its Codex question blocks blanked. */
+export function blankCodexQuestions(markdown: string, fill?: " " | ""): string {
+  return blankCodexQuestionDelimiters(
+    markdown,
+    (probe) => {
+      const ids: string[] = [];
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type !== "element") continue;
+          if (child.properties.dataDirective === CODEX_QUESTION_NAME && child.position)
+            ids.push(directiveAttributes(child).probe ?? "");
+          visit(child);
+        }
+      };
+      visit(parse(probe, { windowsPaths: true, directives: [CODEX_QUESTION_NAME] }));
+      return ids;
+    },
+    fill,
+  );
+}
+
 /** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
 export function wordsHast(text: string, options: WordsHastOptions): Root {
-  text = blankCodexQuestionDelimiters(text);
   const { extensions } = options;
   const mathEnabled = options.math && !extensions.userMessage;
   const renderOptions: RenderOptions = {
@@ -1701,9 +1741,15 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         ? { skipHtml: true }
         : { escapeHtml: options.escapeHtml }),
   };
-  const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+  let insights = options.insights ? insightSource(text, renderOptions) : null;
+  let source = insights?.source ?? text;
+  let tree = insights?.tree ?? parse(source, renderOptions);
+  if (options.questions !== false && !extensions.userMessage && showsCodexQuestion(tree)) {
+    const question = blankCodexQuestions(text);
+    insights = options.insights ? insightSource(question, renderOptions) : null;
+    source = insights?.source ?? question;
+    tree = insights?.tree ?? parse(source, renderOptions);
+  }
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>

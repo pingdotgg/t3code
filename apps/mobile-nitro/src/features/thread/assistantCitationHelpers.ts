@@ -6,7 +6,7 @@ import {
   expandAssistantCitationsForProvider,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
-import { blankCodexQuestionDelimiters } from "@t3tools/shared/codexQuestionBlocks";
+import { blankCodexQuestions } from "@t3tools/shared/codexMarkdownDirectives";
 
 export function assistantCitationDraftWithinLimit(text: string): boolean {
   return (
@@ -27,7 +27,7 @@ export function extractQuotablePassages(markdown: string): ReadonlyArray<{
   readonly start: number;
   readonly end: number;
 }> {
-  const normalized = blankCodexQuestionDelimiters(markdown.replace(/\r\n/g, "\n"));
+  const normalized = blankCodexQuestions(markdown.replace(/\r\n/g, "\n"));
   const blocks: Array<{ readonly text: string; readonly start: number; readonly end: number }> = [];
   let cursor = 0;
   for (const chunk of normalized.split(/\n{2,}/)) {

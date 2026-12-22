@@ -5,8 +5,10 @@ import {
   formatProviderSkillDisplayName,
   type InlineSkill,
 } from "./inlineSkills.ts";
-import { renderCodexInlineDirectivesAsMarkdown } from "./codexMarkdownDirectives.ts";
-import { blankCodexQuestionDelimiters } from "./codexQuestionBlocks.ts";
+import {
+  blankCodexQuestions,
+  renderCodexInlineDirectivesAsMarkdown,
+} from "./codexMarkdownDirectives.ts";
 import {
   artifactTemplateFromHastProperties,
   codexArtifactTemplatePresentationLabel,
@@ -189,7 +191,8 @@ function markdownThreadFindText(
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
   if (fast !== null) return fast;
-  markdown = blankCodexQuestionDelimiters(markdown);
+  // Only replies render insights, and only their question blocks lose their delimiters.
+  if (renderInsights) markdown = blankCodexQuestions(markdown);
   const renderer = renderInsights
     ? lineBreaks
       ? (insightBreaksProcessor ??= assistantTextProcessor(true, true))

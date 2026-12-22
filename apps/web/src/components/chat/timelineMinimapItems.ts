@@ -207,21 +207,27 @@ function markdownNodeText(node: Nodes): string {
     : text;
 }
 
+interface MarkdownPlainTextOptions {
+  escapeHtml?: boolean;
+  singleTilde?: boolean;
+  /** False for a sent prompt, where a Codex question block's delimiters are text. */
+  questions?: boolean | undefined;
+}
+
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(
   markdown: string,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
+  { questions, ...options }: MarkdownPlainTextOptions = {},
 ): string {
-  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
+  return markdownNodeText(
+    markdownTree(renderCodexDirectivesForCopy(markdown, { questions }), options),
+  )
     .replace(/\s+/g, " ")
     .trim();
 }
 
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
-function markdownMinimapPreview(
-  markdown: string | null,
-  options?: { escapeHtml?: boolean; singleTilde?: boolean },
-) {
+function markdownMinimapPreview(markdown: string | null, options?: MarkdownPlainTextOptions) {
   if (markdown === null) return null;
   const compact = markdownPlainText(
     markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
@@ -242,7 +248,11 @@ function userMessagePreview(text: string) {
   let markdown = replaceComposerContextReferences(text, (reference) => hide(reference.label));
   for (const { source } of collectAssistantCitations(markdown))
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
-  const preview = markdownMinimapPreview(markdown, { escapeHtml: true, singleTilde: false });
+  const preview = markdownMinimapPreview(markdown, {
+    escapeHtml: true,
+    singleTilde: false,
+    questions: false,
+  });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }

@@ -921,6 +921,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           workspaceRoot={workspaceRoot}
           text={text}
           streaming={message.streaming}
+          questions
           mediaSizes={message.mediaSizes}
           onCite={onCite}
           reply={message.projectedItem}

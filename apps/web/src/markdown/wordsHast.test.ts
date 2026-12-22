@@ -671,6 +671,24 @@ describe("wordsHast", () => {
     expect(html).not.toContain(":::");
   });
 
+  it("hides the delimiters of a Codex question block written against its text", () => {
+    const opener = ":::question_for_user{recommend=1}";
+    expect(wordsHtml(`Quick check:\n${opener}\n1. Weekly\n2. Monthly\n:::\nThanks.`)).toBe(
+      '<p dir="ltr">Quick check:</p>\n<ol dir="ltr">\n<li>Weekly</li>\n<li>Monthly</li>\n</ol>\n<p dir="ltr">Thanks.</p>',
+    );
+  });
+
+  it("keeps Codex question delimiters in code, sent prompts and files", () => {
+    const opener = ":::question_for_user{recommend=1}";
+    const code = `~~~md\n> ~~~\n${opener}\nexample\n:::\n~~~`;
+    expect(wordsHtml(`${code}\n\n${opener}\n\nWhich?\n\n:::`)).toBe(
+      `${wordsHtml(code)}\n<p dir="ltr">Which?</p>`,
+    );
+    const written = `<p dir="ltr">${opener}</p>`;
+    expect(wordsHtml(opener, { extensions: { userMessage: true } })).toBe(written);
+    expect(wordsHtml(opener, { questions: false })).toBe(written);
+  });
+
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
     expect(wordsHtml("-      one\n-      two\n- ::artifact-template{}\n-      three")).toBe(
       '<ul dir="ltr">\n<li>one</li>\n<li>two</li>\n<li>\n<p>::artifact-template{}</p>\n</li>\n<li>\n<p>three</p>\n</li>\n</ul>',

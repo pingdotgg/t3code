@@ -7,10 +7,10 @@ import {
   codexFileCitationMarkdown,
   resolveCodexFileCitationLink,
 } from "@t3tools/shared/codexFileCitations";
-import { blankCodexQuestionDelimiters } from "@t3tools/shared/codexQuestionBlocks";
+import { CODEX_QUESTION_MARKER } from "@t3tools/shared/codexQuestionBlocks";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 
-import { codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
+import { blankCodexQuestions, codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
 
 const CODEX_DIRECTIVE = /:codex-file-citation|:codex-followup|::artifact-template/;
 
@@ -65,9 +65,19 @@ export function renderCodexInlineDirectivesAsMarkdown(markdown: string): string 
   return replaceDirectives(markdown, inlineDirectiveMarkdown);
 }
 
-/** What copying a message writes: inline directives as Markdown, a template as its name. */
-export function renderCodexDirectivesForCopy(markdown: string): string {
-  return replaceDirectives(blankCodexQuestionDelimiters(markdown, ""), (directive) => {
+/**
+ * What copying a message writes: inline directives as Markdown, a template as its name, and, in
+ * a reply, a question block without its delimiters.
+ */
+export function renderCodexDirectivesForCopy(
+  markdown: string,
+  { questions = true }: { questions?: boolean | undefined } = {},
+): string {
+  const text =
+    questions && markdown.includes(CODEX_QUESTION_MARKER)
+      ? blankCodexQuestions(markdown, "")
+      : markdown;
+  return replaceDirectives(text, (directive) => {
     if (directive.name !== "artifact-template") return inlineDirectiveMarkdown(directive);
     const template = resolveCodexArtifactTemplate(directive.attributes);
     return template

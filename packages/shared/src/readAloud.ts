@@ -3,8 +3,7 @@ import { unified } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
-import { blankCodexQuestionDelimiters } from "./codexQuestionBlocks.ts";
+import { blankCodexQuestions, remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
@@ -40,7 +39,7 @@ const lastParsed = new Map<typeof parser | typeof mathParser, { markdown: string
 function parsedReply(markdown: string, used: typeof parser | typeof mathParser): Root {
   const cached = lastParsed.get(used);
   if (cached?.markdown === markdown) return cached.tree;
-  const source = blankCodexQuestionDelimiters(markdown);
+  const source = blankCodexQuestions(markdown);
   const tree =
     used === mathParser ? parseMarkdownWithMath(source, mathParser) : parser.parse(source);
   used.runSync(tree, { value: source });

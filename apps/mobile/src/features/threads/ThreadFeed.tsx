@@ -1663,6 +1663,7 @@ function AssistantMarkdownBlocks(props: {
       const markdownProps = {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
+          { questions: true },
         ),
         skills: props.skills,
         models: props.models,
