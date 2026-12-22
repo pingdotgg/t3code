@@ -275,7 +275,7 @@ function LabsSettings() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-answer-on-screen"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
+          title={m(msg("Tandem answers on screen"))}
           footer={m(
             msg(
               "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
@@ -294,7 +294,7 @@ function LabsSettings() {
       {desktopControl.length === 0 ? null : (
         <GroupedSection
           key="tandem-memory"
-          title={m(msg`Beta: ${{ feature: m(msg("Tandem memory")) }}`)}
+          title={m(msg("Tandem memory"))}
           footer={m(
             msg(
               "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",

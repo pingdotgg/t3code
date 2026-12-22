@@ -271,6 +271,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("turns the Tandem switches on when nothing is saved", () =>
+    Effect.gen(function* () {
+      const settings = yield* (yield* ServerSettingsModule.ServerSettingsService).getSettings;
+      assert.isTrue(settings.desktopControlCarefulVoice);
+      assert.isTrue(settings.tandemAnswerOnScreen);
+      assert.isTrue(settings.tandemMemoryEnabled);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("keeps a saved false for the Tandem switches", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        `{ "desktopControlCarefulVoice": false, "tandemAnswerOnScreen": false }`,
+      );
+
+      const saved = yield* service.getSettings;
+      assert.isFalse(saved.desktopControlCarefulVoice);
+      assert.isFalse(saved.tandemAnswerOnScreen);
+      assert.isTrue(saved.tandemMemoryEnabled);
+
+      yield* service.updateSettings({ responseStreamingMode: "turn" });
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.isFalse(persisted.desktopControlCarefulVoice);
+      assert.isFalse(persisted.tandemAnswerOnScreen);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("deep merges nested settings updates without dropping siblings", () =>
     Effect.gen(function* () {
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;

@@ -1620,9 +1620,7 @@ export const ServerSettings = Schema.Struct({
   /** Only while the server runs with the `desktop_control` feature flag. */
   enableDesktopControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** The pill sends speech only once the engine has finished a sentence and the speaker pauses. */
-  desktopControlCarefulVoice: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
+  desktopControlCarefulVoice: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -1632,10 +1630,10 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
   ),
-  /** Shares what Tandem threads learn about this Mac with later ones. Off until the owner turns it on. */
-  tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** Pill answers about something on screen are also drawn beside it. Off until the owner turns it on. */
-  tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Shares what Tandem threads learn about this Mac with later ones. */
+  tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** Pill answers about something on screen are also drawn beside it. */
+  tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Markdown that agents read at their first look each turn; see TANDEM_MEMORY_DEFAULT. */
   tandemMemory: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),

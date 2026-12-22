@@ -71,8 +71,8 @@ the default soft shadow blend into text behind them; `outline` is the option for
 
 Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
 browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
-one short note per server that every thread using the desktop reads and adds to. It is off until
-the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
+one short note per server that every thread using the desktop reads and adds to. It is on by
+default; the owner can turn off `tandemMemoryEnabled` (Settings > Labs > Tandem).
 
 - **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
   `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
