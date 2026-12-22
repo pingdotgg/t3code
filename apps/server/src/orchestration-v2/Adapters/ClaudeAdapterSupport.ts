@@ -251,7 +251,10 @@ export interface ClaudeAgentSdkQuerySession {
     ReadonlyArray<ClaudePermissionRule>,
     ClaudeAgentSdkQueryRunnerError
   >;
+  /** Stops the turn. The close that ends the Stop is not waited for when the session reopens. */
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /** Ends a Stop that leaves the CLI open, so a reopened session waits for a later close again. */
+  readonly keepAfterStop: Effect.Effect<void>;
   /**
    * Whether a process the CLI started at `since` or later still runs, such as a job a Bash call
    * detached or a worker an MCP server started. Only closing the CLI ends it. True when unknown.

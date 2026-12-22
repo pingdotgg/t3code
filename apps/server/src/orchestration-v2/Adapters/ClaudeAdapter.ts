@@ -111,7 +111,7 @@ import {
   mcpAppToolResourceUri,
 } from "@t3tools/shared/mcpApp";
 import { AgentScope, createScopeStopper } from "@t3tools/shared/AgentScope";
-import { isScopeHolder } from "../../process/agentScope.ts";
+import { scopeHolderPid } from "../../process/agentScope.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import { readMacOsProcessEnvironments } from "../../process/macOsProcessEnvironment.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
@@ -1739,13 +1739,11 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
   function* ({
     fileSystem,
     readProcessTable,
-    unit,
     cliPid,
     sinceSeconds,
   }: {
     readonly fileSystem: FileSystem.FileSystem;
     readonly readProcessTable: Effect.Effect<ClaudeProcessTableSnapshot>;
-    readonly unit: string;
     readonly cliPid: number;
     readonly sinceSeconds: number;
   }) {
@@ -1758,6 +1756,7 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
     const byPid = new Map(rows.map((row) => [row.pid, row]));
     const cli = byPid.get(cliPid);
     if (cli === undefined || claudeGroupWorkSince(rows, cli, sinceSeconds).length > 0) return true;
+    const holderPid = yield* scopeHolderPid({ fileSystem, agentPid: cliPid });
     const members = yield* readCgroupTreeMembers({
       fileSystem,
       root: `/sys/fs/cgroup${scopePath}`,
@@ -1766,7 +1765,8 @@ export const scopeJobsSince = Effect.fn("ClaudeAgentSdkQueryRunner.scopeJobsSinc
       const row = byPid.get(pid);
       if (row === undefined) return true;
       if (row.pgid === cli.pgid || row.startTimeSeconds < sinceSeconds) continue;
-      if (!(yield* isScopeHolder({ fileSystem, unit, pid }))) return true;
+      // The parent rules out a job that got the pid of a holder that died.
+      if (pid !== holderPid || row.ppid !== cliPid) return true;
     }
     return false;
   },
@@ -2472,8 +2472,6 @@ export const makeClaudeQueryRunner = (
               // `/clear` starts a new session in the same CLI.
               if (message.type === "system" && message.subtype === "init")
                 sessionId = message.session_id || sessionId;
-              // A turn result means the CLI answered any Stop and settled, so a later close still waits for exit.
-              if (message.type === "result") stopped = false;
               if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
@@ -2502,7 +2500,6 @@ export const makeClaudeQueryRunner = (
             restore(Queue.offer(promptQueue, message)).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
-                  stopped = false;
                   descendants?.work();
                   onQueued?.();
                 }),
@@ -2748,18 +2745,20 @@ export const makeClaudeQueryRunner = (
             }),
           ),
         ),
+        keepAfterStop: Effect.sync(() => {
+          stopped = false;
+        }),
         jobsRunSince: (since) =>
           Effect.suspend(() => {
             // Linux derives start times from a whole-second boot time, so `ps` can read a job a
             // second early. The bound moves back by that second, toward closing the CLI.
             const sinceSeconds = Math.floor(DateTime.toEpochMillis(since) / 1_000) - 1;
             const scoped =
-              unit === undefined || scopedCliPid === undefined
+              scopedCliPid === undefined
                 ? Effect.succeed(false)
                 : scopeJobsSince({
                     fileSystem,
                     readProcessTable,
-                    unit,
                     cliPid: scopedCliPid,
                     sinceSeconds,
                   });
@@ -6277,6 +6276,8 @@ interface ActiveClaudeTurnContext {
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
   // A background subagent reported and no request has carried that yet. Claude wakes up for it.
   owesSubagentWake?: boolean;
+  // Whether the turn left work behind when it was cut off. Its end then clears the records of it.
+  leftWork?: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
   // Loaded at turn start; a catalog refresh applies from the next turn.
@@ -11876,6 +11877,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const droppedSteers = [...input.context.pendingSteers];
           input.context.pendingSteers.clear();
           const currentQuery = yield* Ref.get(queryContext);
+          if (input.status !== "completed" && currentQuery !== null) {
+            input.context.leftWork = yield* leavesWork(currentQuery, input.context);
+          }
           for (const [, { messageId, liveQuery }] of droppedSteers) {
             if (input.status !== "interrupted" && liveQuery !== currentQuery) continue;
             yield* emitSteerStatus(
@@ -17405,7 +17409,29 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
         );
 
-        // Decided before the interrupt: the turn's result clears the roster that shows its work.
+        // Closing the CLI is what ends background jobs, subagents, wakeups and session crons, so a
+        // Stop keeps it only when nothing of that runs. Finished work can still owe Claude a wake,
+        // which a kept CLI would run after the Stop. MCP servers are no turn's work and live with
+        // the CLI.
+        const leavesWork = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext,
+        ) {
+          return (
+            [...context.toolCalls.values()].some((call) => call.backgrounded) ||
+            (yield* liveProcessRunsBackgroundWork(live)) ||
+            context.owesSubagentWake === true ||
+            heldTurnNotificationsByNativeThread.has(live.nativeThreadId) ||
+            (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0 ||
+            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
+            hasSessionCron(live.nativeThreadId) ||
+            (yield* holdsBufferedWake(
+              live.nativeThreadId,
+              (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [],
+            ))
+          );
+        });
+
         const interruptKeepsProcess = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
           context: ActiveClaudeTurnContext,
@@ -17424,23 +17450,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           ) {
             return false;
           }
-          // Closing the CLI is what ends background jobs, subagents, wakeups and session crons, so a
-          // Stop keeps it only when nothing of that runs. Finished work can still owe Claude a wake,
-          // which a kept CLI would run after the Stop. MCP servers are no turn's work and live with
-          // the CLI.
-          return !(
-            [...context.toolCalls.values()].some((call) => call.backgrounded) ||
-            (yield* liveProcessRunsBackgroundWork(live)) ||
-            context.owesSubagentWake === true ||
-            heldTurnNotificationsByNativeThread.has(live.nativeThreadId) ||
-            (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0 ||
-            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
-            hasSessionCron(live.nativeThreadId) ||
-            (yield* holdsBufferedWake(
-              live.nativeThreadId,
-              (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [],
-            ))
-          );
+          return !(yield* leavesWork(live, context));
         });
 
         const interruptTurn = Effect.fn("ClaudeAdapter.interruptTurn")(
@@ -17524,33 +17534,32 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                         yield* Deferred.await(currentTurn.settled).pipe(
                           Effect.raceFirst(Deferred.await(existing.closed)),
                         );
-                        if (
-                          (yield* Deferred.isDone(existing.closed)) ||
-                          (yield* Ref.get(queryContext)) !== existing ||
-                          existing.stopping ||
-                          currentTurn.steerUuids.size !== steersAtStop ||
-                          // Claude can create a cron, or its Stop hook report one, until the result.
-                          hasSessionCron(existing.nativeThreadId)
-                        ) {
-                          return false;
-                        }
+                        // Claude can start or finish work until the result.
+                        const reusable = Effect.gen(function* () {
+                          return (
+                            !(yield* Deferred.isDone(existing.closed)) &&
+                            (yield* Ref.get(queryContext)) === existing &&
+                            !existing.stopping &&
+                            currentTurn.steerUuids.size === steersAtStop &&
+                            currentTurn.leftWork !== true &&
+                            !(yield* leavesWork(existing, currentTurn))
+                          );
+                        });
                         // A job the turn detached from a Bash call is in no roster, and only closing
                         // the CLI ends it. Read after the result, once the stopped call has ended.
-                        const jobsRunning = yield* existing.query.jobsRunSince(
-                          currentTurn.startedAt,
-                        );
                         return (
-                          !jobsRunning &&
-                          !(yield* Deferred.isDone(existing.closed)) &&
-                          (yield* Ref.get(queryContext)) === existing &&
-                          !existing.stopping
+                          (yield* reusable) &&
+                          !(yield* existing.query.jobsRunSince(currentTurn.startedAt)) &&
+                          (yield* reusable)
                         );
                       }).pipe(
                         Effect.timeoutOption(Duration.millis(remainingReuseMs)),
                         Effect.map(Option.getOrElse(() => false)),
                       )
                     : false;
-                if (!kept) {
+                if (kept) {
+                  yield* existing.query.keepAfterStop;
+                } else {
                   existing.stopping = true;
                 }
                 return kept;

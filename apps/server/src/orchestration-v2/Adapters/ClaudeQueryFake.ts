@@ -610,6 +610,8 @@ export interface FakeClaudeQueryController {
   readonly renames: () => ReadonlyArray<string>;
   readonly stoppedTaskIds: () => ReadonlyArray<string>;
   readonly closeCount: () => number;
+  /** How often a Stop kept the CLI. */
+  readonly keptCount: () => number;
   readonly forkCalls: () => ReadonlyArray<ClaudeAdapter.ClaudeAgentSdkSessionForkInput>;
 }
 
@@ -669,6 +671,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
   const forkCalls: Array<ClaudeAdapter.ClaudeAgentSdkSessionForkInput> = [];
   let interruptCount = 0;
   let closes = 0;
+  let kept = 0;
   let callbackCounter = 0;
 
   const resolveProcess = (processIndex?: number): ProcessSlot => {
@@ -839,6 +842,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
     renames: () => renames.slice(),
     stoppedTaskIds: () => stoppedTaskIds.slice(),
     closeCount: () => closes,
+    keptCount: () => kept,
     forkCalls: () => forkCalls.slice(),
   };
 
@@ -955,6 +959,9 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         interrupt: Effect.suspend(() => {
           interruptCount += 1;
           return options.onInterrupt?.(controller, processIndex) ?? Effect.void;
+        }),
+        keepAfterStop: Effect.sync(() => {
+          kept += 1;
         }),
         jobsRunSince: (since) =>
           options.onJobsRunSince?.(since, controller, processIndex) ?? Effect.succeed(false),

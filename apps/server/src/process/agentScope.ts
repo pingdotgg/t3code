@@ -103,24 +103,27 @@ function parseCgroupCounter(text: string, key: string): number | undefined {
 const SCOPE_OPTIONS = ["--property=TimeoutStopSec=10s", "--property=Delegate=yes"];
 // An emptied OOMPolicy=continue scope unloads as a success and takes memory.events with it.
 // This sleeper keeps it loaded until stop() has read the count. System directories come
-// first so a hung mount in the inherited PATH cannot stall the launch. Only the sleeper gets the
-// variable, so nothing the agent starts can be taken for it.
-const SCOPE_HOLDER_ENV = "T3CODE_SCOPE_HOLDER";
+// first so a hung mount in the inherited PATH cannot stall the launch. The agent's launch
+// environment records the sleeper's pid, and nothing the agent starts can change that.
+const SCOPE_HOLDER_ENV = "T3CODE_SCOPE_HOLDER_PID";
 const HOLD_SCRIPT = [
-  `${SCOPE_HOLDER_ENV}="$1" PATH=/usr/bin:/bin\${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &`,
-  "shift",
+  "PATH=/usr/bin:/bin${PATH:+:$PATH} setsid sleep 2147483647 </dev/null >/dev/null 2>&1 &",
+  `export ${SCOPE_HOLDER_ENV}=$!`,
   'exec "$@"',
 ].join("\n");
 
-/** Whether `pid` is the sleeper that holds `unit`. False when its environment cannot be read. */
-export const isScopeHolder = (input: {
+/** The sleeper that holds the scope of the agent `agentPid`. Undefined when that is unknown. */
+export const scopeHolderPid = (input: {
   readonly fileSystem: FileSystem.FileSystem;
-  readonly unit: string;
-  readonly pid: number;
+  readonly agentPid: number;
 }) =>
-  input.fileSystem.readFileString(`/proc/${input.pid}/environ`).pipe(
-    Effect.map((environ) => environ.split("\0").includes(`${SCOPE_HOLDER_ENV}=${input.unit}`)),
-    Effect.orElseSucceed(() => false),
+  input.fileSystem.readFileString(`/proc/${input.agentPid}/environ`).pipe(
+    Effect.map((environ) => {
+      const name = `${SCOPE_HOLDER_ENV}=`;
+      const entry = environ.split("\0").find((line) => line.startsWith(name));
+      return entry === undefined ? undefined : Number(entry.slice(name.length));
+    }),
+    Effect.orElseSucceed(() => undefined),
   );
 
 // SD_MESSAGE_UNIT_OOMD_KILL, which the user manager logs for a unit systemd-oomd killed.
@@ -709,10 +712,7 @@ export const make = Effect.gen(function* () {
       return {
         ...agentScopeCommand({
           ...(owned && continuing
-            ? {
-                command: shell,
-                args: ["-c", HOLD_SCRIPT, "t3-agent", unit, anchor(resolved), ...args],
-              }
+            ? { command: shell, args: ["-c", HOLD_SCRIPT, "t3-agent", anchor(resolved), ...args] }
             : { command: anchor(resolved), args }),
           scope: systemdScope,
           shell,

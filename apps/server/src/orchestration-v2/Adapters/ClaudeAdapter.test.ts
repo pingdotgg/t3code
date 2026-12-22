@@ -5639,6 +5639,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         yield* h.startTurn("Do this instead.");
         assert.equal((yield* h.finishTurn()).status, "completed");
         assert.equal(h.claude.closeCount(), 0);
+        assert.equal(h.claude.keptCount(), 1);
         assert.equal(h.claude.openedInputs().length, 1);
         assert.equal(h.claude.offers().length, 2);
       }).pipe(Effect.provide(layerAdapterTest)),
@@ -5658,9 +5659,17 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
 
     // Claude wakes up by itself for finished work that no request has carried yet, so a kept CLI
     // would start working again after the Stop.
-    it.effect.each(["local_bash", "local_agent"] as const)(
-      "closes the CLI at once when a finished %s task still owes Claude a wake",
-      (taskType) =>
+    it.effect.each([
+      { taskType: "local_bash", ended: wakeNotification },
+      { taskType: "local_agent", ended: wakeNotification },
+      // Claude can report the task gone before it reports how the task ended.
+      {
+        taskType: "local_bash",
+        ended: F.raw({ type: "system", subtype: "background_tasks_changed", tasks: [] }),
+      },
+    ])(
+      "closes the CLI at once when a finished $taskType task still owes Claude a wake ($ended.subtype)",
+      ({ taskType, ended }) =>
         Effect.gen(function* () {
           const h = yield* makeClaudeHarness({ query: answersStops });
           yield* startEchoedTurn(h, "Run it in the background, then think for a long time.");
@@ -5673,7 +5682,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               taskType,
             }),
           );
-          yield* h.claude.emitAndWait(wakeNotification);
+          yield* h.claude.emitAndWait(ended);
           yield* interrupt(h);
           assert.equal(h.claude.closeCount(), 1);
           assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
@@ -5741,6 +5750,79 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           (yield* h.awaitTerminal(cron === "created in an earlier turn" ? 2 : 1)).status,
           "interrupted",
         );
+      }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    // The interrupt's result clears the records of the turn's work, also of work that Claude
+    // reports between the Stop and that result. It can report more until the Stop is decided.
+    it.effect.each([
+      { during: "a wakeup is set", cli: "closes" },
+      { during: "a background command starts", cli: "closes" },
+      { during: "a background command starts and ends", cli: "closes" },
+      { during: "a background agent starts", cli: "closes" },
+      { during: "a background agent starts and ends", cli: "closes" },
+      { during: "a background command starts behind the result", cli: "closes" },
+      { during: "the interrupt ends a foreground command", cli: "keeps" },
+    ] as const)("$cli the CLI when $during during the Stop", ({ during, cli }) =>
+      Effect.gen(function* () {
+        const frames: Array<SDKMessage> = [];
+        const h = yield* makeClaudeHarness({
+          query: {
+            onInterrupt: (claude) => claude.emitAll([...frames, interruptResult]),
+            onJobsRunSince: (_since, claude) =>
+              (during === "a background command starts behind the result"
+                ? claude.emitAndWait(wakeTaskStarted)
+                : Effect.void
+              ).pipe(Effect.as(false)),
+          },
+        });
+        yield* startEchoedTurn(h, "Think for a long time.");
+        if (during === "a wakeup is set") {
+          const toolUseId = "toolu_wakeup_1";
+          const scheduledFor = DateTime.toEpochMillis(yield* DateTime.now) + 600_000;
+          frames.push(
+            F.assistantToolUse({
+              id: toolUseId,
+              name: "ScheduleWakeup",
+              input: { delaySeconds: 600, reason: "poll", prompt: "check" },
+            }),
+            F.toolResult(
+              { toolUseId, content: "Scheduled." },
+              { toolUseResult: { scheduledFor, clampedDelaySeconds: 600, wasClamped: false } },
+            ),
+          );
+        } else if (during === "the interrupt ends a foreground command") {
+          // Claude Code 2.1 reports the command it kills like any other task that ends.
+          const command = { taskId: "b551ild5r", toolUseId: "toolu_foreground_1" };
+          yield* h.claude.emitAndWait(
+            F.assistantToolUse({
+              id: command.toolUseId,
+              name: "Bash",
+              input: { command: "sleep 40" },
+            }),
+          );
+          yield* h.claude.emitAndWait(
+            F.taskStarted({ ...command, isBackgrounded: false, taskType: "local_bash" }),
+          );
+          frames.push(
+            F.taskNotification({ ...command, status: "stopped" }),
+            F.toolResult({ toolUseId: command.toolUseId, content: "Rejected.", isError: true }),
+          );
+        } else if (during !== "a background command starts behind the result") {
+          frames.push(
+            F.taskStarted({
+              taskId: WAKE_TASK_ID,
+              toolUseId: WAKE_TOOL_USE_ID,
+              description: WAKE_TASK_DESCRIPTION,
+              isBackgrounded: true,
+              taskType: during.includes("agent") ? "local_agent" : "local_bash",
+            }),
+          );
+          if (during.endsWith("ends")) frames.push(wakeNotification);
+        }
+        yield* interrupt(h);
+        assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+        assert.equal(h.claude.closeCount(), cli === "closes" ? 1 : 0);
       }).pipe(Effect.provide(layerAdapterTest)),
     );
 

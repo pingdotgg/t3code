@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, expect, it, vi } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { isScopeHolder, make, ownedAgentSlice } from "./agentScope.ts";
+import { make, ownedAgentSlice, scopeHolderPid } from "./agentScope.ts";
 
 const GiB = 1024 ** 3;
 
@@ -410,7 +410,7 @@ describe("AgentScope service", () => {
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-    "tells the holder it started from the agent's own identical sleep",
+    "records which process holds the scope, so the agent's own identical sleep is not it",
     () =>
       withFakeSystemd(({ scope }) =>
         Effect.gen(function* () {
@@ -451,20 +451,9 @@ describe("AgentScope service", () => {
               new Promise<number>((resolve) => agent.stdout.once("data", (pid) => resolve(+pid))),
           );
           started.push(...childPids());
-          const holders = (unit: string) =>
-            Effect.filter(started, (pid) => isScopeHolder({ fileSystem, unit, pid }));
-          const commandLine = (pid: number) =>
-            NodeFS.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ").trim();
-          yield* Effect.promise(() =>
-            vi.waitFor(() => {
-              expect(started.map(commandLine)).toEqual(Array(2).fill("sleep 2147483647"));
-            }),
-          );
-
-          expect(yield* holders(unitOf(launch))).toEqual(started.filter((pid) => pid !== own));
-          expect(yield* holders("t3code-t-00000000.scope")).toEqual([]);
-          expect(yield* isScopeHolder({ fileSystem, unit: unitOf(launch), pid: agent.pid! })).toBe(
-            false,
+          expect(started).toHaveLength(2);
+          expect(yield* scopeHolderPid({ fileSystem, agentPid: agent.pid! })).toBe(
+            started.find((pid) => pid !== own),
           );
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       ),

@@ -492,7 +492,7 @@ it.effect("starts the next CLI of a session once the closed one has exited", () 
   }),
 );
 
-it.effect("still waits for exit when a CLI kept past a Stop is closed later", () =>
+it.effect("waits for a CLI to exit when a Stop kept it, but not when a Stop closed it", () =>
   Effect.gen(function* () {
     const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
     const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
@@ -538,31 +538,24 @@ it.effect("still waits for exit when a CLI kept past a Stop is closed later", ()
         options: { ...options, resume: FORK_SESSION_ID, spawnClaudeCodeProcess },
       });
 
-    // Settling after a Stop clears the stopped flag, so a later close still waits for exit.
-    const settled = yield* open();
-    yield* settled.interrupt;
-    yield* settled.messages.pipe(Stream.take(2), Stream.runDrain);
-    yield* settled.close;
-    const afterSettled = yield* Effect.forkChild(open());
+    // The turn can end by itself just before the Stop reaches the CLI.
+    const kept = yield* open();
+    yield* kept.messages.pipe(Stream.take(2), Stream.runDrain);
+    yield* kept.interrupt;
+    yield* kept.keepAfterStop;
+    yield* kept.close;
+    const afterKept = yield* Effect.forkChild(open());
     yield* TestClock.adjust("9 seconds");
     assert.lengthOf(clis, 1);
     clis[0]!.emit("exit", 0, null);
-    const reused = yield* Fiber.join(afterSettled);
+    const stopped = yield* Fiber.join(afterKept);
 
-    // Offering a new turn also clears the stopped flag if result raced ahead of interrupt.
-    yield* reused.interrupt;
-    yield* reused.offer({
-      type: "user",
-      message: { role: "user", content: "next turn" },
-      parent_tool_use_id: null,
-      session_id: FORK_SESSION_ID,
-    });
-    yield* reused.close;
-    const afterOffer = yield* Effect.forkChild(open());
+    // This CLI answers the Stop and then hangs, so a forced Stop must not wait for it.
+    yield* stopped.interrupt;
+    yield* stopped.messages.pipe(Stream.take(2), Stream.runDrain);
+    yield* stopped.close;
+    yield* Effect.forkChild(open());
     yield* TestClock.adjust("9 seconds");
-    assert.lengthOf(clis, 2);
-    clis[1]!.emit("exit", 0, null);
-    yield* Fiber.join(afterOffer);
     assert.lengthOf(clis, 3);
   }),
 );
@@ -1205,7 +1198,6 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const check = (fork: boolean, complete = true) =>
         scopeJobsSince({
           fileSystem,
-          unit: "t3code-claude-test.scope",
           cliPid: cli.pid,
           sinceSeconds: 1,
           readProcessTable: Effect.sync(() => {
@@ -1221,26 +1213,19 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
 
   // T3 starts the holder with the CLI, so on the turn that launched the CLI it is as new as a job.
   it.effect.each([
-    { scope: "only its holder", environs: { 200: "own" }, jobs: false },
-    { scope: "a job beside its holder", environs: { 200: "own", 300: "none" }, jobs: true },
-    { scope: "a sleep the user started", environs: { 200: "none" }, jobs: true },
-    { scope: "another scope's holder", environs: { 200: "other" }, jobs: true },
-    { scope: "a process it cannot read", environs: { 200: "unreadable" }, jobs: true },
-  ] as const)("counts jobs on the launching turn of a scope with $scope", ({ environs, jobs }) =>
+    { scope: "only its holder", parents: { 200: 100 }, jobs: false },
+    { scope: "a job beside its holder", parents: { 200: 100, 300: 100 }, jobs: true },
+    { scope: "a job whose holder died", parents: { 300: 100 }, jobs: true },
+    { scope: "a job that got its dead holder's pid", parents: { 200: 1 }, jobs: true },
+    { scope: "a holder it cannot identify", parents: { 200: 100 }, unreadable: true, jobs: true },
+  ])("counts jobs on the launching turn of a scope with $scope", ({ parents, unreadable, jobs }) =>
     Effect.gen(function* () {
-      const unit = "t3code-claude-test.scope";
-      const environ = {
-        own: `PATH=/bin\0T3CODE_SCOPE_HOLDER=${unit}\0`,
-        other: "PATH=/bin\0T3CODE_SCOPE_HOLDER=t3code-claude-other.scope\0",
-        none: "PATH=/bin\0",
-      };
-      const files = new Map<string, string>([
+      const files = new Map([
         ["/proc/100/cgroup", "0::/test"],
-        ["/sys/fs/cgroup/test/cgroup.procs", ["100", ...Object.keys(environs)].join("\n")],
+        ["/proc/100/environ", "PATH=/bin\0T3CODE_SCOPE_HOLDER_PID=200\0"],
+        ["/sys/fs/cgroup/test/cgroup.procs", ["100", ...Object.keys(parents)].join("\n")],
       ]);
-      for (const [pid, kind] of Object.entries(environs)) {
-        if (kind !== "unreadable") files.set(`/proc/${pid}/environ`, environ[kind]);
-      }
+      if (unreadable) files.delete("/proc/100/environ");
       const found = yield* scopeJobsSince({
         fileSystem: FileSystem.makeNoop({
           readDirectory: () => Effect.succeed([]),
@@ -1258,13 +1243,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
               : Effect.succeed(text);
           },
         }),
-        unit,
         cliPid: 100,
         sinceSeconds: 49,
         readProcessTable: Effect.succeed({
           rows: [
             processRow(100, 1, 50),
-            ...Object.keys(environs).map((pid) => processRow(Number(pid), 100, 50)),
+            ...Object.entries(parents).map(([pid, ppid]) => processRow(Number(pid), ppid, 50)),
           ],
           complete: true,
         }),
