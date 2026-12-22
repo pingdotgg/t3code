@@ -1987,12 +1987,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
 
   const shownPage = useCallback(() => (rows.itemCount > 0 ? rows.getItem(0).key : null), [rows]);
   const nearOldestRef = useRef<string | null>(null);
-  const setNearOldest = useCallback(
-    (near: boolean) => {
-      nearOldestRef.current = near ? shownPage() : null;
-    },
-    [shownPage],
-  );
+  // Never taken back: rows come and go near the top, and the next page has a new key.
+  const setNearOldest = useCallback(() => {
+    nearOldestRef.current = shownPage();
+  }, [shownPage]);
   const historyRequestedRef = useRef(false);
   const actions = useMemo<TimelineActions>(
     () => ({

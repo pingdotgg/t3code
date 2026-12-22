@@ -149,7 +149,7 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
-  readonly setNearOldest: (near: boolean) => void;
+  readonly setNearOldest: () => void;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -2174,13 +2174,10 @@ export function PendingGuestMessageRow(props: {
   );
 }
 
-/** Drawn with the oldest loaded rows. It tells when the list has come to them, and has left. */
+/** Drawn with the oldest loaded rows. It tells when the list has come to them. */
 export function NearOldest() {
   const { setNearOldest } = useActions();
-  useEffect(() => {
-    setNearOldest(true);
-    return () => setNearOldest(false);
-  }, [setNearOldest]);
+  useEffect(setNearOldest, [setNearOldest]);
   return null;
 }
 

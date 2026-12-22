@@ -16,7 +16,7 @@ import { useScreenSize } from "./embedWidth.ts";
 export function useHistoryAutoLoad(props: {
   readonly page: string;
   readonly shownPage: () => string | null;
-  /** The page whose oldest rows the reader has come to, null elsewhere. */
+  /** The last page whose oldest rows the reader has come to. */
   readonly nearOldestRef: RefObject<string | null>;
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
