@@ -117,7 +117,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
-import { withoutParentSpan } from "../serverActivation.ts";
+import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
@@ -20095,6 +20095,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  const activated = (yield* ServerActivation) ?? Effect.void;
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -20108,6 +20109,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
+        // Startup recovery ends by cancelling every unsettled provider start, so a queued run
+        // promoted before that would never start.
+        yield* activated;
         if (run.restartContinuationOfRunId !== undefined) {
           // Before the parent hears of the failure: a pending continuation keeps the task open.
           const retries =

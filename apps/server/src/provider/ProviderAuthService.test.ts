@@ -29,6 +29,7 @@ import { AcpProviderCapabilities } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import { makeProviderSession, makeThread } from "../../testkit/PersistenceFixtures.ts";
 
 const instanceId = ProviderInstanceId.make("antigravity-personal");
 const otherInstanceId = ProviderInstanceId.make("antigravity-work");
@@ -112,64 +113,40 @@ const makeProjectionStoreLayer = () =>
     Layer.provide(NodeCrypto.layerDigest),
   );
 
-function makeThread(
+function makeAuthThread(
   thread: string,
   input: { readonly providerInstanceId?: ProviderInstanceId; readonly active?: boolean } = {},
-): OrchestrationV2AppThread {
-  const id = ThreadId.make(thread);
-  const threadInstanceId = input.providerInstanceId ?? instanceId;
-  return {
-    id,
+) {
+  const providerInstanceId = input.providerInstanceId ?? instanceId;
+  return makeThread(ThreadId.make(thread), nowUtc, {
     projectId: ProjectId.make("project-provider-auth-test"),
     title: thread,
-    providerInstanceId: threadInstanceId,
-    modelSelection: { instanceId: threadInstanceId, model: "gemini-2.5-pro" },
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gemini-2.5-pro" },
     runtimeMode: "approval-required",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
     activeProviderThreadId:
       input.active === false ? null : ProviderThreadId.make(`${thread}:native`),
-    lineage: {
-      parentThreadId: null,
-      relationshipToParent: null,
-      rootThreadId: id,
-    },
-    forkedFrom: null,
-    createdBy: "user",
-    creationSource: "web",
-    createdAt: nowUtc,
-    updatedAt: nowUtc,
-    archivedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-    deletedAt: null,
-  };
+  });
 }
 
 function makeSession(
   session: string,
   status: OrchestrationV2ProviderSession["status"] = "ready",
   providerInstanceId = instanceId,
-): OrchestrationV2ProviderSession {
-  return {
-    id: ProviderSessionId.make(session),
+) {
+  return makeProviderSession(ProviderSessionId.make(session), nowUtc, {
     driver: driverKind,
     providerInstanceId,
     status,
     cwd: "/workspace",
     model: null,
     capabilities: AcpProviderCapabilities,
-    createdAt: nowUtc,
-    updatedAt: nowUtc,
-    lastError: null,
-  };
+  });
 }
 
 function sessionThreads(list: ReadonlyArray<OrchestrationV2ProviderSession>) {
   return {
-    threads: list.map((session) => makeThread(session.id)),
+    threads: list.map((session) => makeAuthThread(session.id)),
     sessions: new Map(list.map((session) => [ThreadId.make(session.id), [session]])),
   };
 }
@@ -584,10 +561,10 @@ describe("ProviderAuthService", () => {
     Effect.gen(function* () {
       const { service, actions, released } = yield* makeHarness({
         threads: [
-          makeThread("running"),
-          makeThread("starting"),
-          makeThread("idle", { active: false }),
-          makeThread("other-instance", { providerInstanceId: otherInstanceId }),
+          makeAuthThread("running"),
+          makeAuthThread("starting"),
+          makeAuthThread("idle", { active: false }),
+          makeAuthThread("other-instance", { providerInstanceId: otherInstanceId }),
         ],
         sessions: new Map([
           [
@@ -633,8 +610,8 @@ describe("ProviderAuthService", () => {
         const shared = makeSession("shared-native-session");
         const { service, released } = yield* makeHarness({
           threads: [
-            makeThread("changed-selection", { providerInstanceId: otherInstanceId }),
-            makeThread("same-session"),
+            makeAuthThread("changed-selection", { providerInstanceId: otherInstanceId }),
+            makeAuthThread("same-session"),
           ],
           sessions: new Map([
             [ThreadId.make("changed-selection"), [shared]],
@@ -677,7 +654,7 @@ describe("ProviderAuthService", () => {
   it.effect("does not log out or consume the command when stopping a session fails", () =>
     Effect.gen(function* () {
       const { service, actions, released } = yield* makeHarness({
-        threads: [makeThread("active")],
+        threads: [makeAuthThread("active")],
         sessions: new Map([[ThreadId.make("active"), [makeSession("active-session")]]]),
         stopError: true,
       });
