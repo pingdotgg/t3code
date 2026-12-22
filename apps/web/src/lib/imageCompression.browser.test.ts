@@ -63,15 +63,17 @@ describe("prepareImageForAttachment encoding", () => {
 });
 
 describe("prepareImageForAttachment decoding", () => {
-  it("shares a HEIC conversion with its thumbnail when native decoding is unavailable", async () => {
+  it("prepares a HEIC photo and its thumbnail without decoding on the main thread", async () => {
     const source = new File([await (await fetch(photoUrl)).blob()], "photo.heic", {
       type: "image/heic",
     });
+    using decode = vi.spyOn(window, "createImageBitmap");
     const [result, thumbnail] = await Promise.all([
       prepareImageForAttachment(source, 1024 * 1024),
       createComposerImageThumbnail(source),
     ]);
     if (!result.ok) throw new Error(result.reason);
+    expect(decode).not.toHaveBeenCalled();
     expect(result.file.type).toBe("image/jpeg");
     expect(result.imageSize).toEqual({ width: 128, height: 128 });
     expect(thumbnail).toMatch(/^data:image\/png;base64,/);

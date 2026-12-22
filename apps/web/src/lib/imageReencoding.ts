@@ -1,9 +1,14 @@
-import { IMAGE_ATTACHMENT_MAX_EDGE as MAX_DIMENSION } from "@t3tools/client-runtime/image-attachment-size";
+import { loadHeicDecoder } from "./heicDecoder";
+import {
+  fitImageAttachmentSize,
+  IMAGE_ATTACHMENT_MAX_EDGE as MAX_DIMENSION,
+} from "@t3tools/client-runtime/image-attachment-size";
 import {
   createCanvas,
   encodeCanvasOnThisThread,
   type ImageSize,
   readImageColorSpace,
+  renderThumbnailFromBitmap,
 } from "./imageCanvas";
 
 export const QUALITY_STEPS = [0.92, 0.85, 0.78, 0.68] as const;
@@ -125,5 +130,66 @@ export async function reencodeImageWithinBudget(
     return { ok: false, reason: encodeFailed ? "unreadable" : "too-large" };
   } finally {
     bitmap.close();
+  }
+}
+
+async function readPixelsAsDisplayP3(
+  bitmap: ImageBitmap,
+  { width, height }: ImageSize,
+): Promise<ImageBitmap | undefined> {
+  const raw = createCanvas(width, height, "srgb");
+  if (!raw) return undefined;
+  raw.context.drawImage(bitmap, 0, 0, width, height);
+  const pixels = raw.context.getImageData(0, 0, width, height);
+  raw.canvas.width = 0;
+  return createImageBitmap(new ImageData(pixels.data, width, height, { colorSpace: "display-p3" }));
+}
+
+export async function renderHeicAttachment(
+  file: Blob,
+  displayP3: boolean,
+  resize: boolean,
+  publishThumbnail: (blob: Blob) => Promise<void>,
+) {
+  let bitmap: ImageBitmap | undefined;
+  try {
+    bitmap =
+      typeof createImageBitmap === "function"
+        ? await createImageBitmap(file).catch(() => undefined)
+        : undefined;
+    const decodedNatively = bitmap !== undefined;
+    if (!bitmap) {
+      const { heicTo } = await loadHeicDecoder();
+      bitmap = await heicTo({ blob: file, type: "bitmap" });
+    }
+    const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
+      width: bitmap.width,
+      height: bitmap.height,
+    };
+    // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
+    if (!decodedNatively && displayP3) {
+      const source = bitmap;
+      bitmap = await readPixelsAsDisplayP3(source, imageSize);
+      source.close();
+      if (!bitmap) return null;
+    }
+    const colorSpace = displayP3 ? "display-p3" : "srgb";
+    const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
+    if (!surface) return null;
+    try {
+      surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
+      const thumbnail = renderThumbnailFromBitmap(bitmap, colorSpace, encodeCanvasOnThisThread)
+        .then((blob) => blob && publishThumbnail(blob))
+        .catch(() => null);
+      const [blob] = await Promise.all([
+        encodeCanvasOnThisThread(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),
+        thumbnail,
+      ]);
+      return blob ? { blob, imageSize } : null;
+    } finally {
+      surface.canvas.width = 0;
+    }
+  } finally {
+    bitmap?.close();
   }
 }

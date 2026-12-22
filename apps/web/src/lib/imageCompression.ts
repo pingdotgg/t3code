@@ -1,14 +1,9 @@
-import {
-  downscalableImageMimeType,
-  fitImageAttachmentSize,
-} from "@t3tools/client-runtime/image-attachment-size";
+import { downscalableImageMimeType } from "@t3tools/client-runtime/image-attachment-size";
 import { msg } from "gt-react";
 
 import { translatableError } from "@t3tools/client-runtime/errors";
 import { base64Bytes } from "./base64";
-import { loadHeicDecoder } from "./heicDecoder";
 import {
-  createCanvas,
   type EncodeCanvas,
   encodeCanvasOnThisThread,
   fitImageToMaxEdge,
@@ -16,7 +11,6 @@ import {
   type ImageSize,
   MAX_IMAGE_METADATA_BYTES,
   renderThumbnail,
-  renderThumbnailFromBitmap,
 } from "./imageCanvas";
 import type {
   ImageWorkerResponse,
@@ -29,6 +23,7 @@ import {
   QUALITY_STEPS,
   type ReencodeResult,
   reencodeImageWithinBudget,
+  renderHeicAttachment,
 } from "./imageReencoding";
 import { createSharedWorker } from "./sharedWorker";
 
@@ -253,6 +248,7 @@ function canUseImageWorker() {
 async function runInImageWorker<Task extends ImageWorkerTask>(
   task: Task,
   transfer: Transferable[] = [],
+  onThumbnail?: (src: string) => void,
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
   if (!canUseImageWorker()) return null;
   let worker: Worker;
@@ -265,7 +261,10 @@ async function runInImageWorker<Task extends ImageWorkerTask>(
   const id = nextImageWorkerId++;
   try {
     const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
-      pendingImageWorkerTasks.set(id, resolve);
+      pendingImageWorkerTasks.set(id, (response) => {
+        if (response && "thumbnail" in response) onThumbnail?.(response.thumbnail);
+        else resolve(response);
+      });
       worker.postMessage({ id, task }, transfer);
     });
     return response && "value" in response
@@ -348,18 +347,6 @@ async function renderComposerImageThumbnail(file: File, resize = true): Promise<
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
     if (inWorker) return inWorker.value;
     const blob = await renderThumbnail(file, encodeCanvas);
-    return blob ? await readFileAsDataUrl(blob) : null;
-  } catch {
-    return null;
-  }
-}
-
-async function renderComposerImageThumbnailFromBitmap(
-  bitmap: ImageBitmap,
-  colorSpace: PredefinedColorSpace,
-): Promise<string | null> {
-  try {
-    const blob = await renderThumbnailFromBitmap(bitmap, colorSpace, encodeCanvas);
     return blob ? await readFileAsDataUrl(blob) : null;
   } catch {
     return null;
@@ -531,17 +518,6 @@ function prepareHeicImage(file: File, resize = true) {
   return preparation;
 }
 
-async function readPixelsAsDisplayP3(
-  bitmap: ImageBitmap,
-  { width, height }: ImageSize,
-): Promise<ImageBitmap | undefined> {
-  const raw = createCanvas(width, height, "srgb");
-  if (!raw) return undefined;
-  raw.context.drawImage(bitmap, 0, 0, width, height);
-  const pixels = raw.context.getImageData(0, 0, width, height);
-  return createImageBitmap(new ImageData(pixels.data, width, height, { colorSpace: "display-p3" }));
-}
-
 async function convertHeicImage(
   file: File,
   onThumbnail: (src: string | null) => void,
@@ -551,45 +527,22 @@ async function convertHeicImage(
     return { ok: false, reason: "too-large" };
   }
 
-  let bitmap: ImageBitmap | undefined;
   try {
     const metadata = await readHeicMetadata(file);
     if (!metadata.ok) return metadata;
-    bitmap =
-      typeof createImageBitmap === "function"
-        ? await createImageBitmap(file).catch(() => undefined)
-        : undefined;
-    const decodedNatively = bitmap !== undefined;
-    if (!bitmap) {
-      // The fallback decoder carries its own WASM heap. Release it with the idle worker.
-      const decoded = await runInImageWorker({ kind: "heic", file });
-      if (decoded) {
-        bitmap = decoded.value;
-      } else {
-        const { heicTo } = await loadHeicDecoder();
-        bitmap = await heicTo({ blob: file, type: "bitmap" });
-      }
-    }
-    const imageSize = (resize ? fitImageAttachmentSize(bitmap) : null) ?? {
-      width: bitmap.width,
-      height: bitmap.height,
-    };
-    // heic-to ignores the color profile and hands back the raw Display P3 values as sRGB.
-    if (!decodedNatively && metadata.displayP3) {
-      const source = bitmap;
-      bitmap = await readPixelsAsDisplayP3(source, imageSize);
-      source.close();
-      if (!bitmap) return { ok: false, reason: "unreadable" };
-    }
-    const colorSpace = metadata.displayP3 ? "display-p3" : "srgb";
-    const surface = createCanvas(imageSize.width, imageSize.height, colorSpace);
-    if (!surface) return { ok: false, reason: "unreadable" };
-    surface.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
-    const [converted] = await Promise.all([
-      encodeCanvas(surface.canvas, colorSpace, QUALITY_STEPS[0], "image/jpeg"),
-      renderComposerImageThumbnailFromBitmap(bitmap, colorSpace).then(onThumbnail),
-    ]);
-    if (!converted) return { ok: false, reason: "unreadable" };
+    const { displayP3 } = metadata;
+    const result = await runInImageWorker(
+      { kind: "heic", file, displayP3, resize },
+      [],
+      onThumbnail,
+    );
+    const prepared = result
+      ? result.value
+      : await renderHeicAttachment(file, displayP3, resize, async (blob) => {
+          onThumbnail(await readFileAsDataUrl(blob));
+        });
+    if (!prepared) return { ok: false, reason: "unreadable" };
+    const { blob: converted, imageSize } = prepared;
     return {
       ok: true,
       file: new File([converted], fileNameForMimeType(file.name || "image", "image/jpeg"), {
@@ -601,8 +554,6 @@ async function convertHeicImage(
     };
   } catch {
     return { ok: false, reason: "unreadable" };
-  } finally {
-    bitmap?.close();
   }
 }
 
