@@ -11,6 +11,7 @@ import {
 import { mSource, msg } from "gt-i18n";
 import { Check, Copy, Eye, type IconNode, Lock, PenLine, ShieldCheck, ShieldOff } from "lucide";
 import type { M } from "gt-i18n";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -72,14 +73,19 @@ class MintMcpCode extends Command.Service<MintMcpCode>()(
   "settings/IntegrationsSettings/MintMcpCode",
   {
     args: { access: AuthMcpClientAccess },
-    success: AgentsMcpCode,
+    /** The code, and when it arrived on Effect's clock, which its countdown starts from. */
+    success: Schema.Struct({ code: AgentsMcpCode, nowMs: Schema.Number }),
     error: SettingsAgentsApi.SettingsAgentsError,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ access }) => api.mintMcpCode(access);
+      return ({ access }) =>
+        Effect.zipWith(api.mintMcpCode(access), Clock.currentTimeMillis, (code, nowMs) => ({
+          code,
+          nowMs,
+        }));
     }),
   );
 }
@@ -109,7 +115,11 @@ const UseInAnotherAppMessage = UiSchema.TaggedEnum({
   ToggledOtherWay: {},
   ChangedAccess: { access: AuthMcpClientAccess },
   PressedGetCode: {},
-  CompletedMintCode: { code: Schema.NullOr(AgentsMcpCode), error: Schema.NullOr(Schema.String) },
+  CompletedMintCode: {
+    code: Schema.NullOr(AgentsMcpCode),
+    nowMs: Schema.NullOr(Schema.Number),
+    error: Schema.NullOr(Schema.String),
+  },
   PressedCopy: { text: Schema.String, label: Schema.String },
   CompletedCopy: { label: Schema.String, error: Schema.NullOr(Schema.String) },
   Ticked: { nowMs: Schema.Number },
@@ -729,7 +739,7 @@ export const UseInAnotherAppDialog = Html.component({
       access: "auto",
       minting: false,
       code: null,
-      nowMs: Date.now(),
+      nowMs: 0,
       copied: null,
       error: null,
       environmentId: null,
@@ -811,7 +821,11 @@ export const UseInAnotherAppDialog = Html.component({
         ? Subscription.make(
             `mcp-code-countdown:${model.code.credential}`,
             Stream.tick("1 second").pipe(
-              Stream.map(() => UseInAnotherAppMessage.Ticked({ nowMs: Date.now() })),
+              Stream.mapEffect(() =>
+                Effect.map(Clock.currentTimeMillis, (nowMs) =>
+                  UseInAnotherAppMessage.Ticked({ nowMs }),
+                ),
+              ),
             ),
           )
         : null,
@@ -831,22 +845,23 @@ export const UseInAnotherAppDialog = Html.component({
           : $.evolve({ minting: true, error: null }).run(
               MintMcpCode.make({ access: $.model.access }).pipe(
                 Command.match({
-                  onSuccess: (code) =>
-                    UseInAnotherAppMessage.CompletedMintCode({ code, error: null }),
+                  onSuccess: ({ code, nowMs }) =>
+                    UseInAnotherAppMessage.CompletedMintCode({ code, nowMs, error: null }),
                   onFailure: (error) =>
                     UseInAnotherAppMessage.CompletedMintCode({
                       code: null,
+                      nowMs: null,
                       error: SettingsAgentsApi.settingsAgentsErrorText(error),
                     }),
                 }),
               ),
             ),
-      CompletedMintCode: ($, { code, error }) => {
+      CompletedMintCode: ($, { code, nowMs, error }) => {
         const m = messagesFor($.reads.i18n.locale);
         return $.evolve({
           minting: false,
           code,
-          nowMs: Date.now(),
+          nowMs: nowMs ?? $.model.nowMs,
           error:
             error === null
               ? null

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import { HostRequests } from "./HostRequests.ts";
 import { DecideHostRequest } from "./t3ConnectCommands.ts";
+import { AppClock } from "../../lib/appClock.ts";
 
 const publicKey =
   "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAq3s1zGJ0b8kQ2l7XxZ3w9aYB0rS0dU1y5n7w2vQ6xM0=\n-----END PUBLIC KEY-----";
@@ -37,8 +38,12 @@ describe("Machines waiting to join, as apps/web (#49448)", () => {
       assert.isNotNull(code);
       const s = yield* HtmlScene.make(HostRequests, { accountId: "account-1" });
       s.shared(I18n, { locale: "en" })
+        .shared(AppClock, "2026-12-07T10:05:00.000Z")
         .loaded("requests", [request])
         .expect(Locator.text("Machines waiting to join"))
+        .toExist()
+        // The request's age is told from the app's clock.
+        .expect(Locator.text("Requested 5m ago", { exact: false }))
         .toExist()
         .expect(Locator.text(code ?? ""))
         .toExist()
@@ -55,6 +60,7 @@ describe("Machines waiting to join, as apps/web (#49448)", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(HostRequests, { accountId: "account-1" });
       s.shared(I18n, { locale: "en" })
+        .shared(AppClock, "2026-12-07T10:05:00.000Z")
         .loaded("requests", [{ ...request, hostKeyThumbprint: "not-the-key" }])
         .expect(Locator.text("This request's key does not match. Reject it."))
         .toExist()

@@ -59,6 +59,7 @@ import {
 import type { FleetMachine } from "../../../services/desktop/UpdateFleet.ts";
 import { UpdateEverythingDialog } from "./UpdateEverythingDialog.ts";
 import { FleetMachinesSchema, planUpdateEverything, UpdateRunSchema } from "./updatePlan.ts";
+import { AppClock, appClockMs } from "../../../lib/appClock.ts";
 
 // Port of apps/web's SidebarUpdatePill: this app's updater (check, download, restart to install,
 // release notes in the tooltip) and, when connected machines or providers are behind, the
@@ -174,8 +175,7 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
 }
 
 /** apps/web's SidebarUpdateReleaseNotes, read-only: links live in Settings → About. */
-function ReleaseNotes(h: H, state: DesktopUpdateState, m: M) {
-  const now = Date.now();
+function ReleaseNotes(h: H, state: DesktopUpdateState, m: M, now: number) {
   const version = downloadedVersionOf(state);
   const releasedAt = state.releaseNotes.find((note) => note.version === version)?.releasedAt;
   return h.div
@@ -421,7 +421,7 @@ export const SidebarUpdatePill = Html.component({
   name: "SidebarUpdatePill",
   model: PillModel,
   message: SidebarUpdatePillMessage,
-  reads: { i18n: I18n },
+  reads: { now: AppClock, i18n: I18n },
   // Fleet machines and the run hold live state; they come back from the subscriptions.
   restore: false,
 })
@@ -688,7 +688,7 @@ export const SidebarUpdatePill = Html.component({
         idleDetail === null ? tooltip : m(msg`${{ tooltip }}: ${{ detail: idleDetail }}`);
       const tipContent =
         showsUpdate && state !== null && state.releaseNotes.length > 0
-          ? ReleaseNotes(h, state, m)
+          ? ReleaseNotes(h, state, m, appClockMs(h.reads.now))
           : idleDetail !== null
             ? h.div
                 .class("text-left")

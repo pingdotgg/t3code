@@ -1,12 +1,11 @@
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { hostRequestObservedLabel, verifiedHostRequestCode } from "@t3tools/client-runtime/relay";
 import { RelayHostRequest } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -24,6 +23,7 @@ import {
   RefreshHostRequests,
   RelayQueryError,
 } from "./t3ConnectCommands.ts";
+import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 // Port of apps/web/src/components/cloud/HostRequests.tsx.
 
@@ -33,18 +33,16 @@ export const HostRequestsMessage = UiSchema.TaggedEnum({
   PressedDecide: { request: RelayHostRequest, decision: Decision },
   CompletedDecide: { decision: Decision, error: Schema.NullOr(RelayQueryError) },
   PressedRetry: {},
-  TickedMinute: { nowMs: Schema.Number },
 });
 type Msg = typeof HostRequestsMessage.Type;
 type H = Html.H<Msg>;
 
 const Model = Schema.Struct({
   pendingId: Schema.NullOr(Schema.String),
-  nowMs: Schema.Number,
 });
 type Model = typeof Model.Type;
 
-const RequestRow = (h: H, request: RelayHostRequest, model: Model, m: M) => {
+const RequestRow = (h: H, request: RelayHostRequest, model: Model, m: M, nowMs: number) => {
   const code = verifiedHostRequestCode(request);
   const observed = hostRequestObservedLabel(request);
   const { hostName, platform, arch, version } = request.reported;
@@ -64,9 +62,7 @@ const RequestRow = (h: H, request: RelayHostRequest, model: Model, m: M) => {
               .children(m(msg`Reported: ${{ platform }} ${{ arch }}, T3 Code ${{ version }}`)),
             observed === null ? null : h.p.children(m(msg`Seen from ${{ observed }}`)),
             h.p.children(
-              m(
-                msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, m, model.nowMs) }}`,
-              ),
+              m(msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, m, nowMs) }}`),
             ),
           ),
         h.div.class("flex shrink-0 gap-2").children(
@@ -112,7 +108,7 @@ export const HostRequests = Html.component({
   props: Schema.Struct({ accountId: Schema.NullOr(Schema.String) }),
   model: Model,
   message: HostRequestsMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, now: AppClock },
   queries: {
     requests: {
       query: GetRelayHostRequests,
@@ -122,15 +118,7 @@ export const HostRequests = Html.component({
   restore: (model) => ({ ...model, pendingId: null }),
 })
   .make({
-    init: () => ({ pendingId: null, nowMs: Date.now() }),
-    subscriptions: () => [
-      Subscription.make(
-        "host-requests-clock",
-        Stream.tick("1 minute").pipe(
-          Stream.map(() => HostRequestsMessage.TickedMinute({ nowMs: Date.now() })),
-        ),
-      ),
-    ],
+    init: () => ({ pendingId: null }),
     update: {
       PressedDecide: ($, { request, decision }) =>
         $.props.accountId === null || $.model.pendingId !== null
@@ -163,7 +151,6 @@ export const HostRequests = Html.component({
         );
       },
       PressedRetry: ($) => $.run(RefreshHostRequests.make({})),
-      TickedMinute: ($, { nowMs }) => $.evolve({ nowMs }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -194,7 +181,11 @@ export const HostRequests = Html.component({
                     onPress: HostRequestsMessage.PressedRetry(),
                   }).children(m(msg("Retry"))),
                 ),
-          h.ul.class("mt-2").children(list.map((request) => RequestRow(h, request, model, m))),
+          h.ul
+            .class("mt-2")
+            .children(
+              list.map((request) => RequestRow(h, request, model, m, appClockMs(h.reads.now))),
+            ),
         );
     },
   })

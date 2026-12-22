@@ -845,7 +845,7 @@ type ShellThread = OrchestrationV2ShellSnapshot["threads"][number];
  * ChatView's limitRecoveryRun: the latest run failed on a usage limit. A continuation refused
  * right after the reset waits for recovery's retry instead, as threadLimitNoticeResetAt reads it.
  */
-const limitRecoveryNoticeOf = (thread: ShellThread): LimitRecoveryNotice | null => {
+const limitRecoveryNoticeOf = (thread: ShellThread, nowMs: number): LimitRecoveryNotice | null => {
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
@@ -863,7 +863,7 @@ const limitRecoveryNoticeOf = (thread: ShellThread): LimitRecoveryNotice | null 
     stoppedAtMs: Date.parse(stoppedAt),
     recovery: thread.limitRecovery,
     snoozedUntilMs: snoozedUntil === null ? null : Date.parse(snoozedUntil),
-    nowMs: Date.now(),
+    nowMs,
   });
   return {
     runId: thread.latestRunId,
@@ -2433,10 +2433,12 @@ const make = Effect.gen(function* () {
   const limitRecovery = (threadId: ThreadId) =>
     Stream.unwrap(Effect.map(rpc.environmentId, shells.changes)).pipe(
       Stream.filterMap((state) => Result.fromOption(state.snapshot, () => undefined)),
-      Stream.map((snapshot) => {
-        const thread = snapshot.threads.find((candidate) => candidate.id === threadId);
-        return thread === undefined ? null : limitRecoveryNoticeOf(thread);
-      }),
+      Stream.mapEffect((snapshot) =>
+        Effect.map(Clock.currentTimeMillis, (nowMs) => {
+          const thread = snapshot.threads.find((candidate) => candidate.id === threadId);
+          return thread === undefined ? null : limitRecoveryNoticeOf(thread, nowMs);
+        }),
+      ),
       Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
     );
 
