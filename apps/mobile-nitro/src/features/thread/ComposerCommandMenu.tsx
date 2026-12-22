@@ -19,6 +19,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  isProviderSlashCommandInline,
   providerSkillHasFile,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
@@ -314,7 +315,8 @@ function slashItems(input: {
   };
   // Like /model, /secret works anywhere in a message.
   if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
-  // Providers expand commands only at the start of a message, and T3's own run only there too.
+  // Providers expand commands only at the start of a message, except a provider's inline
+  // commands, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
     local("btw", resolve(msg("Same as /side")));
@@ -325,13 +327,16 @@ function slashItems(input: {
   if (input.atPromptStart && input.local.offersFreshSession) {
     local("clear", resolve(msg("Start a fresh session")));
   }
-  if (input.atPromptStart && input.provider) {
+  if (input.provider) {
     const commands = getProviderSlashCommandsForSlashMenu(
       resolveProviderSlashCommandsForCwd(input.provider, input.cwd),
       visibleSkills,
       input.provider.driver,
     );
     for (const command of commands) {
+      if (!input.atPromptStart && !isProviderSlashCommandInline(input.provider.driver, command)) {
+        continue;
+      }
       const name = command.name.toLowerCase();
       if (!name.includes(query) && !name.normalize("NFC").includes(nfcQuery)) continue;
       if (name === "fork") continue;
