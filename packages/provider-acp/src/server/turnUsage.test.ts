@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { acpPerTurnPromptUsage } from "./turnUsage.ts";
+import { acpPerTurnPromptUsage, addAcpUsage } from "./turnUsage.ts";
 
 describe("acpPerTurnPromptUsage", () => {
   it("maps a per-turn sample straight onto TurnTokenUsage", () => {
@@ -83,5 +83,10 @@ describe("acpPerTurnPromptUsage", () => {
         .inputTokens,
       1000,
     );
+    const steered = addAcpUsage(
+      { ...totalLeavesOutCache, totalTokens: 120 },
+      { inputTokens: 1000, outputTokens: 20, totalTokens: 1020 },
+    );
+    assert.equal(acpPerTurnPromptUsage(steered, false, "completed").inputTokens, 2000);
   });
 });

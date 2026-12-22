@@ -12,10 +12,15 @@ export function addAcpUsage(
   const thought = optional(total.thoughtTokens, usage.thoughtTokens);
   const cachedRead = optional(total.cachedReadTokens, usage.cachedReadTokens);
   const cachedWrite = optional(total.cachedWriteTokens, usage.cachedWriteTokens);
+  // The sums no longer tell what each prompt left out, so it is added first.
+  const before = inclusiveTotals(total);
+  const added = inclusiveTotals(usage);
+  const inputTokens = before.inputTokens + added.inputTokens;
+  const outputTokens = before.outputTokens + added.outputTokens;
   return {
-    totalTokens: total.totalTokens + usage.totalTokens,
-    inputTokens: total.inputTokens + usage.inputTokens,
-    outputTokens: total.outputTokens + usage.outputTokens,
+    totalTokens: inputTokens + outputTokens,
+    inputTokens,
+    outputTokens,
     ...("value" in thought ? { thoughtTokens: thought.value } : {}),
     ...("value" in cachedRead ? { cachedReadTokens: cachedRead.value } : {}),
     ...("value" in cachedWrite ? { cachedWriteTokens: cachedWrite.value } : {}),
