@@ -60,14 +60,8 @@ const columnsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.
       other: part`${{ formatted: format.format(count) }} columns`,
     },
   )}`;
-const blobLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
-  gt`${plural(
-    { count },
-    {
-      one: part`[blob: ${{ formatted: format.format(count) }} byte]`,
-      other: part`[blob: ${{ formatted: format.format(count) }} bytes]`,
-    },
-  )}`;
+const blobLabel = (count: number, gt: ReturnType<typeof useGT>) =>
+  gt`${plural({ count }, { one: part`[blob: ${{ count }} byte]`, other: part`[blob: ${{ count }} bytes]` })}`;
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
   gt`${plural(
     { count },
@@ -520,7 +514,7 @@ export default function BinaryViewer(props: {
                       key={column}
                       className="max-w-80 min-w-32 border-r border-b border-border/60 px-3 py-1.5 align-top whitespace-pre-wrap break-words tabular-nums"
                     >
-                      {typeof cell === "string" ? cell : blobLabel(cell.blob, gt, numberFormat)}
+                      {typeof cell === "string" ? cell : blobLabel(cell.blob, gt)}
                     </td>
                   ))}
                 </tr>

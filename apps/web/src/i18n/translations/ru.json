@@ -13402,15 +13402,15 @@
       }
     ]
   ],
-  "9e2d3047d9f5a890": [
+  "09f1f528b665c4e2": [
     [
       "count",
       "plural",
       {
-        "one": ["[blob: ", ["formatted"], " байт]"],
-        "few": ["[blob: ", ["formatted"], " байта]"],
-        "many": ["[blob: ", ["formatted"], " байт]"],
-        "other": ["[blob: ", ["formatted"], " байта]"]
+        "one": ["[blob: ", ["count"], " байт]"],
+        "few": ["[blob: ", ["count"], " байта]"],
+        "many": ["[blob: ", ["count"], " байт]"],
+        "other": ["[blob: ", ["count"], " байта]"]
       }
     ]
   ],

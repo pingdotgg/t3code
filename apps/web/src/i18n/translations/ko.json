@@ -11712,12 +11712,12 @@
       }
     ]
   ],
-  "9e2d3047d9f5a890": [
+  "09f1f528b665c4e2": [
     [
       "count",
       "plural",
       {
-        "other": ["[blob: ", ["formatted"], "바이트]"]
+        "other": ["[blob: ", ["count"], "바이트]"]
       }
     ]
   ],

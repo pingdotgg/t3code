@@ -12533,13 +12533,13 @@
       }
     ]
   ],
-  "9e2d3047d9f5a890": [
+  "09f1f528b665c4e2": [
     [
       "count",
       "plural",
       {
-        "one": ["[Blob: ", ["formatted"], " Byte]"],
-        "other": ["[Blob: ", ["formatted"], " Byte]"]
+        "one": ["[Blob: ", ["count"], " Byte]"],
+        "other": ["[Blob: ", ["count"], " Byte]"]
       }
     ]
   ],

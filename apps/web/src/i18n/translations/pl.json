@@ -13481,15 +13481,15 @@
       }
     ]
   ],
-  "9e2d3047d9f5a890": [
+  "09f1f528b665c4e2": [
     [
       "count",
       "plural",
       {
-        "one": ["[blob: ", ["formatted"], " bajt]"],
-        "few": ["[blob: ", ["formatted"], " bajty]"],
-        "many": ["[blob: ", ["formatted"], " bajtów]"],
-        "other": ["[blob: ", ["formatted"], " bajta]"]
+        "one": ["[blob: ", ["count"], " bajt]"],
+        "few": ["[blob: ", ["count"], " bajty]"],
+        "many": ["[blob: ", ["count"], " bajtów]"],
+        "other": ["[blob: ", ["count"], " bajta]"]
       }
     ]
   ],
