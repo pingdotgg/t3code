@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   ProjectId,
   type ProjectReadFileResult,
+  ProjectWriteFileError,
   type ScopedProjectRef,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -94,6 +95,12 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
     ];
   }
 }
+
+const isProjectWriteFileError = Schema.is(ProjectWriteFileError);
+
+/** A `createOnly` write found another file at its path and left it alone. */
+export const isProjectFileAlreadyThere = (error: unknown): boolean =>
+  isProjectWriteFileError(error) && error.failure === "already_exists";
 
 const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
 

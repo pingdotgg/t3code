@@ -143,6 +143,19 @@ export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileC
   }
 }
 
+export class WorkspaceFileExistsError extends Schema.TaggedError<WorkspaceFileExistsError>()(
+  "WorkspaceFileExistsError",
+  {
+    workspaceRoot: Schema.String,
+    relativePath: Schema.String,
+    resolvedPath: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Workspace file '${this.relativePath}' in '${this.workspaceRoot}' already exists and was not written: ${this.resolvedPath}`;
+  }
+}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
@@ -171,6 +184,7 @@ export class WorkspaceFileSystem extends Context.Service<
       ProjectWriteFileResult,
       | WorkspaceFileSystemError
       | WorkspaceFileChangedError
+      | WorkspaceFileExistsError
       | WorkspacePaths.WorkspacePathOutsideRootError
       | KnownWorkspaces.UnknownWorkspaceError
     >;
@@ -687,9 +701,11 @@ export const make = Effect.gen(function* () {
       (yield* Effect.promise(() => startsWithUtf8Bom(realTargetPath)));
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
-    if (input.ifRevisions !== undefined) {
+    const createsFile = input.createOnly === true;
+    const replaceable = createsFile ? (replacesFile ? [] : undefined) : input.ifRevisions;
+    if (replaceable !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
-      const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
+      const accepted = [...replaceable, fileContentRevision(input.contents)];
       const expected = yield* readTarget(
         { ...input, allowMissing: true },
         { ...target, outsideRoot: false },
@@ -704,11 +720,14 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
       );
       if (!expected) {
-        return yield* new WorkspaceFileChangedError({
+        const context = {
           workspaceRoot: input.cwd,
           relativePath: input.relativePath,
           resolvedPath: realTargetPath,
-        });
+        };
+        return yield* createsFile
+          ? new WorkspaceFileExistsError(context)
+          : new WorkspaceFileChangedError(context);
       }
     }
 

@@ -4852,6 +4852,8 @@
   "59b1319c8aabaa79": "Este hilo no tiene una ruta de espacio de trabajo en la que guardar.",
   "6000c9d9d237a5f1": "Introduce una ruta del espacio de trabajo",
   "0cd7bc65f49511c7": "Plan guardado en el espacio de trabajo",
+  "bc3810ca405aacce": ["¿Reemplazar ", ["path"], "?"],
+  "7d180bdae23ce0f2": "El espacio de trabajo ya tiene un archivo con otro contenido en esa ruta. Ese contenido se perderá.",
   "63dd1b5421a581ed": "No se pudo guardar el plan",
   "a5f71ece2dcb7510": "Se produjo un error al guardar.",
   "aa777039f667dfd0": "Plan",

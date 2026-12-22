@@ -8,6 +8,7 @@ import {
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { isProjectFileAlreadyThere } from "@t3tools/client-runtime/state/projects";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -89,7 +90,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { Shimmer } from "../../ui/Shimmer.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { alert, prompt } from "../../ui/uikit.ts";
+import { alert, confirmAlert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
 import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
@@ -1742,7 +1743,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
 
-  const save = async (entered: string) => {
+  const save = async (entered: string, replaceExisting = false) => {
     const relativePath = entered.trim();
     if (!canWrite || !workspaceRoot || inFlight.current) return;
     if (!relativePath) {
@@ -1757,7 +1758,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       projectEnvironment.writeFile,
       {
         environmentId: threadRef.environmentId,
-        input: { cwd: workspaceRoot, relativePath, contents },
+        input: { cwd: workspaceRoot, relativePath, contents, createOnly: !replaceExisting },
       },
       { reportFailure: false },
     ).finally(() => {
@@ -1768,6 +1769,20 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
     } else if (!isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
+      if (isProjectFileAlreadyThere(error)) {
+        const confirmed = await confirmAlert({
+          title: mNow(msg`Replace ${{ path: relativePath }}?`),
+          message: mNow(
+            msg(
+              "The workspace already has a file with other contents at this path. They will be lost.",
+            ),
+          ),
+          confirmTitle: mNow(msg({ context: "verb, replaces a file" })`Replace`),
+          destructive: true,
+        });
+        if (confirmed) void save(relativePath, true);
+        return;
+      }
       alert(mNow(msg("Could not save plan")), errorDisplayMessage(error, mNow) ?? String(error));
     }
   };

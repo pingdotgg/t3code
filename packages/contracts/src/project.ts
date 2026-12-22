@@ -508,6 +508,8 @@ export const ProjectFileFailure = Schema.Literals([
   "binary_file",
   // Only for a write that names `ifRevisions`.
   "changed_on_disk",
+  // Only for a write that names `createOnly`.
+  "already_exists",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -568,6 +570,9 @@ export const ProjectWriteFileInput = Schema.Struct({
   // and `contents`, or a deleted one, stays as it is and the write fails with `changed_on_disk`.
   // Omitted, it replaces what is there.
   ifRevisions: Schema.optional(Schema.Array(Schema.String)),
+  // A file already there with text other than `contents` stays as it is and the write fails with
+  // `already_exists`. Older servers ignore this and replace the file.
+  createOnly: Schema.optional(Schema.Boolean),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 

@@ -1186,6 +1186,7 @@ function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
     | WorkspaceFileSystem.WorkspaceFileChangedError
+    | WorkspaceFileSystem.WorkspaceFileExistsError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -1218,6 +1219,8 @@ function projectFileFailureContext(
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
     case "WorkspaceFileChangedError":
       return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
+    case "WorkspaceFileExistsError":
+      return { failure: "already_exists", resolvedPath: error.resolvedPath };
     default:
       return unexpectedCompatibilityError(error);
   }

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isProjectFileAlreadyThere } from "@t3tools/client-runtime/state/projects";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -25,6 +26,7 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { cn } from "~/lib/utils";
+import { ensureLocalApi } from "~/localApi";
 import { textDirection } from "~/textDirection";
 import { Badge } from "../ui/badge";
 import {
@@ -136,7 +138,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     setIsSaveDialogOpen(true);
   };
 
-  const handleSaveToWorkspace = (savePath: string) => {
+  const handleSaveToWorkspace = (savePath: string, replaceExisting = false) => {
     const relativePath = savePath.trim();
     if (!workspaceRoot || !readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) {
       return;
@@ -158,6 +160,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           cwd: workspaceRoot,
           relativePath,
           contents: saveContents,
+          createOnly: !replaceExisting,
         },
       });
       setIsSavingToWorkspace(false);
@@ -172,6 +175,17 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       }
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (isProjectFileAlreadyThere(error)) {
+          const confirmed = await ensureLocalApi().dialogs.confirm(
+            [
+              gt`Replace ${{ path: relativePath }}?`,
+              gt`The workspace already has a file with other contents at this path. They will be lost.`,
+            ].join("\n"),
+            { variant: "destructive" },
+          );
+          if (confirmed) handleSaveToWorkspace(savePath, true);
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -291,7 +305,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             canWriteFiles={canWriteFiles}
             saving={isSavingToWorkspace}
             onCancel={() => setIsSaveDialogOpen(false)}
-            onSave={handleSaveToWorkspace}
+            onSave={(path) => handleSaveToWorkspace(path)}
           />
         </DialogPopup>
       </Dialog>

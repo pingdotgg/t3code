@@ -4610,6 +4610,8 @@
   "59b1319c8aabaa79": "Den här tråden har ingen sökväg till arbetsytan att spara i.",
   "6000c9d9d237a5f1": "Ange en sökväg i arbetsytan",
   "0cd7bc65f49511c7": "Planen sparades i arbetsytan",
+  "bc3810ca405aacce": ["Ersätta ", ["path"], "?"],
+  "7d180bdae23ce0f2": "Arbetsytan har redan en fil med annat innehåll på den sökvägen. Det innehållet går förlorat.",
   "63dd1b5421a581ed": "Kunde inte spara planen",
   "a5f71ece2dcb7510": "Ett fel uppstod när den skulle sparas.",
   "aa777039f667dfd0": "Plan",

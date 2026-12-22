@@ -5355,6 +5355,8 @@
   "59b1319c8aabaa79": "Ten wątek nie ma ścieżki obszaru roboczego do zapisu.",
   "6000c9d9d237a5f1": "Podaj ścieżkę obszaru roboczego",
   "0cd7bc65f49511c7": "Zapisano plan w obszarze roboczym",
+  "bc3810ca405aacce": ["Zastąpić ", ["path"], "?"],
+  "7d180bdae23ce0f2": "W obszarze roboczym pod tą ścieżką jest już plik o innej zawartości. Ta zawartość zostanie utracona.",
   "63dd1b5421a581ed": "Nie udało się zapisać planu",
   "a5f71ece2dcb7510": "Wystąpił błąd podczas zapisywania.",
   "aa777039f667dfd0": "Plan",

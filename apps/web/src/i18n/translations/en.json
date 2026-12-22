@@ -4358,6 +4358,8 @@
   "59b1319c8aabaa79": "This thread does not have a workspace path to save into.",
   "6000c9d9d237a5f1": "Enter a workspace path",
   "0cd7bc65f49511c7": "Plan saved to workspace",
+  "bc3810ca405aacce": ["Replace ", ["path"], "?"],
+  "7d180bdae23ce0f2": "The workspace already has a file with other contents at this path. They will be lost.",
   "63dd1b5421a581ed": "Could not save plan",
   "a5f71ece2dcb7510": "An error occurred while saving.",
   "aa777039f667dfd0": "Plan",
