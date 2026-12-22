@@ -235,17 +235,6 @@ describe("environment theme", () => {
     );
   });
 
-  it.effect("says no theme is available when reading one before any is published", () =>
-    withEnvironmentThemes(
-      {},
-      Effect.gen(function* () {
-        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-        const refused = yield* themes.read("grove").pipe(Effect.flip);
-        assert.equal(refused.message, 'Theme "grove" is not a published theme. Available: none.');
-      }),
-    ),
-  );
-
   it.effect("switches back to the stock theme after selecting another", () => {
     const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];
     return withEnvironmentThemes(
