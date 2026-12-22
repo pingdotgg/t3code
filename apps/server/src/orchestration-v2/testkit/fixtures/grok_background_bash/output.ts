@@ -77,7 +77,7 @@ export function assertGrokBackgroundBashOutput(
     {
       summary: `Command "${commandDescription}" finished (exit 0)`,
       outcome: "completed",
-      source: { kind: "command" },
+      source: { kind: "command", commandCount: 1 },
     },
   ]);
 

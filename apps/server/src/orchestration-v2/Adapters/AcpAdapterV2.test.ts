@@ -13963,7 +13963,7 @@ describe("AcpAdapterV2", () => {
       yield* agentText("B_DONE");
       assert.lengthOf(continuationRequests, 2);
       assert.deepEqual(continuationRequests[1]?.notification, {
-        source: { kind: "command" },
+        source: { kind: "command", commandCount: 1 },
         outcome: "completed",
         summary: 'Command "sleep b" finished',
       });

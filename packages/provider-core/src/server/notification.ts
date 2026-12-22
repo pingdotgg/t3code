@@ -144,6 +144,7 @@ function reportsSource(
         ? { kind: "subagent", childThreadId: first.childThreadId }
         : { kind: "subagent" };
     case "command":
+      return { kind: "command", commandCount: reports.length };
     case "monitor":
     case "background_task":
       return { kind: first.kind };

@@ -70,6 +70,13 @@ describe("toolActivity", () => {
       command: 'echo "a" and command',
       suffix: '" finished',
     });
+
+    const counted = (commandCount: number) => ({
+      source: { kind: "command" as const, commandCount },
+      summary: 'Command "alpha" and command "beta…" finished',
+    });
+    expect(commandNotificationLabel(counted(1))?.suffix).toBe('" finished');
+    expect(commandNotificationLabel(counted(2))).toBeUndefined();
   });
 
   it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {

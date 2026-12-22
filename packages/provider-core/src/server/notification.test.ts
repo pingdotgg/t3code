@@ -15,7 +15,7 @@ import { backgroundWorkNotification, notificationTurnItem } from "./notification
 const childThreadId = ThreadId.make("thread:child");
 
 describe("backgroundWorkNotification", () => {
-  it("names one piece of work and the thread of a subagent", () => {
+  it("names one piece of work, the thread of a subagent and the number of commands", () => {
     assert.deepEqual(
       backgroundWorkNotification([
         {
@@ -36,6 +36,13 @@ describe("backgroundWorkNotification", () => {
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
       ]).summary,
       'Command "npm test" failed (exit 1)',
+    );
+    assert.deepEqual(
+      backgroundWorkNotification([
+        { kind: "command", label: "npm test", outcome: "completed" },
+        { kind: "command", label: "npm run lint", outcome: "completed" },
+      ]).source,
+      { kind: "command", commandCount: 2 },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])
