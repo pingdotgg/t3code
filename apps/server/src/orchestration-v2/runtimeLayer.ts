@@ -367,6 +367,7 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
       ProviderContinuationRequests.layer,
       layerThreadManagementProvided,
       IdAllocator.layer,
+      EffectOutbox.layer,
     ),
   ),
 );
