@@ -46,6 +46,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
 import type { DeferredShellSnapshot } from "./shellPullRequests.ts";
 import {
+  applyShellStreamEvents,
   applyShellStreamEventsWithStatus,
   type ShellStreamEvent,
   mergeShellSnapshotProjects,
@@ -537,10 +538,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     pendingLinkIds?: ReadonlySet<ThreadId>,
     session?: RpcSession,
     allowThroughSequence = false,
-    fromHttp = pendingLinkIds !== undefined,
   ) {
     const initial = yield* SubscriptionRef.get(state);
-    // No socket has confirmed rows that came over HTTP, so they never make the shell live.
+    // No socket has confirmed an HTTP snapshot, so it never makes the shell live.
+    const fromHttp = pendingLinkIds !== undefined;
     const disconnected = initial.status === "empty" || initial.status === "cached";
     let waiting = yield* Ref.get(awaitingCompletion);
     let next = initial;
@@ -598,8 +599,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           ...next,
           removedAt: removedAt ?? next.removedAt,
           snapshot: Option.some(applied.snapshot),
-          status:
-            fromHttp && disconnected ? "cached" : waiting || fromHttp ? "synchronizing" : "live",
+          status: waiting ? "synchronizing" : "live",
           error: Option.none(),
         };
       }
@@ -1009,8 +1009,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
 
   // Opening a socket takes several round trips after the connection is prepared. HTTP can say what
-  // changed after the held rows in one, so they are current sooner. The socket still replays from
-  // the old cursor, and rows at or below the new one are skipped.
+  // changed after the held rows in one, so they are current sooner.
   const loadEarlyChanges = Effect.fn("EnvironmentShellState.loadEarlyChanges")(function* (
     prepared: PreparedConnection,
   ) {
@@ -1028,17 +1027,35 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     ) {
       return;
     }
+    const after = held.snapshot.value.snapshotSequence;
     const changes = yield* snapshotLoader.loadChanges(prepared, {
-      after: held.snapshot.value.snapshotSequence,
+      after,
       omitIdleSubagents: identity.omitIdleSubagents,
       omitOlderSettled: identity.omitOlderSettled,
     });
-    if (changes.length === 0) return;
+    const deltas = changes.filter(
+      (item): item is ShellStreamEvent => "sequence" in item && item.kind !== "cursor",
+    );
+    if (deltas.length === 0) return;
     yield* snapshotWriteLock.withPermit(
       Effect.gen(function* () {
-        // A reload that landed meanwhile has newer rows than these changes were asked for.
-        if ((yield* Ref.get(origin)) !== heldOrigin) return;
-        yield* applyLocked(changes, identity, undefined, undefined, false, true);
+        const current = yield* SubscriptionRef.get(state);
+        // The socket or a reload got here first, and its rows can be newer than these.
+        if (
+          current.status === "live" ||
+          Option.isNone(current.snapshot) ||
+          current.snapshot.value.snapshotSequence !== after ||
+          (yield* Ref.get(origin)) !== heldOrigin
+        ) {
+          return;
+        }
+        // The cursor stays. The socket sends each row once, possibly newer than the one here, and
+        // a cursor past that row's sequence would skip it for good.
+        const snapshot = {
+          ...applyShellStreamEvents(current.snapshot.value, deltas),
+          snapshotSequence: after,
+        };
+        yield* SubscriptionRef.set(state, { ...current, snapshot: Option.some(snapshot) });
       }),
     );
   });

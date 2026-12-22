@@ -140,7 +140,6 @@ const fetchEnvironmentShellChanges = Effect.fn("clientRuntime.state.fetchEnviron
         ...(input.omitIdleSubagents ? { omitIdleSubagents: "1" } : {}),
         ...(input.omitOlderSettled ? { omitOlderSettled: "1" } : {}),
         compactShell: "1",
-        compactIds: "1",
       },
     };
     return yield* executeAuthenticatedEnvironmentHttpRequest({

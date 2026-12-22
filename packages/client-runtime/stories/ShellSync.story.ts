@@ -516,11 +516,32 @@ describe("Spec: Environment Shell Synchronization", () => {
     },
   );
 
+  const answerShellChanges = (
+    relay: ReturnType<typeof Shell.familyBox>,
+    changes: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    released: Effect.Effect<void> = Effect.void,
+  ) =>
+    Story.do("host answers what changed over HTTP", (state) =>
+      Effect.sync(() => {
+        state.host(relay).setHttpHandler("/api/orchestration/shell/changes", ({ url }) =>
+          released.pipe(
+            Effect.as(
+              Response.json(
+                encodeShellChanges({
+                  changes:
+                    url.searchParams.get("after") === String(CACHED_SEQUENCE) ? changes : null,
+                }),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+
   it.effect(
-    "shows what changed before the socket is live, and skips those rows when the socket replays them",
+    "shows what changed before the socket is live, then takes the socket's own rows",
     () => {
       const relay = Shell.familyBox("env-early-changes", undefined, { shellChanges: true });
-      const changed = Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Finished while away" });
       return Story.make({
         name: "shell-early-changes",
         initialCloudAccount: { accountId: "account-1" },
@@ -528,40 +549,62 @@ describe("Spec: Environment Shell Synchronization", () => {
         seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN),
       })(
         Shell.setClock(NOW),
-        Story.do("host answers what changed over HTTP", (state) =>
-          Effect.sync(() => {
-            state.host(relay).setHttpHandler("/api/orchestration/shell/changes", ({ url }) =>
-              Effect.succeed(
-                Response.json(
-                  encodeShellChanges({
-                    changes:
-                      url.searchParams.get("after") === String(CACHED_SEQUENCE)
-                        ? [changed, { kind: "cursor", sequence: CACHED_SEQUENCE + 3 }]
-                        : null,
-                  }),
-                ),
-              ),
-            );
-          }),
-        ),
+        answerShellChanges(relay, [
+          Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed while away" }),
+          Shell.cursor(CACHED_SEQUENCE + 3),
+        ]),
         Shell.open(relay, { transport: "relay", holdConfig: true, http: "resumable" }),
         Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),
-        Shell.expectState(relay, "is current but not live", (current) => {
+        Shell.expectState(relay, "shows the change but is not live", (current) => {
           expect(current.status).toBe("synchronizing");
-          const snapshot = Option.getOrThrow(current.snapshot);
-          expect(snapshot.snapshotSequence).toBe(CACHED_SEQUENCE + 3);
-          expect(snapshot.threads[0]?.title).toBe("Finished while away");
+          expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed while away");
         }),
-        Shell.remember(relay, "early"),
         Shell.releaseConfig(relay, { awaitPhase: "connected" }),
-        Shell.push(relay, changed, Shell.synced(CACHED_SEQUENCE + 3)),
-        Shell.expectLive(relay, { sequence: CACHED_SEQUENCE + 3 }),
-        Shell.expectState(relay, "keeps the rows it already had", (current, { remembered }) => {
-          expect(Option.getOrThrow(current.snapshot).threads).toBe(remembered("early").threads);
+        // The replay reads the row later, so it can hold a change the server will not send again.
+        Shell.push(
+          relay,
+          Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed again" }),
+          Shell.synced(CACHED_SEQUENCE + 4),
+        ),
+        Shell.expectLive(relay, { sequence: CACHED_SEQUENCE + 4 }),
+        Shell.expectState(relay, "holds the socket's row", (current) => {
+          expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed again");
         }),
       );
     },
   );
+
+  it.effect("ignores early changes that answer after the socket caught up", () => {
+    const relay = Shell.familyBox("env-late-changes", undefined, { shellChanges: true });
+    const release = Deferred.makeUnsafe<void>();
+    return Story.make({
+      name: "shell-late-changes",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [relay],
+      seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, FAMILY_ORIGIN),
+    })(
+      Shell.setClock(NOW),
+      answerShellChanges(
+        relay,
+        [Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Older read" })],
+        Deferred.await(release),
+      ),
+      Shell.open(relay, { transport: "relay", http: "resumable" }),
+      Shell.acceptSub(relay, { match: { afterSequence: CACHED_SEQUENCE } }),
+      Shell.push(
+        relay,
+        Shell.threadUpdated(CACHED_SEQUENCE + 1, { title: "From the socket" }),
+        Shell.synced(CACHED_SEQUENCE + 1),
+      ),
+      Shell.expectLive(relay, { sequence: CACHED_SEQUENCE + 1 }),
+      Story.do("the HTTP answer arrives", () => Deferred.succeed(release, undefined)),
+      Story.advance("1 millis"),
+      Shell.expectLive(relay, { sequence: CACHED_SEQUENCE + 1 }),
+      Shell.expectState(relay, "keeps the socket's row", (current) => {
+        expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("From the socket");
+      }),
+    );
+  });
 
   it.effect(
     "aborts stalled early HTTP after 30ms grace on empty cache and falls back to WS snapshot",
