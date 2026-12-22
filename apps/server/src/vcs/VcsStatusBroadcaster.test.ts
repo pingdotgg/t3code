@@ -1441,6 +1441,7 @@ describe("VcsStatusBroadcaster", () => {
       const started = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const completed = yield* Deferred.make<void>();
+      state.beforeLocalStatus = Deferred.await(started);
       state.beforeRemoteStatus = Deferred.succeed(started, undefined).pipe(
         Effect.andThen(Deferred.await(release)),
       );
@@ -1454,6 +1455,7 @@ describe("VcsStatusBroadcaster", () => {
           Effect.forkScoped,
         );
       yield* Deferred.await(started);
+      yield* Deferred.await(published);
       assert.isFalse(yield* Deferred.isDone(completed));
       const pending = Option.getOrThrow(
         yield* Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false })),

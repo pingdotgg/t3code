@@ -756,6 +756,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     options?: Parameters<GitWorkflowService.GitWorkflowService["Service"]["remoteStatus"]>[1],
     readPollInputs = false,
+    localReady?: Effect.Effect<void, GitManagerServiceError>,
   ) {
     // Taken first, so counts published at any point during this read win over handed-over details.
     const previousRemote = (yield* getCachedStatus(cwd))?.remote;
@@ -768,7 +769,7 @@ export const make = Effect.gen(function* () {
       : null;
     if (poll) polledRefsRevisions.set(cwd, poll.refsGeneration);
     const details = poll?.details ?? statusDetails;
-    const remote = yield* workflow.remoteStatus(
+    const lookup = workflow.remoteStatus(
       { cwd },
       {
         ...remoteOptions,
@@ -776,6 +777,12 @@ export const make = Effect.gen(function* () {
         ...(details?.branch === branch ? { statusDetails: details } : {}),
       },
     );
+    // Publish local changes even if the forge lookup fails. The branch check below needs that read.
+    const remote = localReady
+      ? yield* Effect.zip(localReady, Effect.result(lookup), { concurrent: true }).pipe(
+          Effect.flatMap(([, result]) => Effect.fromResult(result)),
+        )
+      : yield* lookup;
     const latest = yield* getCachedStatus(cwd);
     // An overlapping turn refresh and fetch can both move divergence during the forge lookup.
     const refreshed =
@@ -897,14 +904,24 @@ export const make = Effect.gen(function* () {
   });
 
   const refreshRemoteAndLocalTotals = Effect.fn("VcsStatusBroadcaster.refreshRemoteAndLocalTotals")(
-    function* (cwd: string, policyCwd: string, refsBeforeLocalRead: string | null) {
+    function* (
+      cwd: string,
+      policyCwd: string,
+      refsBeforeLocalRead: string | null,
+      localReady?: Effect.Effect<void, GitManagerServiceError>,
+    ) {
       return yield* withRemoteWriteLock(
         cwd,
         Effect.gen(function* () {
           const refreshUpstream = !Duration.isZero(yield* automaticFetchInterval);
           // Bump the PR lookup epoch after earlier remote writers have finished.
           yield* workflow.invalidateStatus(cwd);
-          const { remote: remoteRead } = yield* readRemoteStatus(cwd, { refreshUpstream });
+          const { remote: remoteRead } = yield* readRemoteStatus(
+            cwd,
+            { refreshUpstream },
+            false,
+            localReady,
+          );
           // Without a fetch, the cached behind count cannot justify an automatic pull.
           const refreshedStatus = refreshUpstream
             ? yield* maybeAutoPull(cwd, remoteRead, [policyCwd])
@@ -952,8 +969,16 @@ export const make = Effect.gen(function* () {
       return withRefsDigest(mergeGitStatusParts(parts.local, parts.remote), refs);
     }
     const refsBeforeLocalRead = yield* workflow.readStatusRefreshRefs(cwd);
-    yield* refreshLocalStatusCore(cwd);
-    const { status, refs } = yield* refreshRemoteAndLocalTotals(cwd, rawCwd, refsBeforeLocalRead);
+    const local = yield* refreshLocalStatusCore(cwd).pipe(
+      Effect.asVoid,
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    const { status, refs } = yield* refreshRemoteAndLocalTotals(
+      cwd,
+      rawCwd,
+      refsBeforeLocalRead,
+      Fiber.join(local),
+    );
     return withRefsDigest(
       status,
       refs === null ? null : yield* workflow.readRefSnapshot(cwd, refs),
