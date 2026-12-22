@@ -295,9 +295,10 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
           {prompt.questions.length > 1 ? (
             <>
               <Button
-                size="xs"
+                size="icon-xs"
                 variant="ghost"
-                title={gt`Previous question`}
+                aria-label={gt`Previous question`}
+                title={gt({ context: "button that goes to the previous question" })`Previous`}
                 aria-disabled={questionIndex === 0 || isResponding}
                 data-pending-user-input-previous
                 // Keeps focus in the answer box, so a tap doesn't close the phone keyboard.
@@ -309,9 +310,6 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                 }}
               >
                 <ChevronLeftIcon className="size-3.5" />
-                <span className="@max-[400px]:sr-only">
-                  {gt({ context: "button that goes to the previous question" })`Previous`}
-                </span>
               </Button>
               <ComposerBanner.Count>
                 {questionIndex + 1}/{prompt.questions.length}
