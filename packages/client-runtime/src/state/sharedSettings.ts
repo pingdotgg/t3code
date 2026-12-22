@@ -2,6 +2,7 @@ import type {
   CodexMcpToolApproval,
   EnvironmentId,
   ProjectId,
+  ServerConfig,
   ServerSettings,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
@@ -121,4 +122,20 @@ export function revokeToolApprovalWrites(
     environmentId,
     patch: { revokeCodexMcpToolApprovals: approvals },
   }));
+}
+
+/**
+ * The "Delete old tool calls" choice for the selected machines: `null` when they differ, and
+ * `undefined` when one of them cannot store it, since saving would fail there.
+ */
+export function oldStepCleanupChoice(
+  configs: readonly Pick<ServerConfig, "environment" | "settings">[],
+): boolean | null | undefined {
+  if (
+    configs.length === 0 ||
+    configs.some((config) => config.environment.capabilities.oldStepCleanup !== true)
+  )
+    return undefined;
+  const values = new Set(configs.map((config) => config.settings.storageCleanup.deleteOldSteps));
+  return values.size > 1 ? null : values.has(true);
 }

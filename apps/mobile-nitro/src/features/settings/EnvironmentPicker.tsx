@@ -7,6 +7,7 @@ import { buildProjectGroups } from "@t3tools/client-runtime/state/project-groupi
 import {
   isSettingsConfigPending,
   isSettingsScopeConfigPending,
+  oldStepCleanupChoice,
 } from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -169,6 +170,7 @@ export function useSettingsEnvironmentMenu(): {
   } | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasOldStepCleanup: boolean;
   readonly hasToolsSettings: boolean;
 } {
   const m = useMessages();
@@ -238,6 +240,9 @@ export function useSettingsEnvironmentMenu(): {
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
+    hasOldStepCleanup:
+      selectedProjectKey === null &&
+      oldStepCleanupChoice(selectedTargets.map((target) => target.serverConfig)) !== undefined,
     filters:
       items.length === 0
         ? null

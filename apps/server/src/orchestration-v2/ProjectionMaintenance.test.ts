@@ -490,11 +490,12 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
       return ingest([
         threadCreatedEvent(`event:${id}`, makeFixtureThread(threadId, now, overrides)),
         step("read", 1),
-        step("failed", 2, { status: "failed" }),
-        step("page", 3, { output: { htmlRender: { attachmentId: "page" } } }),
-        step("recording", 4, { toolName: "mcp__t3-code__preview_recording_stop" }),
+        step("unnamed", 2, { toolName: null }),
+        step("failed", 3, { status: "failed" }),
+        step("page", 4, { output: { htmlRender: { attachmentId: "page" } } }),
+        step("recording", 5, { toolName: "mcp__t3-code__preview_recording_stop" }),
         turnItemUpdatedEvent(`event:${id}:answer`, {
-          ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 5 }),
+          ...makeDynamicToolItem(threadId, TurnItemId.make(`${id}/answer`), now, { ordinal: 6 }),
           type: "assistant_message",
           messageId: MessageId.make(`message:${id}`),
           text: "Done",
@@ -521,8 +522,8 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
         makeRun(working, RunId.make("run:working"), now, { status: "running" }),
       ),
     ]);
-    const all = ["read", "failed", "page", "recording", "answer"];
-    const kept = all.slice(1);
+    const all = ["read", "unnamed", "failed", "page", "recording", "answer"];
+    const kept = all.slice(2);
     const remaining = Effect.forEach(["child", "main", "side", "working"], (id) =>
       Effect.map(itemIds(ThreadId.make(`thread:${id}`)), (ids) =>
         ids.map((itemId) => itemId.slice(id.length + 1)),
@@ -533,7 +534,7 @@ it.effect("steps of idle threads go and everything a person reads stays", () =>
     yield* pruneSteps;
     assert.deepEqual(yield* remaining, [all, all, all, all]);
     yield* TestClock.adjust("1 hour");
-    assert.equal((yield* pruneSteps).deletedStepCount, 1);
+    assert.equal((yield* pruneSteps).deletedStepCount, 2);
     assert.deepEqual(yield* remaining, [kept, all, all, all]);
     yield* TestClock.adjust("28 days");
     yield* pruneSteps;

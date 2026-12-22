@@ -97,7 +97,7 @@ T3 Code automatically prunes old internal history while keeping conversations. O
 - **Other threads:** after 30 days without activity.
 - **Compacted threads:** 2 days after a compaction, output from before it goes. The calls stay, and commands keep their last 2,000 characters.
 
-Messages, answers, plans, failed steps, checkpoints, rendered pages and side chats stay. To keep everything, turn off **Settings → Maintenance → Delete old tool calls**. The provider's own session files are separate and are not changed.
+Messages, answers, plans, failed steps, checkpoints, rendered pages and side chats stay. To stop this, turn off **Settings → Maintenance → Delete old tool calls**. Very long tool input and output is still shortened when it is saved. The provider's own session files are separate and are not changed.
 
 Older databases that still hold freed space show a **Reclaim** button in **Settings → Maintenance** when at least 1 GiB is reclaimable (pauses the server/agents during repair).
 

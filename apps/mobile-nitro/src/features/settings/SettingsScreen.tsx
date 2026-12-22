@@ -162,6 +162,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasOldStepCleanup: boolean;
   readonly hasToolsSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
@@ -515,6 +516,7 @@ function settingsSections(input: {
             ...(input.hasAgentFeedback
               ? [msg({ context: "settings search keyword" })`agent feedback`]
               : []),
+            ...(input.hasOldStepCleanup ? [msg("Delete old tool calls")] : []),
             msg({ context: "settings search keyword" })`keep awake`,
           ],
           open: serverPage("maintenance"),
@@ -596,7 +598,8 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback, hasToolsSettings } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasOldStepCleanup, hasToolsSettings } =
+    environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -606,6 +609,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasOldStepCleanup,
         hasToolsSettings,
         m,
       }),
@@ -616,6 +620,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasOldStepCleanup,
       hasToolsSettings,
       m,
     ],

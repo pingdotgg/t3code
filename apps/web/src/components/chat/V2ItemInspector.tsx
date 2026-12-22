@@ -389,12 +389,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
+  const showsOutputStatus =
+    outputState.pending || outputState.unavailable || outputState.error !== null;
   return (
     <div
       className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
       data-v2-item-inspector={item.type}
     >
-      {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
+      {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
             <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
@@ -409,9 +411,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               />
             </div>
           ) : null}
-          {outputState.pending || outputState.error ? (
-            <ToolOutput {...outputState} output={null} empty={false} />
-          ) : null}
+          {showsOutputStatus ? <ToolOutput {...outputState} output={null} empty={false} /> : null}
         </div>
       ) : null}
 

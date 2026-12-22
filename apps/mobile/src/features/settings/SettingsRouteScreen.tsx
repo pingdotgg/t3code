@@ -21,6 +21,7 @@ import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
+import { oldStepCleanupChoice } from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -305,11 +306,18 @@ function useSettingsIndexSections(): SettingsListSection[] {
         {
           ...serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
           terms:
-            selectedProjectKey === null &&
-            selectedTargets.some(
-              (target) => target.serverConfig.environment.capabilities.agentFeedback,
-            )
-              ? [msg({ context: "settings search keyword" })`agent feedback`]
+            selectedProjectKey === null
+              ? [
+                  ...(selectedTargets.some(
+                    (target) => target.serverConfig.environment.capabilities.agentFeedback,
+                  )
+                    ? [msg({ context: "settings search keyword" })`agent feedback`]
+                    : []),
+                  ...(oldStepCleanupChoice(selectedTargets.map((target) => target.serverConfig)) ===
+                  undefined
+                    ? []
+                    : [msg("Delete old tool calls")]),
+                ]
               : [],
         },
         page("SettingsLabs", "flask", gt`Labs`),

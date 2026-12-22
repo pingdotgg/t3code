@@ -53,6 +53,7 @@ import { AutoSettleSettingsRows } from "./ThreadSettingsSections";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
+  oldStepCleanupChoice,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -232,6 +233,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const isMixed = (key: keyof ServerSettings) =>
     reference === null ||
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
+  const deletesOldSteps = oldStepCleanupChoice(
+    displayTargets.map((target) => target.environment.serverConfig),
+  );
   const writeSettings = useSettingsWriter();
   const [approvalsOpen, setApprovalsOpen] = useState(false);
   const rememberedApprovals =
@@ -710,6 +714,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   </View>
                 </SettingsSection>
+                {!projectSelected && deletesOldSteps !== undefined ? (
+                  <SettingsSection title={gt`Storage`}>
+                    <SettingsSwitchRow
+                      icon="trash"
+                      label={gt`Delete old tool calls`}
+                      subtitle={managedSubtitle(
+                        "storageCleanup.deleteOldSteps",
+                        gt`Keep large databases small. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.`,
+                      )}
+                      value={deletesOldSteps}
+                      disabled={disabled || managed("storageCleanup.deleteOldSteps") !== undefined}
+                      onValueChange={(deleteOldSteps) =>
+                        write({ storageCleanup: { deleteOldSteps } })
+                      }
+                    />
+                  </SettingsSection>
+                ) : null}
                 {!projectSelected ? (
                   <AgentFeedbackSection targets={selectedTargets} writable={writableEnvironments} />
                 ) : null}

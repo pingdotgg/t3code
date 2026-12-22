@@ -328,6 +328,7 @@ const SETTINGS_SEARCH_ITEMS = [
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
       ),
+      msg("Delete old tool calls"),
     ],
   },
   {

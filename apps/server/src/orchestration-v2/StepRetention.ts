@@ -46,7 +46,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const unread = sql`status IN ('completed', 'interrupted', 'cancelled')
     AND inline_work_output = 0
     AND NOT (type = 'dynamic_tool'
-      AND json_extract(payload_json, '$.toolName') LIKE '%preview_recording_stop')`;
+      AND COALESCE(json_extract(payload_json, '$.toolName'), '') LIKE '%preview_recording_stop')`;
 
   const deleteIdleSteps = Effect.fnUntraced(function* (
     now: DateTime.Utc,

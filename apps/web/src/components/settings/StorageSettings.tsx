@@ -915,7 +915,7 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
-  const deletesOldSteps = connectedEnvironments.some(
+  const deletesOldSteps = connectedEnvironments.every(
     (environment) => environment.serverConfig?.environment.capabilities.oldStepCleanup === true,
   );
   const stepsMixed =
