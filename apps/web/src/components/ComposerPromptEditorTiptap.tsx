@@ -1407,10 +1407,9 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
             if (meta !== undefined) return meta;
             if (!ranges || !tr.docChanged) return ranges;
             return ranges.map((range) => {
-              const from = tr.mapping.map(range.from, 1);
               const right = tr.mapping.map(range.to, 1);
-              if (range.from === range.to) return { ...range, from, to: from };
               const to = tr.mapping.map(range.to, -1);
+              const from = range.from === range.to ? to : tr.mapping.map(range.from, 1);
               if (
                 to - from !== range.to - range.from ||
                 !tr.before.slice(range.from, range.to).eq(tr.doc.slice(from, to))
@@ -1425,15 +1424,14 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                   words: [],
                 };
               }
-              // An IME can place its caret inside the insertion. With repeated text, ProseMirror
-              // can attribute a deletion to the identical suffix, which hasn't actually changed.
+              // During composition the caret can sit inside the input, and ProseMirror can
+              // attribute an edit to an identical suffix. The suffix length stays constant.
               const insertedTo =
                 range.insertedTo === null
                   ? right
-                  : Math.min(
-                      tr.mapping.map(range.insertedTo),
-                      range.insertedTo + tr.doc.content.size - tr.before.content.size,
-                    );
+                  : tr.getMeta("composition") == null
+                    ? tr.mapping.map(range.insertedTo)
+                    : range.insertedTo + tr.doc.content.size - tr.before.content.size;
               return { ...range, from, to, insertedTo: insertedTo > to ? insertedTo : null };
             });
           },
@@ -1614,20 +1612,29 @@ function attachVoiceLivePreview(
     const { anchors, recording, setAnchors } = readVoicePreview(ownerKey);
     // A composition can still change after Stop or blur. Keep updating its one pending split.
     const pendingSplit = ranges && anchors.length > ranges.length;
-    const inserted = last?.insertedTo;
-    const continuedTyping =
+    const typed =
       transaction.docChanged &&
-      last &&
-      ((selection.$head.parentOffset === 0 && !selection.$head.sameParent(doc.resolve(last.to))) ||
-        ((recording || pendingSplit) && inserted != null)) &&
       !isPasteTransaction(transaction) &&
       !isHistoryTransaction(transaction);
+    const newLine =
+      typed &&
+      last &&
+      selection.$head.parentOffset === 0 &&
+      !selection.$head.sameParent(doc.resolve(last.to));
+    const inserted =
+      typed &&
+      !newLine &&
+      last &&
+      last.from !== last.to &&
+      (pendingSplit || (recording && editor.view.hasFocus()))
+        ? last.insertedTo
+        : null;
     const moved =
-      ((selection.empty && selection.head !== last?.to) ||
-        (editor.view.composing && inserted != null)) &&
-      (continuedTyping ||
-        (!transaction.docChanged && transaction.selectionSet && !editor.view.composing)) &&
-      (editor.view.hasFocus() || pendingSplit);
+      selection.empty &&
+      selection.head !== (pendingSplit ? last?.insertedTo : last?.to) &&
+      (newLine || (!transaction.docChanged && transaction.selectionSet)) &&
+      editor.view.hasFocus() &&
+      !editor.view.composing;
     if (!moved && (!transaction.docChanged || !ranges)) return;
     if (!anchors.length || !setAnchors) return;
     const draft = voiceDraft(editor.state);
@@ -1637,17 +1644,18 @@ function attachVoiceLivePreview(
     const next = anchors.map((anchor, i) => {
       const range = ranges?.[i];
       if (!range || !transaction.docChanged) return anchor;
-      const offset = offsetAt(range.from);
+      const empty = range.from === range.to;
+      const offset = offsetAt(empty ? (range.insertedTo ?? range.from) : range.from);
       return {
         ...anchor,
         text: map.value,
         selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
-        typedAfterPreview: anchor.typedAfterPreview || range.insertedTo !== null,
+        typedAfterPreview: anchor.typedAfterPreview || (!empty && range.insertedTo !== null),
         edited: range.edited,
       };
     });
     if (pendingSplit) next.pop();
-    if (moved || last?.edited) {
+    if (inserted !== null || moved || last?.edited) {
       const offset = offsetAt(inserted ?? selection.head);
       const words = ranges
         ? Array.from(renderedTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length
