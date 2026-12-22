@@ -3,10 +3,13 @@ import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  searchableThreadGroups,
+  threadGroupName,
+  threadGroupSearch,
+} from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
-import { foldSearchText } from "@t3tools/shared/path";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
@@ -112,13 +115,8 @@ export function useSetThreadGroups() {
   };
 }
 
-// Folded here so typing in the dialog does not fold every name again.
 const searchableGroupsAtom = Atom.make((get) =>
-  get(environmentThreadShells.listedThreadGroupsAtom).map((group) => ({
-    group,
-    lowercaseName: group.name.toLowerCase(),
-    foldedName: foldSearchText(group.name),
-  })),
+  searchableThreadGroups(get(environmentThreadShells.listedThreadGroupsAtom)),
 );
 const EMPTY_SEARCHABLE_GROUPS_ATOM = Atom.make<Atom.Type<typeof searchableGroupsAtom>>([]);
 const ZERO_MEMBER_COUNT_ATOM = Atom.make(0);
@@ -172,8 +170,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     request.kind === "add"
       ? groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group
       : undefined;
-  const lowercaseQuery = (groupName ?? "").toLowerCase();
-  const foldedQuery = foldSearchText(lowercaseQuery);
+  const matchesSearch = threadGroupSearch(groupName ?? "");
 
   const apply = async (target: ThreadGroup | null) => {
     setBusy(true);
@@ -261,10 +258,8 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               <div className="mt-3 flex flex-col">
                 {groups
                   .filter(
-                    ({ group, lowercaseName, foldedName }) =>
-                      request.threads.some((t) => t.group?.id !== group.id) &&
-                      // Folding composes か + U+3099 into が, which alone would hide it from か.
-                      (lowercaseName.includes(lowercaseQuery) || foldedName.includes(foldedQuery)),
+                    (g) =>
+                      request.threads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g),
                   )
                   .map(({ group: g }) => (
                     <button
