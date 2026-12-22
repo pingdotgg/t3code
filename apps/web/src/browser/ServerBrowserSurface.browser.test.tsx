@@ -7,7 +7,7 @@ import type {
   PreviewStreamInput,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { cdp, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 
@@ -119,6 +119,24 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+});
+
+describe("ServerBrowserSurface composition", () => {
+  it("sends letters to the page while the keyboard is still composing the word", async () => {
+    setup();
+    const { screen, input } = await renderSurface("you");
+    await using _screen = screen;
+    input.focus();
+
+    await cdp().send("Input.imeSetComposition", {
+      text: "hel",
+      selectionStart: 3,
+      selectionEnd: 3,
+    });
+
+    await vi.waitFor(() => expect(input.value).toContain("hel"));
+    expect(mocks.sent).not.toEqual([]);
   });
 });
 
