@@ -90,6 +90,13 @@ const StoredVcsRefsJson = Schema.fromJsonString(StoredVcsRefs);
 const isStoredQuery = Schema.is(
   Schema.Struct({ environmentId: Schema.String, payload: Schema.String, updatedAt: Schema.Number }),
 );
+/**
+ * A saved thread whose text is gzipped. `head` repeats the start of that text, up to the
+ * projection, so a save can compare sequences inside its transaction.
+ */
+const isPackedThread = Schema.is(
+  Schema.Struct({ head: Schema.String, gzip: Schema.instanceOf(Uint8Array<ArrayBuffer>) }),
+);
 const isQueryBatch = Schema.is(Schema.Struct({ rows: Schema.Number, bytes: Schema.Number }));
 const ConnectionCatalogDocumentJson = Schema.fromJsonString(ConnectionCatalogDocument);
 const decodeConnectionCatalogDocument = Schema.decodeUnknownEffect(ConnectionCatalogDocumentJson);
@@ -517,6 +524,30 @@ function removeDatabaseValuesInRange(
   );
 }
 
+const unpackThread = (gzip: Uint8Array<ArrayBuffer>) =>
+  Effect.tryPromise({
+    try: () =>
+      new Response(new Blob([gzip]).stream().pipeThrough(new DecompressionStream("gzip"))).text(),
+    catch: (cause) => persistenceError("load-thread", cause),
+  });
+
+// In steps, because Chromium compresses a whole page in one main-thread task.
+const packThread = Effect.fn("web.connectionStorage.packThread")(function* (text: string) {
+  const { readable, writable } = new CompressionStream("gzip");
+  const writer = writable.getWriter();
+  const gzip = new Response(readable).arrayBuffer();
+  const bytes = new TextEncoder().encode(text);
+  for (let start = 0; start < bytes.length; start += 65_536) {
+    yield* Effect.promise(() => writer.write(bytes.subarray(start, start + 65_536)));
+    yield* yieldToBrowserTask;
+  }
+  yield* Effect.promise(() => writer.close());
+  return {
+    head: text.slice(0, text.indexOf('"projection":')),
+    gzip: new Uint8Array(yield* Effect.promise(() => gzip)),
+  };
+});
+
 function threadCacheKey(environmentId: EnvironmentId, threadId: ThreadId) {
   return `${environmentId}:${threadId}`;
 }
@@ -800,10 +831,14 @@ export const layer = Layer.effectContext(
     const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
       yieldToHost: yieldToBrowserTask,
     });
-    const encodeStoredThreadSnapshot = makeStoredThreadSnapshotEncoder({
+    const encodeThreadText = makeStoredThreadSnapshotEncoder({
       format: "full",
       yieldToHost: yieldToBrowserTask,
     });
+    const encodeStoredThreadSnapshot = (stored: Parameters<typeof encodeThreadText>[0]) =>
+      encodeThreadText(stored).pipe(
+        Effect.flatMap((text) => Effect.transposeOption(Option.map(text, packThread))),
+      );
     const threadWriteOrder = makeThreadCacheWriteOrder();
 
     const targetStore = Persistence.ConnectionTargetStore.of({
@@ -1043,11 +1078,12 @@ export const layer = Layer.effectContext(
             threadCacheKey(environmentId, threadId),
           ).pipe(
             Effect.flatMap((raw) => {
-              if (typeof raw !== "string") {
+              if (typeof raw !== "string" && !isPackedThread(raw)) {
                 return Effect.succeedNone;
               }
               return decodeOrDiscardOrchestrationCache(
-                decodeStoredThreadSnapshot(raw).pipe(
+                (typeof raw === "string" ? Effect.succeed(raw) : unpackThread(raw.gzip)).pipe(
+                  Effect.flatMap(decodeStoredThreadSnapshot),
                   Effect.mapError((cause) => persistenceError("load-thread", cause)),
                   Effect.map((stored) =>
                     stored.environmentId === environmentId && stored.threadId === threadId
@@ -1108,7 +1144,12 @@ export const layer = Layer.effectContext(
               THREAD_STORE_NAME,
               threadCacheKey(environmentId, threadId),
               encoded.value,
-              (stored) => wanted() && storedThreadIsOlderThan(stored, snapshot.snapshotSequence),
+              (stored) =>
+                wanted() &&
+                storedThreadIsOlderThan(
+                  isPackedThread(stored) ? stored.head : stored,
+                  snapshot.snapshotSequence,
+                ),
             ),
           );
         },

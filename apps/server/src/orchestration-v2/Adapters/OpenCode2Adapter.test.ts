@@ -1952,6 +1952,35 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("moves a command to the background when it starts with a steer still unread", () =>
+    Effect.gen(function* () {
+      const shell = toolOk("call-shell", "shell", { command: "sleep 90" }, [
+        { type: "text", text: "Done" },
+      ]);
+      const { harness, thread } = yield* openResumed([
+        ...promptSeq(),
+        execStart(),
+        ...steerSeq(STEER_ID, "follow up"),
+        ...shell.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
+        ...req("session.background", { sessionID: SESSION }),
+        ...shell.slice(2),
+        delivered(STEER_ID),
+        execOk(),
+      ]);
+      const turn = yield* thread.startTurn("hi");
+      yield* turn.steer("follow up");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.deepEqual(
+        harness.eventsOf("steer.updated").map((e) => e.status),
+        ["pending", "completed"],
+      );
+    }),
+  );
+
   it.effect.each(["report", "stop"] as const)(
     "keeps a background script without a shell alive after its turn until %s",
     (end) =>
