@@ -36,9 +36,12 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s"'`<>()]*\))+(?<![.,:;!?*])/giu;
-// In a file name, `(3,7)` after the extension is not part of it; `(1)` in `report(1)` is.
-const GROUP_AFTER_FILE_PATTERN = /(?<=\.\p{L}\w*(?:[:#]\w+)*)\([^()]*\)(?::.*)?$/u;
+const GROUP = String.raw`\([^\s"'\x60<>()]*\)`;
+// `/(home)` and `a(1).ts` are names. `a(3)` may be a name or a position, so its end is captured apart.
+const FILE_URL_PATTERN = new RegExp(
+  String.raw`(file://(?:[^\s"'\x60<>()]|(?<=/)${GROUP}|${GROUP}(?=[/\\]|\.\p{L}))+(?<![.,:;!?*]))((?:${GROUP}[${WORD}.\-/%]*)+(?<!\.)(?::\d+){0,2})?`,
+  "giu",
+);
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
@@ -68,18 +71,18 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   const links: TerminalLinkMatch[] = [];
   for (const { 0: text, index: start } of line.matchAll(URL_PATTERN))
     links.push({ kind: "url", text, start, end: start + text.length });
-  for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
-    const name = url.lastIndexOf("/") + 1;
-    const group = url.slice(name).search(GROUP_AFTER_FILE_PATTERN);
-    const path = group < 0 ? url : url.slice(0, name + group);
-    const [, givenRow, givenColumn] =
-      (!/[:#]\w+$/u.test(path) && POSITION_AFTER_PATH_PATTERN.exec(url.slice(path.length))) || [];
-    const text =
-      `${path}${givenRow ? `:${givenRow}` : ""}${givenColumn ? `:${givenColumn}` : ""}`.replace(
-        /:(\d+)(?::(\d+))?$/u,
-        (_, row: string, column?: string) => (column ? `#L${row}C${column}` : `#L${row}`),
-      );
-    links.push({ kind: "path", text, start, end: start + path.length });
+  const addFileUrl = (url: string, start: number, position = "") => {
+    const text = `${url}${position}`.replace(
+      /:(\d+)(?::(\d+))?$/u,
+      (_, row: string, column?: string) => (column ? `#L${row}C${column}` : `#L${row}`),
+    );
+    links.push({ kind: "path", text, start, end: start + url.length });
+  };
+  for (const { 1: url = "", 2: rest, index: start } of line.matchAll(FILE_URL_PATTERN)) {
+    if (rest) addFileUrl(url + rest, start);
+    const [, row, column] =
+      (rest && !/[:#]\w+$/u.test(url) && POSITION_AFTER_PATH_PATTERN.exec(rest)) || [];
+    addFileUrl(url, start, `${row ? `:${row}` : ""}${column ? `:${column}` : ""}`);
   }
   const urls = [...links];
   const addPath = (path: string, start: number) => {
