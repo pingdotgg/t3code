@@ -10,12 +10,10 @@ import { find, html as htmlSchema, svg as svgSchema } from "property-information
 import { resolveCodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { resolveCodexFileCitationLink } from "@t3tools/shared/codexFileCitations";
 import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-clients";
-import {
-  expandGithubEmojiAliases,
-  LEADING_ATTRIBUTE_LIST,
-} from "@t3tools/client-runtime/pull-request-markdown";
+import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { linkAttributeListEnd } from "@t3tools/shared/markdownLinks";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
   GITHUB_ALERT_MARKER,
@@ -995,18 +993,20 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
-/** Removes the attribute lists that follow a link or image among `node`'s children. */
-export function dropAttributeLists(node: Root | Element) {
-  node.children.forEach((child, index) => {
-    const before = node.children[index - 1];
-    if (child.type === "text" && before && (isElement(before, "a") || isElement(before, "img"))) {
-      child.value = child.value.replace(LEADING_ATTRIBUTE_LIST, "");
-    }
-  });
+/** `text` without the attribute list that `source` has right after the link or image `before`. */
+export function withoutAttributeList(
+  text: string,
+  before: Root["children"][number] | undefined,
+  source: string,
+) {
+  if (!isElement(before, "a") && !isElement(before, "img")) return text;
+  const end = before.position?.end.offset;
+  // The source decides, so an escaped `\{:` stays text.
+  if (end === undefined || linkAttributeListEnd(source, end) < 0) return text;
+  return text.replace(/^\{:[ \t][^{}\r\n]*\}/u, "");
 }
 
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
-  if (walk.options.extensions.attributeLists && !inCode) dropAttributeLists(node);
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
   const children = node.children as ElementContent[];
@@ -1015,6 +1015,9 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     const child = children[index]!;
     if (child.type === "text") {
       if (inCode) continue;
+      if (walk.options.extensions.attributeLists) {
+        child.value = withoutAttributeList(child.value, children[index - 1], walk.source);
+      }
       if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
         child.value = expandGithubEmojiAliases(child.value);
       }

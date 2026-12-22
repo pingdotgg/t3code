@@ -1225,6 +1225,45 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+const LINK_ATTRIBUTE_LIST = /\)\{:[ \t][^{}\r\n]*\}/uy;
+const RAW_CODE_TAG = /<(\/)?(?:code|pre)(?=[\s>])/giu;
+
+/** Where the `{: … }` right after the inline link or image that ends at `linkEnd` stops, or -1. */
+export function linkAttributeListEnd(text: string, linkEnd: number): number {
+  LINK_ATTRIBUTE_LIST.lastIndex = linkEnd - 1;
+  return LINK_ATTRIBUTE_LIST.test(text) ? LINK_ATTRIBUTE_LIST.lastIndex : -1;
+}
+
+/** The Kramdown attribute lists written after inline links and images outside code. */
+export function linkAttributeListRanges(text: string): Array<{ start: number; end: number }> {
+  if (!/\)\{:[ \t]/u.test(text)) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  const lists: Array<{ start: number; end: number }> = [];
+  const spans: Array<{ start: number; end: number }> = [];
+  visitLinkTails(
+    markdown,
+    (_href, _from, start) => {
+      const end = linkAttributeListEnd(markdown, start);
+      if (end >= 0) lists.push({ start, end });
+    },
+    (start, end) => spans.push({ start, end }),
+  );
+  if (lists.length === 0 || markdown.search(RAW_CODE_TAG) < 0) return lists;
+  const tags = [...linkScanSource(markdown).markdown.matchAll(RAW_CODE_TAG)];
+  let tag = 0;
+  let span = 0;
+  let depth = 0;
+  return lists.filter(({ start }) => {
+    for (; tag < tags.length && tags[tag]!.index < start; tag++) {
+      const { index, 1: closing } = tags[tag]!;
+      while (span < spans.length && spans[span]!.end <= index) span++;
+      if (span < spans.length && spans[span]!.start < index) continue;
+      depth = closing ? Math.max(0, depth - 1) : depth + 1;
+    }
+    return depth === 0;
+  });
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

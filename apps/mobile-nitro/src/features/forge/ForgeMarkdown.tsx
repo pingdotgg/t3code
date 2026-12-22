@@ -101,6 +101,13 @@ export function ForgeChangeRequest(props: {
   );
 }
 
+/** `text` as its forge shows it. Prewarmed text goes through this too, or it misses the native cache. */
+export function forgeMarkdownText(text: string, provider: string | undefined): string {
+  return sourceControlClients.find(provider ?? "")?.attributeLists
+    ? withoutAttributeLists(text)
+    : text;
+}
+
 function useForgeMediaLocation(): ForgeMediaLocation | null {
   const explicit = useContext(ForgeMediaContext);
   const params = useRoute().params as
@@ -340,11 +347,10 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
     [navigation, environmentId, projectId, props.artifactUrl, resolveUrl],
   );
 
-  const attributeLists =
-    sourceControlClients.find(changeRequest?.provider ?? "")?.attributeLists ?? false;
+  const provider = changeRequest?.provider;
   const expanded = useMemo(
-    () => expandGithubEmojiAliases(attributeLists ? withoutAttributeLists(props.text) : props.text),
-    [props.text, attributeLists],
+    () => expandGithubEmojiAliases(forgeMarkdownText(props.text, provider)),
+    [props.text, provider],
   );
   const segments = useMemo(
     () => splitPullRequestBody(expanded, findMarkdownReferenceDefinitions, resolveUrl),

@@ -1,8 +1,10 @@
-import { flowParser, markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
+import {
+  linkAttributeListRanges,
+  markdownLinkDestinationScanner,
+} from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
-import type { Nodes } from "mdast";
 import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -694,56 +696,15 @@ function splitBodyAt(
   return segments;
 }
 
-/** A Kramdown attribute list right after a link or image, which Bitbucket's own pages hide. */
-export const LEADING_ATTRIBUTE_LIST = /^\{:[ \t][^{}\r\n]*\}/u;
-const LINK_ATTRIBUTE_LIST = /[\])]\{:[ \t]/u;
-const LINK_TYPES = new Set(["link", "linkReference", "image", "imageReference"]);
-const CODE_TAG = /^<(\/)?(?:code|pre)(?:\s[^>]*)?>$/iu;
-
-export function mayHaveAttributeLists(markdown: string): boolean {
-  return LINK_ATTRIBUTE_LIST.test(markdown);
-}
-
-/** Where the attribute lists after links and images sit in `source`, which parsed to `tree`. */
-export function attributeListRanges(
-  tree: Nodes,
-  source: string,
-): ReadonlyArray<{ readonly start: number; readonly end: number }> {
-  const ranges: { start: number; end: number }[] = [];
-  const visit = (node: Nodes) => {
-    if (!("children" in node)) return;
-    let codeDepth = 0;
-    let before: Nodes | undefined;
-    for (const child of node.children) {
-      const tag = child.type === "html" ? CODE_TAG.exec(child.value) : null;
-      if (tag) codeDepth = Math.max(0, codeDepth + (tag[1] ? -1 : 1));
-      if (codeDepth === 0) {
-        const start = child.position?.start.offset;
-        if (child.type === "text" && start !== undefined && before && LINK_TYPES.has(before.type)) {
-          const list = LEADING_ATTRIBUTE_LIST.exec(source.slice(start, child.position?.end.offset));
-          if (list) ranges.push({ start, end: start + list[0].length });
-        }
-        visit(child);
-      }
-      before = child;
-    }
-  };
-  visit(tree);
-  return ranges;
-}
-
-/** Markdown without the attribute lists after its links and images; code keeps them. */
+/** Markdown without the attribute lists Bitbucket's own pages hide after links and images. */
 export function withoutAttributeLists(markdown: string): string {
-  if (!mayHaveAttributeLists(markdown) || !declarationScanFits(markdown)) return markdown;
-  // The parser's offsets do not count a leading BOM.
-  const source = markdown.replace(/^\uFEFF/u, "");
   let kept = "";
   let cursor = 0;
-  for (const { start, end } of attributeListRanges(flowParser.parse(source), source)) {
-    kept += source.slice(cursor, start);
+  for (const { start, end } of linkAttributeListRanges(markdown)) {
+    kept += markdown.slice(cursor, start);
     cursor = end;
   }
-  return cursor === 0 ? markdown : kept + source.slice(cursor);
+  return cursor === 0 ? markdown : kept + markdown.slice(cursor);
 }
 
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;

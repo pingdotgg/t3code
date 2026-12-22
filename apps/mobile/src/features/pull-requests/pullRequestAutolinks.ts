@@ -1,9 +1,6 @@
-import {
-  attributeListRanges,
-  githubEmojiAliases,
-  mayHaveAttributeLists,
-} from "@t3tools/client-runtime/pull-request-markdown";
+import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { linkAttributeListRanges } from "@t3tools/shared/markdownLinks";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -50,8 +47,8 @@ export function nativePullRequestMarkdown(
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
   const mayExpand = githubEmoji && /:[^:\s]+:/u.test(source);
-  const mayDropLists = attributeLists && mayHaveAttributeLists(source);
-  if (!mayLink && !mayExpand && !mayDropLists) return unchanged;
+  const lists = attributeLists ? linkAttributeListRanges(source) : [];
+  if (!mayLink && !mayExpand && lists.length === 0) return unchanged;
   let edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
@@ -102,10 +99,8 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  const tree = parser.parse(markdown);
-  visit(tree, false);
-  if (mayDropLists) {
-    const lists = attributeListRanges(tree, source);
+  if (mayLink || mayExpand) visit(parser.parse(markdown), false);
+  if (lists.length > 0) {
     edits = edits
       .filter((edit) => !lists.some((list) => edit.start < list.end && list.start < edit.end))
       .concat(lists.map((list) => ({ ...list, value: "" })))

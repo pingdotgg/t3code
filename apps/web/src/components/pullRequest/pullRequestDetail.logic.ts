@@ -22,8 +22,8 @@ import {
   isEscapedAlertQuote,
   isMarkdownHardBreak,
   markdownHtmlComments,
-  dropAttributeLists,
   markdownTree,
+  withoutAttributeList,
 } from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
@@ -824,13 +824,14 @@ function markdownExcerpt(
       }
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
-    if (definition?.attributeLists && !code && (node.type === "root" || node.type === "element")) {
-      dropAttributeLists(node);
-    }
     if (block) pending.push(" ");
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {
-        pending.push({ node: node.children[index]!, inCode: code });
+        const child = node.children[index]!;
+        if (definition?.attributeLists && !code && child.type === "text") {
+          child.value = withoutAttributeList(child.value, node.children[index - 1], body);
+        }
+        pending.push({ node: child, inCode: code });
       }
     }
   }
