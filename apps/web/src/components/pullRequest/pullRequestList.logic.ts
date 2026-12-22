@@ -293,7 +293,8 @@ export function pullRequestEntryViewer(
   viewers: PullRequestViewers,
 ): string | null {
   return normalize(
-    entry.viewerLogin ??
+    entry.viewer ??
+      entry.viewerLogin ??
       viewers[pullRequestViewerKey(entry)] ??
       (entry.target ? undefined : viewers[entry.host]),
   );
