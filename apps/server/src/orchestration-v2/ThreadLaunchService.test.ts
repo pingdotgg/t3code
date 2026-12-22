@@ -478,12 +478,16 @@ it.live(
         const path = yield* Path.Path;
         const ran = path.join(tmp, "ran");
         yield* fs.writeFileString(
+          path.join(repo, "layout.cjs"),
+          `const { execFileSync } = require("node:child_process");
+const { appendFileSync } = require("node:fs");
+const { T3_WORKTREE_PROJECT_PATH: project, T3_WORKTREE_BRANCH: branch } = process.env;
+appendFileSync(${JSON.stringify(ran)}, "create\\n");
+execFileSync("git", ["worktree", "add", "-q", "-b", branch, project]);`,
+        );
+        yield* fs.writeFileString(
           path.join(repo, "t3.json"),
-          JSON.stringify({
-            worktreeLayout: {
-              create: `echo create >> "${ran}" && git worktree add -q -b "$T3_WORKTREE_BRANCH" "$T3_WORKTREE_PROJECT_PATH"`,
-            },
-          }),
+          JSON.stringify({ worktreeLayout: { create: "node layout.cjs" } }),
         );
         const state: TaskFoldersTestState = {
           workspaceRoot: repo,
