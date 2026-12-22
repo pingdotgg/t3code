@@ -63,7 +63,7 @@ describe("Codex orchestration context", () => {
     );
     NodeAssert.ok(
       orchestration.includes(
-        "continue the delegate's thread with `t3_thread_send` even after the review ends",
+        "keep working with a reviewer: `t3_thread_send` to the delegate's thread even after it ends",
       ),
     );
     NodeAssert.ok(!orchestration.includes("inheritedOptions"));
