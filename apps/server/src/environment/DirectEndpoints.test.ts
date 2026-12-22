@@ -114,7 +114,7 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
-  it("skips container, VM, hotspot and VPN tunnel networks, which only this machine reaches", () => {
+  it("skips container, VM, hotspot and VPN tunnel networks, which other devices rarely share", () => {
     const interfaces = {
       ...INTERFACES,
       docker0: virtualInterface("172.17.0.1"),
@@ -490,7 +490,10 @@ describe("DirectEndpoints over T3 Connect", () => {
   );
 
   effectIt.effect.each([
-    ["a known DMI vendor", { "/sys/class/dmi/id/sys_vendor": "QEMU\n" }],
+    [
+      "a known DMI vendor",
+      { "/sys/class/dmi/id/sys_vendor": "QEMU\n", "/proc/cpuinfo": "flags\t\t: fpu sse2\n" },
+    ],
     ["the CPU flag alone", { "/proc/cpuinfo": "flags\t\t: fpu sse2 hypervisor lahf_lm\n" }],
   ] as const)("opens only Tailscale on a virtual machine, told by %s", ([, files]) =>
     Effect.gen(function* () {

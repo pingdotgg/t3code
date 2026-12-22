@@ -161,8 +161,11 @@ export const isLinuxVirtualMachine = Effect.fn("isLinuxVirtualMachine")(function
   ]);
   // WSL runs on the user's own Windows machine.
   if (kernelRelease?.toLowerCase().includes("microsoft")) return false;
+  // Every Linux host can read its CPU info, so a failed read must not open the LAN.
   return (
-    namesVirtualMachine(sysVendor, productName) || /^flags\s*:.*\bhypervisor\b/m.test(cpuInfo ?? "")
+    cpuInfo === null ||
+    namesVirtualMachine(sysVendor, productName) ||
+    /^flags\s*:.*\bhypervisor\b/m.test(cpuInfo)
   );
 });
 
