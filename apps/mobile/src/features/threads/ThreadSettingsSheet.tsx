@@ -128,6 +128,9 @@ import {
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import type { MessageResolver } from "../../i18n/messages";
+import { formatDuration } from "@t3tools/shared/usageLimitsCopy";
+import { ResetCredits } from "../usage/UsageLimitsSection";
+import { useProviderQuotas } from "./use-provider-quotas";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
 const THREAD_SETTINGS_MAINTAIN_VISIBLE_CONTENT_POSITION = {
@@ -339,6 +342,7 @@ type ThreadSettingsSessionValue = {
   readonly isApplied: (option: ModelOption) => boolean;
   readonly pressModel: (option: ModelOption) => void;
   readonly setSearchQuery: (query: string) => void;
+  readonly quotas: ReturnType<typeof useProviderQuotas>;
   readonly toggleProvider: (providerKey: string) => void;
   /** The provider whose catalog for this folder the picker keeps fresh. */
   readonly workspaceScan: { readonly instanceId: ProviderInstanceId; readonly cwd: string } | null;
@@ -380,6 +384,7 @@ function ThreadSettingsSessionProvider(
           ).filter((model) => !model.isHidden || isApplied(model)),
         )
       : props.providerGroups;
+  const quotas = useProviderQuotas(providerGroups, config);
   const legacyFavorites = AsyncResult.isSuccess(preferences)
     ? (preferences.value.modelFavorites ?? EMPTY_MODEL_FAVORITES)
     : EMPTY_MODEL_FAVORITES;
@@ -604,6 +609,7 @@ function ThreadSettingsSessionProvider(
     rail,
     selectRail: setRailChoice,
     setSearchQuery,
+    quotas,
     toggleProvider,
     toggleFavorite,
     workspaceScan,
@@ -688,6 +694,7 @@ function ThreadSettingsModelListRow(props: {
       favoritesLoaded={session.favoritesLoaded}
       onToggleFavorite={() => session.toggleFavorite(props.option)}
       option={props.option}
+      dimmed={session.quotas.byProvider.get(props.option.providerKey)?.state === "exhausted"}
       showProvider={props.showProvider === true}
       selected={session.isApplied(props.option)}
     />
@@ -1109,30 +1116,68 @@ function ThreadSettingsMainContent(props: {
     const item = itemProps.item;
     if (item.kind === "header") {
       const model = item.group?.models[0];
+      const quota = item.group ? session.quotas.byProvider.get(item.group.providerKey) : null;
+      const reset = quota?.state === "exhausted" ? quota.reset : null;
+      const remaining = quota?.state === "available" ? quota.remainingPercent : 0;
+      const quotaLabel = quota ? gt`${{ remaining }}% left` : null;
+      const countdown =
+        quota?.state === "exhausted" && quota.resetsAt !== null
+          ? gt`resets in ${{ duration: formatDuration(quota.resetsAt - session.quotas.checkedAt, m) }}`
+          : null;
       return (
-        <View
-          accessibilityRole="header"
-          className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
-        >
-          {model ? (
-            <ProviderIcon
-              provider={model.providerDriver}
-              iconUrl={model.providerIconUrl}
-              size={15}
-            />
-          ) : (
-            <SymbolView
-              name="star.fill"
-              size={13}
-              tintColorClassName="accent-foreground-muted"
-              type="monochrome"
-            />
-          )}
-          <Text className="shrink text-xs font-t3-semibold text-foreground-muted" numberOfLines={1}>
-            {item.group?.providerLabel ??
-              gt({ context: "section heading for favorite models" })`Favorites`}
-          </Text>
-        </View>
+        <>
+          <View
+            accessibilityRole="header"
+            className="flex-row items-center gap-[6px] px-[14px] pt-[5px] pb-[6px]"
+          >
+            {model ? (
+              <ProviderIcon
+                provider={model.providerDriver}
+                iconUrl={model.providerIconUrl}
+                size={15}
+              />
+            ) : (
+              <SymbolView
+                name="star.fill"
+                size={13}
+                tintColorClassName="accent-foreground-muted"
+                type="monochrome"
+              />
+            )}
+            <Text
+              className="shrink text-xs font-t3-semibold text-foreground-muted"
+              numberOfLines={1}
+            >
+              {item.group?.providerLabel ??
+                gt({ context: "section heading for favorite models" })`Favorites`}
+            </Text>
+            {quotaLabel ? (
+              <Text
+                numberOfLines={1}
+                className={cn(
+                  "shrink text-2xs font-t3-medium",
+                  quota?.state === "exhausted"
+                    ? "text-warning-foreground"
+                    : "text-foreground-tertiary",
+                )}
+              >
+                {countdown ? `${quotaLabel} · ${countdown}` : quotaLabel}
+              </Text>
+            ) : null}
+          </View>
+          {reset && session.environmentId ? (
+            <View className="mx-[14px] mb-2">
+              <ResetCredits
+                dense
+                singleLine
+                environmentId={session.environmentId}
+                input={reset.input}
+                credits={reset.credits}
+                now={session.quotas.checkedAt}
+              />
+            </View>
+          ) : null}
+        </>
       );
     }
     if (item.kind === "legacy") {

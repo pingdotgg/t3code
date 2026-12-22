@@ -50,6 +50,7 @@ const reactTests = [
   "src/state/queries.debounce.test.tsx",
   "src/state/use-vcs-action-state.test.tsx",
   "src/features/terminal/useTerminalExitNavigation.test.tsx",
+  "src/features/threads/use-provider-quotas.test.tsx",
   "src/features/threads/use-composer-command-menu.select.test.tsx",
   "src/features/threads/ThreadScreenHost.test.tsx",
   "src/features/threads/useThreadList.test.tsx",

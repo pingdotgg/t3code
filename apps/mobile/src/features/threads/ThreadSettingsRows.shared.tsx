@@ -15,6 +15,7 @@ export type ModelRowProps = {
   readonly favoritesLoaded: boolean;
   readonly onToggleFavorite: () => void;
   readonly showProvider?: boolean;
+  readonly dimmed?: boolean;
 };
 
 type RowSelectionProps = {
@@ -87,7 +88,8 @@ export function ModelRowContent(
           <View className="flex-row items-center gap-[8px]">
             <Text
               className={cn(
-                "min-w-0 shrink text-base text-foreground",
+                "min-w-0 shrink text-base",
+                props.dimmed ? "text-foreground-muted" : "text-foreground",
                 props.selected ? "font-t3-semibold" : "font-t3-medium",
               )}
               numberOfLines={props.labelNumberOfLines}
