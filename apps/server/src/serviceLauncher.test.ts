@@ -1821,6 +1821,90 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
     }),
   );
 
+  it.effect("aborts the online database copy on Windows when stopped", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-online-stop-" });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const databasePath = path.join(root, "userdata", "state.sqlite");
+      yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      const childSource = `
+const { DatabaseSync } = require("node:sqlite");
+const databasePath = ${JSON.stringify(databasePath)};
+const db = new DatabaseSync(databasePath);
+db.exec("PRAGMA journal_mode = WAL; CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO orchestration_events DEFAULT VALUES;");
+// Sparse, so it is quick to make but still takes a while to copy.
+require("node:fs").truncateSync(databasePath, 512 * 1024 ** 2);
+process.on("message", (message) => { if (message.type === "stop") process.exit(0); });
+process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databasePath });
+`;
+      for (const version of ["1.0.0", "1.1.0"]) {
+        yield* writeFakeRuntime(
+          fs,
+          path,
+          path.join(root, "runtime", "versions", version),
+          childSource,
+        );
+      }
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      const watchers: Array<NodeFS.FSWatcher> = [];
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          Object.defineProperty(process, "platform", platform);
+          for (const watcher of watchers) watcher.close();
+        }),
+      );
+      const whenCreated = (directory: string, matches: (name: string) => boolean) =>
+        new Promise<string>((resolve) => {
+          const watcher = NodeFS.watch(directory, () => check());
+          watchers.push(watcher);
+          const check = () => {
+            const name = NodeFS.readdirSync(directory).find(matches);
+            if (name === undefined) return;
+            watcher.close();
+            resolve(path.join(directory, name));
+          };
+          check();
+        });
+      const copying = Promise.withResolvers<void>();
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          stopChildOverIpc: true,
+          backupSpaceProbe: {
+            readFreeBytes: () => Promise.resolve(1024 ** 4),
+            readCloneMetadataSpace: () => Promise.resolve(undefined),
+            // Runs just before the copy; the fake runtimes only start on the real platform.
+            canClone: async (_source, backupRoot) => {
+              Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+              void whenCreated(backupRoot, (name) => name.endsWith(".staging"))
+                .then((staging) => whenCreated(staging, (name) => name === "database"))
+                .then(() => copying.resolve());
+              return false;
+            },
+          },
+        },
+      );
+      const running = launcher.run();
+      yield* Effect.promise(() => Promise.race([copying.promise, running]));
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+
+      const state = yield* Effect.promise(() => readServiceState(statePath));
+      assert.equal(state.update?.status, "pending");
+      // A copy that ran on to the end is published here before the launcher stops.
+      assert.deepEqual(yield* fs.readDirectory(path.join(root, "runtime", "db-backup")), []);
+    }),
+  );
+
   it.effect("starts no trial when stopped during the pre-update backup", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
