@@ -23,7 +23,7 @@ import {
   MUSE_PROVIDER_KIND,
   museRecordLabel,
   MuseOrchestratorReplayHarness,
-} from "../src/orchestration-v2/Adapters/MuseAdapterV2.testkit.ts";
+} from "../src/orchestration-v2/Adapters/MuseAdapter.testkit.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   makeMuseEnvironment,

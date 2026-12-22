@@ -33,6 +33,7 @@ function WorkspaceIcon(props: { variant: ThreadCommandSubtitleVariant; isWorktre
 
 export function ThreadCommandSubtitle(props: {
   project: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectTitle: string | null;
   environmentLabel?: string | null;
   branch: string | null;
@@ -66,18 +67,22 @@ export function ThreadCommandSubtitle(props: {
       )}
     >
       {projectLabel && props.project ? (
-        <ProjectFavicon project={props.project} className="size-3 shrink-0" />
+        <ProjectFavicon
+          project={props.project}
+          fallbackProjects={props.projectIconFallbacks}
+          className="size-3 shrink-0"
+        />
       ) : null}
       {projectLabel ? (
-        <bdi className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
+        <span className="max-w-max flex-1 truncate" dir={textDirection(projectLabel)}>
           {projectLabel}
-        </bdi>
+        </span>
       ) : null}
       {projectLabel && environmentLabel ? <CommandPaletteMetaDot /> : null}
       {environmentLabel ? (
-        <bdi className="max-w-max flex-1 truncate" dir={textDirection(environmentLabel)}>
+        <span className="max-w-max flex-1 truncate" dir={textDirection(environmentLabel)}>
           {environmentLabel}
-        </bdi>
+        </span>
       ) : null}
 
       {branchLabel ? (

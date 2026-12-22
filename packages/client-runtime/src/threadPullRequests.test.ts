@@ -8,6 +8,7 @@ import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import {
   applyThreadPullRequestLinkUpdate,
+  isBranchPullRequestLinkedElsewhere,
   legacyThreadPullRequestKey,
   linkedPullRequestMenuIcon,
   linkedPullRequestMenuTitle,
@@ -174,6 +175,31 @@ describe("resolveThreadPullRequestChains", () => {
       ["derived", [8]],
     ]);
   });
+
+  it("nests a follow-up under the open PR when a closed PR shares its head branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "closed", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => [chain.kind, chain.layers.map((layer) => layer.number)])).toEqual([
+      ["derived", [1]],
+      ["derived", [2, 3]],
+    ]);
+  });
+
+  it("keeps a follow-up flat when two open PRs share its base branch", () => {
+    const chains = resolveThreadPullRequestChains([
+      link(1, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ state: "open", headBranch: "feat", baseBranch: "main" }) }),
+      link(3, { snapshot: snapshot({ state: "open", headBranch: "feat2", baseBranch: "feat" }) }),
+    ]);
+    expect(chains.map((chain) => chain.layers.map((layer) => layer.number))).toEqual([
+      [1],
+      [2],
+      [3],
+    ]);
+  });
 });
 
 describe("chain selection and badge state", () => {
@@ -254,6 +280,33 @@ describe("threadSearchPullRequests", () => {
       [42, null],
       [7, "Other change"],
     ]);
+  });
+});
+
+describe("isBranchPullRequestLinkedElsewhere", () => {
+  const thread = (
+    pullRequests: ReadonlyArray<ThreadPullRequestLink>,
+    worktreePath: string | null = null,
+  ) => ({ projectId: "project", worktreePath, pullRequests });
+  const elsewhere = (
+    target: ReturnType<typeof thread>,
+    ...others: ReadonlyArray<ReturnType<typeof thread>>
+  ) =>
+    isBranchPullRequestLinkedElsewhere([target, ...others], target, {
+      url: "https://github.com/pingdotgg/t3code/pull/42",
+      number: 42,
+    });
+
+  it("leaves a shared checkout's branch pull request to the thread that linked it", () => {
+    const owner = thread([link(42)]);
+    const bystander = thread([]);
+    expect(elsewhere(bystander, owner)).toBe(true);
+    expect(elsewhere(owner, bystander)).toBe(false);
+    expect(elsewhere(bystander)).toBe(false);
+    expect(elsewhere(thread([], "/worktrees/feature"), owner)).toBe(false);
+    expect(elsewhere(bystander, { ...owner, projectId: "other" })).toBe(false);
+    expect(elsewhere(bystander, thread([link(42, { source: "stack" })]))).toBe(false);
+    expect(elsewhere(bystander, thread([link(42, { source: "stack-dismissed" })]))).toBe(false);
   });
 });
 

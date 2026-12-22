@@ -1,3 +1,4 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   ThreadId,
   WorktreeSetupSnapshot,
@@ -13,7 +14,6 @@ import {
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
 } from "@t3tools/contracts";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -95,31 +95,9 @@ export class WorktreeSetupTracker extends Context.Service<
 
 const TAIL_LINE_LIMIT = 4;
 
-const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const MARK = /^\p{M}/u;
-const MAX_GRAPHEME_UNITS = 32;
-
-// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
-// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
-// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
-export function cutGraphemes(value: string, maxLength: number): string {
-  if (value.length <= maxLength) return value;
-  const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
-  let cut = 0;
-  for (const { index, segment } of textGraphemes.segment(probe)) {
-    const end = index + segment.length;
-    if (end > maxLength) break;
-    if (!MARK.test(probe.slice(end, end + 2))) cut = end;
-  }
-  if (maxLength - cut > MAX_GRAPHEME_UNITS) {
-    return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
-  }
-  return value.slice(0, cut);
-}
-
 function clampText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  return `${cutGraphemes(text, maxLength - 1)}…`;
+  return `${graphemePrefix(text, maxLength - 1)}…`;
 }
 
 const clampDetail = (detail: string | null): string | null =>

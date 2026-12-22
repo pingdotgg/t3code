@@ -13,12 +13,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import {
-  makePiAdapterV2,
-  PI_PROVIDER,
-  PiAdapterV2Driver,
-  type PiAdapterV2Options,
-} from "./adapter.ts";
+import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } from "./adapter.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -556,6 +551,8 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   readonly leafIdFor?: (file: string, entries: ReadonlyArray<FakePiSessionEntry>) => string | null;
   readonly hangSwitch?: Deferred.Deferred<void>;
   readonly persistFork?: boolean;
+  /** Fails `get_entries` without `since`, as Pi's response for a long session exceeds the RPC record limit. */
+  readonly oversizedFullListing?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const sessions = new Map<string, ReadonlyArray<FakePiSessionEntry>>();
@@ -585,6 +582,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
         const leafId = options.leafIdFor
           ? options.leafIdFor(liveFile, entries)
           : (entries.at(-1)?.id ?? null);
+        if (typeof req.since === "string") {
+          const i = entries.findIndex(({ id }) => id === req.since);
+          if (i === -1) return { ...res, success: false, error: `Entry not found: ${req.since}` };
+          return { ...res, data: { entries: entries.slice(i + 1), leafId } };
+        }
+        if (options.oversizedFullListing)
+          return { ...res, success: false, error: "response is larger than the limit" };
         return { ...res, data: { entries, leafId } };
       }
       if (req.type === "switch_session") {
@@ -627,13 +631,13 @@ export const makeSessionTreeFake = Effect.fn("FakePi.makeSessionTreeFake")(funct
   return { fake, sessions, sessionRequests, liveFile: () => liveFile };
 });
 
-export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
+export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
   fake: FakePi,
   options: {
     readonly instanceId?: ProviderInstanceId;
     readonly forkFake?: FakePi;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
-    readonly continuationRequests?: PiAdapterV2Options["continuationRequests"];
+    readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
@@ -648,7 +652,7 @@ export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
             : fake.spawner.spawn(command),
         ));
   if (options.continuationRequests !== undefined) {
-    return yield* PiAdapterV2Driver.create({
+    return yield* PiAdapterDriver.create({
       instanceId,
       displayName: undefined,
       enabled: true,
@@ -663,7 +667,7 @@ export const makePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
       }),
     );
   }
-  return yield* makePiAdapterV2({ instanceId, settings: config, environment: {} }).pipe(
+  return yield* makePiAdapter({ instanceId, settings: config, environment: {} }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
 });

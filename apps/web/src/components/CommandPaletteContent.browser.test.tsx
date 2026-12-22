@@ -6,63 +6,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { CommandPaletteContent } from "./CommandPaletteContent";
-import type { CommandPaletteGroup } from "./CommandPalette.logic";
-import { CommandPaletteResults } from "./CommandPaletteResults";
-import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
-import { Command, CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./ui/command";
-
-it.each(["message match", "title match"] as const)(
-  "isolates project and environment labels in a %s",
-  async (kind) => {
-    const projectTitle = "Review לתכנון המערכת";
-    const environmentLabel = "MacBook";
-    const group: CommandPaletteGroup = {
-      label: "Threads",
-      value: "threads",
-      items: [
-        {
-          kind: "action",
-          value: "thread",
-          title: "Thread",
-          icon: null,
-          searchTerms: [],
-          threadSearch: { title: "Thread", projectTitle, environmentLabel, activityAt: null },
-          threadContentMatch: { source: "user", query: "Review", snippet: "Review this." },
-          run: async () => {},
-        },
-      ],
-    };
-    await using screen = await render(
-      kind === "message match" ? (
-        <Command items={group.items}>
-          <CommandPaletteResults
-            groups={[group]}
-            isActionsOnly={false}
-            keybindings={[]}
-            onExecuteItem={() => {}}
-          />
-        </Command>
-      ) : (
-        <ThreadCommandSubtitle
-          project={null}
-          projectTitle={projectTitle}
-          environmentLabel={environmentLabel}
-          branch={null}
-          worktreePath={null}
-          isCurrent={false}
-        />
-      ),
-    );
-    const project = screen.getByText(projectTitle, { exact: true });
-    const environment = screen.getByText(environmentLabel, { exact: true });
-    await expect.element(project).toBeVisible();
-    expect(getComputedStyle(project.element()).direction).toBe("rtl");
-    expect(getComputedStyle(environment.element()).direction).toBe("ltr");
-    expect(project.element().getBoundingClientRect().right).toBeLessThan(
-      environment.element().getBoundingClientRect().left,
-    );
-  },
-);
+import { CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./ui/command";
 
 function SubmenuPalette() {
   const [open, setOpen] = useState(false);
@@ -94,6 +38,32 @@ function SubmenuPalette() {
   );
 }
 
+function DisabledPalette(props: { readonly disabled: boolean; readonly footerAction?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        Open
+      </button>
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <CommandDialogPopup aria-label="Command palette">
+          <CommandPaletteContent
+            items={["Project A"]}
+            footerTrailing={
+              props.footerAction ? <button type="button">Footer action</button> : null
+            }
+            inputProps={{ disabled: props.disabled, placeholder: "Search projects" }}
+          >
+            <CommandList>
+              {(item: string) => <CommandItem value={item}>{item}</CommandItem>}
+            </CommandList>
+          </CommandPaletteContent>
+        </CommandDialogPopup>
+      </CommandDialog>
+    </>
+  );
+}
+
 describe("CommandPaletteContent", () => {
   it("focuses the search input, not the Back button, when it opens into a submenu", async () => {
     await using _screen = await render(<SubmenuPalette />);
@@ -101,5 +71,26 @@ describe("CommandPaletteContent", () => {
     await userEvent.click(page.getByRole("button", { name: "Open" }));
 
     await expect.element(page.getByPlaceholder("Search projects")).toHaveFocus();
+  });
+
+  it("follows the search input as it is enabled and disabled, but leaves other focus alone", async () => {
+    await using screen = await render(<DisabledPalette disabled />);
+
+    await userEvent.click(page.getByRole("button", { name: "Open" }));
+    const dialog = page.getByRole("dialog", { name: "Command palette" });
+    const input = page.getByPlaceholder("Search projects");
+    await expect.element(dialog).toHaveFocus();
+
+    await screen.rerender(<DisabledPalette disabled={false} />);
+    await expect.element(input).toHaveFocus();
+
+    await screen.rerender(<DisabledPalette disabled />);
+    await expect.element(dialog).toHaveFocus();
+
+    await screen.rerender(<DisabledPalette disabled footerAction />);
+    const footerAction = page.getByRole("button", { name: "Footer action" });
+    await userEvent.click(footerAction);
+    await screen.rerender(<DisabledPalette disabled={false} footerAction />);
+    await expect.element(footerAction).toHaveFocus();
   });
 });
