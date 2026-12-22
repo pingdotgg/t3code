@@ -1,4 +1,4 @@
-import type { Heading, Link, Paragraph, Root, RootContent, TableCell, Text } from "mdast";
+import type { Heading, Link, Paragraph, Root, RootContent, TableCell } from "mdast";
 import type { Processor, Transformer } from "unified";
 import { SCRIPT_PUNCTUATION, scriptPunctuationAfterAscii } from "./markdownLinks.ts";
 
@@ -28,12 +28,37 @@ export function isBareLink(link: Link, source: string): boolean {
   );
 }
 
+// The next URL of a bare link's label after a mark: GFM starts one after anything but a letter.
+// A backtick or bracket up to its end may open code or a link label, which only a parse can tell.
+const LATER_URL = /[^`[\]]*?(?<![a-z])(https?:\/\/[!-Z\\^_a-~]*)(?![!-~])/iy;
+
+/**
+ * The URLs that follow the mark at `mark` in a bare link's label, as `http://a，http://b，c` has
+ * one. Each has the mark that ends it, or -1 when it runs to the end of the label.
+ */
+function laterUrls(label: string, mark: number): Array<{ from: number; mark: number }> {
+  const urls: Array<{ from: number; mark: number }> = [];
+  while (mark >= 0) {
+    LATER_URL.lastIndex = mark;
+    const url = LATER_URL.exec(label)?.[1];
+    if (url === undefined) break;
+    const end = LATER_URL.lastIndex;
+    mark = SCRIPT_PUNCTUATION.test(label.charAt(end)) ? end : -1;
+    urls.push({ from: end - url.length, mark });
+  }
+  return urls;
+}
+
 /** Source offsets of the marks that tokenized bare URLs run past. */
 function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
   if (node.type === "link") {
     const index = scriptPunctuationIndex(node);
     const start = node.position?.start.offset;
-    return index > 0 && start !== undefined && isBareLink(node, source) ? [start + index] : [];
+    const label = node.children[0];
+    if (index <= 0 || start === undefined || label?.type !== "text" || !isBareLink(node, source))
+      return [];
+    const later = laterUrls(label.value, index).filter((url) => url.mark >= 0);
+    return [index, ...later.map((url) => url.mark)].map((mark) => start + mark);
   }
   return "children" in node && node.type !== "linkReference"
     ? (node.children as RootContent[]).flatMap((child) => scriptPunctuationOffsets(child, source))
@@ -87,7 +112,8 @@ function reparseAtScriptPunctuation(
     return false;
   }
   const marks = offsets.map((offset) => offset - base);
-  // Each pass finds the next URL in a run with no spaces, like `http://a，http://b，http://c`.
+  // A pass marks every URL of a run with no spaces, like `http://a，http://b，http://c`, up to
+  // code or a link label; the next pass finds the URLs after it.
   for (let attempt = 0; attempt < 16; attempt++) {
     marks.sort((a, b) => a - b);
     const tabs = marks.map((mark, index) => mark + index);
@@ -139,22 +165,40 @@ function reparseAtScriptPunctuation(
   return false;
 }
 
-/** Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. */
-function splitAtScriptPunctuation(node: RootContent, source: string) {
+/** How much of each of `urls`, which start a URL and hold no whitespace, GFM links on its own. */
+function linkedLengths(processor: Processor, urls: readonly string[]): number[] {
+  // One parse for the whole run, a paragraph per URL.
+  const paragraphs = (processor.parse(urls.join("\n\n")) as Root).children;
+  return urls.map((_, index) => {
+    const paragraph = paragraphs.length === urls.length ? paragraphs[index] : undefined;
+    const link = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
+    const from = paragraph?.position?.start.offset;
+    const end = link?.type === "link" ? link.position?.end.offset : undefined;
+    const linkedFromStart = from !== undefined && link?.position?.start.offset === from;
+    return linkedFromStart && end !== undefined ? end - from : 0;
+  });
+}
+
+/**
+ * Ends the bare URLs a reparse could not, and those GFM's text pass linked after emphasis. The
+ * URLs after the first one in the run are linked too, and the rest stays text.
+ */
+function splitAtScriptPunctuation(processor: Processor, node: RootContent, source: string) {
   if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
   const children = node.children as RootContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type !== "link") {
-      splitAtScriptPunctuation(child, source);
+      splitAtScriptPunctuation(processor, child, source);
       continue;
     }
     const at = isBareLink(child, source) ? scriptPunctuationIndex(child) : -1;
     const label = child.children[0];
     if (at < 0 || label?.type !== "text") continue;
+    const run = label.value;
     // GFM drops trailing punctuation from a URL except `)`s that open the run and close an earlier
     // `(`, so `a(b_)` ends at `b` as in GFM; remarkKeepAutolinkSuffixes restores `_` and `~`.
-    const text = label.value.slice(0, at);
+    const text = run.slice(0, at);
     let length = text.search(/[!"'),*.:;?_~]*$/);
     const opens = text.split("(").length - 1;
     let closes = text.slice(0, length).split(")").length - 1;
@@ -162,22 +206,52 @@ function splitAtScriptPunctuation(node: RootContent, source: string) {
       length++;
       closes++;
     }
-    const tail: Text = { type: "text", value: label.value.slice(length) };
-    const start = child.position?.start;
-    if (child.position && start?.offset !== undefined) {
-      const end = {
-        line: start.line,
-        column: start.column + length,
-        offset: start.offset + length,
-      };
-      tail.position = { start: end, end: child.position.end };
-      child.position = { start, end };
-      label.position = { start, end };
+    const origin = child.position?.start;
+    const runEnd = child.position?.end;
+    const positionOf = (from: number, to: number) => {
+      if (origin?.offset === undefined || !runEnd) return undefined;
+      const point = (at: number) =>
+        at === run.length
+          ? runEnd
+          : { line: origin.line, column: origin.column + at, offset: origin.offset! + at };
+      return { start: point(from), end: point(to) };
+    };
+    const pieces: RootContent[] = [];
+    let cursor = length;
+    const textTo = (to: number) => {
+      const position = positionOf(cursor, to);
+      if (to > cursor) pieces.push({ type: "text", value: run.slice(cursor, to), position });
+    };
+    const later = laterUrls(run, at);
+    const lengths = linkedLengths(
+      processor,
+      later.map(({ from, mark }) => run.slice(from, mark < 0 ? undefined : mark)),
+    );
+    for (const [urlIndex, { from }] of later.entries()) {
+      const to = from + lengths[urlIndex]!;
+      if (to === from) continue;
+      textTo(from);
+      const position = positionOf(from, to);
+      const value = run.slice(from, to);
+      pieces.push({
+        type: "link",
+        title: null,
+        url: value,
+        children: [{ type: "text", value, position }],
+        position,
+      });
+      cursor = to;
     }
-    child.url = child.url.slice(0, child.url.length - label.value.length + length);
-    label.value = label.value.slice(0, length);
-    children.splice(index + 1, 0, tail);
-    index++;
+    textTo(run.length);
+    child.url = child.url.slice(0, child.url.length - run.length + length);
+    label.value = run.slice(0, length);
+    const position = positionOf(0, length);
+    if (position) {
+      child.position = position;
+      label.position = position;
+    }
+    children.splice(index + 1, 0, ...pieces);
+    index += pieces.length;
   }
 }
 
@@ -190,7 +264,7 @@ export function remarkEndAutolinksAtScriptPunctuation(this: Processor): Transfor
       if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") {
         const offsets = scriptPunctuationOffsets(node, source);
         if (offsets.length > 0) reparseAtScriptPunctuation(this, node, source, offsets);
-        splitAtScriptPunctuation(node, source);
+        splitAtScriptPunctuation(this, node, source);
       } else if ("children" in node) {
         (node.children as RootContent[]).forEach(visit);
       }

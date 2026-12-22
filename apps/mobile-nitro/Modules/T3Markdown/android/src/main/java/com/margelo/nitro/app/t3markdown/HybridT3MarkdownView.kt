@@ -672,15 +672,17 @@ private constructor(
     // A line that is one whole tag, of any name (kind 7).
     private val HTML_TAG_LINE_RE = Regex("^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:\\s+[^<>]*)?/?>|</[A-Za-z][A-Za-z0-9-]*\\s*>)\\s*$")
 
+    // A label or alt text holds no bracket of its own, so a run of unclosed `[` is scanned once
+    // and not again from each of them.
     private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
         // 2: inline code
         "|`([^`]+)`" +
         // 3: image alt, 4/5: its destination
-        "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|!\\[([^\\[\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
+        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 9/10: strong
         "|\\*\\*([^*]+)\\*\\*" +
         "|(?<![A-Za-z0-9_])__([^_]+)__(?![A-Za-z0-9_])" +
@@ -692,8 +694,9 @@ private constructor(
         // 14: <scheme:autolink>, 15: <mail@autolink>
         "|<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\s<>]*)>" +
         "|<([^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+)>" +
-        // 16: bare URL
-        "|(https?://[^\\s<>()]+)" +
+        // 16: bare URL. One that is ASCII up to Chinese, Japanese or Arabic punctuation ends there,
+        // as markdownLinks.ts SCRIPT_PUNCTUATION has it; after other Unicode the mark may be part of it.
+        "|(https?://(?:[!-'*-;=?-~]++(?=(?=[\\u3000-\\u303F\\uFF00-\\uFFEF\\u060C\\u061B\\u061F\\u06D4])[\\p{P}\\p{S}])|[^\\s<>()]+))" +
         // 17: a character reference
         "|&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
 
@@ -703,11 +706,11 @@ private constructor(
     private val INLINE_REF_RE = Regex(
       INLINE_PATTERN +
         // 18: image alt, 19: its reference (absent or empty: the alt)
-        "|!\\[([^\\]]*)\\](?:\\[([^\\]]*)\\])?" +
+        "|!\\[([^\\[\\]]*)\\](?:\\[([^\\]]*)\\])?" +
         // 20: link label, 21: its reference (empty: the label)
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
+        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]\\[([^\\]]*)\\]" +
         // 22: a label that is its own reference
-        "|\\[((?:\\\\.|[^\\]\\\\])+)\\]",
+        "|\\[((?:\\\\.|[^\\[\\]\\\\])+)\\]",
     )
 
     private val ENTITIES = mapOf(

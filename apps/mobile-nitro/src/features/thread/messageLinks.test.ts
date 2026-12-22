@@ -1,7 +1,7 @@
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
-import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
+import { bareUrls, messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
 
 const here = EnvironmentId.make("env-here");
 const there = EnvironmentId.make("env-there");
@@ -95,5 +95,26 @@ describe("threadLinkRef", () => {
     );
     expect(threadLinkRef(v1, here, known(ref(there, "thread-1")))).toEqual(ref(there, "thread-1"));
     expect(threadLinkRef(v1, here, known())).toEqual(ref(here, "thread-1"));
+  });
+});
+
+describe("bareUrls", () => {
+  it("ends a URL where the Android renderer does", () => {
+    expect(bareUrls("见https://a.com，https://b.com/x.。然后 http://localhost:3000؟")).toEqual([
+      "https://a.com",
+      "https://b.com/x.",
+      "http://localhost:3000",
+    ]);
+    expect(bareUrls("https://example.com/日本語，続き (https://a.com/b)")).toEqual([
+      "https://example.com/日本語，続き",
+      "https://a.com/b",
+    ]);
+  });
+
+  it("keeps a URL written as <url> whole", () => {
+    expect(bareUrls("<http://localhost:3000/search?q=a，b> <https://a.com，b")).toEqual([
+      "http://localhost:3000/search?q=a，b",
+      "https://a.com",
+    ]);
   });
 });

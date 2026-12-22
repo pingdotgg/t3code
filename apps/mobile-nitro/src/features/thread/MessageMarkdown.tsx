@@ -92,6 +92,7 @@ import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
 import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
 import {
+  bareUrls,
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
   messageLinkMenuItems,
@@ -507,7 +508,6 @@ export function useThreadLinkPress(
 }
 
 const MAX_SHARED_FILE_BYTES = 25 * 1024 * 1024;
-const BARE_URL = /https?:\/\/[^\s<>()[\]"'`]+/g;
 
 const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "open-thread": "bubble.left",
@@ -591,7 +591,7 @@ function threadLinkMenusJson(
   if (markdown.includes("://")) {
     // Both spellings get the menu, since the renderers differ on which trailing punctuation they
     // leave out; the kind is read without it either way.
-    for (const [bare] of markdown.matchAll(BARE_URL)) {
+    for (const bare of bareUrls(markdown)) {
       const trimmed = bare.replace(/[.,;:!?]+$/, "");
       if (!urls.has(bare)) urls.set(bare, trimmed);
       if (!urls.has(trimmed)) urls.set(trimmed, trimmed);

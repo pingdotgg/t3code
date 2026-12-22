@@ -159,6 +159,26 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
       [
+        "> 见\n> https://a.com，https://b.com/a_。下一句",
+        `见\n${link("https://a.com")}，${link("https://b.com/a_")}。下一句`,
+      ],
+      [
+        "见\thttps://a.com，https://b.com，https://，`https://c.com，`",
+        `见\t${link("https://a.com")}，${link("https://b.com")}，https://，\`https://c.com，\``,
+      ],
+      [
+        "| a |\n| - |\n| `x\\|y` https://a.com，https://b.com/日本，続き |",
+        `a\`x|y\` ${link("https://a.com")}，${link("https://b.com/日本，続き")}`,
+      ],
+      [
+        "https://a.com，[https://b.com，c](https://x.com)",
+        `${link("https://a.com")}，[https://b.com，c](https://x.com)`,
+      ],
+      [
+        `**${Array.from({ length: 40 }, (_, index) => `https://a.com/${index}`).join("，")}**。`,
+        `**${Array.from({ length: 40 }, (_, index) => link(`https://a.com/${index}`)).join("，")}**。`,
+      ],
+      [
         "\uFEFFSee https://example.com/a_ and www.example.com/b~",
         `See ${link("https://example.com/a_")} and ${link("www.example.com/b~")}`,
       ],

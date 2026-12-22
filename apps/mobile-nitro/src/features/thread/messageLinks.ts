@@ -2,6 +2,7 @@ import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  SCRIPT_PUNCTUATION,
 } from "@t3tools/shared/markdownLinks";
 import {
   guessThreadLinkRef,
@@ -14,6 +15,18 @@ import { parseWorkflowRunHref, type WorkflowRunLink } from "@t3tools/shared/work
 import { loopbackUrlForDevice } from "../browser/browserTabs.ts";
 
 const WEB_URL = /^(?:https?:)?\/\//i;
+
+const URL_REST = "[^\\s<>()[\\]\"'`]+";
+// Like the Android renderer, a URL that is ASCII up to Chinese, Japanese or Arabic punctuation
+// ends there. One written as `<url>` is linked as written, so it is matched whole first.
+const BARE_URL = new RegExp(
+  `(?<=<)https?://[^\\s<>]+(?=>)` +
+    `|https?://(?:[!#-&*-;=?-Z\\\\^_a-~]+(?=${SCRIPT_PUNCTUATION.source})|${URL_REST})`,
+  "gu",
+);
+
+/** The bare URLs the renderers autolink in `markdown`, before they drop a sentence's punctuation. */
+export const bareUrls = (markdown: string): string[] => markdown.match(BARE_URL) ?? [];
 const EXTERNAL_URL = /^(?:mailto|tel):/i;
 
 /** What a link in a thread's markdown opens, in the order apps/mobile's message links try them. */
