@@ -1348,7 +1348,10 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
   });
 
   it.effect("[#62978] re-reads comments once when a closed pull request returns changed", () => {
-    const revision = (updatedAt: string) => ({ detail: makeDetail({ number: 7, updatedAt }) });
+    const revision = (updatedAt: string, commentCount: number) => ({
+      detail: makeDetail({ number: 7, updatedAt }),
+      commentCount,
+    });
     const page = [
       { kind: "detail", as: "detail", input: ROUTING_REF },
       { kind: "activity", as: "activity", input: ROUTING_REF },
@@ -1362,26 +1365,39 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       PullRequests.unmount(["hover"]),
     ];
     return Story.make({ name: "pr-closed-comments", hosts: [ORIGIN_HOST] })(
-      ...connectOrigin({ refreshStream: "silent", ...revision("2026-12-01T00:00:00Z") }),
+      ...connectOrigin({
+        refreshStream: "silent",
+        ...revision("2026-12-01T00:00:00Z", 0),
+        gate: "activity",
+      }),
       PullRequests.openClient(),
-      PullRequests.mount(ORIGIN_HOST, page),
+      PullRequests.mount(ORIGIN_HOST, page, { load: "none" }),
+      PullRequests.awaitAtom("detail", "settled"),
+      PullRequests.awaitHostGate(ORIGIN_HOST, "activity"),
+      // The comments answer only after the page closed.
       PullRequests.unmount(["detail", "activity"]),
+      PullRequests.releaseHostGate(ORIGIN_HOST, "activity"),
+      Story.settle(8),
 
-      PullRequests.configureHost(ORIGIN_HOST, revision("2026-12-01T01:00:00Z")),
+      PullRequests.configureHost(ORIGIN_HOST, {
+        ...revision("2026-12-01T01:00:00Z", 1),
+        gate: null,
+      }),
       ...hover,
       PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
       PullRequests.mount(ORIGIN_HOST, page, { load: "getResultSuspend" }),
+      PullRequests.expectAtom("activity", { commentCount: 1 }),
       PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
 
       // A failed read keeps the old comments, and the next visit tries again.
       PullRequests.configureHost(ORIGIN_HOST, {
-        ...revision("2026-12-01T02:00:00Z"),
+        ...revision("2026-12-01T02:00:00Z", 2),
         failActivity: RUN_ACTION_LOST,
       }),
       PullRequests.refreshAtom("detail", { execute: true }),
       PullRequests.awaitAtom("activity", "settled"),
       PullRequests.expectAtom("activity", { _tag: "Failure" }, { raw: true }),
-      PullRequests.expectAtom("activity", { commentCount: 0 }),
+      PullRequests.expectAtom("activity", { commentCount: 1 }),
       PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
       PullRequests.unmount(["detail", "activity"]),
       PullRequests.configureHost(ORIGIN_HOST, { failActivity: null }),

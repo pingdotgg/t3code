@@ -2047,6 +2047,69 @@ it.effect("reads the fresh diff when detail or summary discovers a changed revis
   }),
 );
 
+it.effect("reads comments again once detail discovers the revision they arrived in", () =>
+  Effect.gen(function* () {
+    const opened = Date.parse("2026-07-02T00:00:00Z");
+    let updatedAt = "2026-07-01T00:00:00Z";
+    let body = "old comment";
+    let activityCalls = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const strict = { ...reference, allowStale: false };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.sync(() => ({ ...hostedChangeRequest("body"), updatedAt })),
+          getChangeRequestActivity: () =>
+            Effect.sync(() => {
+              activityCalls += 1;
+              return {
+                comments: [
+                  {
+                    id: "comment-1",
+                    kind: "issue-comment" as const,
+                    author: null,
+                    body,
+                    createdAt: updatedAt,
+                    url: "https://github.com/acme/web/pull/1#issuecomment-1",
+                    path: null,
+                    reviewState: null,
+                  },
+                ],
+                commentCount: 1,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+              };
+            }),
+        }),
+      ],
+    });
+    const comment = service.activity(reference).pipe(Effect.map((read) => read.comments[0]?.body));
+
+    // A quiet pull request keeps its cached comments when its revision becomes known.
+    yield* TestClock.setTime(opened - 30_000);
+    assert.strictEqual(yield* comment, "old comment");
+    yield* TestClock.setTime(opened);
+    yield* service.detail(strict);
+    assert.strictEqual(yield* comment, "old comment");
+    assert.strictEqual(activityCalls, 1);
+
+    // Detail expires at 60 s, the comments read at 40 s only at 100 s.
+    yield* TestClock.setTime(opened + 40_000);
+    assert.strictEqual(yield* comment, "old comment");
+    assert.strictEqual(activityCalls, 2);
+    updatedAt = "2026-07-02T00:00:55Z";
+    body = "new comment";
+    yield* TestClock.setTime(opened + 70_000);
+    assert.strictEqual((yield* service.detail(strict)).updatedAt, updatedAt);
+    assert.strictEqual(yield* comment, "new comment");
+    assert.strictEqual(yield* comment, "new comment");
+    assert.strictEqual(activityCalls, 3);
+  }),
+);
+
 it.effect("keeps routed reads separate when the GitHub account changes", () =>
   Effect.gen(function* () {
     for (const operation of ["summary", "detail", "checks", "diff", "filesViewed"] as const) {

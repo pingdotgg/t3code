@@ -142,6 +142,8 @@ const FILTERED_LIST_READS = 5;
 const LIST_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_TTL = Duration.seconds(60);
 const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
+/** How far a host's clock may run behind this one. */
+const ACTIVITY_REVISION_CLOCK_SKEW_MS = 60_000;
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
@@ -4212,11 +4214,17 @@ const make = Effect.gen(function* () {
   };
 
   const makeActivityCache = (mode?: "conversation") =>
-    Cache.makeWith((key: string) => activityUncached(refOfCacheKey(key), mode), {
-      capacity: DETAIL_CACHE_CAPACITY,
-      timeToLive: (exit, key) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(lastGoodSummary.peek(key)?.state) : Duration.zero,
-    });
+    Cache.makeWith(
+      ([reference]: readonly [string, string | null]) =>
+        activityUncached(refOfCacheKey(reference), mode),
+      {
+        capacity: DETAIL_CACHE_CAPACITY,
+        timeToLive: (exit, [reference]) =>
+          Exit.isSuccess(exit)
+            ? detailTimeToLive(lastGoodSummary.peek(reference)?.state)
+            : Duration.zero,
+      },
+    );
 
   const activityCache = yield* makeActivityCache();
   const conversationCache = yield* makeActivityCache("conversation");
@@ -4300,8 +4308,18 @@ const make = Effect.gen(function* () {
   };
   const activity: PullRequestService["Service"]["activity"] = (input, mode) => {
     if (typeof mode === "object") return activityUncached(input, mode);
-    const key = refCacheKey(input);
-    return Cache.get(mode === "conversation" ? conversationCache : activityCache, key);
+    const reference = refCacheKey(input);
+    const known = lastGoodSummary.peek(reference);
+    // Only a revision newer than the cache's lifetime can postdate a cached read. Older ones share
+    // one entry, so learning the revision of a quiet pull request costs no second host read.
+    const postdatesCache =
+      known !== undefined &&
+      clock.currentTimeMillisUnsafe() - Date.parse(known.updatedAt) <
+        Duration.toMillis(detailTimeToLive(known.state)) + ACTIVITY_REVISION_CLOCK_SKEW_MS;
+    return Cache.get(mode === "conversation" ? conversationCache : activityCache, [
+      reference,
+      postdatesCache ? known.updatedAt : null,
+    ] as const);
   };
 
   const diffCache = yield* Cache.makeWith(

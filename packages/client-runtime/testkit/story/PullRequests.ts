@@ -331,8 +331,9 @@ const defaultHostConfig = (traceLabel: string) => {
     } | null,
     runActionReply: "null" as "null" | "summary-reply" | "update-state-and-push-refresh",
     actionReply: ACTION_REPLY,
-    gate: null as "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
+    gate: null as "activity" | "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
     gateDetailOnRead: null as number | null,
+    commentCount: 0,
     hold: null as "detail" | "summary" | "stack" | "checksAfterFirst" | null,
     incrementObservedAtOnRead: false,
     listEmptyForMerged: false,
@@ -366,6 +367,7 @@ const makeGates = () => ({
   secondOriginProbe: makeGate(),
   invalidation: makeGate(),
   detail: makeGate(),
+  activity: makeGate(),
   mutation: makeGate(),
   stackRead: makeGate(),
 });
@@ -606,7 +608,7 @@ const applyHostOptions = (sim: HostSim, patch: HostSimOptions) => {
 const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) => {
   const cfg = sim.config;
   const isSymmetric = () => cfg.role === "symmetric";
-  const waitGate = (name: "probe" | "mutation") =>
+  const waitGate = (name: "probe" | "mutation" | "activity") =>
     Effect.gen(function* () {
       yield* Deferred.succeed(sim.gates[name].started, undefined);
       yield* Deferred.await(sim.gates[name].release);
@@ -777,12 +779,14 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     return enc.listStats({ stats: [] });
   });
   host.setRpcHandler(WS_METHODS.pullRequestsActivity, ({ socket, request }) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       sim.counts.activity += 1;
+      const { commentCount } = cfg;
+      if (cfg.gate === "activity") yield* waitGate("activity");
       if (cfg.failActivity !== null) return failPr(socket, request.id, cfg.failActivity);
       const activity = enc.activity({
         comments: [],
-        commentCount: 0,
+        commentCount,
         commentsTruncated: false,
         reviewThreads: [],
         commits: [],
@@ -1451,7 +1455,7 @@ export const PullRequests = {
     );
   },
 
-  releaseHostGate(hostRef: HostRef, gate: "probe" | "detail" | "mutation"): StoryStep {
+  releaseHostGate(hostRef: HostRef, gate: "probe" | "detail" | "mutation" | "activity"): StoryStep {
     return doStep(`release gate '${gate}' on ${hostRef.environmentId}`, (state) =>
       Effect.gen(function* () {
         const g = requireHostSim(state, hostRef).gates[gate];
