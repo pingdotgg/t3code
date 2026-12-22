@@ -1,12 +1,20 @@
 import { Component } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
-import { it } from "@effect/vitest";
+import { Story } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { FileBrowserNoDeps, SaveExpanded } from "./FileBrowser.ts";
-import { AppClock } from "../../lib/appClock.ts";
+import {
+  FileBrowserEvents,
+  FileBrowserMessage,
+  FileBrowserNoDeps,
+  SaveExpanded,
+  StampFilePress,
+  StampTreeDoubleClick,
+} from "./FileBrowser.ts";
 
 const props = {
   environmentId: LOCAL_ENVIRONMENT_ID,
@@ -33,7 +41,6 @@ const root = {
 it.effect("a folder that can no longer be read closes instead of failing the tree", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
-    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.loaded("dirs", at(""), root).click(HtmlLocator.role("treeitem", { name: "src" }));
     // Saving which folders are open is not what this covers.
     s.resolve(SaveExpanded, Component.noop)
@@ -54,7 +61,6 @@ it.effect("a folder that can no longer be read closes instead of failing the tre
 it.effect("expand all skips ignored folders and keeps opening folders as they list", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
-    s.shared(AppClock, "2026-12-03T12:00:00.000Z");
     s.loaded("dirs", at(""), {
       entries: [
         { path: "node_modules", kind: "directory", ignored: true },
@@ -76,5 +82,41 @@ it.effect("expand all skips ignored folders and keeps opening folders as they li
       .toHaveText("src/app")
       .resolve(SaveExpanded, Component.noop)
       .keepPending("dirs");
+  }),
+);
+
+// A file row's press opens its file in a new tab whose tree has yet to draw that row, so the second
+// press of a double click lands on the tree; its gap is told on Effect's clock, as the press's was.
+it.effect("a double click's second press on the tree keeps the file open only within 500 ms", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.loaded("dirs", at(""), root)
+      .click(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .expectExact(StampFilePress)
+      .resolve(
+        StampFilePress,
+        FileBrowserMessage.StampedFilePress({ path: "README.md", offset: 0, at: 10_000 }),
+      )
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: true }));
+    // The opened tab's tree starts from the saved opening, with that press's time.
+    assert.include(JSON.stringify(s.pending[0]?.command), String.raw`\"at\":10000`);
+    s.resolve(PersistStoredValue, Component.noop);
+
+    const opened = yield* Story.make(FileBrowserNoDeps, { ...props, selectedPath: "README.md" });
+    opened
+      .given((model) => ({ ...model, openedAt: 10_000 }))
+      .keepPending("dirs")
+      .send(FileBrowserMessage.DoubleClickedTree())
+      .resolve(StampTreeDoubleClick, FileBrowserMessage.StampedTreeDoubleClick({ at: 10_400 }))
+      .emitted(FileBrowserEvents.RequestedOpenFile({ path: "README.md", preview: false }));
+
+    // A press on the tree long after the file opened is two clicks, not a double click.
+    const later = yield* Story.make(FileBrowserNoDeps, { ...props, selectedPath: "README.md" });
+    later
+      .given((model) => ({ ...model, openedAt: 10_000 }))
+      .keepPending("dirs")
+      .send(FileBrowserMessage.DoubleClickedTree())
+      .resolve(StampTreeDoubleClick, FileBrowserMessage.StampedTreeDoubleClick({ at: 30_000 }));
+    assert.strictEqual(later.model.openedAt, 10_000);
   }),
 );

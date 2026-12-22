@@ -4,6 +4,7 @@ import { FORCED_COLORS_SELECTED } from "../../ui/internal.ts";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { EDITORS, EditorId, EnvironmentId, FileManagerRevealKind } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Cause from "effect/Cause";
@@ -51,7 +52,6 @@ import { closedTooltip, IconButton, OpenTooltip, type Tips } from "../panel/chro
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeFileMenuItems } from "../desktop/menus/fileMenu.ts";
 import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
-import { AppClock, appClockMs } from "../../lib/appClock.ts";
 
 /** What apps/web's composer accepts as a dropped file mention. */
 export const COMPOSER_MENTION_DRAG_TYPE = "application/x-t3code-composer-mention";
@@ -135,12 +135,14 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
     toggle: Schema.Boolean,
     /** Shift: selects the rows from the anchor to this one. */
     range: Schema.Boolean,
-    /** When it was pressed, in epoch milliseconds. */
-    at: Schema.Number,
   },
+  /** A file row's press, `at` epoch milliseconds on Effect's clock. */
+  StampedFilePress: { path: Schema.String, offset: Schema.Number, at: Schema.Number },
   DoubleClickedFile: { path: Schema.String },
-  /** A double click on the tree outside any row, `at` epoch milliseconds. */
-  DoubleClickedTree: { at: Schema.Number },
+  /** A double click on the tree outside any row. */
+  DoubleClickedTree: {},
+  /** That double click, `at` epoch milliseconds on Effect's clock. */
+  StampedTreeDoubleClick: { at: Schema.Number },
   ScrolledTree: { offset: Schema.Number },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
@@ -266,6 +268,23 @@ const storedOpening = (cwd: string) =>
 
 /** The longest gap between a double click's presses, as browsers default to. */
 const DOUBLE_CLICK_MS = 500;
+
+// A double click's presses are told apart in milliseconds, so they read Effect's clock as they land.
+export const StampFilePress = Command.make(
+  "t3/FileBrowser/StampFilePress",
+  { args: { path: Schema.String, offset: Schema.Number } },
+  ({ path, offset }) =>
+    Effect.map(Clock.currentTimeMillis, (at) =>
+      FileBrowserMessage.StampedFilePress({ path, offset, at }),
+    ),
+);
+
+export const StampTreeDoubleClick = Command.make(
+  "t3/FileBrowser/StampTreeDoubleClick",
+  { args: {} },
+  () =>
+    Effect.map(Clock.currentTimeMillis, (at) => FileBrowserMessage.StampedTreeDoubleClick({ at })),
+);
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
@@ -524,7 +543,7 @@ export const FileBrowserNoDeps = Html.component({
   model: FileBrowserModel,
   message: FileBrowserMessage,
   events: FileBrowserEvents,
-  reads: { now: AppClock, i18n: I18n },
+  reads: { i18n: I18n },
   queries: {
     // The workspace root and every open folder. A refetch keeps the last listing showing.
     dirs: {
@@ -655,13 +674,21 @@ export const FileBrowserNoDeps = Html.component({
       $.evolve({ openedAt: 0 }).emit(FileBrowserEvents.RequestedOpenFile({ path, preview: false })),
     // The other tree's row opened this file and this one has yet to draw that row, so the
     // double click's second press lands on the tree itself.
-    DoubleClickedTree: ($, { at }) =>
+    DoubleClickedTree: ($) =>
+      $.props.selectedPath !== "" && $.model.openedAt !== 0
+        ? $.run(StampTreeDoubleClick.make({}))
+        : $,
+    StampedTreeDoubleClick: ($, { at }) =>
       $.props.selectedPath !== "" && at - $.model.openedAt < DOUBLE_CLICK_MS
         ? $.evolve({ openedAt: 0 }).emit(
             FileBrowserEvents.RequestedOpenFile({ path: $.props.selectedPath, preview: false }),
           )
         : $,
-    PressedRow: ($, { path, kind, toggle, range, at }) => {
+    StampedFilePress: ($, { path, offset, at }) =>
+      $.run(storedOpening($.props.cwd).save({ offset, path, at })).emit(
+        FileBrowserEvents.RequestedOpenFile({ path, preview: true }),
+      ),
+    PressedRow: ($, { path, kind, toggle, range }) => {
       if (toggle) {
         const selection = $.model.selection.includes(path)
           ? $.model.selection.filter((selected) => selected !== path)
@@ -681,8 +708,7 @@ export const FileBrowserNoDeps = Html.component({
             // The open file opens no reveal, so only a new one is marked.
             openedFromTree: path === $.props.selectedPath ? "" : path,
           })
-          .run(storedOpening($.props.cwd).save({ offset: $.model.offset, path, at }))
-          .emit(FileBrowserEvents.RequestedOpenFile({ path, preview: true }));
+          .run(StampFilePress.make({ path, offset: $.model.offset }));
       }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
         // A folder picked from search results opens in the tree.
@@ -996,7 +1022,6 @@ export const FileBrowserNoDeps = Html.component({
               kind: entry.kind,
               toggle: ctrl || meta,
               range: shift && !(ctrl || meta),
-              at: appClockMs(h.reads.now),
             }),
           )
           .on("dblclick", ({ ctrl, meta, shift }) =>
@@ -1281,9 +1306,7 @@ export const FileBrowserNoDeps = Html.component({
                           .attr("role", "tree")
                           .attr("aria-label", m(msg`${{ projectName: props.projectName }} files`))
                           .class("min-h-0 flex-1 overflow-y-auto px-4 pb-1")
-                          .on("dblclick", () =>
-                            FileBrowserMessage.DoubleClickedTree({ at: appClockMs(h.reads.now) }),
-                          ),
+                          .on("dblclick", () => FileBrowserMessage.DoubleClickedTree()),
                       )
                       .children(
                         virtualList.list(h.div.attr("role", "none")).children(
