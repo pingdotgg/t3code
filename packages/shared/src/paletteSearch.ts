@@ -1401,6 +1401,7 @@ function messagePhraseFinder(query: string) {
   const foldedPhrase = wordsTogether(
     words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
+    true,
   );
   const queryNonAscii = NON_ASCII.test(query);
   // Apostrophes are straight in the query, and straightening keeps offsets.
@@ -1647,7 +1648,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     return {
       token,
       folded,
-      accented: new RegExp(accentedWordPattern(folded), "gu"),
+      accented: new RegExp(accentedWordPattern(folded, true), "gu"),
       nonAscii: NON_ASCII.test(token),
       mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
       // Too short to search, so it only narrows: grading by it would reorder
@@ -1676,7 +1677,9 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
         const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
-          (decomposed ??= DROPPED_ACCENT.test(text)) ? accented : foldedToken,
+          (decomposed ??= DROPPED_ACCENT.test(text) || KANA_VOICING_MARK.test(text))
+            ? accented
+            : foldedToken,
           tokens.length === 1,
         );
         if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
