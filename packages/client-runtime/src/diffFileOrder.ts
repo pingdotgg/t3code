@@ -63,7 +63,7 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 // Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
 const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
 const IMPORT_SPECIFIER = new RegExp(
-  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  String.raw`(?:\bfrom|\bimport|\brequire(?:\s*\.\s*resolve)?\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
   "g",
 );
 // A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
