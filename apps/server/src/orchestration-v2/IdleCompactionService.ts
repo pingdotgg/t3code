@@ -8,6 +8,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { BACKGROUND_TURN_ITEM_TYPES } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -98,6 +99,7 @@ export const make = Effect.gen(function* () {
           ],
           {
             messageRunIds: [run.id],
+            turnItemTypes: [...BACKGROUND_TURN_ITEM_TYPES],
             turnItemStatuses: ["pending", "running", "waiting"],
             // The latest run, active runs that hold background work, and rolled-back runs whose
             // items it ignores.
