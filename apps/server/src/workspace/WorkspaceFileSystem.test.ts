@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 
 import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
@@ -568,6 +569,35 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           Exit.isSuccess(saves[0]!) ? "a\n" : "b\n",
         );
 
+        // Two clients save at once through two hard links to the same file.
+        const linked = path.join(cwd, "linked.md");
+        yield* fileSystem.link(file, linked);
+        const linkedFrom = yield* fileSystem.readFileString(file);
+        const linkedSaves = yield* Effect.forEach(
+          [
+            { relativePath: "notes.md", contents: "c\n" },
+            { relativePath: "linked.md", contents: "d\n" },
+          ],
+          ({ relativePath, contents }) =>
+            Effect.result(
+              workspaceFileSystem.writeFile({
+                cwd,
+                relativePath,
+                contents,
+                ifRevisions: [fileContentRevision(linkedFrom)],
+              }),
+            ),
+          { concurrency: "unbounded" },
+        );
+        expect(linkedSaves.filter(Result.isSuccess)).toHaveLength(1);
+        expect(yield* fileSystem.readFileString(file)).toBe(
+          Result.isSuccess(linkedSaves[0]!) ? "c\n" : "d\n",
+        );
+        expect(linkedSaves.filter(Result.isFailure).map((item) => item.failure._tag)).toEqual([
+          "WorkspaceFileChangedError",
+        ]);
+        yield* fileSystem.remove(linked);
+
         // The editor opens at most 1 MiB, but a file can grow over that while somebody types.
         const large = "x".repeat(1024 * 1024 + 1);
         yield* writeTextFile(cwd, "notes.md", large);
@@ -580,39 +610,6 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(deleted._tag).toBe("WorkspaceFileChangedError");
         expect(yield* fileSystem.exists(file)).toBe(false);
       }),
-    );
-
-    it.effect.each(["notes.md", "linked.md"])(
-      "accepts only one concurrent edit when the second client saves through %s",
-      (secondPath) =>
-        Effect.gen(function* () {
-          const workspace = yield* WorkspaceFileSystem.WorkspaceFileSystem;
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const cwd = yield* makeTempDir;
-          yield* writeTextFile(cwd, "notes.md", "original\n");
-          yield* fs.link(path.join(cwd, "notes.md"), path.join(cwd, "linked.md"));
-          const original = yield* workspace.readFile({ cwd, relativePath: secondPath });
-          const saves = yield* Effect.forEach(
-            ["notes.md", secondPath],
-            (relativePath, index) =>
-              Effect.exit(
-                workspace.writeFile({
-                  cwd,
-                  relativePath,
-                  contents: `edit ${index}\n`,
-                  ifRevisions: [fileContentRevision(original.contents)],
-                }),
-              ),
-            { concurrency: "unbounded" },
-          );
-          const disk = yield* fs.readFileString(path.join(cwd, "notes.md"));
-          const lost = saves.filter(
-            (save, index) => Exit.isSuccess(save) && disk !== `edit ${index}\n`,
-          );
-          expect(lost.length).toBe(0);
-          expect(saves.filter(Exit.isSuccess)).toHaveLength(1);
-        }),
     );
 
     it.effect("lets a client leave while the disk hangs, and keeps the next save waiting", () =>
