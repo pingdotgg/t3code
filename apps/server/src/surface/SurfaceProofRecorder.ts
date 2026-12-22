@@ -651,7 +651,7 @@ const make = Effect.fn("SurfaceProofRecorder.make")(function* () {
             code: "no_frames",
             message:
               session.surface === "computer"
-                ? "The recording captured no frames. It films only the computer this thread runs on, not apps on a linked machine."
+                ? "The recording captured no frames. It records only the computer this thread runs on. Apps on a linked machine can't be recorded; show a computer_snapshot instead."
                 : "The recording captured no frames.",
           });
         }

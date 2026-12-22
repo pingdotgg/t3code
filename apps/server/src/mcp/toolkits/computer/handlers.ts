@@ -413,6 +413,8 @@ const recordHandler = McpToolAccess.actsAsCaller(
           ok: true,
           action: "start" as const,
           startedAt: started.startedAt,
+          message:
+            "Recording this computer's desktop. Apps on a linked machine (environmentId) can't be recorded; if the proof is for one, stop and show a computer_snapshot instead.",
         };
       }
 
