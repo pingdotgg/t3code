@@ -258,7 +258,12 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.emit(Provider.turnCompleted(parent)),
       Story.advance("5 minutes"),
       Story.events(child, (events) => {
-        assert.isTrue(events.some((event) => event.type === "provider-session.detached"));
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "provider-session.updated" && event.payload.status === "stopped",
+          ),
+        );
       }),
     );
   });

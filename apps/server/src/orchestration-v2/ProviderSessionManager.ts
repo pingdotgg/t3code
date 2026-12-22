@@ -3,7 +3,9 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   ModelSelection,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -378,8 +380,8 @@ interface LiveSessionEntry {
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
   readonly preparingCompactions: Ref.Ref<number>;
-  /** Native ids of prepared copies not yet applied or discarded. */
-  readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
+  /** The thread of each prepared copy not yet applied or discarded, by the copy's native id. */
+  readonly readyCompactions: Ref.Ref<ReadonlyMap<string, ThreadId | null>>;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
@@ -2032,6 +2034,25 @@ export const layerWithOptions = (
           ),
         );
 
+      // A finished delegate skips its detach to offer a ready copy to a follow-up, but only until
+      // idle expiry. One that waits for its own subagents will continue, so it keeps the copy.
+      const isFinishedDelegate = Effect.fn("ProviderSessionManager.isFinishedDelegate")(
+        function* (threadId: ThreadId | null) {
+          if (threadId === null) return false;
+          const { thread, subagents } = yield* projectionStore.getThreadRecords(
+            threadId,
+            ["subagents"],
+            { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
+          );
+          return (
+            isDelegatedAppThread(thread) &&
+            !isProviderNativeSubagentThread(thread) &&
+            subagents.length === 0
+          );
+        },
+        (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+      );
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2067,7 +2088,12 @@ export const layerWithOptions = (
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            (yield* Ref.get(entry.readyCompactions)).size > 0 ||
+            Option.isSome(
+              yield* Effect.findFirst(
+                new Set((yield* Ref.get(entry.readyCompactions)).values()),
+                (threadId) => Effect.map(isFinishedDelegate(threadId), (finished) => !finished),
+              ),
+            ) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2958,7 +2984,7 @@ export const layerWithOptions = (
           prepared: ProviderAdapter.ProviderAdapterPreparedCompaction,
         ) =>
           Ref.update(readyCompactions, (ready) => {
-            const next = new Set(ready);
+            const next = new Map(ready);
             next.delete(prepared.nativeThreadId);
             return next;
           });
@@ -3206,7 +3232,10 @@ export const layerWithOptions = (
                           prepared === null || applyPreparedCompaction === undefined
                             ? Effect.void
                             : Ref.update(readyCompactions, (ready) =>
-                                new Set(ready).add(prepared.nativeThreadId),
+                                new Map(ready).set(
+                                  prepared.nativeThreadId,
+                                  input.providerThread.appThreadId,
+                                ),
                               ),
                         ),
                       ),
@@ -3962,7 +3991,9 @@ export const layerWithOptions = (
                 new Map(),
               );
               const preparingCompactions = yield* Ref.make(0);
-              const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
+              const readyCompactions = yield* Ref.make<ReadonlyMap<string, ThreadId | null>>(
+                new Map(),
+              );
               const exposedRuntime = decorateRuntime(
                 runtime,
                 eventSubscribers,
