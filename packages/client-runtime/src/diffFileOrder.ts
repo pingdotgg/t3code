@@ -102,6 +102,9 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
+      // `require.resolve("path")` names a package or built-in. Matching it to a changed `path.js` by
+      // name could reverse a real import between the two files.
+      if (!isRelative && /^require\s*\./.test(match[0])) continue;
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
