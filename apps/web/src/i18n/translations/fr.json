@@ -1801,6 +1801,78 @@
       }
     ]
   ],
+  "a11459668848bda2": "Le nettoyage a rencontré des erreurs",
+  "0f68f83297f9d8e0": "Rien à nettoyer",
+  "117c8f3bbb0096e6": "Vérifier le stockage",
+  "95f6730279e7a9f1": "Libérer de l’espace disque",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Stockage vérifié",
+        "declined": "Vérification du stockage refusée",
+        "failed": "Échec de la vérification du stockage",
+        "inProgress": "Vérification du stockage",
+        "other": "Vérification du stockage",
+        "stopped": "Vérification du stockage arrêtée"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Espace disque libéré",
+        "declined": "Libération d’espace disque refusée",
+        "failed": "Échec de la libération d’espace disque",
+        "inProgress": "Libération d’espace disque",
+        "other": "Libération d’espace disque",
+        "stopped": "Libération d’espace disque arrêtée"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Stockage vérifié ", ["count"], " fois"],
+        "other": ["Stockage vérifié ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de vérification du stockage ", ["count"], " fois"],
+        "other": ["Tentative de vérification du stockage ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Espace disque libéré ", ["count"], " fois"],
+        "other": ["Espace disque libéré ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de libération d’espace disque ", ["count"], " fois"],
+        "other": ["Tentative de libération d’espace disque ", ["count"], " fois"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

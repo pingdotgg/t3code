@@ -1783,6 +1783,78 @@
       }
     ]
   ],
+  "a11459668848bda2": "Rensningen hade fel",
+  "0f68f83297f9d8e0": "Inget att rensa",
+  "117c8f3bbb0096e6": "Kontrollera lagring",
+  "95f6730279e7a9f1": "Frigör diskutrymme",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Kontrollerade lagring",
+        "declined": "Avböjde att kontrollera lagring",
+        "failed": "Kunde inte kontrollera lagring",
+        "inProgress": "Kontrollerar lagring",
+        "other": "Kontrollerar lagring",
+        "stopped": "Slutade kontrollera lagring"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Frigjorde diskutrymme",
+        "declined": "Avböjde att frigöra diskutrymme",
+        "failed": "Kunde inte frigöra diskutrymme",
+        "inProgress": "Frigör diskutrymme",
+        "other": "Frigör diskutrymme",
+        "stopped": "Slutade frigöra diskutrymme"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade lagring ", ["count"], " gång"],
+        "other": ["Kontrollerade lagring ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera lagring ", ["count"], " gång"],
+        "other": ["Försökte kontrollera lagring ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Frigjorde diskutrymme ", ["count"], " gång"],
+        "other": ["Frigjorde diskutrymme ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte frigöra diskutrymme ", ["count"], " gång"],
+        "other": ["Försökte frigöra diskutrymme ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

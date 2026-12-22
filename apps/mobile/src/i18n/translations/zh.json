@@ -5852,6 +5852,74 @@
       }
     ]
   ],
+  "a11459668848bda2": "清理时出错",
+  "0f68f83297f9d8e0": "没有可清理的内容",
+  "117c8f3bbb0096e6": "检查存储",
+  "95f6730279e7a9f1": "释放磁盘空间",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已检查存储",
+        "declined": "已拒绝检查存储",
+        "failed": "检查存储失败",
+        "inProgress": "正在检查存储",
+        "other": "正在检查存储",
+        "stopped": "已停止检查存储"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已释放磁盘空间",
+        "declined": "已拒绝释放磁盘空间",
+        "failed": "释放磁盘空间失败",
+        "inProgress": "正在释放磁盘空间",
+        "other": "正在释放磁盘空间",
+        "stopped": "已停止释放磁盘空间"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已检查存储 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试检查存储 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已释放磁盘空间 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试释放磁盘空间 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

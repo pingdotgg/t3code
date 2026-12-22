@@ -1788,6 +1788,78 @@
       }
     ]
   ],
+  "a11459668848bda2": "La limpieza tuvo errores",
+  "0f68f83297f9d8e0": "No hay nada que limpiar",
+  "117c8f3bbb0096e6": "Revisar almacenamiento",
+  "95f6730279e7a9f1": "Liberar espacio en disco",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Almacenamiento revisado",
+        "declined": "Se rechazó revisar el almacenamiento",
+        "failed": "No se pudo revisar el almacenamiento",
+        "inProgress": "Revisando el almacenamiento",
+        "other": "Revisando el almacenamiento",
+        "stopped": "Se detuvo la revisión del almacenamiento"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Espacio en disco liberado",
+        "declined": "Se rechazó liberar espacio en disco",
+        "failed": "No se pudo liberar espacio en disco",
+        "inProgress": "Liberando espacio en disco",
+        "other": "Liberando espacio en disco",
+        "stopped": "Se detuvo la liberación de espacio en disco"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Almacenamiento revisado ", ["count"], " vez"],
+        "other": ["Almacenamiento revisado ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó revisar el almacenamiento ", ["count"], " vez"],
+        "other": ["Se intentó revisar el almacenamiento ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Espacio en disco liberado ", ["count"], " vez"],
+        "other": ["Espacio en disco liberado ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó liberar espacio en disco ", ["count"], " vez"],
+        "other": ["Se intentó liberar espacio en disco ", ["count"], " veces"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

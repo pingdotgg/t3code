@@ -1737,6 +1737,40 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Check\nChecking\nChecked\nstorage",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Checking storage",
+            completed: "Checked storage",
+            failed: "Failed to check storage",
+            declined: "Declined to check storage",
+            stopped: "Stopped checking storage",
+            other: "Checking storage",
+          },
+        )}`,
+    },
+  ],
+  [
+    "Free\nFreeing\nFreed\ndisk space",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Freeing disk space",
+            completed: "Freed disk space",
+            failed: "Failed to free disk space",
+            declined: "Declined to free disk space",
+            stopped: "Stopped freeing disk space",
+            other: "Freeing disk space",
+          },
+        )}`,
+    },
+  ],
+  [
     "Set up\nSetting up\nSet up\nan MCP server",
     {
       detail: ({ status }: { status: string }) =>

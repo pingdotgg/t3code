@@ -6224,6 +6224,78 @@
       }
     ]
   ],
+  "a11459668848bda2": "Cleanup had errors",
+  "0f68f83297f9d8e0": "Nothing to clean up",
+  "117c8f3bbb0096e6": "Check storage",
+  "95f6730279e7a9f1": "Free disk space",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked storage",
+        "declined": "Declined to check storage",
+        "failed": "Failed to check storage",
+        "inProgress": "Checking storage",
+        "other": "Checking storage",
+        "stopped": "Stopped checking storage"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Freed disk space",
+        "declined": "Declined to free disk space",
+        "failed": "Failed to free disk space",
+        "inProgress": "Freeing disk space",
+        "other": "Freeing disk space",
+        "stopped": "Stopped freeing disk space"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked storage ", ["count"], " time"],
+        "other": ["Checked storage ", ["count"], " times"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check storage ", ["count"], " time"],
+        "other": ["Tried to check storage ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Freed disk space ", ["count"], " time"],
+        "other": ["Freed disk space ", ["count"], " times"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to free disk space ", ["count"], " time"],
+        "other": ["Tried to free disk space ", ["count"], " times"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

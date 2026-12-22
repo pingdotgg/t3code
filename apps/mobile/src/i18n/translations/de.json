@@ -6306,6 +6306,78 @@
       }
     ]
   ],
+  "a11459668848bda2": "Bereinigung hatte Fehler",
+  "0f68f83297f9d8e0": "Nichts zu bereinigen",
+  "117c8f3bbb0096e6": "Speicher prüfen",
+  "95f6730279e7a9f1": "Speicherplatz freigeben",
+  "67535bd90f879e9f": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Speicher geprüft",
+        "declined": "Prüfen des Speichers abgelehnt",
+        "failed": "Speicher konnte nicht geprüft werden",
+        "inProgress": "Speicher wird geprüft",
+        "other": "Speicher wird geprüft",
+        "stopped": "Prüfen des Speichers abgebrochen"
+      }
+    ]
+  ],
+  "ebdf2449cf4b27ea": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Speicherplatz freigegeben",
+        "declined": "Freigeben von Speicherplatz abgelehnt",
+        "failed": "Speicherplatz konnte nicht freigegeben werden",
+        "inProgress": "Speicherplatz wird freigegeben",
+        "other": "Speicherplatz wird freigegeben",
+        "stopped": "Freigeben von Speicherplatz abgebrochen"
+      }
+    ]
+  ],
+  "39bdb466dafd4059": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicher ", ["count"], "-mal geprüft"],
+        "other": ["Speicher ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "2cc17f88ae48a38c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicher ", ["count"], "-mal zu prüfen versucht"],
+        "other": ["Speicher ", ["count"], "-mal zu prüfen versucht"]
+      }
+    ]
+  ],
+  "9f379aac0daf18cb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicherplatz ", ["count"], "-mal freigegeben"],
+        "other": ["Speicherplatz ", ["count"], "-mal freigegeben"]
+      }
+    ]
+  ],
+  "33dc0f43a543990d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Speicherplatz ", ["count"], "-mal freizugeben versucht"],
+        "other": ["Speicherplatz ", ["count"], "-mal freizugeben versucht"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",

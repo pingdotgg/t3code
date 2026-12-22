@@ -80,7 +80,8 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "storage-cleanup"
   ) {
     return undefined;
   }
@@ -92,13 +93,26 @@ export function t3ToolOutcomeLabel(
         ? output?.state === undefined
           ? readInput(call.input)?.auto === true
           : output.state !== "merged"
-        : action === "write-pr-guides"
-          ? Array.isArray(output?.guides) &&
-            output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+        : action === "storage-cleanup"
+          ? cleanupOutcome([output]) !== "freed"
+          : action === "write-pr-guides"
+            ? Array.isArray(output?.guides) &&
+              output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
+            : Array.isArray(output?.checks) &&
+              (output.checks.length === 0 ||
+                output.checks.some((check) => asRecord(check)?.rerun !== true));
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
+}
+
+/** Reports cleanup errors first, then whether anything was removed; unreadable reports count as freed. */
+function cleanupOutcome(
+  outputs: ReadonlyArray<Record<string, unknown> | undefined>,
+): "failed" | "nothing" | "freed" {
+  const counts = outputs.map((output) => asRecord(output?.counts));
+  if (counts.some((count) => typeof count?.failed === "number" && count.failed > 0)) {
+    return "failed";
+  }
+  return counts.every((count) => count?.removed === 0) ? "nothing" : "freed";
 }
 
 function countEntities(ids: ReadonlyArray<string | undefined>): number {
@@ -1756,6 +1770,57 @@ export function summarizeT3ToolCalls(
               },
             )}`,
           );
+      break;
+    }
+    case "storage-read": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked storage ${{ count }} time`,
+                other: part`Checked storage ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check storage ${{ count }} time`,
+                other: part`Tried to check storage ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "storage-cleanup": {
+      const count = selected.length;
+      const outcome = done ? cleanupOutcome(selected.map((call) => call.output)) : "freed";
+      label = !done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to free disk space ${{ count }} time`,
+                other: part`Tried to free disk space ${{ count }} times`,
+              },
+            )}`,
+          )
+        : outcome === "failed"
+          ? resolve(msg("Cleanup had errors"))
+          : outcome === "nothing"
+            ? resolve(msg("Nothing to clean up"))
+            : resolve(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Freed disk space ${{ count }} time`,
+                    other: part`Freed disk space ${{ count }} times`,
+                  },
+                )}`,
+              );
       break;
     }
     case "environment-links": {

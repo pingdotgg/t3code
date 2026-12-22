@@ -58,6 +58,7 @@ import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as PullRequestFilesViewed from "../persistence/PullRequestFilesViewed.ts";
+import * as DatabaseStorage from "../persistence/DatabaseStorage.ts";
 import * as PullRequestReviewGuides from "../persistence/PullRequestReviewGuides.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -85,6 +86,7 @@ import * as SourceControlBuiltInDrivers from "../sourceControl/builtInDrivers.ts
 import * as ServerSourceControlHost from "../sourceControl/ServerSourceControlHost.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
+import * as StorageCleanup from "../storageCleanup.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -305,9 +307,26 @@ const layerPeersAndHandoff = Layer.mergeAll(
   ThreadIssueService.layer,
 ).pipe(Layer.provideMerge(layerPeerForwarding));
 
+const layerStorage = Layer.mergeAll(
+  Layer.succeed(StorageCleanup.StorageCleanup, {
+    // The budget only lists tools; no sweep runs.
+    runNow: Effect.never,
+    runNowAfter: () => Effect.never,
+    latestReport: Effect.succeed(null),
+    reports: Stream.make(null),
+    drain: Effect.void,
+  }),
+  Layer.succeed(DatabaseStorage.DatabaseStorage, {
+    reclaim: Effect.void,
+    status: Stream.make(null),
+    requestReclaim: Effect.void,
+  }),
+);
+
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(PullRequestSyncReactor.layer),
+  Layer.provide(layerStorage),
   Layer.provide(layerPeersAndHandoff),
 );
 

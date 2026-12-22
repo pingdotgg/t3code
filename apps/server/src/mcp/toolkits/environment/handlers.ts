@@ -11,13 +11,16 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
+import * as DatabaseStorage from "../../../persistence/DatabaseStorage.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as StorageCleanup from "../../../storageCleanup.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, unavailable } from "../../threadAccess.ts";
@@ -373,6 +376,32 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
       return yield* scope.thread === undefined
         ? update
         : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+  t3_storage_read: McpToolAccess.reads(() =>
+    Effect.gen(function* () {
+      yield* access;
+      const cleanup = yield* StorageCleanup.StorageCleanup;
+      const database = yield* DatabaseStorage.DatabaseStorage;
+      return {
+        lastCleanup: yield* cleanup.latestReport,
+        database: Option.getOrNull(yield* Stream.runHead(database.status)),
+      };
+    }),
+  ),
+  t3_storage_cleanup: McpToolAccess.writesEnvironment((_, check) =>
+    Effect.gen(function* () {
+      yield* access;
+      const cleanup = yield* StorageCleanup.StorageCleanup;
+      // A sweep ahead of this one can take minutes; the caller may lose access meanwhile.
+      const services = yield* Effect.context<Effect.Services<typeof check>>();
+      return yield* cleanup
+        .runNowAfter(check.pipe(Effect.asVoid, Effect.provideContext(services)))
+        .pipe(
+          Effect.mapError((error) =>
+            error._tag === "OrchestratorMcpFailure" ? error : unavailable(),
+          ),
+        );
     }),
   ),
 });
