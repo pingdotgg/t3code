@@ -332,14 +332,20 @@ export function useThreadListActions(): {
                 }
                 case "snooze": {
                   const failureTitle =
-                    action === "Unpinned"
-                      ? m(msg("Could not undo unpin"))
-                      : m(msg("Could not undo settle"));
+                    action === "Snoozed"
+                      ? m(msg("Could not restore snooze"))
+                      : action === "Unpinned"
+                        ? m(msg("Could not undo unpin"))
+                        : m(msg("Could not undo settle"));
                   if (!checkThreadOperationPermission(thread, failureTitle, true)) return false;
-                  const result = await snoozeMutation({
-                    environmentId: thread.environmentId,
-                    input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
-                  });
+                  const result = await ThreadUndo.restoreSnooze(plan, step, () =>
+                    snoozeMutation({
+                      environmentId: thread.environmentId,
+                      input: { threadId: thread.id, snoozedUntil: step.snoozedUntil },
+                    }),
+                  );
+                  if (result === "wake") return unsnoozeThread(thread);
+                  if (result === "skip") return true;
                   if (result._tag === "Failure") {
                     const error = Cause.squash(result.cause);
                     Dialog.alert(
@@ -441,7 +447,7 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze", thread));
       return true;
     })();
     snoozeInFlightThreadKeys.current.delete(key);

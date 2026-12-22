@@ -20,7 +20,7 @@ import {
   isThreadWokeUnseen,
   type ThreadSnoozeShell,
 } from "./threadSettled.ts";
-import { planThreadUndo } from "./threadUndo.ts";
+import { planThreadUndo, restoreSnooze } from "./threadUndo.ts";
 
 const NOW = "2026-04-10T12:00:00.000Z";
 const SNOOZED_AT = "2026-04-10T09:00:00.000Z";
@@ -581,5 +581,31 @@ describe("planThreadUndo", () => {
       { action: "reorderActive", orderKey: "a1" },
       { action: "pin", orderKey: "p1" },
     ]);
+  });
+
+  it("puts back the earlier snooze only while the thread still slept", () => {
+    const asleep = makeShell({ snoozedUntil: FUTURE_WAKE });
+    const restore = { action: "snooze", snoozedUntil: FUTURE_WAKE };
+    expect(planThreadUndo("snooze", asleep, NOW)).toEqual([restore]);
+    expect(planThreadUndo("unpin", asleep, NOW)).toEqual([{ action: "pin" }, restore]);
+
+    const askedSince = makeShell({
+      snoozedUntil: FUTURE_WAKE,
+      pending: "user-input",
+      pendingUserInputAt: "2026-04-10T10:00:00.000Z",
+    });
+    const due = makeShell({ snoozedUntil: PAST_WAKE });
+    for (const awake of [askedSince, due, null]) {
+      expect(planThreadUndo("snooze", awake, NOW)).toEqual([{ action: "unsnooze" }]);
+      expect(planThreadUndo("unpin", awake, NOW)).toEqual([{ action: "pin" }]);
+    }
+  });
+
+  it("wakes after an undone snooze and skips after other undos when the wake time has passed", async () => {
+    const step = { action: "snooze", snoozedUntil: PAST_WAKE } as const;
+    const send = vi.fn();
+    expect(await restoreSnooze([step], step, send)).toBe("wake");
+    expect(await restoreSnooze([{ action: "pin" }, step], step, send)).toBe("skip");
+    expect(send).not.toHaveBeenCalled();
   });
 });

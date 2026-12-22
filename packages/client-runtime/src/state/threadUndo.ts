@@ -1,3 +1,7 @@
+import type { AsyncResult } from "effect/reactivity";
+
+import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
+
 // Shared across hook instances so sidebar, header and menu actions invalidate each other.
 const currentActions = new Map<string, symbol>();
 const listeners = new Set<() => void>();
@@ -44,27 +48,43 @@ export type ThreadUndoStep =
 
 export type ThreadUndoPlan = readonly [ThreadUndoStep, ...ThreadUndoStep[]];
 
+type ThreadUndoSource = {
+  readonly pinnedAt?: string | null;
+  readonly pinOrderKey?: string | null;
+  readonly activeOrderKey?: string | null;
+  readonly unsettledAt?: string | null;
+} & Partial<ThreadSnoozeShell>;
+
+/** The snooze to put back, or null when the thread was awake, such as after an early wake. */
+function restorableSnooze(
+  thread: ThreadUndoSource | null | undefined,
+  now: string,
+): readonly [Extract<ThreadUndoStep, { readonly action: "snooze" }>] | null {
+  if (thread?.snoozedUntil == null) return null;
+  const shell = {
+    ...thread,
+    hasPendingApprovals: thread.hasPendingApprovals ?? false,
+    hasPendingUserInput: thread.hasPendingUserInput ?? false,
+  };
+  return effectiveSnoozed(shell, { now })
+    ? [{ action: "snooze", snoozedUntil: thread.snoozedUntil }]
+    : null;
+}
+
 export function planThreadUndo(
   action: "settle" | "snooze" | "unpin",
-  thread?: {
-    readonly pinnedAt?: string | null;
-    readonly pinOrderKey?: string | null;
-    readonly activeOrderKey?: string | null;
-    readonly unsettledAt?: string | null;
-    readonly snoozedUntil?: string | null;
-  } | null,
+  thread?: ThreadUndoSource | null,
+  // @effect-diagnostics-next-line globalDate:off -- synchronous planner; tests inject the time
+  now = new Date().toISOString(),
 ): ThreadUndoPlan {
-  if (action === "snooze") return [{ action: "unsnooze" }];
+  const snooze = restorableSnooze(thread, now);
+  if (action === "snooze") return snooze ?? [{ action: "unsnooze" }];
   const pin: ThreadUndoStep = {
     action: "pin",
     ...(thread?.pinOrderKey != null ? { orderKey: thread.pinOrderKey } : {}),
   };
   // Pinning clears snooze on the server; restore it after restoring pin placement.
-  const snooze =
-    thread?.snoozedUntil != null
-      ? [{ action: "snooze" as const, snoozedUntil: thread.snoozedUntil }]
-      : [];
-  if (action === "unpin") return [pin, ...snooze];
+  if (action === "unpin") return [pin, ...(snooze ?? [])];
   // Settling clears the pin and the manual active position; a pinned thread keeps both for unpin.
   // The server rejects active reorders while pinned, so the active order goes first.
   const active: ThreadUndoStep[] =
@@ -76,7 +96,7 @@ export function planThreadUndo(
     thread == null
       ? { action: "unsettle" }
       : { action: "unsettle", restoreUnsettledAt: thread.unsettledAt ?? null };
-  return [unsettle, ...placement, ...snooze];
+  return [unsettle, ...placement, ...(snooze ?? [])];
 }
 
 /**
@@ -99,6 +119,24 @@ export function restoresAfterDeviceCancel(
   return step.action === "snooze" && current?.snoozedUntil !== step.snoozedUntil;
 }
 
+/**
+ * Sends a plan's snooze step. The server refuses a wake time that has passed, and the thread is
+ * then due: `"wake"` when the plan undoes a snooze, which left it asleep until a later time, and
+ * `"skip"` for any other plan, whose action already cleared the snooze.
+ */
+export async function restoreSnooze<Result extends AsyncResult.AsyncResult<unknown, unknown>>(
+  plan: ThreadUndoPlan,
+  step: Extract<ThreadUndoStep, { readonly action: "snooze" }>,
+  send: () => Promise<Result>,
+): Promise<Result | "wake" | "skip"> {
+  const outcome = step === plan[0] ? "wake" : "skip";
+  // @effect-diagnostics-next-line globalDate:off -- compares a wake time with the wall clock
+  const expired = () => Date.parse(step.snoozedUntil) <= Date.now();
+  if (expired()) return outcome;
+  const result = await send();
+  return result._tag === "Failure" && expired() ? outcome : result;
+}
+
 export async function executeThreadUndo<Result>(
   plan: ThreadUndoPlan,
   execute: (step: ThreadUndoStep) => Promise<Result>,
@@ -107,9 +145,6 @@ export async function executeThreadUndo<Result>(
   let result = await execute(plan[0]);
   for (const step of plan.slice(1)) {
     if (!succeeded(result)) return result;
-    // A snooze can expire before Undo runs, and the server rejects an expired restore.
-    // @effect-diagnostics-next-line globalDate:off
-    if (step.action === "snooze" && Date.parse(step.snoozedUntil) <= Date.now()) continue;
     result = await execute(step);
   }
   return result;

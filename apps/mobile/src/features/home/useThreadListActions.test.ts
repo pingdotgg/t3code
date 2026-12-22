@@ -563,6 +563,16 @@ describe("thread action undo", () => {
     });
   });
 
+  it("restores the earlier wake time when undoing a second snooze", async () => {
+    const thread = makeThread({ snoozedUntil: "2099-01-08T09:00:00.000Z" });
+    await useThreadListActions().snoozeThread(thread, "2099-01-01T09:00:00.000Z");
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests.map(({ action, input }) => [action, input.snoozedUntil])).toEqual([
+      ["snooze", "2099-01-01T09:00:00.000Z"],
+      ["snooze", "2099-01-08T09:00:00.000Z"],
+    ]);
+  });
+
   it.each([null, "2099-01-01T09:00:00.000Z", "2000-01-01T09:00:00.000Z"])(
     "restores an unpinned thread's previous position and unexpired snooze (%s)",
     async (snoozedUntil) => {
