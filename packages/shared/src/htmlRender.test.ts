@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  HTML_RENDER_MAX_FIT_HEIGHT,
   htmlRenderFrameHeight,
+  htmlRenderHeightFollower,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
@@ -26,6 +28,15 @@ describe("htmlRenderFrameHeight", () => {
     expect(
       [1143, 1144, 1145, 1300].map((width) => htmlRenderFrameHeight(responsive, width)),
     ).toEqual([700, 250, 250, 250]);
+  });
+});
+
+describe("htmlRenderHeightFollower", () => {
+  it("stops following a page that outgrows its frame after every resize", () => {
+    const follow = htmlRenderHeightFollower();
+    let frame = 600;
+    for (let step = 0; step < 1300; step++) frame = follow(frame + 16, step * 16);
+    expect(frame).toBeLessThan(HTML_RENDER_MAX_FIT_HEIGHT);
   });
 });
 
