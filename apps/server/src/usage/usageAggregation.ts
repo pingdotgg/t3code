@@ -102,6 +102,7 @@ interface MutableBucket {
   totals: { -readonly [K in keyof UsageTokenTotals]: number };
   costUsd: number;
   cacheSavingsUsd: number;
+  pricedCachedInputTokens: number;
   categoryCostUsd: UsageCategoryCost | null;
   fastCostUsd: number;
   ultrafastCostUsd: number;
@@ -209,6 +210,7 @@ export interface PreAggregatedDayBucket {
   readonly totals: UsageTokenTotals;
   readonly costUsd: number;
   readonly cacheSavingsUsd: number;
+  readonly pricedCachedInputTokens: number;
   readonly categoryCostUsd: UsageCategoryCost | null;
   readonly fastCostUsd: number;
   readonly ultrafastCostUsd: number;
@@ -287,6 +289,7 @@ export function preAggregateFileRecords(
             totals: { ...EMPTY_TOTALS },
             costUsd: 0,
             cacheSavingsUsd: 0,
+            pricedCachedInputTokens: 0,
             categoryCostUsd: null,
             fastCostUsd: 0,
             ultrafastCostUsd: 0,
@@ -314,6 +317,7 @@ export function preAggregateFileRecords(
       totals: { ...bucket.totals },
       costUsd: bucket.costUsd,
       cacheSavingsUsd: bucket.cacheSavingsUsd,
+      pricedCachedInputTokens: bucket.pricedCachedInputTokens,
       categoryCostUsd: bucket.categoryCostUsd,
       fastCostUsd: bucket.fastCostUsd,
       ultrafastCostUsd: bucket.ultrafastCostUsd,
@@ -363,7 +367,10 @@ function accumulateRecord(
   if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
   if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
   bucket.speedPremiumUsd += priced.speedPremiumUsd;
-  bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+  if (priced.cacheSavingsUsd !== null) {
+    bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+    bucket.pricedCachedInputTokens += record.totals.cachedInputTokens;
+  }
   bucket.records += 1;
   if (priced.costSource === "unpriced") {
     bucket.unpricedRecords += 1;
@@ -378,8 +385,6 @@ function accumulateRecord(
 
 export interface AggregateResult {
   readonly buckets: readonly UsageBucket[];
-  readonly duplicatesDropped: number;
-  readonly outOfWindow: number;
 }
 
 /**
@@ -477,8 +482,6 @@ export class UsageAggregator {
     readonly source: string;
     readonly bucket: MutableBucket;
   } | null = null;
-  #duplicatesDropped = 0;
-  #outOfWindow = 0;
 
   constructor(options: AggregateOptions) {
     this.#options = options;
@@ -502,7 +505,6 @@ export class UsageAggregator {
     if (record.dedupeKey !== null) {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
-        this.#duplicatesDropped += 1;
         if (held.bucket !== null) {
           held.record =
             record.provider === "grok"
@@ -515,10 +517,7 @@ export class UsageAggregator {
 
     const bucket = this.#placeInWindow(record, sourcePath ?? "");
     if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
-    if (bucket === null) {
-      this.#outOfWindow += 1;
-      return false;
-    }
+    if (bucket === null) return false;
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
@@ -558,6 +557,7 @@ export class UsageAggregator {
     bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
     bucket.speedPremiumUsd += entry.speedPremiumUsd;
     bucket.cacheSavingsUsd += entry.cacheSavingsUsd;
+    bucket.pricedCachedInputTokens += entry.pricedCachedInputTokens;
     bucket.records += entry.records;
     bucket.unpricedRecords += entry.unpricedRecords;
     bucket.unpricedTokens += entry.unpricedTokens;
@@ -636,6 +636,7 @@ export class UsageAggregator {
         totals: { ...EMPTY_TOTALS },
         costUsd: 0,
         cacheSavingsUsd: 0,
+        pricedCachedInputTokens: 0,
         categoryCostUsd: null,
         fastCostUsd: 0,
         ultrafastCostUsd: 0,
@@ -677,6 +678,9 @@ export class UsageAggregator {
         totals: { ...bucket.totals },
         costUsd: bucket.costUsd,
         cacheSavingsUsd: bucket.cacheSavingsUsd,
+        ...(bucket.totals.cachedInputTokens === 0
+          ? {}
+          : { pricedCachedInputTokens: bucket.pricedCachedInputTokens }),
         ...(category === null
           ? {}
           : {
@@ -707,8 +711,6 @@ export class UsageAggregator {
 
     return {
       buckets,
-      duplicatesDropped: this.#duplicatesDropped,
-      outOfWindow: this.#outOfWindow,
     };
   }
 }

@@ -40,6 +40,7 @@ export interface ProviderContinuationRequest {
   readonly onRunEndedWithoutStarting?: () => Effect.Effect<void>;
 }
 
+/** Call `release` once the work the request starts is tracked elsewhere. */
 export interface TrackedProviderContinuationRequest {
   readonly request: ProviderContinuationRequest;
   readonly release: () => void;
@@ -48,8 +49,7 @@ export interface TrackedProviderContinuationRequest {
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
-  readonly take: Effect.Effect<ProviderContinuationRequest>;
-  readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
+  readonly take: Effect.Effect<TrackedProviderContinuationRequest>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -59,7 +59,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const quiescence = yield* Quiescence;
     const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
-    const takeTracked = Queue.take(queue);
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
@@ -72,11 +71,7 @@ export const layer = Layer.effect(
           );
         });
       }),
-      take: Effect.map(takeTracked, ({ request, release }) => {
-        release();
-        return request;
-      }),
-      takeTracked,
+      take: Queue.take(queue),
     };
   }),
 );

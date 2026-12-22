@@ -104,6 +104,8 @@ export const relayManagedEndpointAllocations = pgTable(
     recoveryEnabledAt: varchar("recovery_enabled_at", { length: 64 }),
     recoveryEnvironmentPublicKey: text("recovery_environment_public_key"),
     tunnelReleasedAt: varchar("tunnel_released_at", { length: 64 }),
+    // Sealed with the Worker's connector token key; see ManagedEndpointConnectorTokens.ts.
+    connectorToken: text("connector_token"),
     origin: jsonb("origin").$type<RelayManagedEndpointOrigin>(),
     generation: integer("generation").notNull().default(0),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
@@ -157,9 +159,15 @@ export const relayAgentActivityRows = pgTable(
     environmentId: varchar("environment_id", { length: 191 }).notNull(),
     environmentPublicKey: text("environment_public_key").notNull(),
     threadId: varchar("thread_id", { length: 512 }).notNull(),
-    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState>(),
+    // JSON null is a tombstone, kept so a replayed older publish cannot recreate the thread.
+    stateJson: jsonb("state_json").notNull().$type<RelayAgentActivityState | null>(),
     updatedAt: varchar("updated_at", { length: 64 }).notNull(),
     createdAt: varchar("created_at", { length: 64 }).notNull(),
+    // Every publish proof `jti` applied in the current and previous window, by the relay's clock.
+    // Null on rows last written before these columns existed.
+    proofWindowStart: integer("proof_window_start"),
+    proofJtis: text("proof_jtis").array(),
+    previousProofJtis: text("previous_proof_jtis").array(),
   },
   (table) => [
     primaryKey({ columns: [table.environmentId, table.environmentPublicKey, table.threadId] }),
@@ -239,6 +247,7 @@ export const relayHostRequests = pgTable(
     environmentPublicKey: text("environment_public_key").notNull(),
     hostKeyThumbprint: varchar("host_key_thumbprint", { length: 64 }).notNull(),
     addressDigest: varchar("address_digest", { length: 64 }).notNull(),
+    networkDigest: varchar("network_digest", { length: 64 }),
     managedTunnelsEnabled: boolean("managed_tunnels_enabled").notNull(),
     reportedJson: jsonb("reported_json").notNull().$type<RelayHostRequestReported>(),
     observedJson: jsonb("observed_json").$type<RelayHostRequestObserved>(),
@@ -257,3 +266,9 @@ export const relayHostRequests = pgTable(
     index("idx_relay_host_requests_expires").on(table.expiresAt),
   ],
 );
+
+export const relayHostRequestAddresses = pgTable("relay_host_request_addresses", {
+  userId: varchar("user_id", { length: 255 }).primaryKey(),
+  digests: jsonb("digests").notNull().$type<string[]>(),
+  expiresAt: varchar("expires_at", { length: 64 }).notNull(),
+});

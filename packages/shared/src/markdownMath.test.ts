@@ -166,6 +166,47 @@ describe("chat math parsing", () => {
     ]);
   });
 
+  it.each([
+    ["full", "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts", "$a/$b.ts", "r"],
+    ["shortcut", "Edit [$a/$b.ts] then $y$.\n\n[$a/$b.ts]: /r/$a/$b.ts", "$a/$b.ts", "$a/$b.ts"],
+    [
+      "duplicate definition (first wins)",
+      "Edit [$a/$b.ts][r] then $y$.\n\n[r]: /r/$a/$b.ts\n[r]: /r/other.ts",
+      "$a/$b.ts",
+      "r",
+    ],
+    ["nested definition", "Edit [$a/$b.ts][r] then $y$.\n\n> [r]: /r/$a/$b.ts", "$a/$b.ts", "r"],
+  ])(
+    "keeps %s reference file link labels literal and preserves later math",
+    (_, source, value, identifier) => {
+      const tree = parse(source);
+      const start = source.indexOf(value);
+      expect(collect(tree).find((node) => node.type === "linkReference")).toMatchObject({
+        identifier,
+        children: [
+          {
+            type: "text",
+            value,
+            position: { start: { offset: start }, end: { offset: start + value.length } },
+          },
+        ],
+      });
+      expect(markdownMathRanges(source, tree)).toMatchObject([
+        { source: "$y$", start: source.indexOf("$y$") },
+      ]);
+    },
+  );
+
+  it("keeps real math, a non-file first definition, and unresolved references as math", () => {
+    expect(formulas("Edit [$x^2$][r]\n\n[r]: /r/$id.ts")).toEqual([["inline", "x^2"]]);
+    expect(formulas("Edit [$a/$b.ts][r]\n\n[r]: /r/other.ts\n[r]: /r/$a/$b.ts")).toEqual([
+      ["inline", "a/"],
+    ]);
+    expect(formulas("Edit [$a/$b.ts][missing]\n\n[other]: /r/$a/$b.ts")).toEqual([
+      ["inline", "a/"],
+    ]);
+  });
+
   it("keeps an inline link when its label exceeds the reference label limit", () => {
     const path = `src/$org/${"segment/".repeat(150)}page.ts`;
     const source = `Pay $5 for [${path}](${path})`;
