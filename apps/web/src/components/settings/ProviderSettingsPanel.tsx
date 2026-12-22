@@ -879,7 +879,17 @@ export function EnvironmentProviderSettings({
   );
   const rowIds = rows.map((row) => row.instanceId);
 
+  const targetInstanceMissing =
+    targetInstanceId !== undefined &&
+    selectedInstanceId === targetInstanceId &&
+    !rows.some((row) => row.instanceId === targetInstanceId);
+  const selectedRow =
+    rows.find((row) => row.instanceId === selectedInstanceId) ??
+    (targetInstanceMissing ? null : (rows[0] ?? null));
+
   const saveProviderOrder = (next: ReadonlyArray<string>) => {
+    // With nothing selected the editor shows the first row; pin it so a reorder does not swap it.
+    if (selectedRow) setSelectedInstanceId(selectedRow.instanceId);
     setPendingProviderOrder(next);
     updateSettings({ providerOrder: next }, { onFailed: () => setPendingProviderOrder(null) });
   };
@@ -894,14 +904,6 @@ export function EnvironmentProviderSettings({
       ),
     );
   };
-
-  const targetInstanceMissing =
-    targetInstanceId !== undefined &&
-    selectedInstanceId === targetInstanceId &&
-    !rows.some((row) => row.instanceId === targetInstanceId);
-  const selectedRow =
-    rows.find((row) => row.instanceId === selectedInstanceId) ??
-    (targetInstanceMissing ? null : (rows[0] ?? null));
 
   const persistInstance = async (
     instanceId: ProviderInstanceId,

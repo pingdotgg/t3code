@@ -572,13 +572,15 @@ export const layer = Layer.effect(
       Effect.map((settings) => settings.enableProviderUpdateChecks),
       Effect.orElseSucceed(() => false),
     );
-    const readProviderOrder = serverSettings.getSettings.pipe(
-      Effect.map((settings) => settings.providerOrder),
-      Effect.orElseSucceed((): ReadonlyArray<string> => []),
-    );
     // Subscribed before the first read so an order saved during startup is not missed.
     const settingsChanges = yield* serverSettings.subscribeChanges;
-    const initialProviderOrder = yield* readProviderOrder;
+    // Read inside each providersRef commit, so a commit never sorts by an order older than the ref.
+    const providerOrderRef = yield* Ref.make<ReadonlyArray<string>>(
+      yield* serverSettings.getSettings.pipe(
+        Effect.map((settings) => settings.providerOrder),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -653,7 +655,7 @@ export const layer = Layer.effect(
       Effect.map((providers) =>
         orderProviderSnapshots(
           providers.filter((provider): provider is ServerProvider => provider !== undefined),
-          initialProviderOrder,
+          Ref.getUnsafe(providerOrderRef),
         ),
       ),
     );
@@ -741,7 +743,6 @@ export const layer = Layer.effect(
           concurrency: "unbounded",
         },
       );
-      const providerOrder = yield* readProviderOrder;
       const [previousProviders, providers, providersToPersist] = yield* Ref.modify(
         providersRef,
         (previousProviders) => {
@@ -765,7 +766,7 @@ export const layer = Layer.effect(
             [...mergedProviders.values()].map((provider) =>
               classifyCompatibility(provider, manifest),
             ),
-            providerOrder,
+            Ref.getUnsafe(providerOrderRef),
           );
           const providersToPersist = providers.filter((provider) =>
             updatedKeys.has(snapshotInstanceKey(provider)),
@@ -1302,7 +1303,6 @@ export const layer = Layer.effect(
         }
         yield* Ref.set(liveSubsRef, nextSubs);
 
-        const providerOrder = yield* readProviderOrder;
         const [previousProviders, providers] = yield* Ref.modify(
           providersRef,
           (previousProviders) => {
@@ -1310,7 +1310,7 @@ export const layer = Layer.effect(
               previousProviders.filter((provider) =>
                 knownInstanceIds.has(snapshotInstanceKey(provider)),
               ),
-              providerOrder,
+              Ref.getUnsafe(providerOrderRef),
             );
             return [[previousProviders, providers] as const, providers];
           },
@@ -1384,7 +1384,13 @@ export const layer = Layer.effect(
 
     // Publishes only when the order moved a provider; other settings changes sort to the same list.
     yield* Stream.runForEach(settingsChanges, (settings) =>
-      updateProviders((providers) => orderProviderSnapshots(providers, settings.providerOrder)),
+      Ref.set(providerOrderRef, settings.providerOrder).pipe(
+        Effect.andThen(
+          updateProviders((providers) =>
+            orderProviderSnapshots(providers, Ref.getUnsafe(providerOrderRef)),
+          ),
+        ),
+      ),
     ).pipe(Effect.forkScoped);
 
     interface WorkspaceSnapshotRefresh {
