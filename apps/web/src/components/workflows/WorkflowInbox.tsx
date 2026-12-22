@@ -26,7 +26,6 @@ import {
   WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -44,10 +43,12 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { cn, isMacPlatform } from "../../lib/utils";
+import { resolveViewLetterKeys } from "../../keybindings";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { threadShortcutContext } from "../Sidebar.logic";
 import { textDirection } from "../../textDirection";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
@@ -746,7 +747,11 @@ export function WorkflowInbox({
       return;
     }
     const escape = event.key === "Escape";
-    const eventKeys = event.shiftKey ? null : resolveEventKeys(event);
+    const eventKeys = event.shiftKey
+      ? null
+      : resolveViewLetterKeys(event, registry.get(primaryServerKeybindingsAtom), () =>
+          threadShortcutContext(null),
+        );
     const key = ["j", "k", "l", "r", "o"].find((letter) => eventKeys?.has(letter)) ?? event.key;
     // J, K and L move from anywhere they mean nothing else, and the numbers arm from the areas
     // in KEY_AREAS. A number only arms a choice and Enter sends it, so a stray key never answers.

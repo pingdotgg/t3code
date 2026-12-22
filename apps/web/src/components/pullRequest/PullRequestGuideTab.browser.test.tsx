@@ -45,6 +45,16 @@ const threeStopGuide: PullRequestReviewGuide = {
   })),
 };
 
+const getShortcutContext = () => ({
+  terminalFocus: false,
+  terminalOpen: false,
+  previewFocus: false,
+  previewOpen: false,
+  isWeb: true,
+  isDesktop: false,
+  modelPickerOpen: false,
+});
+
 function ChatBeside({
   composerKeys,
   maximizedAway,
@@ -56,15 +66,7 @@ function ChatBeside({
     enabled: true,
     keybindings: [],
     scriptKeybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      isWeb: true,
-      isDesktop: false,
-      modelPickerOpen: false,
-    }),
+    getShortcutContext,
     threadFindActive: false,
     composerRef: {
       current: {
@@ -101,6 +103,7 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
         title="Test pull request"
         workspaceRoot="/workspace"
         active
+        getShortcutContext={getShortcutContext}
         canComment={false}
         rangeComments={false}
         completionScope={null}
@@ -128,6 +131,11 @@ it("steps with J and K beside a chat, also after a stop button or while the chat
     new KeyboardEvent("keydown", { key: "J", bubbles: true, cancelable: true, composed: true }),
   );
   await expect.element(screen.getByText("Prose for the third stop.")).toBeVisible();
+  // The K key on a Russian layout.
+  (document.activeElement ?? document.body).dispatchEvent(
+    new KeyboardEvent("keydown", { key: "л", code: "KeyK", bubbles: true, cancelable: true }),
+  );
+  await expect.element(screen.getByText("Prose for the second stop.")).toBeVisible();
   await userEvent.keyboard("a");
   expect(composerKeys).toEqual(["a"]);
 });

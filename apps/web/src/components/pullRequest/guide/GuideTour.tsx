@@ -1,13 +1,15 @@
 import type { EnvironmentId, PullRequestRef, PullRequestReviewGuide } from "@t3tools/contracts";
-import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import { useAtomValue } from "@effect/atom-react";
 import { T, Var } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
+import { resolveViewLetterKeys, type ShortcutMatchContext } from "~/keybindings";
 import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { isCommandPaletteOpen } from "~/commandPaletteBus";
@@ -31,6 +33,7 @@ export function GuideTour({
   guide,
   banner,
   active,
+  getShortcutContext,
   commenting,
   onAsk,
   onFinish,
@@ -41,12 +44,14 @@ export function GuideTour({
   guide: PullRequestReviewGuide;
   banner: ReactNode;
   active: boolean;
+  getShortcutContext: () => ShortcutMatchContext;
   commenting: ExcerptCommenting | null;
   onAsk: ((stop: number, question: string) => void) | null;
   onFinish: (() => void) | null;
   onOpenFile: (path: string) => void;
 }) {
   const view = useOwnerWindow();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const key = guideProgressKey(guideRunKey(environmentId, reference), guide.headSha);
   const tour = useGuideProgress(key);
   const update = (change: (current: GuideProgress) => Partial<GuideProgress>) =>
@@ -93,7 +98,7 @@ export function GuideTour({
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const keys = resolveEventKeys(event);
+    const keys = resolveViewLetterKeys(event, keybindings, getShortcutContext);
     if (!keys.has("j") && !keys.has("k")) return;
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
     const floatingLayer = isElementOfAnyWindow(event.target)

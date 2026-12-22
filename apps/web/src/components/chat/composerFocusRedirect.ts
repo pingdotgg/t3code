@@ -1,3 +1,5 @@
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -97,15 +99,19 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
 }
 
 function isKeyClaimedInPath(event: KeyboardEvent): boolean {
-  const base = event.key === " " ? "Space" : event.key.toUpperCase();
-  const key = event.shiftKey ? `Shift+${base}` : base;
-  return event
-    .composedPath()
-    .some(
-      (target) =>
-        isElementOfAnyWindow(target) &&
-        (target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key) ?? false),
-    );
+  const keys = Array.from(resolveEventKeys(event), (key) => {
+    const base = key === " " ? "Space" : key.toUpperCase();
+    return event.shiftKey ? `Shift+${base}` : base;
+  });
+  return event.composedPath().some(
+    (target) =>
+      isElementOfAnyWindow(target) &&
+      (target
+        .getAttribute("aria-keyshortcuts")
+        ?.split(/\s+/)
+        .some((shortcut) => keys.includes(shortcut)) ??
+        false),
+  );
 }
 
 export function shouldRedirectInputToComposer(event: Event): boolean {

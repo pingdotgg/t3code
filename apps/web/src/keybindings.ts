@@ -330,6 +330,22 @@ function matchShortcutCommand(
   return null;
 }
 
+/**
+ * Keys for a view's own single-letter shortcuts. An active binding on the typed character keeps the
+ * key, so the physical letter of a non-Latin layout is only a fallback.
+ */
+export function resolveViewLetterKeys(
+  event: ShortcutEventLike,
+  keybindings: ResolvedKeybindingsConfig,
+  readContext: () => Partial<ShortcutMatchContext>,
+): ReadonlySet<string> {
+  const typedKey = normalizeEventKey(event.key);
+  const typedBindings = keybindings.filter((binding) => binding.shortcut.key === typedKey);
+  return resolveShortcutCommand(event, typedBindings, { readContext }) === null
+    ? resolveEventKeys(event)
+    : new Set([typedKey]);
+}
+
 export function resolveChatShortcutCommand(
   event: ShortcutEventLike,
   primaryKeybindings: ResolvedKeybindingsConfig,
