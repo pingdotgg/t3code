@@ -68,7 +68,7 @@ export const PastedSecretChip = Html.component({
     ToggledReveal: ($) => $.evolve({ revealed: (revealed) => !revealed }),
     EditedName: ($, { value }) => $.evolve({ name: value }),
     PressedRename: ($) => {
-      const name = $.model.name;
+      const name = $.model.name?.trim() ?? null;
       return name !== null && canRename($.props, name)
         ? $.evolve({ name: null }).emit(PastedSecretChipEvents.Renamed({ name }))
         : $.model;
@@ -87,7 +87,7 @@ export const PastedSecretChip = Html.component({
     const { item, duplicate, busy } = h.props;
     const name = model.name ?? item.name;
     const value = Redacted.value(item.value);
-    const renameReady = canRename(h.props, name);
+    const renameReady = canRename(h.props, name.trim());
     const details = model.confirming
       ? h.div.class("space-y-2 text-xs").children(
           h.p.children(
@@ -127,7 +127,7 @@ export const PastedSecretChip = Html.component({
                   key === "Enter" ? PastedSecretChipMessage.PressedRename() : undefined,
                 { preventDefault: true },
               ),
-            name !== item.name &&
+            name.trim() !== item.name &&
               Button(h, {
                 type: "button",
                 size: "xs",
