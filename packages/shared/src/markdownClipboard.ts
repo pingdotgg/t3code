@@ -190,15 +190,19 @@ function serializeListItem(
   ].join("\n");
 }
 
+/** A list number as browsers read it: one that does not fit 32 bits is ignored. */
+function listNumber(attribute: string | null): number | null {
+  const number = Number.parseInt(attribute ?? "", 10);
+  return (number | 0) === number ? number : null;
+}
+
 /** A list's items with the numbers an ordered list shows: from `start`, reset by each `value`. */
-function numberedListItems(list: Element): { item: Element; number: number }[] {
-  const start = Number.parseInt(list.getAttribute("start") ?? "1", 10);
-  let next = Number.isNaN(start) ? 1 : start;
+export function numberedListItems(list: Element): { item: Element; number: number }[] {
+  let next = listNumber(list.getAttribute("start")) ?? 1;
   return [...list.children]
     .filter((child) => child.tagName === "LI")
     .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
-      if (!Number.isNaN(value)) next = value;
+      next = listNumber(item.getAttribute("value")) ?? next;
       return { item, number: next++ };
     });
 }
