@@ -20,6 +20,8 @@ const cmdText = (value: string) => value.replaceAll("%", "%%");
 const cmdWord = (value: string) => `"${cmdText(value)}"`;
 
 const MOVED = "T3 Code has moved or been removed. Open the app once to update this command.";
+const NOT_IN_WSL =
+  "This t3 runs in Windows shells, not in WSL. Install t3 in this distro to use it here.";
 
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
@@ -75,7 +77,13 @@ export const renderCliShim = (input: {
     `home=${shellWord(input.t3Home)}`,
     'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
     "export ELECTRON_RUN_AS_NODE=1",
-    ...(target.kind === "git-bash" ? ["export T3CODE_DESKTOP_CLI_LAUNCHER=1"] : []),
+    ...(target.kind === "git-bash"
+      ? [
+          "export T3CODE_DESKTOP_CLI_LAUNCHER=1",
+          // WSL shells inherit the Windows PATH, so they find this file too.
+          `[ -z "\${WSL_DISTRO_NAME:-}" ] || { echo "${NOT_IN_WSL}" >&2; exit 127; }`,
+        ]
+      : []),
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
@@ -188,21 +196,17 @@ export const install = Effect.gen(function* () {
       });
   const writeLauncher = Effect.fnUntraced(
     function* (file: string, content: string) {
-      const info = yield* fs.lstat(file).pipe(
+      // Only a missing file may be created over; one that cannot be read is left alone.
+      const existing = yield* fs.readFileString(file).pipe(
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound",
           () => Effect.undefined,
         ),
       );
-      if (info) {
-        // An extensionless t3 can already be a user's executable or symlink.
-        if (info.type !== "File" || Number(info.size) > 16_384) return Option.none<string>();
-        const existing = yield* fs.readFileString(file);
-        if (existing === content) return Option.some(file);
-        if (!existing.includes(MARKER)) {
-          yield* logWarning("leaving a t3 launcher the app did not write", { shimPath: file });
-          return Option.none<string>();
-        }
+      if (existing === content) return Option.some(file);
+      if (existing !== undefined && !existing.includes(MARKER)) {
+        yield* logWarning("leaving a t3 launcher the app did not write", { shimPath: file });
+        return Option.none<string>();
       }
       yield* fs.makeDirectory(path.dirname(file), { recursive: true });
       // Unique per call: backend startup and the first-launch command install can race here.
