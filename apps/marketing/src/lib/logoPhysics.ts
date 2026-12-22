@@ -227,6 +227,8 @@ export function startLogoPhysics() {
         },
       );
       Composite.add(engine.world, body);
+      // The pointer keeps hold of a logo that is being dragged during a resize.
+      if (grip && old && grip.bodyB === old) grip.bodyB = body;
       return { el, body, size, home, touching: false, slide: 0 };
     });
     if (grip) Composite.add(engine.world, grip);

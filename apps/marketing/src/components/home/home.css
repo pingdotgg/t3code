@@ -46,11 +46,6 @@
   backdrop-filter: none;
 }
 
-/* Some profile pictures are black. */
-.home .tweet img {
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-
 /*
  * The copies of the hero logos that fall down the page. See lib/logoPhysics.ts.
  * `body >` makes these win over the scoped styles in FloatingLogos.astro.

@@ -1,8 +1,10 @@
 ---
 import { messagesFor } from "../../i18n";
 import type { Locale } from "../../i18n/locales";
+import { tweetBy } from "../../lib/tweets";
 import ForkTerminal from "./ForkTerminal.astro";
 import PrCard from "./PrCard.astro";
+import TweetLink from "./TweetLink.astro";
 
 interface Props {
   locale: Locale;
@@ -24,6 +26,7 @@ const t = messagesFor(locale).home;
     <p>
       {t.openPoints.map((point) => <Fragment><strong>{point.lead}</strong> {point.rest}{" "}</Fragment>)}
     </p>
+    <div class="ship-quote"><TweetLink tweet={tweetBy("ryanflorence", "2129248790091870421")} /></div>
   </div>
 </section>
 
@@ -62,6 +65,8 @@ const t = messagesFor(locale).home;
   .ship-git { grid-column: 1 / 6; }
   .ship-pr { --r: 3deg; grid-column: 6 / 13; align-self: end; margin: 0 -48px -70px 12px; }
   .ship-term { --r: -4deg; grid-column: 1 / 8; z-index: 1; margin: 52px -20px 0 -12px; }
+  .ship-quote { margin-top: 32px; }
+
   .ship-fork { grid-column: 8 / 13; margin: 150px 0 0 56px; }
 
   @media (prefers-reduced-motion: no-preference) {

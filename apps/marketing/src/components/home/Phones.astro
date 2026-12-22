@@ -15,7 +15,11 @@ interface Props {
 const { locale } = Astro.props;
 const t = messagesFor(locale).home;
 const screens = ["threads", "thread", "review", "terminal"] as const;
-const quotes = ["JoshuaRileyDev", "linuz90", "RhysSullivan"].map(tweetBy);
+const quotes = [
+  tweetBy("mvanhorn"),
+  tweetBy("linuz90"),
+  tweetBy("ryanrhughes", "2093051708939059204"),
+];
 ---
 
 <section class="phones">
@@ -29,7 +33,7 @@ const quotes = ["JoshuaRileyDev", "linuz90", "RhysSullivan"].map(tweetBy);
     {screens.map((screen) => (
       <figure class="tilt">
         <figcaption>{t.phoneCaptions[screen]}</figcaption>
-        <Phone screen={screen} alt="" sizes="(max-width: 820px) 66vw, 310px" />
+        <Phone screen={screen} alt="" sizes="(max-width: 1000px) 290px, 310px" />
       </figure>
     ))}
     <div class="live tilt">
@@ -37,7 +41,7 @@ const quotes = ["JoshuaRileyDev", "linuz90", "RhysSullivan"].map(tweetBy);
         src={liveActivity}
         alt={t.liveActivityAlt}
         widths={[440, 880, 1064]}
-        sizes="(max-width: 820px) 80vw, 440px"
+        sizes="(max-width: 1000px) 380px, 440px"
         quality={90}
       />
     </div>
@@ -129,7 +133,7 @@ const quotes = ["JoshuaRileyDev", "linuz90", "RhysSullivan"].map(tweetBy);
     .phones-quotes { gap: 36px; }
   }
 
-  @media (max-width: 820px) {
+  @media (max-width: 1000px) {
     .phones-head p { margin-left: 18%; width: auto; }
     figure { width: min(66vw, 290px); }
     figure:nth-child(n) { margin-left: 0; }
@@ -145,11 +149,11 @@ const quotes = ["JoshuaRileyDev", "linuz90", "RhysSullivan"].map(tweetBy);
     .phones-row {
       justify-content: start;
       gap: 16px;
-      padding: 0 24px 70px;
+      padding: 0 24px 70px 40px;
       overflow-x: auto;
       overflow-y: hidden;
       scroll-snap-type: x proximity;
-      scroll-padding-inline: 24px;
+      scroll-padding-inline: 40px;
       scrollbar-width: none;
       /* The next phone fades in at the edge, so its caption is not cut mid-word. */
       -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 64px), transparent);

@@ -16,28 +16,28 @@ const users = new Intl.NumberFormat(locale).format(Number(MARKETING_STATS.users.
 // Each column is its own stack, so the loud quotes can land at different heights.
 const wall = [
   [
-    { handle: "QuinnyPig", size: "m" },
-    { handle: "DavidKPiano", size: "l" },
-    { handle: "amritwt", size: "s" },
-    { handle: "shadcn", size: "m" },
+    { tweet: tweetBy("QuinnyPig"), size: "m" },
+    { tweet: tweetBy("DavidKPiano"), size: "l" },
+    { tweet: tweetBy("aniketapanjwani"), size: "s" },
+    { tweet: tweetBy("shadcn"), size: "m" },
   ],
   [
-    { handle: "ex0t1clol", size: "l" },
-    { handle: "dhh", size: "s" },
-    { handle: "tannerlinsley", size: "m" },
-    { handle: "gabefletcher", size: "s" },
+    { tweet: tweetBy("djsmith42"), size: "l" },
+    { tweet: tweetBy("ryanflorence", "2127263964145099204"), size: "m" },
+    { tweet: tweetBy("dhh"), size: "s" },
+    { tweet: tweetBy("tannerlinsley", "2131876105217097745"), size: "m" },
   ],
   [
-    { handle: "Rasmic", size: "s" },
-    { handle: "_winter_wonders", size: "l" },
-    { handle: "MichaelArnaldi", size: "m" },
-    { handle: "calebfahlgren", size: "s" },
+    { tweet: tweetBy("ChristianSelig"), size: "m" },
+    { tweet: tweetBy("_winter_wonders"), size: "l" },
+    { tweet: tweetBy("MichaelArnaldi"), size: "m" },
+    { tweet: tweetBy("viticci"), size: "s" },
   ],
   [
-    { handle: "ryanrhughes", size: "m" },
-    { handle: "appfactory", size: "m" },
-    { handle: "szdziedzic", size: "s" },
-    { handle: "thecsguy", size: "m" },
+    { tweet: tweetBy("jarrodwatts"), size: "m" },
+    { tweet: tweetBy("mweinbach"), size: "m" },
+    { tweet: tweetBy("elie2222"), size: "s" },
+    { tweet: tweetBy("thecsguy"), size: "m" },
   ],
 ];
 ---
@@ -47,8 +47,8 @@ const wall = [
   <div class="wall-columns">
     {wall.map((column) => (
       <div>
-        {column.map(({ handle, size }) => (
-          <div class="tilt" data-size={size}><TweetLink tweet={tweetBy(handle)} /></div>
+        {column.map(({ tweet, size }) => (
+          <div class="tilt" data-size={size}><TweetLink tweet={tweet} /></div>
         ))}
       </div>
     ))}
