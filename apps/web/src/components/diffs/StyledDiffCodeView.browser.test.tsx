@@ -240,3 +240,23 @@ it("hides a wrapped line too long for screen readers behind a note on its number
     "Added. This line is too long for screen readers. Disable line wrapping to read it.",
   ]);
 });
+
+it("finds a header's file when its shadow root belongs to a pop-out's window", () => {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  using _frame = { [Symbol.dispose]: () => frame.remove() };
+  const view = frame.contentWindow as Window & typeof globalThis;
+  const host = document.createElement("div");
+  host.innerHTML = '<button data-diff-file-key="a.ts"></button>';
+  const header = document.createElement("div");
+  header.toggleAttribute("data-diffs-header", true);
+  const root = host.attachShadow({ mode: "open" });
+  root.append(header);
+  // After a garbage collection, a pop-out's event recreates the root as its own window's class.
+  Object.setPrototypeOf(root, view.ShadowRoot.prototype);
+
+  const actions: ReturnType<typeof getDiffHeaderClickAction>[] = [];
+  header.addEventListener("click", (event) => actions.push(getDiffHeaderClickAction(event)));
+  header.click();
+  expect(actions).toEqual([{ type: "toggle", fileKey: "a.ts" }]);
+});

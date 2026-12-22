@@ -8,6 +8,14 @@ export function isElementOfAnyWindow(target: EventTarget | null): target is Elem
   return target !== null && "nodeType" in target && target.nodeType === Node.ELEMENT_NODE;
 }
 
+/**
+ * `instanceof ShadowRoot` for a root in either window. Chromium can collect a root's JavaScript
+ * object in a pop-out and recreate it as an instance of the pop-out's class.
+ */
+export function isShadowRootOfAnyWindow(node: Node): node is ShadowRoot {
+  return node.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in node;
+}
+
 /** The window that draws the caller: a popped-out panel's own, otherwise the page's. */
 export function useOwnerWindow(): Window {
   return usePortalContainer()?.ownerDocument.defaultView ?? window;

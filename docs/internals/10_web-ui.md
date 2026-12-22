@@ -137,6 +137,9 @@ flowchart LR
   dialogs, and tooltips stay in the window that opened them. Sync root theme classes/styles and
   stylesheets via `MutationObserver`, load Ghostty's `Symbols Nerd Font Mono` into `childDoc.fonts`,
   and resolve terminal theme/listeners against `mount.ownerDocument`.
+- **Class checks across windows**: Nodes parsed in a child window, its events, and sometimes its shadow
+  roots belong to that window's classes, so a plain `instanceof Element` or `instanceof ShadowRoot`
+  can fail. Use `isElementOfAnyWindow()` and `isShadowRootOfAnyWindow()` from `~/lib/ownerWindow`.
 - **Clipboard follows the focused window**: Chromium rejects clipboard calls from an unfocused
   document, and portaled handlers run in the main window. Child windows call
   `registerClipboardWindow`; copy through `useCopyToClipboard` helpers or `clipboardNavigator()`,
