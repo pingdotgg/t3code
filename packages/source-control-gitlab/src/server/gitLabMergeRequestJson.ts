@@ -20,6 +20,7 @@ import type {
   PullRequestReactionContent,
   PullRequestReferenceCandidate,
   PullRequestReviewDecision,
+  PullRequestReviewStatus,
   PullRequestConversationThread,
   PullRequestReviewerCandidate,
   PullRequestState,
@@ -278,6 +279,66 @@ function toActor(raw: typeof RawUserSchema.Type | null | undefined) {
   return login === null
     ? null
     : { login, name: trimmed(raw?.name), avatarUrl: trimmed(raw?.avatar_url) };
+}
+
+const decodeApprovals = decodeJsonResult(
+  Schema.Struct({
+    approved_by: Schema.Array(Schema.Struct({ user: RawUserSchema })),
+  }),
+);
+const decodeReviewers = decodeJsonResult(
+  Schema.Array(
+    Schema.Struct({
+      user: RawUserSchema,
+      state: Schema.String,
+    }),
+  ),
+);
+
+function reviewerState(state: string, hasApprovals: boolean) {
+  switch (state) {
+    case "requested_changes":
+      return "changes-requested";
+    case "reviewed":
+      return "reviewed";
+    case "review_started":
+      return "in-progress";
+    case "review_failed":
+      return "failed";
+    case "unapproved":
+      return "withdrawn";
+    // A push may have reset approvals while the reviewer still says approved.
+    case "approved":
+      return hasApprovals ? "pending" : "approved";
+    default:
+      return "pending";
+  }
+}
+
+export function decodeReviewStatus(
+  approvalsJson: string | undefined,
+  reviewersJson: string | undefined,
+): PullRequestReviewStatus | undefined {
+  const approvals =
+    approvalsJson === undefined ? undefined : Result.getOrUndefined(decodeApprovals(approvalsJson));
+  const reviewers =
+    reviewersJson === undefined ? undefined : Result.getOrUndefined(decodeReviewers(reviewersJson));
+  if (!approvals && !reviewers) return undefined;
+  const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
+  for (const { user, state } of reviewers ?? []) {
+    const actor = toActor(user);
+    if (!actor) continue;
+    entries.set(actor.login.toLowerCase(), {
+      actor,
+      state: reviewerState(state, approvals !== undefined),
+    });
+  }
+  // An approval can come from someone outside the requested reviewers.
+  for (const { user } of approvals?.approved_by ?? []) {
+    const actor = toActor(user);
+    if (actor) entries.set(actor.login.toLowerCase(), { actor, state: "approved" });
+  }
+  return { reviewers: [...entries.values()] };
 }
 
 function toState(

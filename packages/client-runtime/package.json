@@ -284,6 +284,7 @@
     "./pull-request-query": "./src/pullRequestQuery.ts",
     "./pull-request-list": "./src/pullRequestList.ts",
     "./model-traits": "./src/modelTraits.ts",
+    "./pull-request-review-status": "./src/pullRequestReviewStatus.ts",
     "./pull-request-reviewers": "./src/pullRequestReviewers.ts",
     "./checkout-branch": "./src/checkoutBranch.ts",
     "./issue-links": "./src/issueLinks.ts",

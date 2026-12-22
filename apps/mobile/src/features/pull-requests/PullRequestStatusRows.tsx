@@ -1,3 +1,4 @@
+import { presentPullRequestReviewStatus } from "@t3tools/client-runtime/pull-request-review-status";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
@@ -304,6 +305,10 @@ export function PullRequestReviewersRow(props: RowProps) {
     composerPullRequests.activity(pullRequestTarget(props.params)),
   );
   const summary = pullRequestReviewSummary(props.pr, activity.data, m);
+  const status = presentPullRequestReviewStatus(props.pr.reviewStatus, props.pr.reviewers, m);
+  const reviews: ReadonlyArray<
+    (typeof summary.reviews)[number] | NonNullable<typeof status>["reviews"][number]
+  > = status?.reviews ?? summary.reviews;
   const canWrite = useAtomValue(
     composerPullRequests.requestReviewers.permissionAtom(
       pullRequestTarget(props.params).environmentId,
@@ -319,10 +324,10 @@ export function PullRequestReviewersRow(props: RowProps) {
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
-        title={summary.title}
+        title={status?.title ?? summary.title}
         icon={summary.icon}
         tint={summary.tint}
-        value={summary.count}
+        value={status ? "" : summary.count}
         compact
         expanded={expanded}
         onPress={() => setExpanded(!expanded)}
@@ -334,17 +339,19 @@ export function PullRequestReviewersRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
-          {summary.reviews.map((review) => (
+          {reviews.map((review) => (
             <View
               key={review.id}
               accessibilityLabel={`${review.author?.login ?? gt`Unknown reviewer`}, ${
-                review.reviewState === "APPROVED"
-                  ? review.outdated
-                    ? gt`Approved before the latest commit`
-                    : gt({ context: "review state" })`Approved`
-                  : review.reviewState === "CHANGES_REQUESTED"
-                    ? gt`Changes requested`
-                    : gt({ context: "review state" })`Commented`
+                "label" in review
+                  ? review.label
+                  : review.reviewState === "APPROVED"
+                    ? review.outdated
+                      ? gt`Approved before the latest commit`
+                      : gt({ context: "review state" })`Approved`
+                    : review.reviewState === "CHANGES_REQUESTED"
+                      ? gt`Changes requested`
+                      : gt({ context: "review state" })`Commented`
               }`}
               className="min-h-14 flex-row items-center gap-3 px-4 py-2"
             >
@@ -354,7 +361,9 @@ export function PullRequestReviewersRow(props: RowProps) {
                     ? "checkmark"
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? "plusminus"
-                      : "bubble.left"
+                      : "label" in review
+                        ? "clock"
+                        : "bubble.left"
                 }
                 size={18}
                 tintColorClassName={
@@ -369,31 +378,34 @@ export function PullRequestReviewersRow(props: RowProps) {
               <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
                 {review.author?.login ?? gt`Unknown reviewer`}
               </Text>
-              {review.reviewState === "APPROVED" && review.outdated ? (
+              {"showLabel" in review && review.showLabel ? (
+                <Text className="shrink-0 text-sm text-foreground-muted">{review.label}</Text>
+              ) : review.reviewState === "APPROVED" && review.outdated ? (
                 <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
               ) : null}
             </View>
           ))}
-          {props.pr.reviewers
-            .filter(
-              (reviewer) =>
-                !summary.reviews.some(
-                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
-                ),
-            )
-            .map((reviewer) => (
-              <View
-                key={reviewer.login}
-                accessibilityLabel={gt`${{ login: reviewer.login }}, Review requested`}
-                className="min-h-14 flex-row items-center gap-3 px-4 py-2"
-              >
-                <SymbolView name="clock" size={18} tintColorClassName="accent-icon-muted" />
-                <PullRequestAvatar actor={reviewer} size={32} />
-                <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
-                  {reviewer.login}
-                </Text>
-              </View>
-            ))}
+          {!status &&
+            props.pr.reviewers
+              .filter(
+                (reviewer) =>
+                  !summary.reviews.some(
+                    (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                  ),
+              )
+              .map((reviewer) => (
+                <View
+                  key={reviewer.login}
+                  accessibilityLabel={gt`${{ login: reviewer.login }}, Review requested`}
+                  className="min-h-14 flex-row items-center gap-3 px-4 py-2"
+                >
+                  <SymbolView name="clock" size={18} tintColorClassName="accent-icon-muted" />
+                  <PullRequestAvatar actor={reviewer} size={32} />
+                  <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
+                    {reviewer.login}
+                  </Text>
+                </View>
+              ))}
           {canRequest ? (
             <PullRequestCardRow
               title={gt`Request review`}

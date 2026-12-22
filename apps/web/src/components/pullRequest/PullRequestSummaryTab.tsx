@@ -1,3 +1,4 @@
+import { presentPullRequestReviewStatus } from "@t3tools/client-runtime/pull-request-review-status";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
@@ -120,6 +121,42 @@ import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
+
+function reviewersFromActivity(detail: PullRequestDetailView) {
+  // Verdicts outside the visible comment window still count.
+  const reviewOutcomes = latestPullRequestReviewOutcomes(detail);
+  // Host login casing varies; normalize to preserve verdicts and deduplicate reviewers.
+  const outcomeByLogin = new Map(
+    reviewOutcomes.flatMap((entry) =>
+      entry.actor ? [[reviewerKey(entry.actor.login), entry] as const] : [],
+    ),
+  );
+  // Hosts remove reviewed actors from requests; include submitted verdicts.
+  return [
+    ...detail.reviewers.map((actor) => ({
+      key: actor.login,
+      actor,
+      label: null,
+      outcome: outcomeByLogin.get(reviewerKey(actor.login))?.outcome ?? null,
+      stale: outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false,
+    })),
+    ...reviewOutcomes
+      .filter(
+        (entry) =>
+          !detail.reviewers.some(
+            (actor) =>
+              entry.actor !== null && reviewerKey(actor.login) === reviewerKey(entry.actor.login),
+          ),
+      )
+      .map((entry) => ({
+        key: entry.key,
+        actor: entry.actor,
+        label: null,
+        outcome: entry.outcome,
+        stale: entry.stale,
+      })),
+  ];
+}
 
 function reviewerKey(login: string): string {
   return login.toLowerCase();
@@ -664,37 +701,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         )}`}
       </Button>
     ) : null;
-  // Verdicts outside the visible comment window still count.
-  const reviewOutcomes = latestPullRequestReviewOutcomes(detail);
-  // Host login casing varies; normalize to preserve verdicts and deduplicate reviewers.
-  const outcomeByLogin = new Map(
-    reviewOutcomes.flatMap((entry) =>
-      entry.actor ? [[reviewerKey(entry.actor.login), entry] as const] : [],
-    ),
-  );
-  // Hosts remove reviewed actors from requests; include submitted verdicts.
-  const reviewerEntries = [
-    ...detail.reviewers.map((actor) => ({
-      key: actor.login,
-      actor,
-      outcome: outcomeByLogin.get(reviewerKey(actor.login))?.outcome ?? null,
-      stale: outcomeByLogin.get(reviewerKey(actor.login))?.stale ?? false,
-    })),
-    ...reviewOutcomes
-      .filter(
-        (entry) =>
-          !detail.reviewers.some(
-            (actor) =>
-              entry.actor !== null && reviewerKey(actor.login) === reviewerKey(entry.actor.login),
-          ),
-      )
-      .map((entry) => ({
-        key: entry.key,
-        actor: entry.actor,
-        outcome: entry.outcome,
-        stale: entry.stale,
-      })),
-  ];
+  const status = presentPullRequestReviewStatus(detail.reviewStatus, detail.reviewers, resolve);
+  const reviewerEntries =
+    status?.reviews.map((review) => ({
+      key: review.id,
+      actor: review.author,
+      outcome: pullRequestReviewOutcome(review.reviewState),
+      stale: false,
+      label: review.label,
+    })) ?? reviewersFromActivity(detail);
 
   const openLink = useOpenLink(threadRef);
   const openCheck = (url: string) => {
@@ -1040,6 +1055,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               ) : reviewerEntries.length > 0 ? (
                 <span className="flex items-center -space-x-1">
                   {reviewerEntries.map((entry) => {
+                    const label =
+                      entry.label ??
+                      (entry.outcome
+                        ? entry.stale
+                          ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
+                          : pullRequestReviewOutcomeLabel(entry.outcome, resolve)
+                        : null);
                     const login = entry.actor?.login ?? "ghost";
                     const named =
                       entry.actor?.name && entry.actor.name !== login
@@ -1058,15 +1080,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                             )}
                           />
                         }
-                        label={
-                          entry.outcome
-                            ? `${named}: ${
-                                entry.stale
-                                  ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                  : pullRequestReviewOutcomeLabel(entry.outcome, resolve)
-                              }`
-                            : named
-                        }
+                        label={label ? `${named}: ${label}` : named}
                         side="bottom"
                       >
                         <PullRequestActorLabel
@@ -1075,18 +1089,12 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                           variant="avatar"
                         />
                         {entry.outcome ? (
-                          <>
-                            <PullRequestReviewOutcomeAvatarBadge
-                              outcome={entry.outcome}
-                              stale={entry.stale}
-                            />
-                            <span className="sr-only">
-                              {entry.stale
-                                ? pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)
-                                : pullRequestReviewOutcomeLabel(entry.outcome, resolve)}
-                            </span>
-                          </>
+                          <PullRequestReviewOutcomeAvatarBadge
+                            outcome={entry.outcome}
+                            stale={entry.stale}
+                          />
                         ) : null}
+                        {label ? <span className="sr-only">{label}</span> : null}
                       </SharedTooltipTrigger>
                     );
                   })}

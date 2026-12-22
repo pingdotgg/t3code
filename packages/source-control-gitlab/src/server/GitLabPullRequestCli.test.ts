@@ -1079,6 +1079,49 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("keeps current approvals separate from reviewer assignments", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const ref = { cwd: "/w", repository: "acme/web", number: 7 };
+      const reviewers = [
+        { user: { username: "Ada" }, state: "approved" },
+        { user: { username: "sam" }, state: "requested_changes" },
+      ];
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                approved_by: [{ user: { username: "ada" } }, { user: { username: "bot" } }],
+              }),
+            ),
+          ),
+        )
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
+      expect(yield* cli.getReviewStatus(ref)).toMatchObject({
+        reviewers: [
+          { actor: { login: "ada" }, state: "approved" },
+          { actor: { login: "sam" }, state: "changes-requested" },
+          { actor: { login: "bot" }, state: "approved" },
+        ],
+      });
+      expect(argsOfCall(0).join(" ")).toContain("/merge_requests/7/approvals");
+      expect(argsOfCall(1).join(" ")).toContain("/merge_requests/7/reviewers");
+
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output('{"approved_by":[]}')))
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
+      const reset = yield* cli.getReviewStatus(ref);
+      expect(reset?.reviewers[0]?.state).toBe("pending");
+
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output('{"message":"403 Forbidden"}')))
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
+      const partial = yield* cli.getReviewStatus(ref);
+      expect(partial?.reviewers[0]?.state).toBe("approved");
+    }),
+  );
+
   it.effect("walks the notes until GitLab answers with a short page", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(Effect.succeed(output(notes(100, 1))));

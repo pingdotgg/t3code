@@ -704,7 +704,26 @@ export const PullRequestMergeQueueRemoval = Schema.Struct({
 });
 export type PullRequestMergeQueueRemoval = typeof PullRequestMergeQueueRemoval.Type;
 
+export const PullRequestReviewStatus = Schema.Struct({
+  reviewers: Schema.Array(
+    Schema.Struct({
+      actor: PullRequestActor,
+      state: Schema.Literals([
+        "approved",
+        "changes-requested",
+        "reviewed",
+        "in-progress",
+        "failed",
+        "pending",
+        "withdrawn",
+      ]),
+    }),
+  ),
+});
+export type PullRequestReviewStatus = typeof PullRequestReviewStatus.Type;
+
 export const PullRequestDetail = Schema.Struct({
+  reviewStatus: Schema.optional(PullRequestReviewStatus),
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
   viewerPermissions: PullRequestViewerPermissions,

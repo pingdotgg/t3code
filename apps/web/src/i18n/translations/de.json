@@ -13391,5 +13391,12 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "06825a9d8f3a8dcc": "Review angefragt",
+  "b18e3e588eda37c4": "Genehmigt",
+  "d810a89e253fce99": "Geprüft",
+  "51da2f08ffbc85a3": "Review läuft",
+  "f4c057c16b0b4565": "Review fehlgeschlagen",
+  "14a2620dadbdad31": "Genehmigung zurückgezogen",
+  "ce1b5bbd4fb7b003": "Reviews"
 }

@@ -13137,5 +13137,12 @@
   "bb1270b2126e33f3": ["En ", ["count"], " entornos"],
   "7411bdeb7cecff5d": ["¿Cerrar la sesión de los demás clientes en ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["¿Cerrar la sesión de los demás clientes en ", ["count"], " entornos?"],
-  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."]
+  "5effc6199cade99e": ["Los vínculos de otros equipos dejan de funcionar: ", ["machines"], "."],
+  "06825a9d8f3a8dcc": "Revisión solicitada",
+  "b18e3e588eda37c4": "Aprobado",
+  "d810a89e253fce99": "Revisado",
+  "51da2f08ffbc85a3": "Revisión en curso",
+  "f4c057c16b0b4565": "Error en la revisión",
+  "14a2620dadbdad31": "Aprobación retirada",
+  "ce1b5bbd4fb7b003": "Revisiones"
 }

@@ -13951,5 +13951,12 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "06825a9d8f3a8dcc": "Poproszono o przegląd",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "d810a89e253fce99": "Sprawdzono",
+  "51da2f08ffbc85a3": "Przegląd w toku",
+  "f4c057c16b0b4565": "Przegląd nie powiódł się",
+  "14a2620dadbdad31": "Wycofano zatwierdzenie",
+  "ce1b5bbd4fb7b003": "Przeglądy"
 }

@@ -3,7 +3,7 @@ import type { PullRequestDetailView } from "@t3tools/contracts/pullRequest";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   update: vi.fn(),
@@ -200,4 +200,31 @@ it("shows placeholders, not zero reviewers and comments, until activity loads", 
   await screen.rerender(tab(detail));
   expect(screen.container.innerText).toContain("Comments (0)");
   expect(screen.container.innerText).toContain("None");
+});
+
+it("shows current verdicts on reviewer avatars", async () => {
+  setup();
+  const reviewer = { login: "sam", name: null, avatarUrl: null };
+  await using screen = await renderUi(
+    tab({
+      ...detail,
+      reviewers: [reviewer, { ...reviewer, login: "jo" }],
+      reviewStatus: {
+        reviewers: [
+          { actor: reviewer, state: "changes-requested" },
+          { actor: { ...reviewer, login: "ada" }, state: "approved" },
+        ],
+      },
+    }),
+  );
+  for (const [login, label] of [
+    ["ada", "Approved"],
+    ["sam", "Changes requested"],
+    ["jo", "Review requested"],
+  ] as const) {
+    const name = screen.getByText(login, { exact: true }).element();
+    expect(name.getBoundingClientRect().width).toBeLessThanOrEqual(1);
+    await userEvent.hover(name.closest("[data-slot=tooltip-trigger]")!);
+    await expect.element(page.getByText(`${login}: ${label}`, { exact: true })).toBeVisible();
+  }
 });

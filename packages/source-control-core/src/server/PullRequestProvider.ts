@@ -30,6 +30,7 @@ import type {
   PullRequestReactionContent,
   PullRequestReviewCommentDraft,
   PullRequestReviewDecision,
+  PullRequestReviewStatus,
   PullRequestThreadCommentsResult,
   PullRequestReviewVerdict,
   PullRequestReviewerCandidateList,
@@ -277,6 +278,7 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  readonly reviewStatus?: PullRequestReviewStatus;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;

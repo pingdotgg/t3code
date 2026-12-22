@@ -7784,5 +7784,11 @@
   "bb1270b2126e33f3": ["On ", ["count"], " environments"],
   "7411bdeb7cecff5d": ["Sign out all other clients on ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Sign out all other clients on ", ["count"], " environments?"],
-  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."]
+  "5effc6199cade99e": ["Links from other machines stop working: ", ["machines"], "."],
+  "b18e3e588eda37c4": "Approved",
+  "06825a9d8f3a8dcc": "Review requested",
+  "d810a89e253fce99": "Reviewed",
+  "51da2f08ffbc85a3": "Review in progress",
+  "f4c057c16b0b4565": "Review failed",
+  "14a2620dadbdad31": "Approval withdrawn"
 }

@@ -1,3 +1,4 @@
+import { presentPullRequestReviewStatus } from "@t3tools/client-runtime/pull-request-review-status";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -372,19 +373,23 @@ function ReviewersRow(props: {
   const { expanded, toggleExpanded, permissions, params } = useOverview();
   const open = expanded.has("reviewers");
   const summary = pullRequestReviewSummary(props.pr, props.activity, m);
+  const status = presentPullRequestReviewStatus(props.pr.reviewStatus, props.pr.reviewers, m);
+  const reviews: ReadonlyArray<
+    (typeof summary.reviews)[number] | NonNullable<typeof status>["reviews"][number]
+  > = status?.reviews ?? summary.reviews;
   return (
     <View>
       <CardRow
-        title={summary.title}
+        title={status?.title ?? summary.title}
         icon={summary.icon}
         tint={toneColor(theme, summary.tone)}
-        value={summary.count}
+        value={status ? "" : summary.count}
         expanded={open}
         onPress={() => toggleExpanded("reviewers")}
       />
       {open ? (
         <View>
-          {summary.reviews.map((review) => (
+          {reviews.map((review) => (
             <View
               key={review.id}
               layout={{
@@ -404,7 +409,9 @@ function ReviewersRow(props: {
                     ? "checkmark"
                     : review.reviewState === "CHANGES_REQUESTED"
                       ? "plusminus"
-                      : "bubble.left"
+                      : "label" in review
+                        ? "clock"
+                        : "bubble.left"
                 }
                 size={18}
                 color={
@@ -426,48 +433,53 @@ function ReviewersRow(props: {
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
               </Text>
-              {review.reviewState === "APPROVED" && review.outdated ? (
+              {"showLabel" in review && review.showLabel ? (
+                <Text fontSize={14} color={theme.secondary}>
+                  {review.label}
+                </Text>
+              ) : review.reviewState === "APPROVED" && review.outdated ? (
                 <Text fontSize={14} color={theme.secondary}>
                   {m(msg("Outdated"))}
                 </Text>
               ) : null}
             </View>
           ))}
-          {props.pr.reviewers
-            .filter(
-              (reviewer) =>
-                !summary.reviews.some(
-                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
-                ),
-            )
-            .map((reviewer) => (
-              <View
-                key={reviewer.login}
-                layout={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 12,
-                  minHeight: 56,
-                  paddingLeft: 48,
-                  paddingRight: 16,
-                  paddingTop: 8,
-                  paddingBottom: 8,
-                }}
-              >
-                <Icon name="clock" size={18} color={theme.iconMuted} />
-                <Avatar actor={reviewer} size={32} />
-                <Text
-                  fontSize={14}
-                  fontWeight="medium"
-                  color={theme.foreground}
-                  numberOfLines={1}
-                  iosRenderer="core-text"
-                  layout={{ flex: 1 }}
+          {!status &&
+            props.pr.reviewers
+              .filter(
+                (reviewer) =>
+                  !summary.reviews.some(
+                    (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                  ),
+              )
+              .map((reviewer) => (
+                <View
+                  key={reviewer.login}
+                  layout={{
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 12,
+                    minHeight: 56,
+                    paddingLeft: 48,
+                    paddingRight: 16,
+                    paddingTop: 8,
+                    paddingBottom: 8,
+                  }}
                 >
-                  {reviewer.login}
-                </Text>
-              </View>
-            ))}
+                  <Icon name="clock" size={18} color={theme.iconMuted} />
+                  <Avatar actor={reviewer} size={32} />
+                  <Text
+                    fontSize={14}
+                    fontWeight="medium"
+                    color={theme.foreground}
+                    numberOfLines={1}
+                    iosRenderer="core-text"
+                    layout={{ flex: 1 }}
+                  >
+                    {reviewer.login}
+                  </Text>
+                </View>
+              ))}
           {permissions.canRequestReviewers ? (
             <CardRow
               indent

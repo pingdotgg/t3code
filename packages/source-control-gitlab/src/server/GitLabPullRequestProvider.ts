@@ -492,31 +492,40 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequest: (input) =>
-      Effect.all([mergeRequestWithStats(input, mergeRequestDetail(input)), projectMerge(input)], {
-        concurrency: 2,
-      }).pipe(
-        Effect.flatMap(([mergeRequest, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
-          Effect.map(
-            withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
-            (enriched) => [enriched, mergeCapabilities] as const,
-          ),
+      Effect.all(
+        [
+          mergeRequestWithStats(input, mergeRequestDetail(input)),
+          cli.getReviewStatus(input),
+          projectMerge(input),
+        ],
+        { concurrency: 3 },
+      ).pipe(
+        Effect.flatMap(
+          ([mergeRequest, reviewStatus, { mergeTrainsEnabled, ...mergeCapabilities }]) =>
+            Effect.map(
+              withMergeTrain(input, mergeRequest, mergeTrainsEnabled === true),
+              (enriched) => [enriched, reviewStatus, mergeCapabilities] as const,
+            ),
         ),
         Effect.mapError(fail("getChangeRequest")),
-        Effect.map(([mergeRequest, mergeCapabilities]): ProviderChangeRequestDetail => ({
-          ...mergeRequest,
-          mergeCapabilities,
-          viewerPermissions: gitLabViewerPermissions(mergeRequest),
-          // Missing divergence counts mean unknown, not up to date.
-          baseComparison:
-            mergeRequest.divergedCommits === undefined
-              ? "unknown"
-              : mergeRequest.divergedCommits > 0
-                ? "behind"
-                : "up-to-date",
-          ...(mergeRequest.divergedCommits === undefined
-            ? {}
-            : { behindBy: mergeRequest.divergedCommits }),
-        })),
+        Effect.map(
+          ([mergeRequest, reviewStatus, mergeCapabilities]): ProviderChangeRequestDetail => ({
+            ...mergeRequest,
+            ...(reviewStatus ? { reviewStatus } : {}),
+            mergeCapabilities,
+            viewerPermissions: gitLabViewerPermissions(mergeRequest),
+            // Missing divergence counts mean unknown, not up to date.
+            baseComparison:
+              mergeRequest.divergedCommits === undefined
+                ? "unknown"
+                : mergeRequest.divergedCommits > 0
+                  ? "behind"
+                  : "up-to-date",
+            ...(mergeRequest.divergedCommits === undefined
+              ? {}
+              : { behindBy: mergeRequest.divergedCommits }),
+          }),
+        ),
       ),
 
     getChangeRequestWatchFingerprint: (input) =>

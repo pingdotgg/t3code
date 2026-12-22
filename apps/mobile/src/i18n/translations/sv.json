@@ -8036,5 +8036,11 @@
   "bb1270b2126e33f3": ["På ", ["count"], " miljöer"],
   "7411bdeb7cecff5d": ["Logga ut alla andra klienter på ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Logga ut alla andra klienter på ", ["count"], " miljöer?"],
-  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."]
+  "5effc6199cade99e": ["Länkar från andra datorer slutar fungera: ", ["machines"], "."],
+  "b18e3e588eda37c4": "Godkänd",
+  "06825a9d8f3a8dcc": "Granskning begärd",
+  "d810a89e253fce99": "Granskad",
+  "51da2f08ffbc85a3": "Granskning pågår",
+  "f4c057c16b0b4565": "Granskning misslyckades",
+  "14a2620dadbdad31": "Godkännande återkallat"
 }

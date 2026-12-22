@@ -116,7 +116,7 @@ it.effect.each(["merge"] as const)(
       yield* provider.searchRepositoryAuthors(reference);
       yield* provider.runAction({ ...reference, action });
 
-      expect(readHosts).toEqual(Array(action === "merge" ? 15 : 13).fill(selectedHost));
+      expect(readHosts).toEqual(Array(action === "merge" ? 17 : 15).fill(selectedHost));
       expect({ url: detail.url, mutatedHosts: mergedHosts }).toEqual({
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
@@ -401,6 +401,7 @@ describe("getChangeRequest base freshness", () => {
       Effect.provide(
         Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
           getMergeRequestDetail: () => Effect.succeed({ ...detail, ...divergence }),
+          getReviewStatus: () => Effect.undefined,
           getProjectMergeCapabilities: () =>
             Effect.succeed({ merge: true, squash: true, rebase: true }),
           listMergeRequestStats: stats,
@@ -466,6 +467,7 @@ describe("merge request reads", () => {
                 headSha: host.headSha,
               };
             }),
+          getReviewStatus: () => Effect.undefined,
           getProjectMergeCapabilities: () =>
             Effect.sync(() => {
               calls.mergeCapabilities += 1;
@@ -608,6 +610,7 @@ describe("merge request reads", () => {
                   }),
                 }),
               ),
+            getReviewStatus: () => Effect.undefined,
             getProjectMergeCapabilities: () =>
               Effect.succeed({ merge: true, squash: true, rebase: true }),
             listMergeRequestStats: () => Effect.succeed([]),

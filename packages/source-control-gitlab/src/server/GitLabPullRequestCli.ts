@@ -33,6 +33,7 @@ import {
   type PullRequestReactionContent,
   type PullRequestReviewCommentDraft,
   type PullRequestReviewPosition,
+  type PullRequestReviewStatus,
   type PullRequestConversationThread,
   type PullRequestReviewVerdict,
   type PullRequestReviewerCandidateList,
@@ -67,6 +68,7 @@ import {
   decodeMergeRequestStatsJson,
   decodeMutationErrorsJson,
   decodeNotesJson,
+  decodeReviewStatus,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
   decodeMergeTrainEntryJson,
@@ -495,6 +497,13 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly repository: string;
       readonly number: number;
     }) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, GitLabPullRequestCliError>;
+
+    readonly getReviewStatus: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+    }) => Effect.Effect<PullRequestReviewStatus | undefined>;
 
     readonly listNotes: (input: {
       readonly cwd: string;
@@ -2533,6 +2542,22 @@ export const make = Effect.gen(function* () {
         decode: decodeMergeRequestWatchFingerprintJson,
       }),
     ),
+
+    getReviewStatus: Effect.fn("GitLabPullRequestCli.getReviewStatus")(function* (input) {
+      const read = (suffix: string) =>
+        api({
+          cwd: input.cwd,
+          host: input.host,
+          path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}/${suffix}`,
+        }).pipe(
+          Effect.map((result) => result.stdout),
+          Effect.orElseSucceed(() => undefined),
+        );
+      const [approvals, reviewers] = yield* Effect.all([read("approvals"), read("reviewers")], {
+        concurrency: 2,
+      });
+      return decodeReviewStatus(approvals, reviewers);
+    }),
 
     listNotes: Effect.fn("GitLabPullRequestCli.listNotes")(function (input) {
       return notesPage({ ...input, page: 1, collected: [] });
