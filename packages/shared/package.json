@@ -262,6 +262,10 @@
       "types": "./src/backgroundActivitySettings.ts",
       "import": "./src/backgroundActivitySettings.ts"
     },
+    "./scriptNumber": {
+      "types": "./src/scriptNumber.ts",
+      "import": "./src/scriptNumber.ts"
+    },
     "./graphemes": {
       "types": "./src/graphemes.ts",
       "import": "./src/graphemes.ts"
@@ -313,6 +317,10 @@
     "./telemetryId": {
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
+    },
+    "./fileContentRevision": {
+      "types": "./src/fileContentRevision.ts",
+      "import": "./src/fileContentRevision.ts"
     },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
