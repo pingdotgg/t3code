@@ -354,6 +354,58 @@ describe("usage pricing", () => {
     );
   });
 
+  it("prices a bare name at the maker's alias_of rate over a reseller's price", () => {
+    const resellers = { "fireworks_ai/routers/kimi-latest": rate(2e-6, 2e-7) };
+    const makers = {
+      "moonshot/kimi-latest": { alias_of: "moonshot/kimi-k3" },
+      "moonshot/kimi-k3": rate(3e-6, 3e-7),
+      short: { alias_of: "kimi-latest" },
+      "moonshot/direct-model": rate(5e-6),
+      "zai/direct-model": { alias_of: "moonshot/kimi-k3" },
+    };
+
+    for (const document of [
+      { ...resellers, ...makers },
+      { ...makers, ...resellers },
+    ]) {
+      const table = parseRateTable(document);
+      const maker = lookupRate(table, "moonshot/kimi-k3");
+      expect(lookupRate(table, "kimi-latest")).toEqual(maker);
+      expect(lookupRate(table, "short")).toEqual(maker);
+      expect(lookupRate(table, "direct-model")?.inputCostPerToken).toBe(5e-6);
+    }
+
+    // kimi-k3 is corrected first, which makes the makers disagree on kimi-latest: the reseller's price stays.
+    const disagreeing = parseRateTable({
+      "fireworks_ai/kimi-latest": rate(5e-6),
+      "fireworks_ai/kimi-k3": rate(2e-6),
+      "moonshot/kimi-v3": rate(3e-6),
+      "moonshot/kimi-k3": { alias_of: "moonshot/kimi-v3" },
+      "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+      "zai/kimi-latest": { alias_of: "fireworks_ai/kimi-k3" },
+      short: { alias_of: "kimi-latest" },
+    });
+    expect(lookupRate(disagreeing, "kimi-k3")?.inputCostPerToken).toBe(3e-6);
+    expect(lookupRate(disagreeing, "kimi-latest")?.inputCostPerToken).toBe(5e-6);
+    expect(lookupRate(disagreeing, "short")?.inputCostPerToken).toBe(5e-6);
+
+    // Corrections that depend on each other keep the resellers' prices, whatever else the table holds.
+    const circular = {
+      "fireworks_ai/kimi-latest": rate(5e-6),
+      "fireworks_ai/kimi-k3": rate(2e-6),
+      "moonshot/kimi-k3": { alias_of: "kimi-latest" },
+      "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+      "zai/kimi-latest": { alias_of: "fireworks_ai/kimi-k3" },
+      short: { alias_of: "kimi-latest" },
+    };
+    for (const document of [circular, { ...circular, "reseller/unrelated": rate(7e-6) }]) {
+      const table = parseRateTable(document);
+      expect(lookupRate(table, "kimi-latest")?.inputCostPerToken).toBe(5e-6);
+      expect(lookupRate(table, "kimi-k3")?.inputCostPerToken).toBe(2e-6);
+      expect(lookupRate(table, "short")?.inputCostPerToken).toBe(5e-6);
+    }
+  });
+
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
     const reseller = { "kyma/gemini-4-argon": rate(5.4e-6) };
     const makers = {

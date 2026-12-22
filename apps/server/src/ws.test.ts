@@ -86,7 +86,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -107,7 +106,8 @@ import {
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
 import * as Statement from "effect/sql/Statement";
 
-import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
+import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
+import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -151,7 +151,6 @@ import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichment from "./project/ProjectEnrichmentService.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { makeMcpTestBaseLayer } from "../testkit/McpToolkitSupport.ts";
@@ -514,8 +513,9 @@ const makeLayerConfigSources = () => {
 
 const layerConfigSources = makeLayerConfigSources();
 
-const layerServerConfigRpcServices = (id: string) =>
+const layerServerConfigRpcServices = (id: string, analytics = makeTestAnalytics()) =>
   Layer.mergeAll(
+    Layer.succeed(AnalyticsService, analytics),
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
       ServerEnvironment.ServerEnvironment.of({
@@ -1701,16 +1701,7 @@ it.live.each([
         markDisconnected: () => Effect.void,
         awaitInvalidation: () => Effect.never,
       }),
-      AnalyticsService.layer.pipe(
-        Layer.provide(
-          ManagedPolicy.layerTest({
-            schemaVersion: 1,
-            organization: "Test",
-            limits: { telemetry: false },
-          }),
-        ),
-        Layer.provide(FetchHttpClient.layer),
-      ),
+      layerTestAnalytics,
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
     const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
     const context = yield* Layer.build(
@@ -1906,16 +1897,7 @@ it.live(
             ),
           ),
         ),
-        AnalyticsService.layer.pipe(
-          Layer.provide(
-            ManagedPolicy.layerTest({
-              schemaVersion: 1,
-              organization: "Test",
-              limits: { telemetry: false },
-            }),
-          ),
-          Layer.provide(FetchHttpClient.layer),
-        ),
+        layerTestAnalytics,
       ).pipe(Layer.provideMerge(Layer.fresh(layerConfigSources)));
 
       const singletonGroup = Ws.ServerConfigWsRpcGroup.merge(Ws.AuthAccessWsRpcGroup).merge(
@@ -2434,8 +2416,12 @@ it.effect(
         { kind: "tailnet" as const, httpBaseUrl: "https://test.ts.net/" },
       ];
       const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const off = { configuredTier: "off", effectiveTier: "off" } as const;
       const configRpcServices = Layer.mergeAll(
-        layerServerConfigRpcServices("config-delta-test"),
+        layerServerConfigRpcServices("config-delta-test", {
+          ...makeTestAnalytics(),
+          statusChanges: Stream.make(off),
+        }),
         overrideService(ExternalLauncher.ExternalLauncher, {
           resolveAvailableEditors: () =>
             Deferred.await(finishEditors).pipe(Effect.as(["file-manager"] as const)),
@@ -2499,6 +2485,11 @@ it.effect(
       const snapshotBytes = JSON.stringify(snapshot).length;
       yield* acknowledge;
 
+      const change = yield* Queue.take(responses);
+      if (change.type !== "settingsUpdated") return yield* Effect.die("Expected a settings update");
+      assert.deepEqual(change.payload.telemetry, off);
+      yield* acknowledge;
+
       yield* Deferred.succeed(finishRemote, undefined);
       const remoteEvent = yield* Queue.take(responses);
       assert.deepEqual(remoteEvent, {
@@ -2537,6 +2528,8 @@ it.effect(
       const recovered = yield* Queue.take(responses);
       if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+      assert.deepEqual(recovered.config.observability.telemetry, off);
+      assert.isFalse(recovered.config.observability.relayTracingAllowed);
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });

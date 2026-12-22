@@ -71,6 +71,8 @@ import {
   type PullRequestWatch,
   pullRequestReferenceOf,
   standingOf,
+  plain,
+  plainForge,
   unavailable,
   WorkflowForge,
 } from "./WorkflowForge.ts";
@@ -132,32 +134,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
-  const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+  const forge = plainForge(
+    Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable),
+  );
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  // The engine reads its own tables as BigInts. The rest of the server's queries must not.
-  const plain =
-    <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
-    (...args: Args) =>
-      call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
-  const forge = WorkflowForge.of({
-    issues: {
-      list: plain(trackers.issues.list),
-      listPage: plain(trackers.issues.listPage),
-      read: plain(trackers.issues.read),
-      comment: plain(trackers.issues.comment),
-      setState: plain(trackers.issues.setState),
-      create: plain(trackers.issues.create),
-    },
-    pullRequests: {
-      list: plain(trackers.pullRequests.list),
-      listPage: plain(trackers.pullRequests.listPage),
-      read: plain(trackers.pullRequests.read),
-      comment: plain(trackers.pullRequests.comment),
-      act: plain(trackers.pullRequests.act),
-    },
-  });
   const scope = yield* Scope.Scope;
   const agents = yield* WorkflowAgents;
   const stopTurn = plain(agents.interrupt);
@@ -905,6 +887,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const ending = new Set<string>();
   const endCancelled = Effect.fn("WorkflowEngine.endCancelled")(function* (
     row: WorkflowStore.RunRow,
+    first = false,
   ) {
     const definition = definitionByTag.get(row.engine_tag);
     if (definition?.onEnd === undefined || ending.has(row.run_id)) return;
@@ -921,6 +904,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
+      // The cancel's own try counts as the first. Tries the body made at its `onEnd`, before it
+      // paused or while the cancel waited, are not this cleanup's.
+      if (first) yield* store.stepTriesReset(row.run_id, END_STEP);
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
       const cleanup = decode(
@@ -1486,7 +1472,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (row.ended_at !== null || cancelling.has(runId)) return;
     const engine = byTag.get(row.engine_tag);
     cancelling.add(runId);
-    const cancelled = yield* Effect.gen(function* () {
+    const cleanup = yield* Effect.gen(function* () {
       const handedOver = handingOver.get(runId);
       if (handedOver !== undefined) yield* Deferred.await(handedOver);
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
@@ -1501,19 +1487,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           return true;
         }),
       );
-      if (endedNow && stopNow) yield* stopSteps(runId);
-      return endedNow;
+      if (!endedNow || !stopNow) return undefined;
+      yield* stopSteps(runId);
+      // What this run invoked was part of it.
+      yield* Effect.forEach(
+        yield* store.children(runId, "unfinished"),
+        (child) => Effect.ignore(cancel(child.run_id, reason)),
+        { discard: true },
+      );
+      // Started at once and while `cancelling` holds the sweep off, so this cleanup claims the
+      // run and its first try is counted as the first.
+      return yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }, true), scope, {
+        startImmediately: true,
+      });
     }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
-    if (!cancelled || !stopNow) return;
-    // What this run invoked was part of it.
-    yield* Effect.forEach(
-      yield* store.children(runId, "unfinished"),
-      (child) => Effect.ignore(cancel(child.run_id, reason)),
-      { discard: true },
-    );
+    if (cleanup === undefined) return;
     // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
     // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
-    const cleanup = yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }), scope);
     yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
   });
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(

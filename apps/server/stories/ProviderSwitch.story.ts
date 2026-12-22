@@ -56,6 +56,11 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t, ["completed", "completed", "failed"]),
       Story.when(Thread.send(t, "yes")),
       Story.turnStarts(t, /Should I retry the build\?[\s\S]*yes$/),
+      // Delivery is the first write of a retry handoff, so it must carry the body.
+      Story.projection(t, ({ contextHandoffs }) => {
+        assert.equal(contextHandoffs.at(-1)?.delivery?.status, "inline");
+        assert.isNotEmpty(contextHandoffs.at(-1)?.history?.messages ?? []);
+      }),
       Story.emit(Provider.assistantMessage(t, "Which action do you mean?")),
       Story.emit(Provider.turnCompleted(t)),
       Story.when(Thread.send(t, "Retry the build")),
@@ -102,6 +107,78 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.runs(t1, ["completed", "completed", "completed"]),
     );
   });
+
+  it.effect("reads only the newest tool items of a long history for the new provider", () => {
+    const t1 = Thread.ref("long-history-switch");
+    const command = (index: number) =>
+      Provider.commandItem(t1, {
+        id: `command-${index}`,
+        command: `step ${index}`,
+        status: "completed",
+      });
+    return story(
+      Story.runningTurn(t1, "run every step"),
+      ...Array.from({ length: 300 }, (_, index) => Story.emit(command(index))),
+      Story.emit(Provider.assistantMessage(t1, "All steps passed")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.switchProvider(t1, claudeModel)),
+      Story.when(Thread.send(t1, "summarize")),
+      Story.call(codex.unloadThread, { threadId: t1 }),
+      Story.succeed(codex.unloadThread),
+      Story.turnStarts(t1, /run every step[\s\S]*step 299\n[\s\S]*All steps passed/, {
+        provider: claude,
+        model: "claude-sonnet-4-6",
+      }),
+      Story.projection(t1, ({ contextHandoffs, runs }) => {
+        const history = contextHandoffs.at(-1)?.history;
+        assert.isDefined(history);
+        // Every item is still accounted for; the unread ones are covered by their run, not by ID.
+        assert.equal(history.messages.length + history.omittedItems, 302);
+        assert.equal(history.omittedItems - (history.omittedItemIds?.length ?? 0), 300 - 256);
+        assert.deepEqual(
+          history.omittedRuns?.map((run) => run.runId),
+          [runs[0]!.id],
+        );
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
+  it.effect(
+    "a retry carries messages added to a run after its restart handoff left items out",
+    () => {
+      const t1 = Thread.ref("restart-then-retry");
+      return story(
+        Story.runningTurn(t1, "run every step"),
+        ...Array.from({ length: 300 }, (_, index) =>
+          Story.emit(
+            Provider.commandItem(t1, {
+              id: `restart-command-${index}`,
+              command: `step ${index}`,
+              status: "completed",
+            }),
+          ),
+        ),
+        // The restart keeps the run, so its handoff and the later steer share one run ID.
+        Story.when(Thread.restart(t1, "continue on Claude", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1),
+        Story.call(codex.unloadThread, { threadId: t1 }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t1, /run every step[\s\S]*continue on Claude/, { provider: claude }),
+        Story.when(Thread.restart(t1, "SKIP_THE_LINTER", { modelSelection: claudeModel })),
+        Story.turnInterrupts(t1, { provider: claude }),
+        Story.call(claude.startTurn, { threadId: t1, text: /SKIP_THE_LINTER/ }),
+        Story.fail(
+          claude.startTurn,
+          Provider.startError("rate limit exceeded", { refusedBeforePrompt: true }),
+        ),
+        Story.runs(t1, ["failed"]),
+        Story.when(Thread.send(t1, "go on")),
+        Story.turnStarts(t1, /SKIP_THE_LINTER[\s\S]*go on/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+    },
+  );
 
   const recording = ChatFileAttachment.make({
     type: "file",
@@ -308,6 +385,24 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           const handoff = p.contextHandoffs.at(-1);
           assert.isDefined(handoff);
           assert.notInclude(handoff.summaryText, "TOP_SECRET_EARLIER_CONTEXT");
+          // Delivery events leave the body out; the stored record keeps it.
+          assert.equal(handoff.delivery?.status, "inline");
+          assert.include(handoff.summaryText, "Fresh answer only");
+          assert.isNotEmpty(handoff.history?.messages ?? []);
+          assert.isUndefined(handoff.bodyOmitted);
+        }),
+        Story.events(t1, (events) => {
+          const written = events.flatMap((event) =>
+            event.type === "context-handoff.updated" ? [event.payload] : [],
+          );
+          assert.deepEqual(
+            written.map(({ delivery, history }) => [delivery?.status, history !== undefined]),
+            [
+              [undefined, true],
+              ["pending", false],
+              ["inline", false],
+            ],
+          );
         }),
       );
     },
