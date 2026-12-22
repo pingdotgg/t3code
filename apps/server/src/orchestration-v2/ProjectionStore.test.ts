@@ -1756,10 +1756,42 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([endedRun], "idle");
     assert.lengthOf((yield* readPlanning()).runs, 15);
     yield* updatePlanningFixtures(changed, "narrow");
+    const planning = traceSqlStatements();
     assert.deepEqual(
-      (yield* readPlanning()).runs.map((run) => run.ordinal),
+      (yield* readPlanning().pipe(Effect.withTracer(planning.tracer))).runs.map(
+        (run) => run.ordinal,
+      ),
       [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
     );
+    const sql = yield* SqlClient.SqlClient;
+    const runsQuery = planning.statements.find((statement) =>
+      /^\s*SELECT payload_json\s+FROM orchestration_v2_projection_runs/.test(statement),
+    );
+    assert.isDefined(runsQuery);
+    const planningPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${runsQuery}`,
+    )).map((row) => row.detail);
+    assert.match(
+      planningPlan[0]!,
+      /^SEARCH orchestration_v2_projection_runs USING INDEX \w+ \(run_id=\?\)/,
+    );
+    // Only the partial index of unfinished and exceptional runs is read by thread alone.
+    assert.deepEqual(
+      planningPlan.filter((detail) => /runs .*\(thread_id=\?\)/.test(detail)),
+      [
+        "SEARCH orchestration_v2_projection_runs USING INDEX orchestration_v2_projection_runs_turn_start_idx (thread_id=?)",
+      ],
+    );
+    // One run on another instance, on either side in index order, keeps the whole history.
+    const otherInstanceRun = storedRuns.find((run) => run.id === runId(7))!;
+    for (const instance of ["aa-other", "zz-other"]) {
+      yield* updatePlanningFixtures(
+        [{ ...otherInstanceRun, providerInstanceId: ProviderInstanceId.make(instance) }],
+        instance,
+      );
+      assert.lengthOf((yield* readPlanning()).runs, 15);
+    }
+    yield* updatePlanningFixtures([otherInstanceRun], "same-instance");
     yield* updatePlanningFixtures(
       storedRuns.filter((run) => changed.some((entry) => entry.id === run.id)),
       "restore",
@@ -1807,7 +1839,6 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
 
-    const sql = yield* SqlClient.SqlClient;
     yield* sql`UPDATE orchestration_v2_projection_provider_threads
       SET payload_json = json_set(payload_json, '$.nativeThreadRef',
         json_object('driver', 'codex', 'nativeId', 'session', 'strength', 'strong'))
@@ -1871,6 +1902,13 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     assert.deepEqual(
       latest.providerTurns.map((turn) => turn.ordinal),
       [15],
+    );
+    const running = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], { runningProviderTurnsOnly: true })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      running.providerTurns.map((turn) => turn.ordinal),
+      [2, 15],
     );
     const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
     assert.deepEqual(
@@ -3992,6 +4030,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly settledDay: number | null;
       readonly project?: string;
       readonly subagent?: boolean;
+      readonly workflowStep?: boolean;
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
@@ -4018,6 +4057,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep === true ? { workflowStep: true } : {}),
           },
           delegatedFrom: input.delegatedFrom,
           forkedFrom: null,
@@ -4094,6 +4134,12 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
+    yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
+    const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
+    assert.isTrue(step?.lineage.workflowStep);
+    assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
+    assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -17475,7 +17521,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
         assert.isFalse(
-          bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
+          bytecode.some(
+            (op) => typeof op.p4 === "string" && /\$\.(delegatedFrom|lineage)/.test(op.p4),
+          ),
         );
 
         const awarenessTrace = traceSqlStatements();

@@ -13897,7 +13897,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ archivos"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ archivos"],
+        "other": [["count"], "+ archivos"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["visto en ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcas se guardan aquí, no en el host",
@@ -16640,7 +16649,7 @@
     "."
   ],
   "366db3049be070cc": "Expuesto en todas las interfaces.",
-  "e296d3b314d1ec4c": "Limitado a esta máquina.",
+  "f81210ecb91f54fd": "Solo se puede conectar esta máquina, y tus propios dispositivos cuando T3 Connect está activado.",
   "792ac45bbfe850bd": "Esta conexión no puede ver ni cambiar la exposición de red.",
   "95fdc73f6ac30759": "El acceso remoto ya está configurado. Cambia la exposición de red donde se inicia el servidor.",
   "a85d67300d52c648": "Solo esta máquina puede conectarse. Reinicia con un host que no sea de loopback para el emparejamiento remoto.",
