@@ -11,6 +11,7 @@ import {
   type EnvironmentMachineKind,
   isThreadMoveMessage,
   type MessageId,
+  type OrchestrationV2TurnItem,
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -497,7 +498,7 @@ function AutomationMessageRow({
       row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
+          status={row.projectedItem?.item.status}
         />
       ) : null}
       <div
@@ -531,7 +532,6 @@ function AutomationMessageRow({
           </div>
         ) : null}
       </div>
-      <UserMessageProjectedStatus row={row} />
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
         <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
@@ -620,24 +620,6 @@ export function FoldedMessageHeader(props: {
         )}
       />
     </button>
-  );
-}
-
-function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
-  const status = row.projectedItem?.item.status;
-  if (
-    status === undefined ||
-    status === "completed" ||
-    status === "pending" ||
-    status === "waiting"
-  )
-    return null;
-  return (
-    <div className="me-1 flex items-center gap-1.5">
-      <span className="rounded-full border border-destructive/25 bg-destructive/8 px-1.5 py-0.5 text-3xs font-medium text-destructive">
-        {status}
-      </span>
-    </div>
   );
 }
 
@@ -1159,10 +1141,10 @@ function UserTimelineRow({
       ) : null}
       {(row.message.inputIntent === "steer" ||
         row.message.inputIntent === "promoted_queued_to_steer") &&
-      !row.continuesSteer ? (
+      (!row.continuesSteer || row.projectedItem?.item.status === "cancelled") ? (
         <UserMessageIntentMarker
           intent={row.message.inputIntent}
-          unread={row.projectedItem?.item.status === "pending"}
+          status={row.projectedItem?.item.status}
         />
       ) : null}
       {mediaAboveText ? (
@@ -1378,7 +1360,6 @@ function UserTimelineRow({
           </div>
         ) : null}
       </div>
-      <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">
           {footerActions}
@@ -1396,12 +1377,14 @@ const ACTIONS_REVEAL_CLASS_NAME =
 
 function UserMessageIntentMarker({
   intent,
-  unread,
+  status,
 }: {
   readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly unread: boolean;
+  readonly status: OrchestrationV2TurnItem["status"] | undefined;
 }) {
   const gt = useGT();
+  const unread = status === "pending";
+  const cancelled = status === "cancelled";
   return (
     <SharedTooltipTrigger
       render={
@@ -1413,15 +1396,23 @@ function UserMessageIntentMarker({
       label={
         unread
           ? gt`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`
-          : intent === "promoted_queued_to_steer"
-            ? gt`Originally queued, then promoted to steer the active turn`
-            : gt`Steered the active turn`
+          : cancelled
+            ? gt`Stopped before the agent confirmed reading this. It may not have been delivered.`
+            : intent === "promoted_queued_to_steer"
+              ? gt`Originally queued, then promoted to steer the active turn`
+              : gt`Steered the active turn`
       }
     >
       <Redo2Icon aria-hidden="true" className="size-3" />
       {unread
         ? gt`Steer · waiting to be read`
         : gt({ context: "noun, a message that steers the running turn" })`Steer`}
+      {cancelled ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="text-destructive">{gt({ context: "steer status" })`Cancelled`}</span>
+        </>
+      ) : null}
     </SharedTooltipTrigger>
   );
 }

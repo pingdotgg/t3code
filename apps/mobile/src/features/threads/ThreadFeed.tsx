@@ -2781,13 +2781,11 @@ function renderFeedEntry(
           : null);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
-      const intentBadge = entry.userMessageGrouping.continuesSteer
-        ? null
-        : resolveUserMessageIntentBadge(
-            message.inputIntent,
-            message.projectedItem?.item.status === "pending",
-            props.m,
-          );
+      const messageStatus = message.projectedItem?.item.status;
+      const intentBadge =
+        entry.userMessageGrouping.continuesSteer && messageStatus !== "cancelled"
+          ? null
+          : resolveUserMessageIntentBadge(message.inputIntent, messageStatus, props.m);
       const referenceIds = new Set(
         collectComposerContextReferences(renderedText).map((reference) => reference.contextId),
       );
@@ -3060,6 +3058,14 @@ function renderFeedEntry(
                   <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
                   <Text className="font-t3-medium text-xs text-foreground-secondary">
                     {intentBadge.label}
+                    {intentBadge.cancelledLabel ? (
+                      <>
+                        {" · "}
+                        <Text className="font-t3-medium text-xs text-danger-foreground">
+                          {intentBadge.cancelledLabel}
+                        </Text>
+                      </>
+                    ) : null}
                   </Text>
                 </View>
               ) : null}

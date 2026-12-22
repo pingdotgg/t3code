@@ -1,19 +1,33 @@
-import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts";
+import type {
+  OrchestrationV2TurnItem,
+  OrchestrationV2UserMessageInputIntent,
+} from "@t3tools/contracts";
 import { mSource, msg } from "gt-react-native";
 
 import type { MessageResolver } from "../../i18n/messages";
 
 export interface UserMessageIntentBadgePresentation {
   readonly label: string;
+  readonly cancelledLabel?: string;
   readonly accessibilityLabel: string;
 }
 
 export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
-  unread = false,
+  status?: OrchestrationV2TurnItem["status"],
   resolve: MessageResolver = mSource,
 ): UserMessageIntentBadgePresentation | null {
-  if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
+  const isSteer = intent === "steer" || intent === "promoted_queued_to_steer";
+  if (isSteer && status === "cancelled") {
+    return {
+      label: resolve(msg({ context: "badge, message sent into the running turn" })`Steer`),
+      cancelledLabel: resolve(msg({ context: "steer status" })`Cancelled`),
+      accessibilityLabel: resolve(
+        msg("Stopped before the agent confirmed reading this. It may not have been delivered."),
+      ),
+    };
+  }
+  if (isSteer && status === "pending") {
     return {
       label: resolve(msg("Steer · waiting to be read")),
       accessibilityLabel: resolve(
