@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { remarkCodexDirectives } from "./codexMarkdownDirectives.ts";
+import { blankCodexQuestionFences } from "./codexQuestionBlocks.ts";
 import { remarkGithubAlerts } from "./markdownGithubAlerts.ts";
 import { markdownMathRanges, mayContainMath, parseMarkdownWithMath } from "./markdownMath.ts";
 import {
@@ -29,6 +30,24 @@ const parser = unified()
   .use(remarkCodexDirectives)
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
+
+// Playback, seeks, and highlights read the same reply again and again, so the last one is kept.
+// A tree can hold hundreds of bytes per character until the next reply, so long ones are not.
+const MAX_CACHED_CHARS = 100_000;
+const lastParsed = new Map<typeof parser | typeof mathParser, { markdown: string; tree: Root }>();
+
+/** The reply's tree, shared between calls: callers must not change it. */
+function parsedReply(markdown: string, used: typeof parser | typeof mathParser): Root {
+  const cached = lastParsed.get(used);
+  if (cached?.markdown === markdown) return cached.tree;
+  const source = blankCodexQuestionFences(markdown);
+  const tree =
+    used === mathParser ? parseMarkdownWithMath(source, mathParser) : parser.parse(source);
+  used.runSync(tree, { value: source });
+  remarkGithubAlerts()(tree, source);
+  if (markdown.length <= MAX_CACHED_CHARS) lastParsed.set(used, { markdown, tree });
+  return tree;
+}
 
 const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
 const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
@@ -325,20 +344,25 @@ const WEB_URL =
 const SHORT_URL = 32;
 
 /**
- * A bare web address as words: a place on a code host, a short address, or else its host. A file
- * on a code host is said as its name, still escaped in `file`, before `words`.
+ * A bare web address as words: a place on a code host, a short address, or else its host. The part
+ * said decoded, a file on a code host or a short path, is still escaped in `escaped`, said between
+ * `lead` and `words`.
  */
-function spokenUrl(href: string): { readonly file?: string; readonly words: string } {
+function spokenUrl(href: string): {
+  readonly lead?: string;
+  readonly escaped?: string;
+  readonly words: string;
+} {
   const match = WEB_URL.exec(href);
   if (!match?.[1]) return { words: href };
   const host = match[1].toLowerCase().replace(/^www\./, "");
   const path = (match[2] ?? "").split("/").filter(Boolean);
-  const short = [host, ...path].join("/");
-  return (
-    sourceControlPlace(host, path) ?? {
-      words: !match[3] && path.length <= 1 && short.length <= SHORT_URL ? short : host,
-    }
-  );
+  const place = sourceControlPlace(host, path);
+  if (place) return place;
+  const [segment] = path;
+  if (match[3] || !segment || path.length > 1 || `${host}/${segment}`.length > SHORT_URL)
+    return { words: host };
+  return { lead: `${host}/`, escaped: segment, words: "" };
 }
 
 const unescaped = (escaped: string) => safeDecodeURIComponent(escaped).replace(/\p{Cc}+/gu, " ");
@@ -356,7 +380,7 @@ function sourceControlPlace(host: string, path: ReadonlyArray<string>) {
   if (kind === "issues" && id) return { words: `${repo} issue ${id}` };
   if (kind === "commit" && id) return { words: `${repo} commit ${id.slice(0, 7)}` };
   const file = rest.at(-1);
-  if (kind === "blob" && file) return { file, words: ` in ${repo}` };
+  if (kind === "blob" && file) return { escaped: file, words: ` in ${repo}` };
   return { words: `${repo} on ${site}` };
 }
 
@@ -417,12 +441,15 @@ export function readAloudSpeech(
   return speechOf(markdown, skipCodeBlocks, words, true);
 }
 
-/** `prosePaths` says each bare path in prose as a file; without it they are read as written. */
+/**
+ * `asSpoken` says bare paths in prose as files and escapes in addresses decoded; without it both
+ * are read as written.
+ */
 function speechOf(
   markdown: string,
   skipCodeBlocks: boolean,
   words: ReadAloudWords,
-  prosePaths: boolean,
+  asSpoken: boolean,
 ): ReadAloudSpeech {
   const { math: speakMath, appOrigins } = words;
   let text = "";
@@ -549,22 +576,27 @@ function speechOf(
     parts.push(sayText({ text: text.text.slice(from), sources: text.sources.slice(from) }, false));
     return concat(parts);
   };
-  // A file's escaped name is said decoded; each of its words is cued by the whole name as shown.
+  // An escaped part is said decoded; each of its words is cued by the whole part as shown.
   const sayUrl = (href: string, node: RootContent): Run => {
-    const { file, words } = spokenUrl(href);
+    const { lead = "", escaped, words } = spokenUrl(href);
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     // A thread link shows the thread's title, not its address.
     if (start !== undefined && end !== undefined && !parseThreadLinkHref(href, appOrigins))
       addresses.push({ start, end, text: nodeText(node) });
-    if (!file) return spread(words, node);
+    if (!escaped) return spread(words, node);
+    const said = asSpoken ? unescaped(escaped) : escaped;
     const shown = start === undefined || end === undefined ? "" : markdown.slice(start, end);
-    const at = shown.lastIndexOf(file, shown.search(/[?#>]|$/));
-    if (start === undefined || at === -1) return spread(unescaped(file) + words, node);
-    const said = unescaped(file);
+    const at = shown.lastIndexOf(escaped, shown.search(/[?#>]|$/));
+    if (start === undefined || at === -1) return spread(lead + said + words, node);
     const from = start + at;
-    if (said !== file) escapes.push({ start: from, end: from + file.length, text: file });
-    return concat([spreadOver(said, from, from + file.length), spreadOver(words, start, from)]);
+    const to = from + escaped.length;
+    if (said !== escaped) escapes.push({ start: from, end: to, text: escaped });
+    return concat([
+      spreadOver(lead, start, from),
+      spreadOver(said, from, to),
+      spreadOver(words, start, from),
+    ]);
   };
   // `linked` is text in a link's label, which shows as the link and never as a chip of its own.
   const inline = (node: RootContent, linked = false): Run => {
@@ -598,7 +630,7 @@ function speechOf(
       return concat(node.children.map((child) => inline(child, label)));
     }
     if (node.type === "text")
-      return linked || !prosePaths || insideAnchor?.(node)
+      return linked || !asSpoken || insideAnchor?.(node)
         ? sayText(located(markdown, node.value, node), false)
         : sayProse(located(markdown, node.value, node));
     if (node.type === "inlineCode") return sayText(located(markdown, node.value, node), true);
@@ -628,15 +660,12 @@ function speechOf(
       for (const child of node.children) block(child);
   };
   const used = speakMath && mayContainMath(markdown) ? mathParser : parser;
-  const tree =
-    used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
-  used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree, markdown);
+  const tree = parsedReply(markdown, used);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   // Text in a raw `<a>` is a link's label too, though no link node holds it.
   const insideAnchor =
-    prosePaths && /<a[\s>]/i.test(markdown)
+    asSpoken && /<a[\s>]/i.test(markdown)
       ? scanRawHtmlAnchors("html")(tree).insideAnchor
       : undefined;
   block(tree);
@@ -959,11 +988,12 @@ export interface ReadAloudShownOptions {
  * The reply's spoken words, the words `shown` holds, and the shown word each spoken one matched.
  * Formulas drawn as math and symbols read as names show no words, so both are left out of the match.
  */
-function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
+function matchShown(markdown: string, shown: string, math: boolean) {
   // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
-  // the words said for it, such as "line", would match prose that happens to hold them.
+  // the words said for it, such as "line", would match prose that happens to hold them. So would
+  // the decoded words of an address, which shows escaped.
   const speech = speechOf(markdown, false, {}, false);
-  const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const formulas = math ? markdownMathRanges(markdown) : [];
   const overlapsFormula = (start: number, end: number) => {
     if (formulas.length === 0 || !(start < end)) return false;
     let low = 0;
@@ -1003,6 +1033,24 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     anchors[index] = matched[at] ?? -1;
   });
   return { spoken, shownWords, anchors };
+}
+
+let lastAlignment:
+  | { markdown: string; shown: string; math: boolean; value: ReturnType<typeof matchShown> }
+  | undefined;
+
+/** `matchShown`, keeping the last match for the next highlight, tap, or selection. */
+function alignShown(markdown: string, shown: string, { math = false }: ReadAloudShownOptions) {
+  if (
+    lastAlignment?.markdown === markdown &&
+    lastAlignment.shown === shown &&
+    lastAlignment.math === math
+  )
+    return lastAlignment.value;
+  const value = matchShown(markdown, shown, math);
+  if (markdown.length <= MAX_CACHED_CHARS && shown.length <= MAX_CACHED_CHARS)
+    lastAlignment = { markdown, shown, math, value };
+  return value;
 }
 
 /** The line of `text` around `range`: where renderers put each paragraph, item, and row. */
