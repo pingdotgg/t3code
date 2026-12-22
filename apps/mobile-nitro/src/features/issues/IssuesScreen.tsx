@@ -269,7 +269,7 @@ function issueListModel(input: {
     entries,
     notices,
     emptyMessage,
-    loadingFirst: list.isPending && list.answers.length === 0,
+    loadingFirst: list.awaitingFirstAnswer && list.answers.length === 0,
     moreFailure,
     continuable: [...held.values()].some((page) => Object.keys(page.nextCursors).length > 0),
   };
