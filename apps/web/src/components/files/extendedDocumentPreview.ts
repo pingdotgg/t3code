@@ -904,7 +904,7 @@ const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
 // Text on either side of these belongs to different paragraphs, cells or pages.
-const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footnote)$/;
+const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page)$/;
 
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   if (bytes.byteLength > 8 * 1024 * 1024) throw new PreviewError({ code: "rtf-too-large" });
@@ -1347,6 +1347,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else {
+          resolveLines();
           [noteDepth, noteParent, html] = [stack.length, html, ""];
           state.paragraph.inTable = state.storyInTable = false;
         }
