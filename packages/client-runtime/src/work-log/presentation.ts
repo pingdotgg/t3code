@@ -20,6 +20,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { viewedImageMarkdownSource } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
@@ -677,14 +678,6 @@ export interface ViewedImageAsset {
   readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
   readonly alt: string;
   readonly srcFragment: string;
-}
-
-/**
- * A tool reports the literal path it read, not a markdown destination. Escape what markdown
- * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
- */
-export function viewedImageMarkdownSource(path: string): string {
-  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function resolveViewedImageAsset(
