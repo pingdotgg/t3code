@@ -137,6 +137,19 @@ vi.mock(import("~/lib/imageCompression"), async (original) => {
   };
 });
 
+// Null uses the browser's real keyboard state; tests override it to simulate an open keyboard.
+const softwareKeyboard = vi.hoisted(() => ({
+  open: null as boolean | null,
+  has: null as boolean | null,
+}));
+vi.mock(import("~/hooks/useSoftwareKeyboardOpen"), async (original) => {
+  const actual = await original();
+  return {
+    useSoftwareKeyboardOpen: () => softwareKeyboard.open ?? actual.useSoftwareKeyboardOpen(),
+    useHasSoftwareKeyboard: () => softwareKeyboard.has ?? actual.useHasSoftwareKeyboard(),
+  };
+});
+
 it("a new draft does not load its reserved thread before the server lists it", async () => {
   using _environment = installFakeEnvironment([]);
   using fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -1082,6 +1095,60 @@ it("shows and accepts a suggested prompt on touch-only iPad and collapsed phone 
   await expect.element(page.getByText(/Check the touch composer tests/)).toBeVisible();
   await page.getByRole("button", { name: "Use suggested prompt" }).click();
   await expect.element(editor).toHaveTextContent("Check the touch composer tests");
+});
+
+it("keeps the composer focused after sending from a touch tablet", async () => {
+  const thread = threadWithHistory("thread-touch-tablet-send-focus", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  softwareKeyboard.open = true;
+  softwareKeyboard.has = true;
+  using _keyboard = {
+    [Symbol.dispose]: () => {
+      softwareKeyboard.open = null;
+      softwareKeyboard.has = null;
+    },
+  };
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _touchOnly = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    if (query === "(pointer: coarse)") {
+      return {
+        matches: true,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    }
+    return realMatchMedia(query);
+  });
+  await page.viewport(1024, 768);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("Keep typing after sending");
+  const send = page.getByRole("button", { name: "Submit message", exact: true });
+  await userEvent.click(send);
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "message.dispatch", text: "Keep typing after sending" }),
+    ),
+  );
+  await expect.element(editor).toHaveFocus();
 });
 
 it("pastes oversized local files as path chips in full access and keeps the limit error otherwise", async () => {
