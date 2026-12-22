@@ -26,10 +26,21 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
+## Run Claude Code through Cage
+
+On the machine running the T3 Code server, install [Claude Cage](https://claude-cage.com/), sign in through Cage and confirm that `cage claude --version` works in your project. On Linux, use `claude-cage` in these commands. The Linux package installs `/usr/bin/claude-cage` because `/usr/bin/cage` belongs to a Wayland compositor. Cage can share the working directory with its guest. Only open projects you intend to share.
+
+1. Add a separate Claude Code instance in **Settings → Providers**.
+2. Set **Binary path** to the path printed by `command -v cage` or `command -v claude-cage` on Linux. Leave **Launch arguments** empty for the default setup.
+3. To select a specific account, run `cage account list` and set `T3_CAGE_ACCOUNT` in the instance's **Environment variables** to its stable ID. Otherwise Cage chooses the account.
+4. Save the instance and select it for a new thread. Manage login and updates in Cage.
+
+T3 Code prefixes Claude commands with `cage claude` or `cage account run <id> --`. Machine probes run in a dedicated cache directory. Existing wrapper scripts with other names keep their original arguments. Forks use a T3 Code summary because the Claude SDK on the host cannot read the guest transcript. Reverting a turn does not undo Claude’s auto-memory notes inside Cage. Host-only files, tools and MCP endpoints may need separate setup inside the guest. T3 Code checks Auto mode availability using Claude settings on the server, so Auto can be unavailable even if the Cage account allows it.
+
 ## Compact long conversations
 
 - **Auto-compact threshold**: Set **Auto-compact after** (`100000`–`1000000` tokens) in the Claude instance settings to trigger summarization earlier without changing the model's context window.
-- **Background compaction** in **Settings → Labs** lets T3 prepare a summary on a copy of the conversation. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
+- **Background compaction** in **Settings → Labs** lets T3 prepare a summary on a copy of the conversation. In Cage, T3 Code skips this step because the transcript stays in the guest. Claude controls its own background precomputation there. Each summary [counts toward Claude usage](https://code.claude.com/docs/en/settings-reference#precomputecompactionenabled), even if you never use it. Set `"precomputeCompactionEnabled": false` in Claude's settings to skip background summaries while keeping automatic and manual compaction. While a server the agent started is running, such as a dev server or a database, Claude compacts the conversation in place, because switching to the copy would stop that server.
 - **Manual compaction**: Send `/compact` in chat.
 - **Idle compaction (>200k tokens)**: Configure **Settings → Providers → Advanced → Compact idle threads** (overridable per instance):
   - **When you return** (default): Shows a **Compact** chip next to Send once Claude's prompt cache expires (~1 hour on subscriptions, 5 min on API/Bedrock/Vertex). Click it to switch to **Keep** if you want full history.

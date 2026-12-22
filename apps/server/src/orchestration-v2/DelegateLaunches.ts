@@ -404,6 +404,13 @@ const make = Effect.gen(function* () {
     const binding = instance?.auth?.credentialBinding;
     const individual = `instance:\0${id}`;
     if (instance?.driverKind === "opencode") return { key: `opencode:\0${id}`, provider: cached };
+    // An external launcher can own the login and expose only its quota identity.
+    if (!binding && instance?.usageLimitKey) {
+      return {
+        key: `external:\0${instance.driverKind}\0${instance.usageLimitKey}`,
+        provider: cached,
+      };
+    }
     if (!instance || !binding) return { key: individual, provider: cached };
     const shared = `binding:\0${instance.driverKind}\0${binding.owner}\0${instance.usageLimitKey ?? binding.key}`;
     if (binding.owner === "t3")

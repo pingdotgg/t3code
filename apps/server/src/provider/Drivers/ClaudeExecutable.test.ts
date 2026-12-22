@@ -10,11 +10,48 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 
 import {
+  claudeExecutableArgs,
   ClaudeExecutableFileCheck,
   claudeProgramReader,
   claudeProgramWasReplaced,
   resolveClaudeSdkExecutablePath,
 } from "./ClaudeExecutable.ts";
+
+it("routes only the Cage CLI through its Claude subcommand and preserves account arguments", () => {
+  const env = { T3_CAGE_ACCOUNT: "work account" };
+  expect(claudeExecutableArgs("/usr/bin/claude", env)).toEqual([]);
+  expect(claudeExecutableArgs("/bin/claude-cage", env, "darwin")).toEqual([]);
+  for (const binary of [
+    "cage",
+    "/bin/cage",
+    "/usr/bin/cage",
+    "/usr/bin/./cage",
+    "/usr/local/bin/cage",
+    "/opt/claude-cage/../cage",
+    "/opt/not-claude-cage/cage",
+  ]) {
+    expect(claudeExecutableArgs(binary, env, "linux")).toEqual([]);
+  }
+  expect(claudeExecutableArgs("/usr/lib/claude-cage/cage", {}, "linux")).toEqual(["claude"]);
+  expect(claudeExecutableArgs("claude-cage", {}, "linux")).toEqual(["claude"]);
+  expect(claudeExecutableArgs("/usr/bin/claude-cage", env, "linux")).toEqual([
+    "account",
+    "run",
+    "work account",
+    "--",
+  ]);
+  expect(claudeExecutableArgs("C:\\Tools\\CAGE.EXE", {}, "win32")).toEqual(["claude"]);
+  expect(claudeExecutableArgs("Cage", {}, "win32")).toEqual(["claude"]);
+  expect(claudeExecutableArgs("CAGE.EXE", {}, "linux")).toEqual([]);
+  expect(claudeExecutableArgs("Cage", {}, "darwin")).toEqual([]);
+  expect(claudeExecutableArgs("cage")).toEqual(["claude"]);
+  expect(claudeExecutableArgs("/Applications/Cage.app/Contents/Resources/cage", env)).toEqual([
+    "account",
+    "run",
+    "work account",
+    "--",
+  ]);
+});
 
 const NPM_DIR = "C:\\Users\\dev\\AppData\\Roaming\\npm";
 const NPM_SHIM = `${NPM_DIR}\\claude.cmd`;

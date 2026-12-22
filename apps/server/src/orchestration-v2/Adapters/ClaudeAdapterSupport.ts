@@ -149,6 +149,21 @@ export const ClaudeProviderCapabilities = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
+export function claudeCapabilitiesForLauncher(cage: boolean): OrchestrationV2ProviderCapabilities {
+  // SDK forks read the host transcript. Cage keeps it in the guest, so use T3's portable handoff.
+  return cage
+    ? {
+        ...ClaudeProviderCapabilities,
+        threads: {
+          ...ClaudeProviderCapabilities.threads,
+          canForkThread: false,
+          canForkFromTurn: false,
+          canForkWhileSourceRunning: false,
+        },
+      }
+    : ClaudeProviderCapabilities;
+}
+
 export type ClaudeFlagSettings = Parameters<ClaudeQuery["applyFlagSettings"]>[0];
 
 export interface ClaudePermissionRule {

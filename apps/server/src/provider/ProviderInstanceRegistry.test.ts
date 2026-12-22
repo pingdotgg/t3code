@@ -5,7 +5,12 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  ProviderSessionId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,7 +47,11 @@ import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
-import { makeProviderInstanceRegistry } from "./ProviderInstanceRegistry.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
+import {
+  ProviderInstanceRegistry,
+  makeProviderInstanceRegistry,
+} from "./ProviderInstanceRegistry.ts";
 import { ProviderDriverError } from "./Errors.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
@@ -535,6 +544,57 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         version: "2.1.219",
       });
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "shares a selected Cage account's quota without sharing sessions or publishing its label",
+    () =>
+      Effect.gen(function* () {
+        const config = (value: string) => ({
+          driver: ClaudeDriver.driverKind,
+          enabled: false,
+          environment: [{ name: "T3_CAGE_ACCOUNT", value, sensitive: true }],
+          config: makeClaudeConfig({ binaryPath: "/usr/lib/claude-cage/cage" }),
+        });
+        const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+          drivers: [ClaudeDriver],
+          configMap: {
+            [ProviderInstanceId.make("cage_one")]: config("private-label"),
+            [ProviderInstanceId.make("cage_two")]: config(" private-label "),
+            [ProviderInstanceId.make("cage_other")]: config("other"),
+          },
+        });
+        const first = yield* registry.getInstance(ProviderInstanceId.make("cage_one"));
+        const second = yield* registry.getInstance(ProviderInstanceId.make("cage_two"));
+        yield* Effect.gen(function* () {
+          const launches = yield* DelegateLaunches.DelegateLaunches;
+          const now = yield* DateTime.now;
+          yield* launches.observe(first!.instanceId, {
+            id: TurnItemId.make("cage-limit"),
+            status: "failed",
+            updatedAt: now,
+            startedAt: now,
+            providerThreadId: null,
+            failure: {
+              class: "usage_limit",
+              message: "Limited",
+              code: null,
+              retryable: true,
+              resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+            },
+          });
+          expect((yield* launches.quotaBlocks).map(([id]) => id).sort()).toEqual([
+            "cage_one",
+            "cage_two",
+          ]);
+        }).pipe(
+          Effect.provide(DelegateLaunches.layer),
+          Effect.provideService(ProviderInstanceRegistry, registry),
+        );
+        const key = (yield* first!.snapshot.getSnapshot).continuation?.groupKey;
+        expect(key).toMatch(/^claude:cage:cage_one:[a-f0-9]{64}$/);
+        expect(key).not.toBe((yield* second!.snapshot.getSnapshot).continuation?.groupKey);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.live("keeps usage and uncapped efforts when the CLI rejects get_settings", () =>

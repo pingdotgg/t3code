@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -17,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -34,6 +36,8 @@ import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   ClaudeAgentSdkQueryRunner,
+  ClaudeAgentSdkQueryRunnerError,
+  ClaudeCodeStartupExitError,
   type ClaudeAgentSdkBindings,
   type ClaudeAgentSdkQueryOpenInput,
   layerQueryRunner,
@@ -544,6 +548,9 @@ function fakeClaudeCli(script: string): string {
   return cli;
 }
 
+const isQueryRunnerError = Schema.is(ClaudeAgentSdkQueryRunnerError);
+const isStartupExitError = Schema.is(ClaudeCodeStartupExitError);
+
 const openFakeCli = (cli: string) =>
   Effect.gen(function* () {
     const runner = yield* ClaudeAgentSdkQueryRunner;
@@ -963,7 +970,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
   const rootRefusal =
     "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons";
 
-  const startupFailureMessage = (stderr: string) =>
+  const startupFailure = (stderr: string) =>
     Effect.gen(function* () {
       const cli = fakeClaudeCli(`printf '%s\\n' '${stderr}' >&2\nexit 1`);
       yield* Effect.addFinalizer(() =>
@@ -971,11 +978,28 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       );
       const session = yield* openFakeCli(cli);
       const exit = yield* Stream.runDrain(session.messages).pipe(Effect.exit);
-      assert.isTrue(Exit.isFailure(exit));
-      return Exit.isFailure(exit)
-        ? makeProviderFailure({ cause: exit.cause, class: "transport_error" }).message
-        : "";
+      if (Exit.isSuccess(exit)) return assert.fail("Expected a startup failure");
+      return exit.cause;
     });
+
+  const startupFailureMessage = (stderr: string) =>
+    startupFailure(stderr).pipe(
+      Effect.map((cause) => makeProviderFailure({ cause, class: "transport_error" }).message),
+    );
+
+  it.effect("recognizes a startup collision only for the requested session ID", () =>
+    Effect.gen(function* () {
+      for (const id of ["native-session-fake-cli", "another-session"]) {
+        const error = Cause.squash(
+          yield* startupFailure(`Error: Session ID ${id} is already in use.`),
+        );
+        if (!isQueryRunnerError(error) || !isStartupExitError(error.cause)) {
+          return assert.fail("Expected a Claude startup exit");
+        }
+        assert.equal(error.cause.sessionIdInUse, id === "native-session-fake-cli");
+      }
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
 
   // Startup stderr can carry paths, tokens, or settings, so only the known
   // refusal reaches the failure the client shows.

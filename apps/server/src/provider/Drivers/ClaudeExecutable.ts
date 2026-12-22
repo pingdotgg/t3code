@@ -7,6 +7,30 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
+// Cage dispatches on the first argument, before any flags added by the SDK.
+export function isClaudeCage(binaryPath: string, platform?: NodeJS.Platform): boolean {
+  // The Linux package links claude-cage to ../lib/claude-cage/cage. An unrelated
+  // Wayland compositor can also be installed as cage anywhere on PATH.
+  if (platform === "linux") {
+    const path = NodePath.posix.normalize(binaryPath);
+    const name = NodePath.posix.basename(path);
+    return name === "claude-cage" || (name === "cage" && path.split("/").includes("claude-cage"));
+  }
+  const basename = NodePath.win32.basename(binaryPath);
+  const name = platform === "win32" ? basename.toLowerCase() : basename;
+  return name === "cage" || name === "cage.exe";
+}
+
+export function claudeExecutableArgs(
+  binaryPath: string,
+  environment?: NodeJS.ProcessEnv,
+  platform?: NodeJS.Platform,
+) {
+  if (!isClaudeCage(binaryPath, platform)) return [];
+  const account = environment?.T3_CAGE_ACCOUNT?.trim();
+  return account ? ["account", "run", account, "--"] : ["claude"];
+}
+
 /** Node 20.12+ cannot spawn Windows launcher scripts without a shell; the SDK cannot use these as executables. */
 const WINDOWS_SHIM_EXTENSIONS: ReadonlySet<string> = new Set([".cmd", ".bat", ".ps1"]);
 
