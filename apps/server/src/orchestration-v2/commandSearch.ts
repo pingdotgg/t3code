@@ -61,7 +61,7 @@ export interface CommandHit {
   readonly findQuery?: undefined;
 }
 
-const FIRST_WORD = /^([^\p{L}\p{N}]*[\p{L}\p{N}\p{M}]+)(.*[\p{L}\p{N}].*)$/su;
+const FIRST_WORD = /^([^\p{L}\p{N}]*[\p{L}\p{N}\p{M}]+)(?![\p{L}\p{N}\p{M}])(.*[\p{L}\p{N}].*)$/su;
 const quoted = (text: string) => `"${text.replaceAll('"', '""')}"`;
 
 /**
