@@ -24,8 +24,8 @@ const LOCAL_REFERENCE =
 const MAC_WORK = /\b(?:xcode|xcodebuild|xcrun|simctl|simulators?|ios|ipados|macos)\b/i;
 
 /** The agent that wrote `task` was not told it could run elsewhere, so what it names decides. */
-export const taskNamesThisMachine = (task: string) => LOCAL_REFERENCE.test(task);
-export const taskNeedsMac = (task: string) => MAC_WORK.test(task);
+const taskNamesThisMachine = (task: string) => LOCAL_REFERENCE.test(task);
+const taskNeedsMac = (task: string) => MAC_WORK.test(task);
 
 /** Picks the machine a subagent starts on, by the rule Auto uses for new threads. */
 export const make = Effect.gen(function* () {
