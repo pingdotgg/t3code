@@ -118,6 +118,7 @@ export function makeSubagentConversationArtifacts(input: {
   readonly providerTurnId: ProviderTurnId | null;
   readonly nativeItemRef: OrchestrationV2ProviderRef | null;
   readonly role: "user" | "assistant";
+  readonly phase?: "final_answer";
   readonly text: string;
   readonly workflowScript?: boolean;
   readonly ordinal: number;
@@ -179,6 +180,7 @@ export function makeSubagentConversationArtifacts(input: {
       : {
           ...base,
           type: "assistant_message",
+          ...(input.phase === undefined ? {} : { phase: input.phase }),
           streaming: false,
         };
   return { message, turnItem };

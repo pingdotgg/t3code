@@ -9175,6 +9175,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly senderThreadId?: ThreadId;
           readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
           readonly role: "user" | "assistant";
+          readonly phase?: "final_answer";
           readonly text: string;
           readonly workflowScript?: boolean;
           readonly ordinal: number;
@@ -9200,6 +9201,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               strength: "strong",
             },
             role: input.role,
+            ...(input.phase === undefined ? {} : { phase: input.phase }),
             text: input.text,
             ...(input.workflowScript === undefined ? {} : { workflowScript: input.workflowScript }),
             ordinal: input.ordinal,
@@ -10806,6 +10808,50 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
         });
 
+        // Brief mode puts the reply in this tool's input; the call's own row folds away with the work.
+        const emitDeliveredUserMessage = Effect.fnUntraced(function* (input: {
+          readonly target: ActiveClaudeTurnContext | ClaudeSubagentProjectionTarget | undefined;
+          readonly toolCall: ActiveClaudeToolCall;
+          readonly message: SDKMessage;
+          readonly toolResult: ClaudeToolResultContentBlock;
+          readonly at: DateTime.Utc;
+        }) {
+          const { target, toolCall, at } = input;
+          if (
+            target === undefined ||
+            toolCall.toolName !== "SendUserMessage" ||
+            isClaudeToolResultError(input.toolResult) ||
+            claudeToolNonExecutionKind(input.message, input.toolResult.tool_use_id) !== undefined
+          ) {
+            return;
+          }
+          const report = inputRecordValue(toolCall.input, "message");
+          if (typeof report !== "string" || report.trim().length === 0) return;
+          const nativeItemId = `${toolCall.nativeItemId}:message`;
+          if ("childThreadId" in target) {
+            yield* emitSubagentConversationMessage({
+              nativeItemId,
+              threadId: target.childThreadId,
+              rootNodeId: target.childRootNodeId,
+              role: "assistant",
+              phase: "final_answer",
+              text: report,
+              ordinal: target.nextOrdinal(),
+              now: at,
+            });
+            return;
+          }
+          yield* publishAssistantArtifacts({
+            context: target,
+            nativeItemId,
+            text: report,
+            status: "completed",
+            startedAt: at,
+            completedAt: at,
+            finalAnswer: true,
+          });
+        });
+
         const projectSubagentTranscriptLine = Effect.fnUntraced(function* (
           target: ClaudeSubagentProjectionTarget,
           line: unknown,
@@ -10853,6 +10899,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 field(line, "toolDenialKind") !== undefined &&
                 DateTime.toEpochMillis(at) >= target.stopRequestedAt,
             });
+            yield* emitDeliveredUserMessage({ target, toolCall, message: line, toolResult, at });
           }
           if (line.type !== "assistant") return false;
           yield* emitSubagentThinking(target, line, at);
@@ -14432,6 +14479,20 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 appOutput ??
                 (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output),
               completedAt: yield* DateTime.now,
+            });
+            const reportSubagent =
+              toolCall.runId === null && parentToolUseId !== null
+                ? yield* resolveSubagentByToolUseId(context, parentToolUseId)
+                : undefined;
+            yield* emitDeliveredUserMessage({
+              target:
+                toolCall.runId !== null
+                  ? context
+                  : reportSubagent && subagentProjectionTarget(reportSubagent),
+              toolCall,
+              message,
+              toolResult,
+              at: yield* DateTime.now,
             });
             // Subagents write to the session's shared task store, so their
             // task tools update the parent turn's list. Failed or never-run

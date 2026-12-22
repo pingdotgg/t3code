@@ -5181,16 +5181,54 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           { toolUseResult: { message: report } },
         ),
       );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id: "refused", name: "SendUserMessage", input: { message: "No" } }),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult({ toolUseId: "refused", content: "Refused", isError: true }),
+      );
+      yield* h.claude.emitAndWait(
+        F.taskStarted({ taskId: "child", toolUseId: "child-tool", taskType: "local_agent" }),
+      );
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "child-report", name: "SendUserMessage", input: { message: "Child report" } },
+          { parentToolUseId: "child-tool" },
+        ),
+      );
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: "child-report", content: "Message delivered to user." },
+          { parentToolUseId: "child-tool" },
+        ),
+      );
       yield* h.finishTurn("The full report is in the message above.");
+
+      const childReplies = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "assistant_message" && turnItem.threadId !== h.threadId
+            ? [[turnItem.text, turnItem.phase]]
+            : [],
+        );
+      assert.deepEqual(childReplies, [["Child report", "final_answer"]]);
 
       const replies = new Map(
         h.harness
           .eventsOf("turn_item.updated")
           .flatMap((e) =>
-            e.turnItem.type === "assistant_message" ? [[e.turnItem.id, e.turnItem.text]] : [],
+            e.turnItem.type === "assistant_message" && e.turnItem.threadId === h.threadId
+              ? [[e.turnItem.id, [e.turnItem.text, e.turnItem.phase]]]
+              : [],
           ),
       );
-      assert.deepEqual([...replies.values()], [report, "The full report is in the message above."]);
+      assert.deepEqual(
+        [...replies.values()],
+        [
+          [report, "final_answer"],
+          ["The full report is in the message above.", undefined],
+        ],
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
