@@ -44,6 +44,8 @@ export function gitHubReferenceAutolinks(
         kind: "commit",
       });
     } else if (mention) {
+      if (!mention.includes("/") && text.startsWith("[bot]", match.index + matched.length))
+        continue;
       const [organization, team] = mention.split("/");
       links.push({
         index: match.index,
