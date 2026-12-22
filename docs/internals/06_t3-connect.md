@@ -47,6 +47,13 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found
   address. The result is an ordinary renewable pairing the host lists and revokes, and the client
   marks the route `pairedOver: "t3-connect"` so a Connect sign-out or account switch removes it.
+- **Linked hosts also listen on private networks.** The tunnel already publishes the host's whole
+  HTTP surface, so while T3 Connect is on,
+  [`PrivateNetworkListener`](../../apps/server/src/environment/PrivateNetworkListener.ts) serves the
+  same port on this machine's LAN and tailnet addresses and nowhere else. The server's own host
+  stays loopback: session cookies, pairing URLs, and the auth policy follow that value, so widening
+  it instead would sign browsers out. An explicit `T3CODE_HOST` turns this off; `T3CODE_LAN=false`
+  does not, because every new service is installed with it.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
@@ -77,6 +84,16 @@ The relay matches a verified account address and binds approval to the host key 
 The displayed code helps the user identify the machine. It grants no access. The relay consumes
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
+
+Postgres caches verified address digests across Worker isolates for listing requests. A removed
+address can briefly show a request, so approve and reject always check Clerk again.
+
+A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
+uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests
+without storing the IP or identifying the same network across accounts. At capacity, a new
+request displaces the oldest pending request from the largest group, counting the arrival and
+breaking ties against its own group. This keeps one network from reserving every slot. Many
+distinct networks can still displace each other.
 
 ## T3 Chat plan cap link
 

@@ -34,6 +34,7 @@ import type { WorkflowAgents } from "./WorkflowAgents.ts";
 import {
   type SubjectInput,
   subjectReference,
+  plainForge,
   unavailable,
   WorkflowForge,
 } from "./WorkflowForge.ts";
@@ -1112,7 +1113,10 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       const store = yield* WorkflowStore.WorkflowStore;
       const keyValues = yield* KeyValues;
       const link = yield* EngineLink;
-      const forge = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+      // The body runs on the engine's fiber, which reads BigInts; its forge calls must not.
+      const forge = plainForge(
+        Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable),
+      );
       yield* Activity.make({
         name: "run/begin",
         execute: store.runStarted({
@@ -1182,6 +1186,7 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
                 }),
               ),
         ),
+        Effect.provideService(WorkflowForge, forge),
         Effect.provideService(
           RunContext,
           RunContext.of({

@@ -5,10 +5,14 @@ import {
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import {
+  formatComposerContextHref,
+  markdownLinkExclusionRanges,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -224,8 +228,6 @@ export interface SecretRequestSource {
   readonly invalidReferenceMessage: string;
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
-
 // Secret provider packages author this text in English; the same English, translatable here.
 const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
   [
@@ -246,16 +248,7 @@ const decodeConfigByKind = new Map(
   ]),
 );
 
-/** Empty unless the server accepts reference answers; providers this build cannot read are left out. */
-export function secretRequestSources(
-  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
-  providers: ServerSettings["secretProviders"],
-  resolve: M = mSource,
-): ReadonlyArray<SecretRequestSource> {
-  if (config?.secretRequestReferences !== true) return NO_SOURCES;
-  return configuredSecretSources(providers, resolve);
-}
-
+/** Providers this build cannot read are left out. */
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
   resolve: M = mSource,
@@ -500,6 +493,27 @@ export function detectPastedSecrets(text: string, formatted = text) {
   return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
 }
 
+/** A key name must work as an env var and must not itself look like a key. */
+export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
+  return taken.includes(name) ? "taken" : null;
+}
+
+/** `name`, or `name_2`, `name_3`… trimmed to stay within the 64 characters a reference allows. */
+export function uniquePastedSecretName(name: string, taken: ReadonlySet<string>) {
+  let candidate = name;
+  for (let index = 2; taken.has(candidate); index += 1) {
+    const suffix = `_${index}`;
+    candidate = name.slice(0, 64 - suffix.length) + suffix;
+  }
+  return candidate;
+}
+
+/** What `secrets.storePasted` saves: a typed key, or one read through a secret provider. */
+export type PastedSecretSource =
+  | { readonly value: string }
+  | { readonly reference: SecretReference };
+
 /** What the message carries in place of a stored key; the file path is all the agent needs. */
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
@@ -515,4 +529,53 @@ export function pastedSecretReferenceFiles(text: string) {
     start: match.index,
     end: match.index + match[0].length,
   }));
+}
+
+/**
+ * A sent message's display copy: each saved-key reference becomes a `secret` context link named
+ * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the path.
+ */
+export function linkPastedSecretReferences(text: string) {
+  const secrets = pastedSecretReferenceFiles(text);
+  if (secrets.length === 0) return { text, secrets };
+  const excluded = markdownLinkExclusionRanges(text);
+  let linked = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    if (excluded.some((range) => range.start <= start && start < range.end)) continue;
+    const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
+    linked = linked.slice(0, start) + `[${name}](${href})` + linked.slice(end);
+  }
+  return { text: linked, secrets };
+}
+
+// The shortest recognized key is longer than this, so typing never pays for detection.
+const PASTED_SECRET_MIN_INSERT = 20;
+
+/**
+ * The recognized keys one edit inserted, for editors that report a paste only as a text change.
+ * `start`/`end` bound the inserted text in `next`; `text` is what stays once the keys come out.
+ */
+export function pastedSecretsInEdit(previous: string, next: string) {
+  if (next.length < PASTED_SECRET_MIN_INSERT) return null;
+  let prefix = 0;
+  while (prefix < previous.length && previous[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < previous.length - prefix &&
+    suffix < next.length - prefix &&
+    previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // A replaced selection counts what was inserted, not how much the text grew.
+  if (next.length - suffix - prefix < PASTED_SECRET_MIN_INSERT) return null;
+  // Keys are whole tokens; an insert sharing letters with its neighbours must not lose them.
+  const word = (index: number) => index >= 0 && index < next.length && !/\s/u.test(next[index]!);
+  let start = prefix;
+  let end = next.length - suffix;
+  if (word(start)) while (word(start - 1)) start -= 1;
+  if (word(end - 1)) while (word(end)) end += 1;
+  const paste = detectPastedSecrets(next.slice(start, end));
+  return paste === null ? null : { start, end, ...paste };
 }

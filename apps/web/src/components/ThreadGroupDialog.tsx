@@ -3,6 +3,7 @@ import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -127,7 +128,7 @@ const visibleGroupMemberCountAtom = Atom.family((groupId: string) =>
 
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
-  const groups = useAtomValue(
+  const listedGroups = useAtomValue(
     request.kind === "add"
       ? environmentThreadShells.listedThreadGroupsAtom
       : EMPTY_THREAD_GROUPS_ATOM,
@@ -148,6 +149,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       : undefined,
   );
   const [busy, setBusy] = useState(false);
+  // A new group is in the list before the reply, but the dialog that makes it must not offer it.
+  const [groups, setOfferedGroups] = useState(listedGroups);
+  if (!busy && groups !== listedGroups) setOfferedGroups(listedGroups);
   // After a partial failure, retry only the threads that did not move: the moved ones no longer
   // match their snapshot group, so resending them would fail the server's membership check.
   const [pendingThreads, setPendingThreads] = useState(
@@ -155,10 +159,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   );
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
+  const groupName = threadGroupName(name);
   // Match only offered groups so typing a name cannot silently reopen a settled group.
   const namedGroup =
     request.kind === "add"
-      ? groups.find((g) => g.name.toLowerCase() === name.trim().toLowerCase())
+      ? groups.find((g) => g.name.toLowerCase() === groupName?.toLowerCase())
       : undefined;
 
   const apply = async (target: ThreadGroup | null) => {
@@ -182,11 +187,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const submit = () => {
     if (busy) return;
     if (removing) return void apply(null);
-    if (!name.trim() || icon === null) return;
+    if (groupName === null || icon === null) return;
     void apply(
       request.kind === "rename"
-        ? { id: request.group.id, name: name.trim(), ...(icon ? { icon } : {}) }
-        : (namedGroup ?? { id: randomUUID(), name: name.trim() }),
+        ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
+        : (namedGroup ?? { id: randomUUID(), name: groupName }),
     );
   };
   return (
@@ -236,7 +241,6 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : removing ? null : (
               <Input
                 aria-label={gt`Group name`}
-                dir="auto"
                 autoFocus
                 placeholder={gt`Group name`}
                 value={name}
@@ -250,7 +254,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   .filter(
                     (g) =>
                       request.threads.some((t) => t.group?.id !== g.id) &&
-                      g.name.toLowerCase().includes(name.trim().toLowerCase()),
+                      g.name.toLowerCase().includes((groupName ?? "").toLowerCase()),
                   )
                   .map((g) => (
                     <button
@@ -276,7 +280,10 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={busy || (!removing && (!name.trim() || icon === null))}>
+            <Button
+              type="submit"
+              disabled={busy || (!removing && (groupName === null || icon === null))}
+            >
               {removing
                 ? title
                 : request.kind === "rename"
