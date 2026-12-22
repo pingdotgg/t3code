@@ -691,6 +691,10 @@ export const revalidateOnMount =
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
 
+/** Reading with no failure to show. A retry after a failure is `waiting` too, but keeps its error. */
+export const isAwaitingAnswer = <A, E>(result: AsyncResult.AsyncResult<A, E>): boolean =>
+  result.waiting && !AsyncResult.isFailure(result);
+
 const connectionAtomsByRuntime = new WeakMap<
   object,
   (
