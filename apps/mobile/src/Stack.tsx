@@ -1035,3 +1035,4 @@ const navigationPathConfig = {
 declare module "@react-navigation/native" {
   interface RootNavigator extends RootStackType {}
 }
+

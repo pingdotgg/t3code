@@ -145,3 +145,4 @@ export function normalizeThreadSearchQuery(query: string): string {
   end = graphemeCutIndex(characters, end);
   return trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
 }
+
