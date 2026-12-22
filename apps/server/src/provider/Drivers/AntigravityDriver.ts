@@ -67,6 +67,7 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
@@ -676,7 +677,7 @@ export const AntigravityDriver: ProviderDriver<
               ? new ProviderSetupError({
                   instanceId,
                   operation: "start",
-                  detail: cause.cause.message,
+                  detail: ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
                   cause,
                 })
               : cause,

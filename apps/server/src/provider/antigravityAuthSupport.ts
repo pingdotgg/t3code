@@ -168,13 +168,16 @@ function authSupportError(detail: string, cause?: unknown) {
 const AntigravityHelperResourceCode = Schema.Literals(["EAGAIN", "EMFILE", "ENFILE", "ENOMEM"]);
 const isHelperResourceFailure = Schema.is(Schema.Struct({ code: AntigravityHelperResourceCode }));
 
+export const ANTIGRAVITY_HELPER_RESOURCE_MESSAGE =
+  "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.";
+
 /** The OS had no process, file or memory capacity to launch the browser helper. */
 export class AntigravityHelperResourceError extends Schema.TaggedError<AntigravityHelperResourceError>()(
   "AntigravityHelperResourceError",
   { code: AntigravityHelperResourceCode, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return "Antigravity's helper process could not start because system resources are temporarily unavailable. Try again shortly.";
+    return ANTIGRAVITY_HELPER_RESOURCE_MESSAGE;
   }
 }
 
@@ -701,8 +704,10 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
       .pipe(
         Effect.mapError((cause) => {
           if (!isHelperResourceFailure(cause.cause)) return cause;
-          const error = new AntigravityHelperResourceError({ code: cause.cause.code, cause });
-          return authSupportError(error.message, error);
+          return authSupportError(
+            ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
+            new AntigravityHelperResourceError({ code: cause.cause.code, cause }),
+          );
         }),
       );
     const [stdout, stderr, exitCode] = yield* Effect.all(
