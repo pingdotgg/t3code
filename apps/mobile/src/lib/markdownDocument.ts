@@ -459,11 +459,75 @@ export function markdownHasHtml(markdown: string): boolean {
   return holdsHtml(parse(markdown));
 }
 
+function listItemContinuationPrefix(source: string, offset: number): string {
+  let lineStart = offset;
+  while (lineStart > 0 && source[lineStart - 1] !== "\n" && source[lineStart - 1] !== "\r") {
+    lineStart -= 1;
+  }
+  let prefix = "";
+  let col = 0;
+  const line = source.slice(lineStart, offset);
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === ">") {
+      prefix += "> ";
+      col += 1;
+      if (line[i + 1] === " ") {
+        i += 1;
+        col += 1;
+      } else if (line[i + 1] === "\t") {
+        const tabWidth = 4 - (col % 4);
+        prefix += " ".repeat(tabWidth - 1);
+        col += tabWidth;
+        i += 1;
+      }
+    } else if (ch === "\t") {
+      const tabWidth = 4 - (col % 4);
+      prefix += " ".repeat(tabWidth);
+      col += tabWidth;
+    } else {
+      prefix += " ";
+      col += 1;
+    }
+  }
+  const match = /^([-+*]|\d{1,9}[.)])([ \t]*)/.exec(source.slice(offset));
+  if (!match) return prefix;
+  const marker = match[1]!;
+  const after = match[2]!;
+  col += marker.length;
+  let spacesWidth = 0;
+  for (const ch of after) {
+    const step = ch === "\t" ? 4 - (col % 4) : 1;
+    spacesWidth += step;
+    col += step;
+  }
+  const nextChar = source[offset + match[0].length];
+  const emptyOrCode =
+    nextChar === undefined || nextChar === "\n" || nextChar === "\r" || spacesWidth >= 5;
+  const indent = marker.length + (emptyOrCode ? 1 : Math.max(1, spacesWidth));
+  return prefix + " ".repeat(indent);
+}
+
+function prefixContainerLines(content: string, containerPrefix: string): string {
+  if (!containerPrefix || !/[\r\n]/.test(content)) return content;
+  const blankPrefix = containerPrefix.trimEnd();
+  const lines = content.split(/(\r\n|\r|\n)/);
+  for (let i = 2; i < lines.length; i += 2) {
+    lines[i] = lines[i] ? `${containerPrefix}${lines[i]}` : blankPrefix;
+  }
+  return lines.join("");
+}
+
 export function markdownWithHtml(markdown: string): string {
   if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
-  const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
+  const visit = (
+    node: MarkdownNode,
+    inTableCell: boolean,
+    inLink: boolean,
+    containerPrefix: string,
+  ) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     const children: readonly MarkdownNode[] = node.children;
@@ -489,7 +553,12 @@ export function markdownWithHtml(markdown: string): string {
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
     const canInlineHeading = node.type === "paragraph" && !inTableCell && !inLink;
+    const blockBreak = containerPrefix
+      ? `\n${containerPrefix.trimEnd()}\n${containerPrefix}`
+      : "\n\n";
+    const quoteCount = containerPrefix ? (containerPrefix.match(/>/g)?.length ?? 0) : 0;
     const nodeStart = node.position?.start.offset ?? 0;
+    const nodeEnd = node.position?.end.offset ?? source.length;
     let openHeading:
       | {
           readonly level: number;
@@ -498,17 +567,39 @@ export function markdownWithHtml(markdown: string): string {
           readonly editIndex: number;
         }
       | undefined;
-    const closeInlineHeading = (closeStart: number, closeEnd: number, closingBreak: string) => {
+    const closeInlineHeading = (closeStart: number, closeEnd: number, hasTrailing: boolean) => {
       if (!openHeading) return;
       const bodyEdits = edits.splice(openHeading.editIndex);
       const body = headingBody(
         sliceWithEdits(source, openHeading.bodyStart, closeStart, bodyEdits),
       );
-      const leadingBreak = openHeading.start > nodeStart ? "\n\n" : "";
+      const leadingBreak = openHeading.start > nodeStart ? blockBreak : "";
+      const closingBreak = hasTrailing ? blockBreak : "";
       const content = body
         ? `${leadingBreak}${"#".repeat(openHeading.level)} ${body}${closingBreak}`
         : leadingBreak;
-      edits.push({ start: openHeading.start, end: closeEnd, content });
+      let end = closeEnd;
+      if (hasTrailing && content.endsWith(blockBreak)) {
+        end += /^[ \t]*/.exec(source.slice(end, nodeEnd))![0].length;
+        if (containerPrefix) {
+          const br = /^(?:\r\n|\r|\n)/.exec(source.slice(end, nodeEnd));
+          if (br) {
+            const nextLine = source.slice(end + br[0].length, nodeEnd);
+            const hasPrefix =
+              quoteCount > 0
+                ? new RegExp(`^(?:[ \\t]*>){${quoteCount}}`).test(nextLine)
+                : nextLine.startsWith(containerPrefix);
+            if (!hasPrefix) {
+              const strip =
+                quoteCount > 0
+                  ? /^(?:[ \t]*>)*[ \t]*/.exec(nextLine)![0]
+                  : /^[ \t]*/.exec(nextLine)![0];
+              end += br[0].length + strip.length;
+            }
+          }
+        }
+      }
+      edits.push({ start: openHeading.start, end, content });
       openHeading = undefined;
     };
     for (let index = 0; index < children.length; index += 1) {
@@ -526,7 +617,19 @@ export function markdownWithHtml(markdown: string): string {
       }
       if (child.type !== "html") {
         if (anchors) anchors.lineEnd = child.type === "break";
-        visit(child, inTableCell, linkLabel);
+        let childPrefix = containerPrefix;
+        if (child.type === "blockquote") {
+          childPrefix = `${containerPrefix}> `;
+        } else if (child.type === "listItem") {
+          const itemStart = child.position?.start.offset;
+          childPrefix =
+            itemStart !== undefined
+              ? listItemContinuationPrefix(source, itemStart)
+              : `${containerPrefix}  `;
+        } else if (child.type === "footnoteDefinition") {
+          childPrefix = `${containerPrefix}    `;
+        }
+        visit(child, inTableCell, linkLabel, childPrefix);
         continue;
       }
       const tags = childTags.get(child);
@@ -540,7 +643,7 @@ export function markdownWithHtml(markdown: string): string {
         const rawTag = tags[0]![0];
         const headingOpen = !/\/\s*>$/.test(rawTag) ? /^<h([1-6])(?=[\s/>])/i.exec(rawTag) : null;
         if (headingOpen) {
-          closeInlineHeading(start, start, "\n\n");
+          closeInlineHeading(start, start, false);
           openHeading = {
             level: Number(headingOpen[1]),
             start,
@@ -550,12 +653,12 @@ export function markdownWithHtml(markdown: string): string {
           continue;
         }
         if (openHeading && /^<\/h[1-6][\s>]/i.test(rawTag)) {
-          closeInlineHeading(start, end, index < children.length - 1 ? "\n\n" : "");
+          closeInlineHeading(start, end, index < children.length - 1);
           continue;
         }
       }
       const following = end === undefined ? undefined : { text: source, index: end };
-      const content = markdownHtmlContent(child.value, {
+      const rawContent = markdownHtmlContent(child.value, {
         anchors,
         ruby,
         inTableCell,
@@ -563,6 +666,7 @@ export function markdownWithHtml(markdown: string): string {
         following,
         tags,
       });
+      const content = !phrasing ? prefixContainerLines(rawContent, containerPrefix) : rawContent;
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
@@ -570,11 +674,10 @@ export function markdownWithHtml(markdown: string): string {
       edits.push({ start, end, content });
     }
     if (openHeading) {
-      const nodeEnd = node.position?.end.offset;
-      if (nodeEnd !== undefined) closeInlineHeading(nodeEnd, nodeEnd, "");
+      if (node.position?.end.offset !== undefined) closeInlineHeading(nodeEnd, nodeEnd, false);
     }
   };
-  visit(parse(markdown), false, false);
+  visit(parse(markdown), false, false, "");
   return applyMarkdownEdits(markdown, edits);
 }
 

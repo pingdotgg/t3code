@@ -10,6 +10,7 @@ import { MarkdownImageAlignContext } from "../features/threads/ThreadMarkdownIma
 import { useGT } from "gt-react-native";
 import {
   isValidElement,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -325,10 +326,37 @@ function sliceSegmentHighlights(
   });
 }
 
-function pruneStaleOffsets(map: Map<number, unknown>, activeOffsets: ReadonlySet<number>) {
+function pruneStaleOffsets(map: Map<number, unknown>, activeOffsets: ReadonlySet<number>): boolean {
+  let removed = false;
   for (const key of map.keys()) {
-    if (!activeOffsets.has(key)) map.delete(key);
+    if (!activeOffsets.has(key)) {
+      map.delete(key);
+      removed = true;
+    }
   }
+  return removed;
+}
+
+function collectHighlightLayout(
+  segments: ReadonlyArray<AlignmentSegment>,
+  segmentHighlights: ReadonlyArray<SegmentHighlights>,
+  segmentRects: ReadonlyMap<number, ReadonlyArray<HighlightRect>>,
+  segmentLayouts: ReadonlyMap<number, { readonly x: number; readonly y: number }>,
+): HighlightLayoutEvent {
+  const highlights: HighlightRect[] = [];
+  segments.forEach((segment, index) => {
+    if (segmentHighlights[index]!.highlights.length === 0) return;
+    const rects = segmentRects.get(segment.sourceOffset);
+    if (!rects?.length) return;
+    const layout = segmentLayouts.get(segment.sourceOffset);
+    const dx = layout?.x ?? 0;
+    const dy = layout?.y ?? 0;
+    for (const rect of rects) {
+      highlights.push({ ...rect, x: rect.x + dx, y: rect.y + dy });
+    }
+  });
+  highlights.sort((a, b) => a.index - b.index);
+  return { highlights };
 }
 
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
@@ -342,7 +370,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
 function SegmentedEnrichedMarkdownText(
   props: SelectableMarkdownTextProps & { readonly segments: ReadonlyArray<AlignmentSegment> },
 ) {
-  const { segments, ...blockProps } = props;
+  const { segments, highlights, onRenderedTextChange, onHighlightLayout, ...blockProps } = props;
   const definitions = useMemo(() => markdownReferenceDefinitions(props.markdown), [props.markdown]);
   const taskOffsets = useMemo(
     () => (props.onTaskListItemPress ? segmentTaskOffsets(segments) : undefined),
@@ -350,10 +378,11 @@ function SegmentedEnrichedMarkdownText(
   );
 
   const trackRenderedText =
-    props.onRenderedTextChange !== undefined ||
-    props.highlights !== undefined ||
+    onRenderedTextChange !== undefined ||
+    highlights !== undefined ||
     props.onTextPress !== undefined;
   const renderedRef = useRef<Map<number, RenderedTextChangeEvent>>(new Map());
+  const lastOffsetsRef = useRef<ReadonlyMap<number, SegmentTextRange>>(new Map());
   const segmentLayoutsRef = useRef<Map<number, { readonly x: number; readonly y: number }>>(
     new Map(),
   );
@@ -363,27 +392,61 @@ function SegmentedEnrichedMarkdownText(
   );
 
   const segmentHighlights = useMemo(
-    () => sliceSegmentHighlights(segments, segmentOffsets, props.highlights),
-    [segments, segmentOffsets, props.highlights],
+    () => sliceSegmentHighlights(segments, segmentOffsets, highlights),
+    [segments, segmentOffsets, highlights],
   );
 
   const emitHighlightLayout = () => {
-    if (!props.onHighlightLayout) return;
-    const highlights: HighlightRect[] = [];
-    segments.forEach((segment, index) => {
-      if (segmentHighlights[index]!.highlights.length === 0) return;
-      const rects = segmentRectsRef.current.get(segment.sourceOffset);
-      if (!rects?.length) return;
-      const layout = segmentLayoutsRef.current.get(segment.sourceOffset);
-      const dx = layout?.x ?? 0;
-      const dy = layout?.y ?? 0;
-      for (const rect of rects) {
-        highlights.push({ ...rect, x: rect.x + dx, y: rect.y + dy });
-      }
-    });
-    highlights.sort((a, b) => a.index - b.index);
-    props.onHighlightLayout({ highlights });
+    if (!onHighlightLayout) return;
+    onHighlightLayout(
+      collectHighlightLayout(
+        segments,
+        segmentHighlights,
+        segmentRectsRef.current,
+        segmentLayoutsRef.current,
+      ),
+    );
   };
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- unchanged native blocks do not re-emit rendered text when sibling segments unmount
+  useEffect(() => {
+    const activeOffsets = new Set(segments.map((segment) => segment.sourceOffset));
+    const prunedRendered = pruneStaleOffsets(renderedRef.current, activeOffsets);
+    pruneStaleOffsets(segmentLayoutsRef.current, activeOffsets);
+    const prunedRects = pruneStaleOffsets(segmentRectsRef.current, activeOffsets);
+    if (!prunedRendered && !prunedRects) return;
+    let nextOffsets = lastOffsetsRef.current;
+    if (prunedRendered && trackRenderedText) {
+      const aggregated = aggregateRenderedSegments(segments, renderedRef.current);
+      if (!sameSegmentOffsets(lastOffsetsRef.current, aggregated.offsets)) {
+        lastOffsetsRef.current = aggregated.offsets;
+        nextOffsets = aggregated.offsets;
+        setSegmentOffsets(aggregated.offsets);
+        onRenderedTextChange?.(aggregated.event);
+      }
+    }
+    if (prunedRects && onHighlightLayout) {
+      const nextHighlights = sliceSegmentHighlights(segments, nextOffsets, highlights);
+      onHighlightLayout(
+        collectHighlightLayout(
+          segments,
+          nextHighlights,
+          segmentRectsRef.current,
+          segmentLayoutsRef.current,
+        ),
+      );
+    }
+  }, [
+    segments,
+    trackRenderedText,
+    highlights,
+    onRenderedTextChange,
+    onHighlightLayout,
+    renderedRef,
+    segmentLayoutsRef,
+    segmentRectsRef,
+    lastOffsetsRef,
+  ]);
 
   const handleRenderedTextChange = (sourceOffset: number, event: RenderedTextChangeEvent) => {
     renderedRef.current.set(sourceOffset, event);
@@ -392,10 +455,11 @@ function SegmentedEnrichedMarkdownText(
     pruneStaleOffsets(segmentLayoutsRef.current, activeOffsets);
     pruneStaleOffsets(segmentRectsRef.current, activeOffsets);
     const aggregated = aggregateRenderedSegments(segments, renderedRef.current);
+    lastOffsetsRef.current = aggregated.offsets;
     setSegmentOffsets((prev) =>
       sameSegmentOffsets(prev, aggregated.offsets) ? prev : aggregated.offsets,
     );
-    props.onRenderedTextChange?.(aggregated.event);
+    onRenderedTextChange?.(aggregated.event);
   };
 
   const handleTextPress = (sourceOffset: number, tap: TextPressEvent) => {
