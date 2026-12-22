@@ -141,6 +141,13 @@ export function SettingsLabsRouteScreen() {
           description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <MachineBetaSection
+          title={gt`Delete old tool calls`}
+          icon="trash"
+          capability="deleteOldToolCalls"
+          setting="deleteOldToolCalls"
+          description={gt`Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.`}
+        />
+        <MachineBetaSection
           title={gt`Background compaction`}
           icon="arrow.down.right.and.arrow.up.left"
           setting="backgroundCompactionEnabled"
@@ -365,6 +372,7 @@ export function NewThreadSettingsSection() {
 
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
   | "mcpGatewayEnabled";
@@ -379,7 +387,7 @@ function MachineBetaSection({
 }: {
   readonly title: string;
   readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
-  readonly capability?: "fastWorktreeCheckout" | "threadGroups";
+  readonly capability?: "fastWorktreeCheckout" | "deleteOldToolCalls" | "threadGroups";
   readonly setting: MachineBetaSetting;
   readonly description: string;
 }) {

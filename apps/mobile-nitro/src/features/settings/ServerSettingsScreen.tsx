@@ -1,7 +1,6 @@
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
-  oldStepCleanupChoice,
   projectToolApprovals,
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
@@ -587,11 +586,6 @@ export function ServerSettingsScreen() {
     (projectSelected &&
       !PROJECT_SCOPED_SERVER_SETTING_KEYS.includes(key as ProjectScopedServerSettingKey));
 
-  const deletesOldSteps = oldStepCleanupChoice(
-    displayTargets.map((target) => target.environment.serverConfig),
-  );
-  const cleanupManaged = managedSettingReason(displayTargets, ["storageCleanup.deleteOldSteps"], m);
-
   const managedOrganizations = [
     ...new Set(
       displayTargets.flatMap((target) => {
@@ -965,33 +959,6 @@ export function ServerSettingsScreen() {
             toggle={toggle}
             onOpenEnvironment={(environmentId) => navigation.push("Environment", { environmentId })}
             targets={selectedTargets}
-            storage={
-              !projectSelected && deletesOldSteps !== undefined ? (
-                <GroupedSection
-                  title={
-                    deletesOldSteps === null
-                      ? `${m(msg("Storage"))} · ${m(msg("Mixed"))}`
-                      : m(msg("Storage"))
-                  }
-                >
-                  <ToggleRow
-                    title={m(msg("Delete old tool calls"))}
-                    description={
-                      cleanupManaged ??
-                      m(
-                        msg(
-                          "Runs only when the database is over 1 GiB. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
-                        ),
-                      )
-                    }
-                    // Mixed shows on, so one tap stops the deletion on every machine.
-                    value={deletesOldSteps !== false}
-                    disabled={!canWrite || pending || cleanupManaged !== undefined}
-                    onChange={(deleteOldSteps) => write({ storageCleanup: { deleteOldSteps } })}
-                  />
-                </GroupedSection>
-              ) : null
-            }
           />
         ) : null}
 
@@ -1006,7 +973,6 @@ const footerOf = (footer: string | undefined) => (footer === undefined ? {} : { 
 function MaintenanceSections(props: {
   readonly projectSelected: boolean;
   readonly targets: ReadonlyArray<SettingsTarget>;
-  readonly storage: ReactNode;
   readonly toggle: (
     key:
       | "enableProviderUpdateChecks"
@@ -1064,7 +1030,6 @@ function MaintenanceSections(props: {
           ),
         )}
       </GroupedSection>
-      {props.storage}
       {feedback.map((entry) => (
         <AgentFeedbackSection
           key={`feedback:${entry.environmentId}`}

@@ -915,27 +915,14 @@ export function StorageCleanupSections() {
     targets.some(
       (target) => target.settings.storageCleanup.logsAfterDays !== settings.logsAfterDays,
     );
-  const deletesOldSteps = connectedEnvironments.every(
-    (environment) => environment.serverConfig?.environment.capabilities.oldStepCleanup === true,
-  );
-  const stepsMixed =
-    targets.length > 1 &&
-    targets.some(
-      (target) => target.settings.storageCleanup.deleteOldSteps !== settings.deleteOldSteps,
-    );
   const settledArtifactsStatus = useDebouncedValue(`${targetIdsKey}:${artifactsMixed}`, 300);
   const settledLogsStatus = useDebouncedValue(`${targetIdsKey}:${logsMixed}`, 300);
-  const settledStepsStatus = useDebouncedValue(`${targetIdsKey}:${stepsMixed}`, 300);
   const artifactsStatus =
     targets.length > 1 && settledArtifactsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
   const logsStatus =
     targets.length > 1 && settledLogsStatus === `${targetIdsKey}:true`
-      ? gt`Mixed across selected machines`
-      : undefined;
-  const stepsStatus =
-    targets.length > 1 && settledStepsStatus === `${targetIdsKey}:true`
       ? gt`Mixed across selected machines`
       : undefined;
   if (scope.kind === "project" || scope.kind === "checkout") return null;
@@ -998,24 +985,6 @@ export function StorageCleanupSections() {
             }
           />
         </AnimatedHeight>
-        {deletesOldSteps && (
-          <AnimatedHeight>
-            <SettingsRow
-              title={gt`Delete old tool calls`}
-              status={stepsStatus}
-              managedPaths={["storageCleanup.deleteOldSteps"]}
-              description={gt`Runs only when the database is over 1 GiB. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.`}
-              serverScoped
-              control={
-                <Switch
-                  aria-label={gt`Delete old tool calls`}
-                  checked={settings.deleteOldSteps}
-                  onCheckedChange={(deleteOldSteps) => update({ deleteOldSteps }, {})}
-                />
-              }
-            />
-          </AnimatedHeight>
-        )}
       </SettingsSection>
       <CleanupSection />
       {databaseStorageNotice}

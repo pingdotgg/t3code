@@ -176,11 +176,9 @@ const make = Effect.gen(function* () {
     });
     const events = yield* maintenance.pruneEventStore(betweenPages);
     const { databaseBytes, reclaimableBytes } = yield* readPages;
-    const { storageCleanup } = yield* settings.getSettings;
+    const { deleteOldToolCalls } = yield* settings.getSettings;
     const steps = yield* maintenance.pruneSteps({
-      expire:
-        storageCleanup.deleteOldSteps &&
-        databaseBytes - reclaimableBytes >= MIN_BYTES_TO_EXPIRE_STEPS,
+      expire: deleteOldToolCalls && databaseBytes - reclaimableBytes >= MIN_BYTES_TO_EXPIRE_STEPS,
       betweenPages,
     });
     const result = { ...events, ...steps };

@@ -38,6 +38,7 @@ interface LabsEnvironment {
 
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
   | "mcpGatewayEnabled";
@@ -162,6 +163,9 @@ function LabsSettings() {
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
+  const oldToolCalls = environments.filter(
+    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
+  );
   return (
     <SettingsPage>
       <GroupedSection
@@ -222,6 +226,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="fastWorktreeCheckout"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {oldToolCalls.length === 0 ? null : (
+        <GroupedSection
+          key="old-tool-calls"
+          title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
+          footer={m(
+            msg(
+              "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
+            ),
+          )}
+        >
+          {oldToolCalls.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="deleteOldToolCalls"
             />
           ))}
         </GroupedSection>
