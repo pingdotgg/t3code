@@ -32,7 +32,7 @@ const engines = {
   },
 };
 
-export function isOfficeExtension(extension: string): extension is keyof typeof engines {
+function isOfficeExtension(extension: string): extension is keyof typeof engines {
   return Object.hasOwn(engines, extension);
 }
 
@@ -49,7 +49,8 @@ async function assertExpandedSize(path: string) {
   }
 }
 
-export async function extractOfficeText(path: string, extension: keyof typeof engines) {
+export async function extractOfficeText(path: string, extension: string) {
+  if (!isOfficeExtension(extension)) throw new Error("Unsupported document type");
   await assertExpandedSize(path);
   const { markdown, truncated, diagnostics } = await engines[extension](
     await NodeFSP.readFile(path),
