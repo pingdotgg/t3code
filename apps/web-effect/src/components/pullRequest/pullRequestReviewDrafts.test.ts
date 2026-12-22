@@ -119,7 +119,81 @@ it.effect("a pull request opened with apps/web's unsent review shows it, and sav
         ...appsWebReviewDrafts.state,
         drafts: { [otherKey]: appsWebReviewDrafts.state.drafts[otherKey] },
         summaries: { [otherKey]: "Other summary", [appsWebKey]: "Ship it" },
+        // The comment neither app reads is set aside, not erased, as apps/web keeps it.
+        unrestored: [{ drafts: { [appsWebKey]: [{ id: "broken", path: "", body: 1 }] } }],
       },
     });
+  }),
+);
+
+const unreadableSummary = JSON.stringify({
+  state: { drafts: {}, summaries: { "review-a": { text: "unsent" } }, commentBodies: {} },
+  version: 0,
+});
+const malformedCollection = JSON.stringify({
+  state: { drafts: null, summaries: { "review-a": "Summary A" }, commentBodies: {} },
+  version: 0,
+});
+const otherVersion = JSON.stringify({ state: { reviews: [] }, version: 2 });
+
+it.effect.each([
+  {
+    name: "keeps a summary it could not read when that pull request is edited",
+    stored: unreadableSummary,
+    edit: "review-a",
+    saved: {
+      state: {
+        drafts: {},
+        summaries: { "review-a": "Summary B" },
+        commentBodies: {},
+        unrestored: [{ summaries: { "review-a": { text: "unsent" } } }],
+      },
+      version: 0,
+    },
+  },
+  {
+    name: "keeps the drafts beside a collection it could not read",
+    stored: malformedCollection,
+    edit: "review-b",
+    saved: {
+      state: {
+        drafts: {},
+        summaries: { "review-a": "Summary A", "review-b": "Summary B" },
+        commentBodies: {},
+        unrestored: [{ drafts: null }],
+      },
+      version: 0,
+    },
+  },
+  {
+    name: "writes back a value of another version",
+    stored: otherVersion,
+    edit: "review-b",
+    saved: {
+      state: { summaries: { "review-b": "Summary B" }, unrestored: [otherVersion] },
+      version: 0,
+    },
+  },
+])("saving a review summary $name, as apps/web (#62172)", ({ stored, edit, saved }) =>
+  Effect.gen(function* () {
+    const { storage, values } = memoryStorage({ [APPS_WEB_KEY]: stored });
+    vi.stubGlobal("window", { localStorage: storage, addEventListener: () => undefined });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        vi.unstubAllGlobals();
+        vi.resetModules();
+      }),
+    );
+    // A fresh module each time, so the drafts are read from this storage.
+    const save = Effect.gen(function* () {
+      vi.resetModules();
+      const drafts = yield* Effect.promise(() => import("./pullRequestReviewDrafts.ts"));
+      yield* drafts.SavePullRequestReviewSummary.make({ key: edit, body: "Summary B" }).effect;
+    });
+    yield* save;
+    assert.deepStrictEqual(JSON.parse(values.get(APPS_WEB_KEY) ?? "null"), saved);
+    // Saving again keeps what was set aside once, not twice.
+    yield* save;
+    assert.deepStrictEqual(JSON.parse(values.get(APPS_WEB_KEY) ?? "null"), saved);
   }),
 );
