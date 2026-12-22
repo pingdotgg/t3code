@@ -8042,7 +8042,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const resolveDiscoveryRoot = Effect.fnUntraced(function* (cwd: string) {
     const layout = yield* resolveRepositoryPathsUncached(cwd);
-    if (layout === null || layout.worktreeRoot !== null) return layout?.worktreeRoot ?? null;
+    if (layout === null) {
+      // Git also says "not a repository" when it cannot open one. A `.git` that is still there
+      // is a repository it failed to read, not an absent one.
+      if (
+        !(yield* fileSystem.exists(path.join(cwd, ".git")).pipe(Effect.orElseSucceed(() => true)))
+      )
+        return null;
+      return yield* new GitCommandError({
+        operation: "GitVcsDriver.review.repositories.root",
+        command: "git rev-parse",
+        cwd,
+        detail: "Git could not open the repository.",
+      });
+    }
+    if (layout.worktreeRoot !== null) return layout.worktreeRoot;
     // The layout fallback also returns a null root when Git could read only the common dir.
     // Confirm a bare repository before treating a failed worktree lookup as absence.
     const operation = "GitVcsDriver.review.repositories.root";

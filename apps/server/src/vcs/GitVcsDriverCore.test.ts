@@ -3240,6 +3240,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       "failed stat",
       "failed .git probe",
       "failed branch read",
+      "failed gitfile target",
       "detached HEAD",
       "invalid child manifest",
       ...(symlinksSupported ? (["symlinked child manifest"] as const) : []),
@@ -3268,6 +3269,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               );
             }
             if (scenario === "detached HEAD") yield* git(auth, ["switch", "--detach"]);
+            if (scenario === "failed gitfile target") {
+              yield* fs.rename(
+                NodePath.join(cwd, ".git/modules/auth/HEAD"),
+                NodePath.join(cwd, ".git/modules/auth/HEAD.unreadable"),
+              );
+            }
             if (scenario === "conflicted gitlink") {
               const sha = yield* git(remote, ["rev-parse", "HEAD"]);
               yield* gitWithStdin(
@@ -3361,6 +3368,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             if (scenario === "failed worktree root probe") {
               const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
               assert.equal(error.exitCode, 1);
+            }
+            if (scenario === "failed gitfile target") {
+              const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
+              assert.equal(error.detail, "Git could not open the repository.");
             }
             if (scenario === "failed branch read") {
               const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
