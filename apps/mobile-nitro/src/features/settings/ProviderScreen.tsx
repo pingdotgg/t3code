@@ -42,6 +42,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -55,7 +56,12 @@ import { useTheme } from "../../ui/theme.ts";
 import { confirm, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock, ToggleRow } from "./controls.tsx";
 import { type SettingsTarget, useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { ProviderEditorScope } from "./providerEditor.ts";
+import {
+  dropHeldProviderDraft,
+  holdProviderDraft,
+  ProviderEditorScope,
+  readHeldProviderDraft,
+} from "./providerEditor.ts";
 import {
   footerOf,
   providerConfigSections,
@@ -72,23 +78,36 @@ export function ProviderScreen() {
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   // Held here so a dropped connection, which replaces the page below, keeps what was typed.
-  const [draft, setDraft] = useState(EMPTY_PROVIDER_DRAFT);
-  const guarded = hasProviderDraft(draft);
+  const [draft, setDraft] = useState(
+    () => readHeldProviderDraft(environmentId, instanceId) ?? EMPTY_PROVIDER_DRAFT,
+  );
+  useLayoutEffect(
+    () => dropHeldProviderDraft(environmentId, instanceId),
+    [environmentId, instanceId],
+  );
   const leavingRef = useRef(false);
   useLayoutEffect(() => {
-    if (!guarded) return;
+    if (!hasProviderDraft(draft)) return;
     return navigation.addListener("beforeRemove", (event) => {
       if (leavingRef.current) return;
-      event.preventDefault();
       const { action } = event.data;
+      // UIKit reports Back and the back swipe only once the page is gone, and putting it back while
+      // the alert opens can fail. So that page closes, and Keep editing opens it again.
+      const closed = Platform.OS === "ios" && action.type === "POP";
+      if (!closed) event.preventDefault();
       void showAlert(m(msg("Discard changes?")), m(msg("Your unsaved changes will be lost.")), [
         { title: m(msg("Keep editing")), style: "cancel" },
         { title: m(msg("Discard changes")), style: "destructive" },
       ]).then((choice) => {
-        if (choice === 1) navigation.dispatch(action);
+        if (choice === 1) {
+          if (!closed) navigation.dispatch(action);
+        } else if (closed) {
+          holdProviderDraft(environmentId, instanceId, draft);
+          navigation.push("Provider", { environmentId, instanceId });
+        }
       });
     });
-  }, [guarded, navigation, m]);
+  }, [draft, navigation, m, environmentId, instanceId]);
   if (presentation === null) {
     return (
       <ProviderPage>
@@ -464,6 +483,12 @@ function ProviderDetail(props: {
   );
 }
 
+const SWATCHES_PER_ROW = 6;
+const SWATCH_ROWS = Array.from(
+  { length: Math.ceil(ProjectIconColor.literals.length / SWATCHES_PER_ROW) },
+  (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
+);
+
 function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
@@ -478,46 +503,58 @@ function AccentSwatches(props: {
         {m(msg("Accent color"))}
       </Text>
       <View
-        layout={{ flexDirection: "row", flexWrap: "wrap", marginLeft: -6, marginRight: -6 }}
+        layout={{ marginLeft: -6, marginRight: -6, maxWidth: 336 }}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
-        {ProjectIconColor.literals.map((name) => {
-          const color = PROJECT_ICON_COLORS[name];
-          const selected = current === color;
-          const title = m(groupIconColorLabels[name]);
-          return (
-            <View
-              key={name}
-              layout={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}
-            >
-              <View
-                layout={{
-                  width: 32,
-                  height: 32,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  borderWidth: selected ? 2 : 0,
-                }}
-                style={{ borderColor: color, cornerRadius: 16 }}
-              >
+        {SWATCH_ROWS.map((names) => (
+          <View key={names[0]} layout={{ flexDirection: "row", justifyContent: "space-between" }}>
+            {names.map((name) => {
+              const color = PROJECT_ICON_COLORS[name];
+              const selected = current === color;
+              const title = m(groupIconColorLabels[name]);
+              return (
                 <View
-                  layout={{ width: 24, height: 24 }}
-                  style={{ background: color, cornerRadius: 12 }}
-                />
-              </View>
-              {props.disabled ? null : (
-                <MenuOverlay
-                  items={[]}
-                  onSelect={() => {}}
-                  onPress={() => void props.onPick(color)}
-                  accessibilityTitle={
-                    selected ? m(msg`${{ title }} (selected)`) : m(msg`${{ title }} (not selected)`)
-                  }
-                />
-              )}
-            </View>
-          );
-        })}
+                  key={name}
+                  layout={{
+                    width: 44,
+                    flexShrink: 1,
+                    height: 44,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <View
+                    layout={{
+                      width: 32,
+                      height: 32,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderWidth: selected ? 2 : 0,
+                    }}
+                    style={{ borderColor: color, cornerRadius: 16 }}
+                  >
+                    <View
+                      layout={{ width: 24, height: 24 }}
+                      style={{ background: color, cornerRadius: 12 }}
+                    />
+                  </View>
+                  {props.disabled ? null : (
+                    <MenuOverlay
+                      items={[]}
+                      onSelect={() => {}}
+                      onPress={() => void props.onPick(color)}
+                      accessibilityTitle={
+                        selected
+                          ? m(msg`${{ title }} (selected)`)
+                          : m(msg`${{ title }} (not selected)`)
+                      }
+                    />
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ))}
       </View>
     </View>
   );

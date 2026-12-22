@@ -1,3 +1,4 @@
+import type { ProviderInstanceDraft } from "@t3tools/client-runtime/provider-instance-draft";
 import type { ProviderInstanceDescription } from "@t3tools/client-runtime/provider-instance-settings";
 import type { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { useLayoutEffect } from "react";
@@ -22,6 +23,29 @@ const keyOf = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
 /** Undefined while the page has no connection. */
 export const readProviderEditor = (environmentId: EnvironmentId, instanceId: ProviderInstanceId) =>
   editors.get(keyOf(environmentId, instanceId));
+
+/** Text of a page that has closed, for the page about to be opened in its place. */
+const heldDrafts = new Map<string, ProviderInstanceDraft>();
+
+export const holdProviderDraft = (
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+  draft: ProviderInstanceDraft,
+) => {
+  heldDrafts.set(keyOf(environmentId, instanceId), draft);
+};
+
+export const readHeldProviderDraft = (
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+) => heldDrafts.get(keyOf(environmentId, instanceId));
+
+export const dropHeldProviderDraft = (
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+) => {
+  heldDrafts.delete(keyOf(environmentId, instanceId));
+};
 
 export function ProviderEditorScope(props: ProviderEditor) {
   const { environment, description, save } = props;

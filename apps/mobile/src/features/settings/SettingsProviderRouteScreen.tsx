@@ -507,6 +507,12 @@ function ProviderDetail(props: {
   );
 }
 
+const SWATCHES_PER_ROW = 6;
+const SWATCH_ROWS = Array.from(
+  { length: Math.ceil(ProjectIconColor.literals.length / SWATCHES_PER_ROW) },
+  (_, row) => ProjectIconColor.literals.slice(row * SWATCHES_PER_ROW, (row + 1) * SWATCHES_PER_ROW),
+);
+
 function AccentSwatches(props: {
   readonly value: string | undefined;
   readonly disabled: boolean;
@@ -519,32 +525,36 @@ function AccentSwatches(props: {
       <Text textRole="body" className="text-foreground">
         <T>Accent color</T>
       </Text>
-      <View className="-mx-1.5 flex-row flex-wrap">
-        {ProjectIconColor.literals.map((name) => {
-          const color = PROJECT_ICON_COLORS[name];
-          return (
-            <Pressable
-              key={name}
-              accessibilityRole="button"
-              accessibilityLabel={m(groupIconColorLabels[name])}
-              accessibilityState={{ selected: selected === color, disabled: props.disabled }}
-              disabled={props.disabled}
-              className={
-                props.disabled
-                  ? "size-[44px] items-center justify-center opacity-45"
-                  : "size-[44px] items-center justify-center"
-              }
-              onPress={() => props.onPick(color)}
-            >
-              <View
-                className="size-8 items-center justify-center rounded-full"
-                style={{ borderColor: color, borderWidth: selected === color ? 2 : 0 }}
-              >
-                <View className="size-6 rounded-full" style={{ backgroundColor: color }} />
-              </View>
-            </Pressable>
-          );
-        })}
+      <View className="-mx-1.5 max-w-[336px]">
+        {SWATCH_ROWS.map((names) => (
+          <View key={names[0]} className="flex-row justify-between">
+            {names.map((name) => {
+              const color = PROJECT_ICON_COLORS[name];
+              return (
+                <Pressable
+                  key={name}
+                  accessibilityRole="button"
+                  accessibilityLabel={m(groupIconColorLabels[name])}
+                  accessibilityState={{ selected: selected === color, disabled: props.disabled }}
+                  disabled={props.disabled}
+                  className={
+                    props.disabled
+                      ? "size-[44px] shrink items-center justify-center opacity-45"
+                      : "size-[44px] shrink items-center justify-center"
+                  }
+                  onPress={() => props.onPick(color)}
+                >
+                  <View
+                    className="size-8 items-center justify-center rounded-full"
+                    style={{ borderColor: color, borderWidth: selected === color ? 2 : 0 }}
+                  >
+                    <View className="size-6 rounded-full" style={{ backgroundColor: color }} />
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        ))}
       </View>
     </View>
   );
