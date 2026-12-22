@@ -36,7 +36,7 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s()]*\))+(?<![.,:;!?*])/giu;
+const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s"'`<>()]*\))+(?<![.,:;!?*])/giu;
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
@@ -67,10 +67,17 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
   for (const { 0: text, index: start } of line.matchAll(URL_PATTERN))
     links.push({ kind: "url", text, start, end: start + text.length });
   for (const { 0: url, index: start } of line.matchAll(FILE_URL_PATTERN)) {
-    const text = url.replace(/:(\d+)(?::(\d+))?$/u, (_, row: string, column?: string) =>
-      column ? `#L${row}C${column}` : `#L${row}`,
-    );
-    links.push({ kind: "path", text, start, end: start + url.length });
+    // A closing `(3,7)` may belong to the name or be a position after it, so offer both.
+    const cut = url.search(/\([^()/]*\)(?::[^/]*)?$/u);
+    for (const part of cut < 0 ? [url] : [url, url.slice(0, cut)]) {
+      const [, row, column] = POSITION_AFTER_PATH_PATTERN.exec(url.slice(part.length)) ?? [];
+      const hash = row ? `#L${row}${column ? `C${column}` : ""}` : "";
+      const text = `${part}${hash}`.replace(
+        /:(\d+)(?::(\d+))?$/u,
+        (_, line: string, col?: string) => (col ? `#L${line}C${col}` : `#L${line}`),
+      );
+      links.push({ kind: "path", text, start, end: start + part.length });
+    }
   }
   const urls = [...links];
   const addPath = (path: string, start: number) => {
