@@ -58,13 +58,14 @@ describe("DocumentText", () => {
         );
         return NodeFS.readFileSync((yield* documents.ensure(path))!, "utf8");
       });
-      // openpyxl writes the empty <v>; a zero, a saved empty string and a hidden value are results.
+      // openpyxl writes the empty <v>; a zero, a saved empty string and a saved FALSE are results.
       expect(
         yield* extract(
           "empty.xlsx",
-          `<c r="A1"><f>1+2</f><v/></c><c r="B1"><f>A1*2</f><v ></v></c><c r="C1"><f>1-1</f><v>0</v></c><c r="D1" t="str"><f>IF(C1,1,"")</f><v></v></c>`,
+          `<c r="A1"><f>1+2</f><v/></c><c r="B1"><f>A1*2</f><v ></v></c><c r="C1"><f>1-1</f><v>0</v></c><c r="D1" t="str"><f>IF(C1,1,"")</f><v></v></c>` +
+            `<c r = "E1" t = "b"><f>1=1</f><v/><extLst/></c><c r="F1" t="b"><f>1=2</f><v>0</v></c><c r="G1" t="e"><f>1/0</f><v/></c>`,
         ),
-      ).toContain("| 1 | =1+2 | =A1\\*2 | 0 |  |");
+      ).toContain("| 1 | =1+2 | =A1\\*2 | 0 |  | =1=1 | FALSE | =1/0 |");
       const absent = yield* extract("absent.xlsx", `<c r="A1"><f>1+2</f></c>`);
       expect(absent).toContain("| 1 | =1+2 |");
       expect(absent).toContain("[Some formulas have no saved result.]");
