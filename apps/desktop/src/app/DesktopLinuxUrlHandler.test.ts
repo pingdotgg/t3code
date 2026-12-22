@@ -293,6 +293,28 @@ describe("DesktopLinuxUrlHandler", () => {
     });
   });
 
+  it.effect("registers a .deb install in a path with spaces so generic xdg-open finds it", () => {
+    const recorded = emptyRecording();
+    const execPath = process.execPath;
+
+    return Effect.gen(function* () {
+      process.execPath = "/opt/T3 Code (Beta)/t3code";
+      yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
+
+      // xdg-open's generic path takes the first Exec word without unquoting it.
+      const entry = recorded.files.find(({ path }) => path.endsWith(".desktop"))?.content ?? "";
+      const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
+      assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
+      assert.notEqual(command, "/opt/T3");
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.execPath = execPath;
+        }),
+      ),
+    );
+  });
+
   it.effect("never fails startup when registration cannot complete", () => {
     const desktopDatabaseFailed = emptyRecording();
     const xdgMimeFailed = emptyRecording();
