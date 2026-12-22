@@ -11,7 +11,7 @@ import {
 
 /** Signed numeric display text can bypass TSV formula escaping for a known numeric cell. */
 export function isSignedNumberDisplay(text: string): boolean {
-  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
+  return /^[-+][\d\s.,%\p{Sc}]*\d(?:[\s.,%\p{Sc}]*|[.,]?e[-+]?\d+)$/iu.test(text);
 }
 
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */

@@ -9,6 +9,7 @@ import {
 
 import {
   extendSelection,
+  isSignedNumberDisplay,
   lastCell,
   selectCell,
   settleMerges,
@@ -33,6 +34,49 @@ describe("selectCell", () => {
         { rows: [{ start: lastCell.row - 1, end: lastCell.row }], columns: [] },
       ),
     ).toEqual(selectionAt({ row: lastCell.row - 3, col: 2 }));
+  });
+});
+
+describe("isSignedNumberDisplay", () => {
+  it("accepts signed numeric displays including unsigned exponents and rejects formula shapes", () => {
+    const accepted = [
+      "-1.2E5",
+      "-123456.00E0",
+      "+1500.0E0",
+      "+1.5e3",
+      "-123456.E0",
+      "-1.23E+05",
+      "-1.2E-3",
+      "-12.50",
+      "-€5.00",
+      "-50 %",
+      "-1 234,50 €",
+    ];
+    const rejected = [
+      "-$E1",
+      "+$E1",
+      "- E1",
+      "+ E1",
+      "- 1 E1",
+      "-.E1",
+      "-%E1",
+      "-,E1",
+      "- e+1",
+      "-1 e+1",
+      "- ",
+      "+.",
+      "-$",
+      "-%",
+      "-1e",
+      "-1e+",
+      "-1/2",
+      "-1.5x",
+      "-1+1",
+      "=1+1",
+      "-1/ABC",
+    ];
+    expect(accepted.filter((text) => !isSignedNumberDisplay(text))).toEqual([]);
+    expect(rejected.filter((text) => isSignedNumberDisplay(text))).toEqual([]);
   });
 });
 
