@@ -8502,7 +8502,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     input: ReviewDiffPreviewInput,
     group: ReadonlyArray<ReviewDiffFileInput> = input.file ? [input.file] : [],
     untracked?: ReadonlyArray<string>,
-    retryAliasChange = true,
+    retryCheckoutChange = true,
   ): Effect.fn.Return<ReviewDiffPreviewResult, GitCommandError> {
     const pathArgs = reviewPathspecs(group);
     const patchLimit = input.file
@@ -8574,7 +8574,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         .realPath(input.cwd)
         .pipe(Effect.orElseSucceed(() => null));
       if (currentCwd !== physicalCwd) {
-        if (retryAliasChange) return yield* readReviewDiffPreview(input, group, untracked, false);
+        if (retryCheckoutChange)
+          return yield* readReviewDiffPreview(input, group, untracked, false);
         return yield* new GitCommandError({
           operation: "GitVcsDriver.getReviewDiffPreview",
           command: "git diff",
@@ -9587,14 +9588,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
 
-    const trackedCheckoutChanged =
-      tracked === undefined
+    // A first scan is reread once. If the checkout moves again, its result stands and the
+    // completion read, which checks the same identity, replaces it.
+    const scanned = tracked ?? (retryCheckoutChange ? checkout : null);
+    const checkoutChanged =
+      scanned === null
         ? Effect.succeed(false)
-        : readReviewCheckoutIdentity(input.cwd, cwd, tracked.gitDir, needsCurrentBranch).pipe(
-            Effect.map((identity) => identity?.key !== tracked.checkoutIdentity),
+        : readReviewCheckoutIdentity(input.cwd, cwd, scanned.gitDir, needsCurrentBranch).pipe(
+            Effect.map((identity) => identity?.key !== scanned.checkoutIdentity),
           );
     const retryChangedCheckout = Effect.fnUntraced(function* (error: GitCommandError) {
-      if (yield* trackedCheckoutChanged) return null;
+      if (yield* checkoutChanged) return null;
       return yield* error;
     });
     const dirtyRef = sourceKind === "branch-range" ? null : "HEAD";
@@ -9608,7 +9612,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? Effect.succeed({ baseRef: input.baseRef ?? null, mergeBase: previewMergeBase })
           : resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef);
     const review = yield* resolveReview.pipe(Effect.catch(retryChangedCheckout));
-    if (review === null) return yield* readReviewDiffPreview(input, group, untracked);
+    if (review === null) return yield* readReviewDiffPreview(input, group, untracked, false);
     const sameTrackedComparison =
       tracked !== undefined &&
       tracked.review.mergeBase === review.mergeBase &&
@@ -9749,7 +9753,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             );
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = index !== null && !index.omitted;
-      if (yield* trackedCheckoutChanged) return null;
+      if (tracked !== undefined && (yield* checkoutChanged)) return null;
       // With no index files to add, the tracked read already is the complete diff.
       if (sameTrackedComparison && complete && index.env === undefined) {
         return [tracked.dirty, tracked.base, true] as const;
@@ -9772,14 +9776,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               { concurrency: 2 },
             );
       if (index && "refresh" in index && index.refresh) yield* Fiber.await(index.refresh);
-      if (yield* trackedCheckoutChanged) return null;
+      if (yield* checkoutChanged) return null;
       if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base), false] as const;
     }).pipe(Effect.scoped, Effect.catch(retryChangedCheckout));
-    // The token was consumed before the scan, so the retry resolves the comparison fresh.
-    if (diffs === null) return yield* readReviewDiffPreview(input, group, untracked);
+    // Any token was consumed before the scan, so the retry resolves the comparison fresh.
+    if (diffs === null) return yield* readReviewDiffPreview(input, group, untracked, false);
     const [dirtyTrackedResult, baseResult, completionUnchanged] = diffs;
     if (completionUnchanged && input.completionDelta === true) {
       return {

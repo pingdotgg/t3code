@@ -4022,6 +4022,66 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       ),
     );
 
+    it.effect.each(["once", "on every scan"])(
+      "rereads the first tracked preview once when HEAD moves during its scan (%s)",
+      (moves) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            yield* initRepoWithCommit(cwd);
+            yield* git(cwd, ["branch", "comparison"]);
+            for (const branch of ["feature/a", "feature/b"]) {
+              yield* git(cwd, ["switch", "-c", branch, "comparison"]);
+              yield* writeTextFile(cwd, "README.md", `${branch}\n`);
+              yield* git(cwd, ["commit", "-am", branch]);
+            }
+            const fixture = yield* GitVcsDriver.GitVcsDriver;
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let scans = 0;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                // The merge base is resolved from the old HEAD, before either diff is read.
+                if (
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("merge-base")
+                ) {
+                  const handle = yield* delegate.spawn(command);
+                  scans++;
+                  if (moves === "once" && scans > 1) return handle;
+                  const next = scans % 2 === 1 ? "feature/a" : "feature/b";
+                  return ChildProcessSpawner.makeHandle({
+                    ...handle,
+                    exitCode: handle.exitCode.pipe(
+                      Effect.tap(() =>
+                        git(cwd, ["switch", next]).pipe(
+                          Effect.provideService(GitVcsDriver.GitVcsDriver, fixture),
+                          Effect.orDie,
+                        ),
+                      ),
+                    ),
+                  });
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = { cwd, requireRepositoryRoot: true, baseRef: "comparison" } as const;
+            const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+            assert.equal(scans, 2);
+            if (moves === "once") {
+              const fresh = yield* fixture.getReviewDiffPreview(input);
+              assert.deepStrictEqual(tracked.sources, fresh.sources);
+              assert.equal(
+                tracked.sources.find((source) => source.kind === "branch-range")?.headRef,
+                "feature/a",
+              );
+            }
+          }),
+        ),
+    );
+
     it.effect.skipIf(!symlinksSupported)(
       "restarts the tracked preview when a workspace alias changes during layout resolution",
       () =>
