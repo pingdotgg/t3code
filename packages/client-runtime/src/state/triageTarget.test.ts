@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { pickTriageEnvironment } from "./triageTarget";
+import { pickTriageEnvironment } from "./triageTarget.ts";
 
 describe("pickTriageEnvironment", () => {
   it("skips a primary machine whose server lacks triage", () => {
