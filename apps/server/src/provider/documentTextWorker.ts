@@ -1149,7 +1149,10 @@ interface PptxPlaceholder {
   /** The type was left out, so the layout placeholder with the same idx decides it. */
   untyped: boolean;
 }
-type PptxTemplateSymbol = (placeholder: PptxPlaceholder, level: string) => boolean | undefined;
+type PptxTemplateSymbol = (
+  placeholder: PptxPlaceholder | undefined,
+  level: string,
+) => boolean | undefined;
 
 interface PptxTemplateLevels {
   placeholders: Map<
@@ -1840,7 +1843,7 @@ function xml(
           parent.pptxSymbol ??
           paragraph?.pptxSymbol ??
           pptxLevelSymbol(stack.at(-3)?.pptxLevelSymbols, level) ??
-          (placeholder && pptxTemplateSymbol?.(placeholder, level));
+          pptxTemplateSymbol?.(placeholder, level);
         if (symbol)
           node.children = node.children.map((text) =>
             typeof text === "string" ? symbolText(text) : text,
@@ -4256,6 +4259,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
           const layout = template(layoutName);
           const master = template(layout?.master)?.levels;
+          // Text outside placeholders, such as a plain text box, has only the master's other style.
+          if (!placeholder) return pptxLevelSymbol(master?.styles.get("otherStyle"), level);
           const { idx, untyped } = placeholder;
           const placeholders = layout?.levels?.placeholders;
           // A layout can hold several body placeholders, so a body never matches by type alone.
