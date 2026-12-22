@@ -377,7 +377,9 @@ describe("a streaming reply", () => {
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
     "comparisons, multiline HTML tags, and comments across fences": [
       "Check a<b and a<b && c>d.",
-      'Link: <a\nhref="https://example.com">Docs</a> and [API](https://example.com/users/<id>/details).',
+      'Link: <a\nhref="https://example.com">Docs</a> and [API](\nhttps://example.com/users/<id>/details).',
+      "<!-- hide `this\n-->\nlater ` text",
+      "<!--\n```\n-->\n<kbd>visible</kbd>",
       "<!--\n[ref]: https://example.com -->\nKEEP ME",
     ].join("\n\n"),
   };
@@ -444,6 +446,34 @@ describe("a streaming reply", () => {
     );
     expect(markdownWithHtml('Link: <a\nhref="https://example.com">Docs</a>')).toBe(
       "Link: [Docs](<https://example.com>)",
+    );
+    expect(
+      markdownWithHtml(
+        '<a data.href="https://wrong.example" href="https://right.example">Docs</a>',
+      ),
+    ).toBe("[Docs](<https://right.example>)");
+    expect(
+      markdownWithHtml(
+        '<img src="https://right.example/b.png" data.src="https://wrong.example/a.png" alt="Pic">',
+      ),
+    ).toBe("![Pic](<https://right.example/b.png>)");
+    expect(markdownWithHtml("<!-- hide `this\n-->\nlater ` text")).toBe("\nlater ` text");
+    expect(markdownWithHtml("<!--\n```\n-->\n<kbd>visible</kbd>")).toBe("\nvisible");
+    expect(markdownWithHtml("```\n<!--\n```\n<kbd>visible</kbd>")).toBe("```\n<!--\n```\nvisible");
+    expect(markdownWithHtml('<a href="https://example.com">one\ntwo</a>')).toBe(
+      "[one two](<https://example.com>)",
+    );
+    expect(markdownWithHtml('> <a href="https://example.com">one\n> two</a>')).toBe(
+      "> [one two](<https://example.com>)",
+    );
+    expect(markdownWithHtml("> [api]: https://example.com/users/<id>/details")).toBe(
+      "> [api]: https://example.com/users/<id>/details",
+    );
+    expect(markdownWithHtml("[API](\nhttps://example.com/users/<id>/details)")).toBe(
+      "[API](\nhttps://example.com/users/<id>/details)",
+    );
+    expect(markdownWithHtml("![<kbd>](\nhttps://example.com/users/<id>/a.png)")).toBe(
+      "![<kbd>](\nhttps://example.com/users/<id>/a.png)",
     );
   });
 });
