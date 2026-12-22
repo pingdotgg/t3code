@@ -2093,6 +2093,11 @@ it.effect("ProviderSessionManagerV2 does not store every tick of an extension st
       const events = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
       const stored = events.filter(({ event }) => event.type === "provider-session.updated");
       assert.isAtMost(stored.length, 5);
+      const last = stored.at(-1)?.event;
+      assert.deepEqual(
+        last?.type === "provider-session.updated" ? last.payload.extensionStatuses : undefined,
+        [{ key: "tokenSpeed", text: "TPS: 100 tok/s" }],
+      );
     }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })), Effect.scoped);
   }),
 );

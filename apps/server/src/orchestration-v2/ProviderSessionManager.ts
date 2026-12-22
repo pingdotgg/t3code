@@ -31,6 +31,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
@@ -123,6 +124,17 @@ const isOwnBusyTurn = (turnKey: string, own: OwnBusyTurns) =>
 const UNLOAD_THREAD_TIMEOUT_MS = 10 * 1000;
 // Providers can announce a retry and never resume. Longer than any adapter's own stall handling.
 const PROVIDER_RETRY_STALL_TIMEOUT = Duration.minutes(15);
+// Extensions can change their status on every streamed token, and each write stores the whole session.
+const EXTENSION_STATUS_WRITE_INTERVAL = Duration.seconds(1);
+const isExtensionStatusUpdate = (
+  previous: OrchestrationV2ProviderSession,
+  next: OrchestrationV2ProviderSession,
+) =>
+  next.extensionStatuses !== undefined &&
+  Equal.equals(
+    { ...previous, extensionStatuses: undefined, updatedAt: undefined },
+    { ...next, extensionStatuses: undefined, updatedAt: undefined },
+  );
 type ProviderErrorItem = Extract<OrchestrationV2TurnItem, { readonly type: "error" }>;
 type ProviderRetryItem = ProviderErrorItem & {
   readonly providerTurnId: ProviderTurnId;
@@ -3248,6 +3260,43 @@ export const layerWithOptions = (
           ),
       );
 
+      const makeSessionUpdateWriter = (entry: LiveSessionEntry) => {
+        type SessionUpdate = Parameters<typeof persistProviderSessionUpdate>[1];
+        let latest = entry.runtime.providerSession;
+        let pending: SessionUpdate | null = null;
+        let intervalOpen = false;
+        // The permit keeps a held status from landing after a newer update or the session's release.
+        const write = (next: () => SessionUpdate | null) =>
+          Effect.suspend(() => {
+            const event = next();
+            pending = null;
+            return event === null ? Effect.void : persistProviderSessionUpdate(entry, event);
+          }).pipe(entry.requestEventPermit.withPermits(1));
+        const writeHeldStatuses = Effect.gen(function* () {
+          while (intervalOpen) {
+            yield* Effect.sleep(EXTENSION_STATUS_WRITE_INTERVAL);
+            yield* write(() => {
+              intervalOpen = pending !== null;
+              return pending;
+            });
+          }
+        });
+        // Runs for every session update; the write itself has a span. The timer is a child of the
+        // pump fiber, so a released session takes it down.
+        return Effect.fnUntraced(function* (event: SessionUpdate) {
+          const statusOnly = isExtensionStatusUpdate(latest, event.providerSession);
+          latest = event.providerSession;
+          if (statusOnly && intervalOpen) {
+            pending = event;
+            return;
+          }
+          yield* write(() => event);
+          if (!statusOnly) return;
+          intervalOpen = true;
+          yield* Effect.forkChild(writeHeldStatuses);
+        });
+      };
+
       const makeRetryStallWatch = (entry: LiveSessionEntry) => {
         const runningRetries = new Map<ProviderTurnId, ProviderRetryItem>();
         const stalledRetries = new Map<ProviderTurnId, ProviderRetryItem>();
@@ -3444,6 +3493,7 @@ export const layerWithOptions = (
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
+        const writeSessionUpdate = makeSessionUpdateWriter(entry);
         return entry.runtime.events.pipe(
           // Several adapters never end their event stream, and a parked pump retains the whole session.
           Stream.interruptWhen(Deferred.await(sessionClosed)),
@@ -3513,9 +3563,7 @@ export const layerWithOptions = (
             }
             return armRetryStall.pipe(
               Effect.andThen(
-                event.type === "provider_session.updated"
-                  ? persistProviderSessionUpdate(entry, event)
-                  : Effect.void,
+                event.type === "provider_session.updated" ? writeSessionUpdate(event) : Effect.void,
               ),
               Effect.andThen(
                 Effect.gen(function* () {
