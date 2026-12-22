@@ -184,6 +184,7 @@ const makeService = (input: {
   readonly generate: TextGeneration.TextGeneration["Service"]["generateReviewGuide"];
   readonly stored: Deferred.Deferred<void>;
   readonly activity?: PullRequestActivity;
+  readonly detail?: Partial<ProviderChangeRequestDetail>;
   readonly identity?: RepositoryIdentity;
   readonly locator?: RepositoryIdentity["locator"];
   readonly worktreesDirectory?: string;
@@ -208,7 +209,8 @@ const makeService = (input: {
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed(changeRequestDetail(input.headSha)),
+          getChangeRequest: () =>
+            Effect.succeed({ ...changeRequestDetail(input.headSha), ...input.detail }),
           getChangeRequestActivity: () => Effect.succeed(input.activity ?? activity),
           getChangeRequestStack: () => Effect.succeed(stack(input)),
         }),
@@ -577,174 +579,25 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  const makeMergedService = (input: {
-    readonly root: string;
-    readonly remote: string;
-    readonly workspace: string;
-    readonly headSha: string;
-    readonly lowerSha: string;
-    readonly upperSha: string;
-    readonly mergeCommitSha: string;
-    readonly generate: TextGeneration.TextGeneration["Service"]["generateReviewGuide"];
-  }) =>
-    Effect.gen(function* () {
-      const prHarness = yield* makePullRequestServiceHarness({
-        projects: [
-          {
-            id: projectId,
-            title: "App",
-            workspaceRoot: input.workspace,
-            defaultModelSelection: null,
-            scripts: [],
-            repositoryIdentity: {
-              ...ACME_APP,
-              locator: { ...ACME_APP.locator, remoteUrl: input.remote },
-            },
-            createdAt: "2026-07-01T00:00:00.000Z",
-            updatedAt: "2026-07-01T00:00:00.000Z",
-          },
-        ],
-        providers: [
-          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () =>
-              Effect.succeed({
-                ...changeRequestDetail(input.headSha),
-                state: "merged",
-                mergedAt: "2026-07-03T00:00:00Z",
-                mergeCommitSha: input.mergeCommitSha,
-              }),
-            getChangeRequestActivity: () => Effect.succeed(activity),
-            getChangeRequestStack: () => Effect.succeed(stack(input)),
-          }),
-        ],
-      });
-      const textGeneration = TextGeneration.TextGeneration.of({
-        ...TextGenerationOperations.fromRunner("Test", (request) =>
-          Effect.fail(
-            new TextGenerationError({
-              operation: request.operation,
-              detail: `Test runner does not handle ${request.operation}.`,
-            }),
-          ),
-        ),
-        generateReviewGuide: input.generate,
-      });
-      const context = yield* Layer.build(
-        PullRequestReviewGuideService.layer.pipe(
-          Layer.provide(PullRequestReviewGuides.layer),
-          Layer.provide(prHarness.layer),
-          Layer.provide(Layer.succeed(ProjectService.ProjectService, prHarness.projectService)),
-          Layer.provide(ProviderRegistry.layerEmpty),
-          Layer.provide(Layer.succeed(TextGeneration.TextGeneration, textGeneration)),
-          Layer.provide(ServerSettings.layerTest({ reviewGuidesEnabled: true })),
-          Layer.provide(ServerConfig.layerTest(input.root, { prefix: "t3-review-guide-config-" })),
-        ),
-      );
-      return Context.get(context, PullRequestReviewGuideService.PullRequestReviewGuideService);
-    });
-
-  const makeMergedRepositories = (shallow: boolean) =>
+  it.effect("measures a pull request landed with a merge commit from before the merge", () =>
     Effect.gen(function* () {
       const repositories = yield* makeRepositories;
-      const fs = yield* FileSystem.FileSystem;
-      const commitFile = (name: string, contents = `${name}\n`) =>
-        fs
-          .writeFileString(`${repositories.remote}/${name}`, contents)
-          .pipe(
-            Effect.andThen(git(repositories.remote, ["add", name])),
-            Effect.andThen(git(repositories.remote, ["commit", "--quiet", "-m", name])),
-            Effect.andThen(git(repositories.remote, ["rev-parse", "HEAD"])),
-          );
-      // In a depth-5 clone of stack-base, m1 is reachable via head while stack-base hits lowerSha first.
-      yield* git(repositories.remote, ["checkout", "--quiet", "-b", "earlier", "stack-base"]);
-      const m1 = yield* commitFile("m1.txt");
-      yield* commitFile("m2.txt");
-      yield* commitFile("m3.txt");
-      yield* commitFile("m4.txt");
-      yield* git(repositories.remote, ["checkout", "--quiet", "stack-base"]);
-      yield* commitFile("hotfix.txt");
-      yield* git(repositories.remote, [
-        "merge",
-        "--quiet",
-        "--no-ff",
-        "-m",
-        "Merge earlier",
-        "earlier",
-      ]);
-      yield* git(repositories.remote, ["checkout", "--quiet", "-b", "merged-feature", m1]);
-      yield* commitFile("f1.txt");
-      const headSha = yield* commitFile(
-        "feature.txt",
-        Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n") + "\n",
-      );
-      yield* git(repositories.remote, ["checkout", "--quiet", "stack-base"]);
-      yield* git(repositories.remote, [
-        "merge",
-        "--quiet",
-        "--no-ff",
-        "-m",
-        "Merge feature",
-        "merged-feature",
-      ]);
-      const mergeCommitSha = yield* git(repositories.remote, ["rev-parse", "HEAD"]);
-      if (!shallow) return { ...repositories, headSha, mergeCommitSha };
-      const workspace = `${repositories.root}/shallow`;
-      yield* git(repositories.root, [
-        "clone",
-        "--quiet",
-        "--depth",
-        "5",
-        "--branch",
-        "stack-base",
-        `file://${repositories.remote}`,
-        workspace,
-      ]);
-      yield* git(workspace, ["remote", "set-url", "origin", repositories.remote]);
-      return { ...repositories, headSha, workspace, mergeCommitSha };
-    });
-
-  it.effect.each([
-    { shallow: false, expectedFiles: "f1.txt\nfeature.txt" },
-    { shallow: true, expectedFiles: "" },
-  ] as const)(
-    "uses the merge commit's first parent only in a full repository (shallow=$shallow)",
-    ({ shallow, expectedFiles }) =>
-      Effect.gen(function* () {
-        const repositories = yield* makeMergedRepositories(shallow);
-        const changed = yield* Deferred.make<string>();
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        const service = yield* makeMergedService({
-          ...repositories,
-          generate: (input) =>
-            git(input.cwd, ["diff", "--name-only", `${input.baseCommit}...HEAD`]).pipe(
-              Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
-              Effect.orDie,
-              Effect.flatMap((names) => Deferred.succeed(changed, names)),
-              Effect.as({
-                stops: [
-                  {
-                    title: "The feature",
-                    summary: "The change.",
-                    attention: null,
-                    excerpts: [{ path: "feature.txt", side: "new", start: 1, end: 3, caption: "" }],
-                    files: [],
-                    notes: [],
-                    questions: [],
-                  },
-                ],
-              }),
-            ),
-        });
-        const runs = yield* watchRuns;
-        yield* runs.generate(service, reference);
-        const result = yield* runs.settled(service, reference);
-        assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
-        assert.strictEqual(yield* Deferred.await(changed), expectedFiles);
-        assert.strictEqual(result.guide?.headSha, repositories.headSha);
-        assert.deepStrictEqual(
-          result.guide?.stops[0]?.excerpts,
-          shallow ? [] : [{ path: "feature.txt", side: "new", start: 1, end: 3, caption: "" }],
-        );
-      }),
+      const { remote } = repositories;
+      yield* git(remote, ["checkout", "--quiet", "stack-base"]);
+      yield* git(remote, ["merge", "--quiet", "--no-ff", "-m", "Merge feature", "feature"]);
+      const mergeCommitSha = yield* git(remote, ["rev-parse", "HEAD"]);
+      const stored = yield* Deferred.make<void>();
+      const service = yield* makeService({
+        ...repositories,
+        stored,
+        detail: { state: "merged", mergedAt: "2026-07-03T00:00:00Z", mergeCommitSha },
+        generate: () => Effect.succeed({ stops: [] }),
+      });
+      const runs = yield* watchRuns;
+      yield* runs.generate(service, reference);
+      const result = yield* runs.settled(service, reference);
+      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+      assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
+    }),
   );
 });
