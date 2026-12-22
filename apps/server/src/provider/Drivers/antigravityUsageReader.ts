@@ -567,6 +567,13 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirty: false,
 });
 
+const fingerprintChangedAtMs = ({ fingerprint }: CachedDatabase) =>
+  Math.max(...fingerprint.split("/").map((part) => Number(part.split(":")[2] ?? 0)));
+
+/** Compares when the database or its WAL last changed, so a stale copy never replaces a later read. */
+export const isNewerDatabaseRead = (entry: CachedDatabase, than: CachedDatabase) =>
+  fingerprintChangedAtMs(entry) > fingerprintChangedAtMs(than);
+
 // Servers that ignore the delta must never overwrite its base.
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v2.json";
 export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";

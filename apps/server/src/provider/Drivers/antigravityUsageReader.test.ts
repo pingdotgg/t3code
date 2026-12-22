@@ -815,25 +815,33 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
   }).pipe(Effect.provide(hostLayer)),
 );
 
-it.effect("merges history saved during a downgrade without undoing newer changes or removals", () =>
-  Effect.gen(function* () {
-    const { fs, changes, legacy, file, history, restart } = yield* persistenceFixture;
-    const updated = yield* restart(1001);
-    assert.isTrue(yield* fs.exists(changes));
-    yield* fs.remove(file(11));
-    const older = history(13);
-    yield* fs.writeFileString(
-      legacy,
-      JSON.stringify({
-        ...older,
-        databases: { ...older.databases, [file(13)]: null },
-      }),
-    );
-    const merged = yield* restart();
-    assert.sameMembers(merged, [...updated, "antigravity:11:saved-12"]);
-    assert.isFalse(yield* fs.exists(legacy));
-    assert.deepStrictEqual(yield* restart(), merged);
-  }).pipe(Effect.provide(hostLayer)),
+it.effect(
+  "merges history saved during a downgrade, keeping the newer read of each conversation",
+  () =>
+    Effect.gen(function* () {
+      const { fs, changes, legacy, file, history, restart } = yield* persistenceFixture;
+      const updated = yield* restart(1001);
+      assert.isTrue(yield* fs.exists(changes));
+      yield* fs.remove(file(11));
+      const older = history(13);
+      const continued = older.databases[file(5)]!;
+      const nextTurn = [2000, 0, 6, 10, 0, 0, 0, 0, "next-turn", 246, 0, 2, ["next-turn"]];
+      yield* fs.writeFileString(
+        legacy,
+        JSON.stringify({
+          ...older,
+          databases: {
+            ...older.databases,
+            [file(5)]: { ...continued, f: "20:30:30/-", c: [...continued.c, nextTurn] },
+            [file(13)]: null,
+          },
+        }),
+      );
+      const merged = yield* restart(1001);
+      assert.sameMembers(merged, [...updated, "next-turn", "antigravity:11:saved-12"]);
+      assert.isFalse(yield* fs.exists(legacy));
+      assert.deepStrictEqual(yield* restart(), merged);
+    }).pipe(Effect.provide(hostLayer)),
 );
 
 it.effect("retries unreadable cache files before allowing writes", () =>

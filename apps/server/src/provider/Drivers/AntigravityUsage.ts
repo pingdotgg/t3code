@@ -34,6 +34,7 @@ import {
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  isNewerDatabaseRead,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -79,9 +80,10 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
   const ensureLoaded = yield* Effect.cachedWithTTL(
     Effect.gen(function* () {
-      const current = yield* readFile(cachePath);
-      const legacy = yield* readFile(legacyPath);
-      const changes = yield* readFile(changesPath);
+      const [current, legacy, changes] = yield* Effect.all(
+        [readFile(cachePath), readFile(legacyPath), readFile(changesPath)],
+        { concurrency: 3 },
+      );
       const overlayDatabases = (document: unknown) => {
         const databases = decodeAntigravityUsageCache(document);
         for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
@@ -98,17 +100,13 @@ const make = Effect.gen(function* () {
           base = antigravityCacheBase(document.baseId, databases);
         }
       }
-      const removed = new Set<string>();
       if (changes !== undefined) {
         const patch = Option.getOrUndefined(decodeCacheFile(changes));
         // Without a base, saved updates are still history; removals only apply to their own base.
         if (Predicate.isObject(patch) && (base === undefined || patch.baseId === base.id)) {
           overlayDatabases(patch);
           if (base !== undefined && Array.isArray(patch.removed)) {
-            for (const canonical of patch.removed) {
-              cache.databases.delete(canonical);
-              removed.add(canonical);
-            }
+            for (const canonical of patch.removed) cache.databases.delete(canonical);
           }
         }
       }
@@ -119,8 +117,11 @@ const make = Effect.gen(function* () {
         const databases = decodeAntigravityUsageCache(
           Option.getOrUndefined(decodeCacheFile(legacy)),
         );
+        // An older server may have read a conversation again after a downgrade. Expired entries
+        // it brings back are pruned by the scan.
         for (const [canonical, entry] of databases) {
-          if (!cache.databases.has(canonical) && !removed.has(canonical)) {
+          const saved = cache.databases.get(canonical);
+          if (saved === undefined || isNewerDatabaseRead(entry, saved)) {
             cache.databases.set(canonical, entry);
           }
         }
