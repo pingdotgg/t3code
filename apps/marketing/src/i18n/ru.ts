@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const ru: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Открытый пульт управления ИИ-агентами для программирования.",
+    defaultDescription: "T3 Code. Лучший способ управлять агентами.",
     socialImageAlt:
-      "T3 Code: открытый пульт управления ИИ-агентами для программирования. Claude Code, Codex, OpenCode, Grok Build, Muse Code и Antigravity.",
+      "T3 Code: лучший способ управлять агентами. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Главная страница T3 Code",
     docs: "Документация",
     webApp: "Веб-версия",
@@ -21,8 +21,8 @@ export const ru: Messages = {
     security: "Безопасность",
   },
   home: {
-    title: "T3 Code | Открытый пульт управления ИИ-агентами для программирования",
-    description: "T3 Code. Открытый пульт управления ИИ-агентами для программирования.",
+    title: "T3 Code | Лучший способ управлять агентами",
+    description: "T3 Code. Лучший способ управлять агентами.",
     heroTitle: ["Лучший способ", "управлять", "агентами."],
     heroSub: "Для ваших компьютеров, ваших агентов и {subs}. T3 Code работает со всем.",
     heroSubs: "ваших подписок",
@@ -39,6 +39,7 @@ export const ru: Messages = {
     endorsementsTitle: "Более {users} разработчиков не против",
     harnessTitle: ["Со своей", "подпиской."],
     googleSignIn: "Вход через Google",
+    browserSignIn: "Вход в браузере",
     phoneAlt: "T3 Code на телефоне: треды агентов с трёх машин",
     phonesTitle: ["Наше приложение берёт награды,", "а их всё ещё загружается"],
     phoneCaptions: {
@@ -64,7 +65,7 @@ export const ru: Messages = {
     openPoints: [
       { lead: "Измените интерфейс.", rest: "Перерисуйте каждый экран на свой вкус." },
       { lead: "Добавьте агента.", rest: "Подключите свои инструменты, модели и сценарии." },
-      { lead: "Выпустите свою сборку.", rest: "Хостите сами или распространяйте как свою." },
+      { lead: "Выпустите свою сборку.", rest: "Хостите сами или выпускайте под своим именем." },
     ],
     ctaTitle: ["Ваши агенты заслуживают", "лучшего, чем терминал."],
   },

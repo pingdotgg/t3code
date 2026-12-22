@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const ptBR: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. O painel de controle open source para agentes de programação.",
+    defaultDescription: "T3 Code. O melhor jeito de gerenciar seus agentes.",
     socialImageAlt:
-      "T3 Code: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
+      "T3 Code: o melhor jeito de gerenciar seus agentes. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Página inicial do T3 Code",
     docs: "Docs",
     webApp: "App web",
@@ -21,8 +21,8 @@ export const ptBR: Messages = {
     security: "Segurança",
   },
   home: {
-    title: "T3 Code | O painel de controle open source para agentes de programação",
-    description: "T3 Code. O painel de controle open source para agentes de programação.",
+    title: "T3 Code | O melhor jeito de gerenciar seus agentes",
+    description: "T3 Code. O melhor jeito de gerenciar seus agentes.",
     heroTitle: ["O melhor jeito", "de gerenciar", "seus agentes."],
     heroSub: "Feito para seus computadores, seus agentes e {subs}. O T3 Code funciona com tudo.",
     heroSubs: "suas assinaturas",
@@ -40,6 +40,7 @@ export const ptBR: Messages = {
     endorsementsTitle: "Tolerado por mais de {users} devs",
     harnessTitle: ["Traga sua própria", "assinatura."],
     googleSignIn: "Login com Google",
+    browserSignIn: "Login no navegador",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
     phonesTitle: ["Nosso app ganha prêmios,", "os deles ainda carregam"],
     phoneCaptions: {
@@ -67,7 +68,7 @@ export const ptBR: Messages = {
       { lead: "Adicione um agente.", rest: "Integre suas próprias ferramentas, modelos e fluxos." },
       {
         lead: "Lance sua própria versão.",
-        rest: "Hospede por conta própria ou distribua como sua.",
+        rest: "Hospede por conta própria ou lance com o seu próprio nome.",
       },
     ],
     ctaTitle: ["Seus agentes merecem", "mais do que um terminal."],

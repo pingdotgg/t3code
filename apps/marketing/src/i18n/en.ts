@@ -3,9 +3,9 @@
 export const en = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. The open-source control plane for coding agents.",
+    defaultDescription: "T3 Code. The best way to manage your agents.",
     socialImageAlt:
-      "T3 Code: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
+      "T3 Code: the best way to manage your agents. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code home",
     docs: "Docs",
     webApp: "Web app",
@@ -21,8 +21,8 @@ export const en = {
     security: "Security",
   },
   home: {
-    title: "T3 Code | The open-source control plane for coding agents",
-    description: "T3 Code. The open-source control plane for coding agents.",
+    title: "T3 Code | The best way to manage your agents",
+    description: "T3 Code. The best way to manage your agents.",
     heroTitle: ["The best way to", "manage your", "agents."],
     heroSub: "Built for your computers, your agents, and {subs}. T3 Code works with everything.",
     heroSubs: "your subscriptions",
@@ -39,6 +39,7 @@ export const en = {
     endorsementsTitle: "Tolerated by over {users} devs",
     harnessTitle: ["Bring your", "own sub."],
     googleSignIn: "Google sign-in",
+    browserSignIn: "Browser sign-in",
     phoneAlt: "T3 Code on a phone, listing agent threads from three machines",
     phonesTitle: ["Our mobile app wins awards,", "theirs are still loading"],
     phoneCaptions: {
@@ -64,7 +65,7 @@ export const en = {
     openPoints: [
       { lead: "Change the UI.", rest: "Restyle every surface to match your taste." },
       { lead: "Add an agent.", rest: "Wire in your own tools, models, and flows." },
-      { lead: "Ship your own build.", rest: "Self-host it or distribute it as your own." },
+      { lead: "Ship your own build.", rest: "Self-host it, or ship it under your own name." },
     ],
     ctaTitle: ["Your agents deserve", "better than a terminal."],
   },

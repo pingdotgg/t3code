@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const de: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
+    defaultDescription: "T3 Code. Die beste Art, deine Agenten zu steuern.",
     socialImageAlt:
-      "T3 Code: die Open-Source-Steuerzentrale für Coding-Agenten, mit Claude Code, Codex, OpenCode, Grok Build, Muse Code und Antigravity.",
+      "T3 Code: Die beste Art, deine Agenten zu steuern. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Startseite von T3 Code",
     docs: "Doku",
     webApp: "Web-App",
@@ -21,8 +21,8 @@ export const de: Messages = {
     security: "Sicherheit",
   },
   home: {
-    title: "T3 Code | Die Open-Source-Steuerzentrale für Coding-Agenten",
-    description: "T3 Code. Die Open-Source-Steuerzentrale für Coding-Agenten.",
+    title: "T3 Code | Die beste Art, deine Agenten zu steuern",
+    description: "T3 Code. Die beste Art, deine Agenten zu steuern.",
     heroTitle: ["Die beste Art,", "deine Agenten", "zu steuern."],
     heroSub: "Gemacht für deine Rechner, deine Agenten und {subs}. T3 Code funktioniert mit allem.",
     heroSubs: "deine Abos",
@@ -40,6 +40,7 @@ export const de: Messages = {
     endorsementsTitle: "Toleriert von über {users} Devs",
     harnessTitle: ["Eigenes Abo", "mitbringen."],
     googleSignIn: "Google-Anmeldung",
+    browserSignIn: "Anmeldung im Browser",
     phoneAlt: "T3 Code auf einem Handy mit Agenten-Threads von drei Rechnern",
     phonesTitle: ["Unsere App gewinnt Preise,", "ihre laden noch"],
     phoneCaptions: {
@@ -68,7 +69,7 @@ export const de: Messages = {
       { lead: "Füge einen Agenten hinzu.", rest: "Binde eigene Tools, Modelle und Abläufe ein." },
       {
         lead: "Veröffentliche deinen eigenen Build.",
-        rest: "Hoste ihn selbst oder vertreibe ihn als deinen eigenen.",
+        rest: "Hoste ihn selbst oder veröffentliche ihn unter deinem eigenen Namen.",
       },
     ],
     ctaTitle: ["Deine Agenten verdienen", "Besseres als ein Terminal."],

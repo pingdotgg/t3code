@@ -3,10 +3,9 @@ import type { Messages } from "./en";
 export const es: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription:
-      "T3 Code. El panel de control de código abierto para agentes de programación.",
+    defaultDescription: "T3 Code. La mejor forma de gestionar tus agentes.",
     socialImageAlt:
-      "T3 Code: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build, Muse Code y Antigravity.",
+      "T3 Code: la mejor forma de gestionar tus agentes. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Inicio de T3 Code",
     docs: "Docs",
     webApp: "App web",
@@ -22,8 +21,8 @@ export const es: Messages = {
     security: "Seguridad",
   },
   home: {
-    title: "T3 Code | El panel de control de código abierto para agentes de programación",
-    description: "T3 Code. El panel de control de código abierto para agentes de programación.",
+    title: "T3 Code | La mejor forma de gestionar tus agentes",
+    description: "T3 Code. La mejor forma de gestionar tus agentes.",
     heroTitle: ["La mejor forma", "de gestionar", "tus agentes."],
     heroSub: "Hecho para tus equipos, tus agentes y {subs}. T3 Code funciona con todo.",
     heroSubs: "tus suscripciones",
@@ -40,6 +39,7 @@ export const es: Messages = {
     endorsementsTitle: "Tolerado por más de {users} desarrolladores",
     harnessTitle: ["Trae tu propia", "suscripción."],
     googleSignIn: "Inicio de sesión con Google",
+    browserSignIn: "Inicio de sesión en el navegador",
     phoneAlt: "T3 Code en un teléfono con hilos de agentes de tres máquinas",
     phonesTitle: ["Nuestra app gana premios,", "las suyas siguen cargando"],
     phoneCaptions: {
@@ -66,7 +66,10 @@ export const es: Messages = {
     openPoints: [
       { lead: "Cambia la interfaz.", rest: "Rediseña cada pantalla a tu gusto." },
       { lead: "Añade un agente.", rest: "Integra tus propias herramientas, modelos y flujos." },
-      { lead: "Publica tu propia versión.", rest: "Alójala tú mismo o distribúyela como tuya." },
+      {
+        lead: "Publica tu propia versión.",
+        rest: "Alójala tú mismo o publícala con tu propio nombre.",
+      },
     ],
     ctaTitle: ["Tus agentes merecen algo", "mejor que una terminal."],
   },

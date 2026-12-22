@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const sv: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
+    defaultDescription: "T3 Code. Bästa sättet att hantera dina agenter.",
     socialImageAlt:
-      "T3 Code: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, OpenCode, Grok Build, Muse Code och Antigravity.",
+      "T3 Code: bästa sättet att hantera dina agenter. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Codes startsida",
     docs: "Dokumentation",
     webApp: "Webbapp",
@@ -21,8 +21,8 @@ export const sv: Messages = {
     security: "Säkerhet",
   },
   home: {
-    title: "T3 Code | Kontrollpanelen med öppen källkod för kodagenter",
-    description: "T3 Code. Kontrollpanelen med öppen källkod för kodagenter.",
+    title: "T3 Code | Bästa sättet att hantera dina agenter",
+    description: "T3 Code. Bästa sättet att hantera dina agenter.",
     heroTitle: ["Bästa sättet", "att hantera", "dina agenter."],
     heroSub: "Byggt för dina datorer, dina agenter och {subs}. T3 Code fungerar med allt.",
     heroSubs: "dina abonnemang",
@@ -39,6 +39,7 @@ export const sv: Messages = {
     endorsementsTitle: "Tolererat av över {users} utvecklare",
     harnessTitle: ["Ta med eget", "abonnemang."],
     googleSignIn: "Inloggning med Google",
+    browserSignIn: "Inloggning i webbläsaren",
     phoneAlt: "T3 Code på en mobil med agenttrådar från tre datorer",
     phonesTitle: ["Vår app vinner priser,", "deras laddar fortfarande"],
     phoneCaptions: {
@@ -66,7 +67,7 @@ export const sv: Messages = {
       { lead: "Lägg till en agent.", rest: "Koppla in egna verktyg, modeller och flöden." },
       {
         lead: "Släpp ditt eget bygge.",
-        rest: "Hosta det själv eller distribuera det som ditt eget.",
+        rest: "Hosta det själv eller släpp det under eget namn.",
       },
     ],
     ctaTitle: ["Dina agenter förtjänar", "bättre än en terminal."],

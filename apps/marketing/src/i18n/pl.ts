@@ -4,9 +4,9 @@ import type { Messages } from "./en";
 export const pl: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    defaultDescription: "T3 Code. Najlepszy sposób na zarządzanie agentami.",
     socialImageAlt:
-      "T3 Code: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
+      "T3 Code: najlepszy sposób na zarządzanie agentami. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Strona główna T3 Code",
     docs: "Dokumentacja",
     webApp: "Wersja webowa",
@@ -22,8 +22,8 @@ export const pl: Messages = {
     security: "Bezpieczeństwo",
   },
   home: {
-    title: "T3 Code | Open source'owa płaszczyzna sterowania dla agentów kodujących",
-    description: "T3 Code. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    title: "T3 Code | Najlepszy sposób na zarządzanie agentami",
+    description: "T3 Code. Najlepszy sposób na zarządzanie agentami.",
     heroTitle: ["Najlepszy sposób", "na zarządzanie", "agentami."],
     heroSub:
       "Stworzony dla Twoich komputerów, Twoich agentów i {subs}. T3 Code działa ze wszystkim.",
@@ -41,6 +41,7 @@ export const pl: Messages = {
     endorsementsTitle: "Tolerowany przez ponad {users} programistów",
     harnessTitle: ["Przynieś własną", "subskrypcję."],
     googleSignIn: "Logowanie Google",
+    browserSignIn: "Logowanie w przeglądarce",
     phoneAlt: "T3 Code na telefonie z wątkami agentów z trzech maszyn",
     phonesTitle: ["Nasza apka zdobywa nagrody,", "ich wciąż się ładują"],
     phoneCaptions: {
@@ -69,7 +70,7 @@ export const pl: Messages = {
       { lead: "Dodaj agenta.", rest: "Podłącz własne narzędzia, modele i przepływy." },
       {
         lead: "Wydaj własną wersję.",
-        rest: "Hostuj samodzielnie albo dystrybuuj jako swój produkt.",
+        rest: "Hostuj ją samodzielnie albo wydaj pod własną nazwą.",
       },
     ],
     ctaTitle: ["Twoi agenci zasługują na coś", "lepszego niż terminal."],

@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const ko: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
+    defaultDescription: "T3 Code. 에이전트를 관리하는 가장 좋은 방법.",
     socialImageAlt:
-      "T3 Code: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
+      "T3 Code: 에이전트를 관리하는 가장 좋은 방법. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 홈",
     docs: "문서",
     webApp: "웹 앱",
@@ -21,8 +21,8 @@ export const ko: Messages = {
     security: "보안",
   },
   home: {
-    title: "T3 Code | 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인",
-    description: "T3 Code. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
+    title: "T3 Code | 에이전트를 관리하는 가장 좋은 방법",
+    description: "T3 Code. 에이전트를 관리하는 가장 좋은 방법.",
     heroTitle: ["에이전트를", "관리하는", "가장 좋은 방법."],
     heroSub:
       "내 컴퓨터, 내 에이전트, 그리고 {subs}을 위해 만들었습니다. T3 Code는 무엇과도 함께 작동합니다.",
@@ -40,6 +40,7 @@ export const ko: Messages = {
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     harnessTitle: ["쓰던 구독", "그대로."],
     googleSignIn: "Google 로그인",
+    browserSignIn: "브라우저 로그인",
     phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
     phonesTitle: ["우리 앱은 상을 받고,", "남의 앱은 아직 로딩 중"],
     phoneCaptions: {

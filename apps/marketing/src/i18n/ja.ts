@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const ja: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code。オープンソースのコーディングエージェント制御プレーン。",
+    defaultDescription: "T3 Code。エージェントの管理なら、これが一番。",
     socialImageAlt:
-      "T3 Code：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
+      "T3 Code：エージェントの管理なら、これが一番。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code ホーム",
     docs: "ドキュメント",
     webApp: "Webアプリ",
@@ -21,8 +21,8 @@ export const ja: Messages = {
     security: "セキュリティ",
   },
   home: {
-    title: "T3 Code | オープンソースのコーディングエージェント制御プレーン",
-    description: "T3 Code。オープンソースのコーディングエージェント制御プレーン。",
+    title: "T3 Code | エージェントの管理なら、これが一番",
+    description: "T3 Code。エージェントの管理なら、これが一番。",
     heroTitle: ["エージェントの", "管理なら、", "これが一番。"],
     heroSub: "あなたのマシン、エージェント、そして{subs}のために。T3 Code は何とでもつながります。",
     heroSubs: "サブスク",
@@ -40,6 +40,7 @@ export const ja: Messages = {
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     harnessTitle: ["サブスクは", "持ち込みで"],
     googleSignIn: "Google でサインイン",
+    browserSignIn: "ブラウザでサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
     phonesTitle: ["うちのアプリは賞を獲得。", "よそのはまだ読み込み中"],
     phoneCaptions: {
@@ -67,7 +68,7 @@ export const ja: Messages = {
       { lead: "エージェントを追加する。", rest: "独自のツール、モデル、フローを組み込めます。" },
       {
         lead: "自分のビルドを出す。",
-        rest: "セルフホストも、自分のアプリとして配布するのも自由です。",
+        rest: "セルフホストも、自分の名前での公開も自由です。",
       },
     ],
     ctaTitle: ["あなたのエージェントに、", "ターミナルよりふさわしい場所を。"],

@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const zh: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code：面向编程智能体的开源控制中心。",
+    defaultDescription: "T3 Code：管理智能体的最佳方式。",
     socialImageAlt:
-      "T3 Code：面向编程智能体的开源控制中心，支持 Claude Code、Codex、OpenCode、Grok Build、Muse Code 和 Antigravity。",
+      "T3 Code：管理智能体的最佳方式。Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "T3 Code 首页",
     docs: "文档",
     webApp: "网页版",
@@ -21,8 +21,8 @@ export const zh: Messages = {
     security: "安全",
   },
   home: {
-    title: "T3 Code | 面向编程智能体的开源控制中心",
-    description: "T3 Code：面向编程智能体的开源控制中心。",
+    title: "T3 Code | 管理智能体的最佳方式",
+    description: "T3 Code：管理智能体的最佳方式。",
     heroTitle: ["管理智能体", "的最佳方式。"],
     heroSub: "为你的电脑、你的智能体和{subs}而打造。T3 Code 什么都能配合。",
     heroSubs: "你的订阅",
@@ -39,6 +39,7 @@ export const zh: Messages = {
     endorsementsTitle: "超过 {users} 名开发者觉得还行",
     harnessTitle: ["自带", "订阅。"],
     googleSignIn: "Google 登录",
+    browserSignIn: "浏览器登录",
     phoneAlt: "手机上的 T3 Code，列出三台机器上的智能体线程",
     phonesTitle: ["我们的手机应用在拿奖，", "他们的还在加载"],
     phoneCaptions: {

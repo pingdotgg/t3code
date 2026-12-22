@@ -21,7 +21,7 @@ const t = messagesFor(locale).home;
       <li>
         <span class="tile tilt"><img src={harness.icon} alt="" width="48" height="48" /></span>
         <strong>{harness.name}</strong>
-        <code>{harness.login ?? t.googleSignIn}</code>
+        <code>{"login" in harness ? harness.login : t[harness.signIn]}</code>
       </li>
     ))}
   </ul>

@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const fr: Messages = {
   layout: {
     defaultTitle: "T3 Code",
-    defaultDescription: "T3 Code. Le poste de pilotage open source pour agents de codage.",
+    defaultDescription: "T3 Code. La meilleure façon de gérer vos agents.",
     socialImageAlt:
-      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build, Muse Code et Antigravity.",
+      "T3 Code : la meilleure façon de gérer vos agents. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity",
     homeLabel: "Accueil T3 Code",
     docs: "Docs",
     webApp: "Appli web",
@@ -21,8 +21,8 @@ export const fr: Messages = {
     security: "Sécurité",
   },
   home: {
-    title: "T3 Code | Le poste de pilotage open source pour agents de codage",
-    description: "T3 Code. Le poste de pilotage open source pour agents de codage.",
+    title: "T3 Code | La meilleure façon de gérer vos agents",
+    description: "T3 Code. La meilleure façon de gérer vos agents.",
     heroTitle: ["La meilleure façon", "de gérer", "vos agents."],
     heroSub: "Conçu pour vos ordinateurs, vos agents et {subs}. T3 Code fonctionne avec tout.",
     heroSubs: "vos abonnements",
@@ -40,6 +40,7 @@ export const fr: Messages = {
     endorsementsTitle: "Toléré par plus de {users} devs",
     harnessTitle: ["Apportez votre", "abonnement."],
     googleSignIn: "Connexion Google",
+    browserSignIn: "Connexion dans le navigateur",
     phoneAlt: "T3 Code sur un téléphone, avec les fils d'agents de trois machines",
     phonesTitle: ["Notre app gagne des prix,", "les leurs chargent encore"],
     phoneCaptions: {
