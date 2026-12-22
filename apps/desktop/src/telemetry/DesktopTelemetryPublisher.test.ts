@@ -29,6 +29,7 @@ const layerHistory = Layer.succeed(DesktopRendererHistory.DesktopRendererHistory
   register: () => Effect.void,
   recordMetrics: () => Effect.void,
   shutdown: Effect.void,
+  mainRendererGone: Stream.empty,
 });
 
 function layerElectronApp(

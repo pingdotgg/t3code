@@ -79,7 +79,7 @@ import {
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
-import { Text, View } from "nitro-ui-renderer";
+import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
@@ -656,6 +656,7 @@ export const Composer = memo(function Composer(props: {
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
+  const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
   // A queued message is edited in a draft of its own, so the thread's unsent one comes back after.
@@ -1550,6 +1551,34 @@ export const Composer = memo(function Composer(props: {
       : null;
   // apps/mobile's expanded editor: a multi-line draft takes the row and the controls move below.
   const expanded = textSize.expanded && (draft !== "" || offeredPromptSuggestion !== null);
+  const suggestionHint = m(msg("Space to use"));
+  // A new offer is sized from a native measure before it draws. The editor's own report lands
+  // frames later, so the offer would wrap in the one-row composer, then grow and shrink.
+  useLayoutEffect(() => {
+    const handle = editor.current;
+    const row = pillRow.current;
+    if (offeredPromptSuggestion === null || handle === null || row === null) return;
+    if (textSize.inlineWidth === 0) return;
+    const inline = handle.measurePlaceholder(
+      offeredPromptSuggestion,
+      suggestionHint,
+      textSize.inlineWidth,
+    );
+    const fitsInline = inline.height <= LINE_HEIGHT * 1.5;
+    // Expanded, the editor spans the row between its insets.
+    const measured = fitsInline
+      ? inline
+      : handle.measurePlaceholder(
+          offeredPromptSuggestion,
+          suggestionHint,
+          row.getFrame().width - 2 * EXPANDED_TEXT_INSET,
+        );
+    setTextSize((size) =>
+      size.height === measured.height && size.expanded === !fitsInline
+        ? size
+        : { height: measured.height, expanded: !fitsInline, inlineWidth: size.inlineWidth },
+    );
+  }, [offeredPromptSuggestion, suggestionHint, textSize.inlineWidth]);
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
     (expanded && attachments.length > 0) ||
@@ -1982,15 +2011,13 @@ export const Composer = memo(function Composer(props: {
             />
           </View>
         ) : null}
-        <View layout={pillContainerLayout}>
+        <View ref={pillRow} layout={pillContainerLayout}>
           <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
             {expanded ? null : attachButton}
             <View layout={textLayout}>
               <ComposerEditor
                 placeholder={offeredPromptSuggestion ?? placeholder}
-                placeholderHint={
-                  offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))
-                }
+                placeholderHint={offeredPromptSuggestion === null ? undefined : suggestionHint}
                 textColor={theme.foreground}
                 placeholderColor={theme.secondary}
                 fontSize={FONT_SIZE}

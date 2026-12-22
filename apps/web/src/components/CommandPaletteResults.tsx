@@ -229,6 +229,17 @@ function ThreadRowContext({
   ) : null;
 }
 
+function PrefixedTitle({ prefix, name }: { prefix: string; name: string }) {
+  return (
+    <span className="flex min-w-0" dir={textDirection(prefix)}>
+      <span className="max-w-full shrink-0 truncate whitespace-pre">{prefix}</span>
+      <bdi className="truncate" dir={textDirection(name)}>
+        {name}
+      </bdi>
+    </span>
+  );
+}
+
 function CommandPaletteResultContent({
   item,
   descriptionBelow,
@@ -261,12 +272,16 @@ function CommandPaletteResultContent({
       title={
         <>
           {item.titleLeadingContent}
-          <span
-            className="truncate"
-            dir={typeof title === "string" ? textDirection(title) : undefined}
-          >
-            {title}
-          </span>
+          {typeof title === "string" && item.titlePrefix ? (
+            <PrefixedTitle prefix={item.titlePrefix} name={title.slice(item.titlePrefix.length)} />
+          ) : (
+            <span
+              className="truncate"
+              dir={typeof title === "string" ? textDirection(title) : undefined}
+            >
+              {title}
+            </span>
+          )}
           {inlineDescription ? (
             <span
               className="min-w-0 max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs"
