@@ -65,6 +65,7 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -2151,6 +2152,53 @@ it.effect(
 
         assert.isFalse(yield* captured!.hasPendingWake!);
 
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const nodeId = idAllocator.derive.rootNode({ runId });
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.created",
+              threadId,
+              runId,
+              nodeId,
+              driver: CODEX_DRIVER,
+              occurredAt: now,
+              payload: makeRun(threadId, runId, now, { status: "completed" }),
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              nodeId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: nodeId,
+                threadId,
+                runId,
+                parentNodeId: nodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Delegated work",
+                title: null,
+                model: null,
+                status: "running",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        assert.isTrue(yield* captured!.hasPendingWake!);
+
         yield* manager.close(providerSessionId);
         assert.isUndefined(yield* mcpSessions.read(threadId));
         assert.isUndefined(yield* registry.resolve(token!));
@@ -3092,6 +3140,7 @@ it.effect(
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const eventStore = yield* EventStore.EventStoreV2;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread-provider-session-manager-shared-detach-stop");
         const providerSessionId = idAllocator.derive.providerSession({
@@ -3124,18 +3173,25 @@ it.effect(
               driver: runtime.driver,
               providerInstanceId: runtime.instanceId,
               occurredAt: now,
-              payload: { providerSessionId, detachedAt: now },
+              payload: { providerSessionId, detachedAt: now, reason: "client-requested" },
             },
           ],
         });
         yield* manager.detach({ providerSessionId, threadId });
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        yield* manager.release({ providerSessionId, reason: "idle_timeout" });
+        yield* manager.release({ providerSessionId, reason: "manual_shutdown" });
         assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.deepEqual(yield* projectionStore.getRecoveryThreadIds("runtime"), []);
         assert.deepEqual(
           (yield* projectionStore.getThreadProjection(threadId)).providerSessions,
           [],
+        );
+        const events = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+        assert.notInclude(
+          events.flatMap(({ event }) =>
+            event.type === "provider-session.detached" ? [event.payload.reason] : [],
+          ),
+          "Idle thread unloaded from the shared provider session.",
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
     }),

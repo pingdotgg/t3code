@@ -30,6 +30,7 @@ const ROUTING_CEILINGS = {
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
+  "reconnect-silent-lan-answering-tailnet-ms": 500,
   "disposal-open-sockets-after-disable": 0,
   "disposal-idle-requests-in-5m": 0,
 } as const;
@@ -633,6 +634,70 @@ const measureColdStartRouteMemory = Effect.fn("routingBenchmark.coldStartRouteMe
   },
 );
 
+const measureReconnectPastSilentLan = Effect.fn("routingBenchmark.reconnectPastSilentLan")(
+  function* () {
+    const lanOrigin = "http://192.168.1.60:3773";
+    const tailnetOrigin = "http://100.101.102.60:3773";
+    const box = Story.Host.define("bench-silent-lan", {
+      label: "Firewalled Box",
+      httpBaseUrl: lanOrigin,
+      aliasOrigins: [tailnetOrigin],
+    });
+
+    let silentLanMs = 0;
+
+    yield* Story.make({ name: "bench-reconnect-past-silent-lan", hosts: [box] })(
+      Story.Client.registerBearer(box, {
+        httpBaseUrl: lanOrigin,
+        connectionId: "bearer:lan-60",
+      }),
+      Story.Client.registerBearer(box, {
+        httpBaseUrl: tailnetOrigin,
+        connectionId: "bearer:tailnet-60",
+      }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.do("keep a LAN just behind the tailnet, then reconnect once it is silent", (state) =>
+        Effect.gen(function* () {
+          const host = state.host(box);
+          const lan = host.endpointBehavior(lanOrigin);
+          const reconnect = Effect.fnUntraced(function* (generation: number) {
+            // An older session is stable, so losing it does not cool its route down.
+            yield* TestClock.adjust("31 seconds");
+            for (const socket of host.sockets) {
+              if (socket.readyState === FakeWebSocket.OPEN) socket.close(1012);
+            }
+            yield* state.platform.emitWakeup("application-active-long");
+            return yield* measureTimeUntil(
+              state
+                .awaitState(
+                  box.environmentId,
+                  (s) => s.phase === "connected" && s.generation >= generation,
+                )
+                .pipe(Effect.asVoid),
+              10,
+              200,
+            );
+          });
+          host.endpointBehavior(tailnetOrigin).httpDelay = "100 millis";
+          lan.httpDelay = "160 millis";
+          yield* reconnect(2);
+          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
+            lanOrigin,
+          );
+
+          lan.httpSilent = true;
+          silentLanMs = yield* reconnect(3);
+          expect((yield* state.currentPrepared(box.environmentId))?.httpBaseUrl).toContain(
+            tailnetOrigin,
+          );
+        }),
+      ),
+    );
+
+    return silentLanMs;
+  },
+);
+
 describe("client multi-route failover, anti-flapping & connection hygiene benchmark", () => {
   it.effect("measures routing failover, anti-flapping, resume, and disposal ceilings", () =>
     Effect.gen(function* () {
@@ -643,6 +708,7 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
       const relayRefused = yield* measureRelayRefusedDeadDirectAttempt();
       const mobileResume = yield* measureMobileLongResumeDeadSocket();
       const coldStart = yield* measureColdStartRouteMemory();
+      const silentLanMs = yield* measureReconnectPastSilentLan();
       const disposal = yield* measureDisposalHygiene();
 
       const metrics: ReadonlyArray<RoutingBenchmarkMetric> = [
@@ -729,6 +795,13 @@ describe("client multi-route failover, anti-flapping & connection hygiene benchm
           unit: "ms",
           observed: coldStart.dualLanColdStartMs,
           ceiling: ROUTING_CEILINGS["cold-start-dual-lan-same-tier-ms"],
+        },
+        {
+          id: "reconnect-silent-lan-answering-tailnet-ms",
+          label: "Reconnect latency with [silent LAN, tailnet answering in 100 ms]",
+          unit: "ms",
+          observed: silentLanMs,
+          ceiling: ROUTING_CEILINGS["reconnect-silent-lan-answering-tailnet-ms"],
         },
         {
           id: "disposal-open-sockets-after-disable",
