@@ -1962,6 +1962,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execStart(),
         ...steerSeq(STEER_ID, "follow up"),
         ...shell.slice(0, 2),
+        ev("session.tool.progress", {
+          ...toolOf(SESSION, "call-shell"),
+          metadata: { shellID: "sh_1" },
+        }),
         ...req("session.background", { sessionID: SESSION }),
         ...shell.slice(2),
         delivered(STEER_ID),
