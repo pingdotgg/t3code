@@ -9461,6 +9461,51 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63339 a held cross-session message left no trace in the receiving thread
+  it.effect("tells the receiving thread when a cross-session message is held and expires", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Run the build in the background.");
+      yield* h.claude.emitAll([wakeTaskStarted, turnOneResult]);
+      yield* h.awaitTerminal(1);
+      const notices = () =>
+        new Set(
+          h.harness
+            .eventsOf("turn_item.updated")
+            .filter(
+              ({ turnItem }) =>
+                turnItem.type === "system_notice" || turnItem.type === "notification",
+            )
+            .map(({ turnItem }) => encodeJsonString(turnItem)),
+        );
+      const before = notices().size;
+      const hold = {
+        type: "system",
+        subtype: "peer_message_hold",
+        lane: "socket",
+        from: "uds:/run/user/1000/cc-socks/222902.sock",
+        from_name: "Sender thread",
+        hold_id: "1dcf5178-8620-4c5b-8275-88940a0b68eb",
+      };
+
+      yield* h.claude.emitAndWait(
+        F.raw({
+          ...hold,
+          state: "held",
+          cause: "mode-mismatch",
+          can_deliver: true,
+          session_class: "bypass",
+        }),
+      );
+      const held = notices();
+      assert.isAbove(held.size, before, "no notice for the held message");
+      assert.isTrue([...held].some((notice) => notice.includes("Sender thread")));
+
+      yield* h.claude.emitAndWait(F.raw({ ...hold, state: "dropped", outcome: "expired" }));
+      assert.isAbove(notices().size, held.size, "no notice for the expired message");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17531 a mod holding a tool behind a focused pane fails the turn; passive pane keeps running
   it.effect.each([
     { label: "fails a turn whose mod requests focus for a pane T3 cannot show", focus: true },
