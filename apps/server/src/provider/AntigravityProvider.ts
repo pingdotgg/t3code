@@ -20,9 +20,11 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as FiberHandle from "effect/FiberHandle";
 import * as Option from "effect/Option";
+import type * as PlatformError from "effect/PlatformError";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as EffectAcpErrors from "effect-acp/errors";
@@ -269,7 +271,9 @@ interface AntigravityProviderOptions {
   readonly auth?: { readonly type: string; readonly label: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
-  readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
+  readonly rememberRuntimeModes?: (
+    modes: ReadonlyArray<RuntimeMode>,
+  ) => Effect.Effect<void, PlatformError.PlatformError>;
   /** Last saved values, because passive health checks do not open an ACP session to observe slash commands or unversioned overrides. */
   readonly rememberedMetadata?: Pick<ServerProvider, "version" | "slashCommands">;
 }
@@ -369,14 +373,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       mergeLiveThinkingConfig(thinkingLevels.get(model.currentValue), next),
     );
   };
-  const rememberRuntimeModes = Effect.fn("AntigravityProvider.rememberRuntimeModes")(function* (
-    previous: ReadonlyArray<RuntimeMode> | undefined,
-    next: ReadonlyArray<RuntimeMode>,
-  ) {
-    if (options.rememberRuntimeModes && previous?.join() !== next.join()) {
-      yield* options.rememberRuntimeModes(next);
-    }
-  });
+  // What the saved file holds. The draft is compared with this, so a failed save is retried.
+  let savedRuntimeModes: ReadonlyArray<RuntimeMode> =
+    options.rememberedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO;
+  const savingRuntimeModes = yield* Semaphore.make(1);
+  // One save at a time, each reading the current draft, so an older save cannot land last.
+  const saveRuntimeModes = savingRuntimeModes.withPermits(1)(
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const { draft } = yield* SubscriptionRef.get(metadata);
+        const modes = draft.supportedRuntimeModes ?? RUNTIME_MODES_WITHOUT_AUTO;
+        if (!options.rememberRuntimeModes || modes.join() === savedRuntimeModes.join()) return;
+        yield* options.rememberRuntimeModes(modes);
+        savedRuntimeModes = modes;
+      }),
+    ).pipe(Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes."))),
+  );
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
     Effect.flatMap((state) => options.stampIdentity(state.draft)),
   );
@@ -426,8 +438,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((result: AntigravityUsageResult) => {
           const { cliEmail, signInRequired, ...probed } = result;
-          // A sign-in interrupts this read. Once the draft is reset, a later session sees no mode
-          // change and skips the write, so the reset and the write must happen together.
+          // A sign-in interrupts this read. Finish the reset and its save, so a restart cannot
+          // offer the previous account's modes.
           if (signInRequired) return Effect.uninterruptible(clearAccountMetadata(probed));
           return SubscriptionRef.update(metadata, (state) => {
             const { draft } = state;
@@ -646,12 +658,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const sessionEmail = yield* readAccountEmail;
     const accountChanged = isOtherAccount(before.draft, sessionEmail);
     if (accountChanged) yield* resetUsage;
-    const storeSession = SubscriptionRef.modify(metadata, (state) => {
+    const storeSession = SubscriptionRef.update(metadata, (state) => {
       if (
         state.authRevision !== before.authRevision &&
         state.draft.auth.status === "unauthenticated"
       ) {
-        return [supportedRuntimeModes, state] as const;
+        return state;
       }
       const { message: _previousMessage, ...draft } = state.draft;
       const email = state.authRevision === before.authRevision ? sessionEmail : draft.auth.email;
@@ -698,17 +710,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             : {}),
         },
       } satisfies AntigravityProviderState;
-      return [draft.supportedRuntimeModes, next] as const;
+      return next;
     });
     // Only a health check publishes limits. Publish the cleared ones before any read of the new
     // account, so a failed read cannot leave the previous account's windows under this address.
     // Reads wait from the moment the address is stored; a sign-out meanwhile cancels the read.
     // Forked: a health check can take 90 seconds and the session has already started.
-    const previousModes = yield* accountChanged
+    yield* accountChanged
       ? Effect.uninterruptible(
           Effect.gen(function* () {
             pendingAccountClears += 1;
-            const modes = yield* storeSession;
+            yield* storeSession;
             yield* Effect.interruptible(
               Deferred.await(republish).pipe(
                 Effect.flatten,
@@ -723,11 +735,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ),
               Effect.forkIn(scope),
             );
-            return modes;
           }),
         )
       : storeSession;
-    yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    yield* saveRuntimeModes;
     if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
       yield* refreshUsage();
     }
@@ -794,35 +805,36 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   ) {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
-      state.draft.supportedRuntimeModes,
-      {
-        authRevision: state.authRevision + 1,
-        supportsAudioInput: false,
-        draft: {
-          ...state.draft,
-          auth: {
-            status: "unauthenticated",
-            ...(usesCredentials ? options.auth : {}),
+    yield* SubscriptionRef.update(
+      metadata,
+      (state) =>
+        ({
+          authRevision: state.authRevision + 1,
+          supportsAudioInput: false,
+          draft: {
+            ...state.draft,
+            auth: {
+              status: "unauthenticated",
+              ...(usesCredentials ? options.auth : {}),
+            },
+            status: "warning",
+            message: signInMessage,
+            checkedAt: updatedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            workspaceSnapshots: [],
+            supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
+            supportsTextGeneration: false,
+            usageLimits,
           },
-          status: "warning",
-          message: signInMessage,
-          checkedAt: updatedAt,
-          models: [],
-          slashCommands: [],
-          skills: [],
-          workspaceSnapshots: [],
-          supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO,
-          supportsTextGeneration: false,
-          usageLimits,
-        },
-      } satisfies AntigravityProviderState,
-    ]);
+        }) satisfies AntigravityProviderState,
+    );
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
-    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
+    yield* saveRuntimeModes;
   });
 
   const signedOut = resetUsage.pipe(
