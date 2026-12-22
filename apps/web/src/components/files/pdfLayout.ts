@@ -248,20 +248,21 @@ function pdfFindText(runs: readonly string[]) {
   return { text, owner };
 }
 
-/** Whether a page's text holds the query, under the same rules as `pdfFindMatchRuns`, without
- * mapping characters back to runs: the page scan checks every page on each query. */
-export function pdfFindIncludes(text: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
-  if (!needle.trim()) return false;
-  if (!needle.includes(" ") && !/[^\x00-\x7f]/.test(text) && !text.includes("-\n")) {
-    return text.toLowerCase().includes(needle);
-  }
+/** A page's text folded under the same rules as `pdfFindMatchRuns`, without mapping characters back
+ * to runs: the page scan checks every page on each query. */
+export function foldPdfPageText(text: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
     .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
-    .replace(/\s+/g, " ")
-    .includes(needle);
+    .replace(/\s+/g, " ");
+}
+
+/** Whether a page's `foldPdfPageText` holds the query. */
+export function pdfFindIncludes(foldedText: string, query: string) {
+  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  if (!needle.trim()) return false;
+  return foldedText.includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
