@@ -70,6 +70,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly title: string;
     readonly subtitle: string;
+    /** A new chat sent from a split layout hands its keyboard to this thread's composer. */
+    readonly focusComposer?: true;
   };
   PullRequest: {
     readonly environmentId: EnvironmentId;

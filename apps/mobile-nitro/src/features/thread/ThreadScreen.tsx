@@ -1461,6 +1461,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             workspaceMissing={missingWorkspace !== null}
             run={composerRun}
             accessory={composerAccessory}
+            focusOnOpen={inspectorPreview === undefined && routeParams.focusComposer === true}
           />
         )}
       </KeyboardInset>

@@ -610,6 +610,8 @@ export const Composer = memo(function Composer(props: {
   /** Shown above the draft, like apps/mobile's new-task context controls. */
   readonly accessory?: React.ReactNode;
   readonly onFocusChange?: (focused: boolean) => void;
+  /** Focuses the editor once, when it first attaches. */
+  readonly focusOnOpen?: boolean;
   /** An existing thread's run: Stop, Resume, the send-mode menu and approvals a send declines. */
   readonly run?: {
     readonly controls: ThreadRunControls;
@@ -656,6 +658,7 @@ export const Composer = memo(function Composer(props: {
         : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
+  const focusedOnOpen = useRef(false);
   const pillRow = useRef<ViewRef | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
   const queuedEdit = useQueuedRunEdit(props.run ? props.threadRef : null);
@@ -2042,6 +2045,10 @@ export const Composer = memo(function Composer(props: {
                   : { onFocusChange: props.onFocusChange })}
                 onAttach={(handle) => {
                   editor.current = handle;
+                  if (props.focusOnOpen === true && !focusedOnOpen.current) {
+                    focusedOnOpen.current = true;
+                    handle.focus();
+                  }
                   const text = draftRef.current;
                   handle.setDocument(
                     {

@@ -55,6 +55,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
@@ -140,6 +141,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitExpanded = useIsSplitExpanded();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
   // The Duo's keyboard (folded, or unfolded in landscape) leaves no room for the hero, so its pickers move above the draft
@@ -358,6 +360,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           threadId: draft.threadId,
           title: truncate(text.split("\n")[0]!, 60) || mNow(msg("New thread")),
           subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
+          ...(splitExpanded ? { focusComposer: true as const } : {}),
         });
       }
       resetNewChat(effective);
