@@ -200,6 +200,12 @@ function usePendingListEntries(
         const [row] = AsyncResult.getOrElse(get(reader), () => []);
         return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
       }),
+    ).pipe(
+      // A detail answer records an observation for its row; unchanged rows must not re-render the page.
+      Atom.withEquality(
+        (previous: ReadonlyArray<EnvironmentPullRequestEntry>, next) =>
+          previous.length === next.length && previous.every((row, index) => row === next[index]),
+      ),
     ),
   );
 }
@@ -650,7 +656,7 @@ export function PullRequestsPage() {
   const listData = answered ?? carried;
   const showingCarried = answered === null && carried !== null;
   const loadingMore = listQuery.isPending && listData !== null;
-  const firstLoad = listQuery.isPending && listData === null;
+  const firstLoad = listQuery.awaitingFirstAnswer && listData === null;
 
   if (
     answered !== null &&

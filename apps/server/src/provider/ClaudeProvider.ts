@@ -11,11 +11,13 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -207,16 +209,16 @@ function claudeAuthMetadata(input: {
 function apiProviderAuthMetadata(
   apiProvider: string | undefined,
 ): { readonly type: string; readonly label: string } | undefined {
-  switch (apiProvider) {
-    case "bedrock":
-      return { type: "bedrock", label: "Amazon Bedrock" };
-    case "vertex":
-      return { type: "vertex", label: "Google Vertex AI" };
-    case "foundry":
-      return { type: "foundry", label: "Microsoft Foundry" };
-    default:
-      return undefined;
-  }
+  if (apiProvider === undefined || apiProvider === "firstParty") return undefined;
+  if (apiProvider === "bedrock") return { type: "bedrock", label: "Amazon Bedrock" };
+  // Any API provider that is not Anthropic's own is a cloud deployment with its own model names.
+  const label =
+    apiProvider === "vertex"
+      ? "Google Vertex AI"
+      : apiProvider === "foundry"
+        ? "Microsoft Foundry"
+        : "Cloud provider";
+  return { type: "cloudProvider", label };
 }
 
 /** Probe completion only proves Claude started. Only tokenSource: "none" disproves auth. */
@@ -784,7 +786,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 ): Effect.fn.Return<
   ServerProviderDraft,
   never,
-  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path | Scope.Scope
 > {
   const resolvedEnvironment = environment ?? process.env;
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -808,6 +810,11 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       },
     });
   }
+
+  // Started alongside `--version`; the scope interrupts it on the early returns below.
+  const probeFiber = resolveCapabilities
+    ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result, Effect.forkScoped)
+    : undefined;
 
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
@@ -886,9 +893,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const updateRequiredModels = resolveClaudeUpdateRequiredModels(modelCatalog, parsedVersion);
   const versionUpgradeMessage = formatClaudeVersionUpgradeMessage(modelCatalog, parsedVersion);
 
-  const probeResult = resolveCapabilities
-    ? yield* resolveCapabilities(claudeSettings).pipe(Effect.result)
-    : undefined;
+  const probeResult = probeFiber ? yield* Fiber.join(probeFiber) : undefined;
   const capabilities =
     probeResult && Result.isSuccess(probeResult) ? probeResult.success : undefined;
   const probeFailure =
@@ -1024,7 +1029,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   return customApiEndpoint && !hasNonCatalogModels
     ? { ...provider, modelsIncomplete: true }
     : provider;
-});
+}, Effect.scoped);
 
 const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
 

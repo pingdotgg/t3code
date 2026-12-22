@@ -26,6 +26,7 @@ import * as CloudLink from "./CloudLink.ts";
 import * as ConnectReachability from "./ConnectReachability.ts";
 import * as ManagedEndpointRuntime from "./ManagedEndpointRuntime.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_HOST_REQUEST_SECRET,
   CLOUD_LINKED_USER_ID,
@@ -81,6 +82,7 @@ const makeEndpointRuntimeLayer = (
       requestRecovery: () => Effect.void,
       restartConnector: () => Effect.succeed(false),
       tunnelConnected: Stream.never,
+      tunnelWanted: Stream.empty,
       withLinkStateLock: (effect) => effect,
     }),
   );
@@ -122,6 +124,7 @@ const withService = <A, E>(
     readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
     readonly listSecretNames: () => Effect.Effect<ReadonlyArray<string>>;
     readonly relayCalls: Array<boolean>;
+    readonly awarenessLinkForgets: Array<true>;
     readonly connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     >;
@@ -129,6 +132,7 @@ const withService = <A, E>(
 ) =>
   Effect.gen(function* () {
     const relayCalls: Array<boolean> = [];
+    const awarenessLinkForgets: Array<true> = [];
     const connectCredentialRequests: Array<
       Parameters<EnvironmentAuth.EnvironmentAuth["Service"]["issueConnectCredential"]>[0]
     > = [];
@@ -258,14 +262,17 @@ const withService = <A, E>(
         secrets,
         listSecretNames,
         relayCalls,
+        awarenessLinkForgets,
         connectCredentialRequests,
       });
     }).pipe(
       Effect.provide(
-        CloudLink.layerWithAwarenessCatchUp().pipe(
-          Layer.provideMerge(EnvironmentKeys.layer),
-          Layer.provideMerge(layerDependencies),
-        ),
+        CloudLink.layerWithAwarenessCatchUp(
+          undefined,
+          Effect.sync(() => {
+            awarenessLinkForgets.push(true);
+          }),
+        ).pipe(Layer.provideMerge(EnvironmentKeys.layer), Layer.provideMerge(layerDependencies)),
       ),
     );
   });
@@ -444,7 +451,7 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
           });
         }),
     },
-    ({ unlink, linkFromHostRequest, secrets }) =>
+    ({ unlink, linkFromHostRequest, secrets, awarenessLinkForgets }) =>
       Effect.gen(function* () {
         const makeRecord = (requestId: string) =>
           encode(
@@ -459,8 +466,11 @@ it.effect("clears and cancels pending host enrollment on unlink and skips stale 
             }),
           );
         yield* secrets.set(CLOUD_HOST_REQUEST_SECRET, makeRecord("hr_pending_1"));
+        yield* secrets.set(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET, encode('["thread-stale"]'));
         yield* unlink();
         assert.isTrue(Option.isNone(yield* secrets.get(CLOUD_HOST_REQUEST_SECRET)));
+        assert.isTrue(Option.isNone(yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET)));
+        assert.equal(awarenessLinkForgets.length, 1);
         assert.deepEqual(seenUrls, ["https://relay.test/v1/host-requests/hr_pending_1/cancel"]);
 
         // An in-flight host enrollment step that lost the race to unlink must not contact the relay.
