@@ -4,7 +4,6 @@ import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
-  EventId,
   GitRefName,
   MessageId,
   NodeId,
@@ -34,6 +33,12 @@ import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../../testkit/McpToolkitSupport.ts";
+import {
+  makeRun,
+  makeTurnItem,
+  runEvent,
+  threadCreatedEvent,
+} from "../../../testkit/PersistenceFixtures.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
@@ -129,39 +134,19 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
       if (shells.length === 0) return;
       const eventSink = yield* EventSink.EventSinkV2;
       const events: ReadonlyArray<OrchestrationV2DomainEvent> = shells.flatMap((shell, index) => {
-        const threadEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:thread:${index}`),
-          type: "thread.created",
-          threadId: shell.id,
-          occurredAt: shell.createdAt,
-          payload: McpToolAccessTestkit.idleThreadProjection(shell).thread,
-        };
+        const threadEvent = threadCreatedEvent(
+          `seed:core:thread:${index}`,
+          McpToolAccessTestkit.idleThreadProjection(shell).thread,
+        );
         if (shell.activeRunId === null) return [threadEvent];
-        const runEvent: OrchestrationV2DomainEvent = {
-          id: EventId.make(`seed:core:run:${index}`),
-          type: "run.created",
-          threadId: shell.id,
-          runId: shell.activeRunId,
-          occurredAt: shell.createdAt,
-          payload: {
-            id: shell.activeRunId,
-            threadId: shell.id,
-            ordinal: 1,
-            providerInstanceId: shell.providerInstanceId,
-            modelSelection: shell.modelSelection,
-            providerThreadId: null,
-            userMessageId: MessageId.make(`msg:core:${index}`),
-            rootNodeId: null,
-            activeAttemptId: null,
-            status: "running",
-            requestedAt: shell.createdAt,
-            startedAt: null,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          },
-        };
-        return [threadEvent, runEvent];
+        const run = makeRun(shell.id, shell.activeRunId, shell.createdAt, {
+          providerInstanceId: shell.providerInstanceId,
+          modelSelection: shell.modelSelection,
+          userMessageId: MessageId.make(`msg:core:${index}`),
+          status: "running",
+          startedAt: null,
+        });
+        return [threadEvent, runEvent(`seed:core:run:${index}`, "run.created", run)];
       });
       yield* eventSink.write({ events });
     }),
@@ -1010,22 +995,14 @@ it.effect("discovers workflow stop targets and requires orchestration capability
     visibility: "local",
     sourceThreadId: workflowThreadId,
     sourceItemId: itemId,
-    item: {
-      id: itemId,
-      threadId: workflowThreadId,
+    item: makeTurnItem(workflowThreadId, itemId, shell.updatedAt, {
+      type: "subagent",
       runId: shell.activeRunId,
       nodeId: subagentId,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
       ordinal: 0,
       status: "running",
       title: "Workflow: checkout review",
       startedAt: shell.createdAt,
-      completedAt: null,
-      updatedAt: shell.updatedAt,
-      type: "subagent",
       subagentId,
       origin: "provider_native",
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -1033,7 +1010,7 @@ it.effect("discovers workflow stop targets and requires orchestration capability
       childThreadId: ThreadId.make("workflow-child"),
       prompt: "Review checkout",
       result: null,
-    },
+    }),
   };
   const stopped: Array<{ readonly threadId: ThreadId; readonly subagentId: string }> = [];
   return Effect.gen(function* () {
