@@ -433,6 +433,7 @@ function OpenCommandPaletteContent() {
         kind: "action",
         title: m(msg("Thread rows")),
         searchTerms: [
+          m(msg({ context: "settings search keyword" })`thread list`),
           "customize",
           "layout",
           "sidebar",
