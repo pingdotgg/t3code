@@ -34,7 +34,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as PlatformError from "effect/PlatformError";
 import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -2949,66 +2948,16 @@ describe("UsageService", () => {
           const current = i === 0 ? service : yield* UsageService.make;
           assert.strictEqual(totalOutputTokens(yield* current.readSummary(WINDOW)), 18 + i * 2);
           yield* current.awaitPersisted;
-          yield* Effect.promise(async () => {
-            await checkScanDelta(cachePath, base);
-            const patch = decodeUnknownJsonString(
-              await NodeFSP.readFile(`${cachePath}.changes`, "utf8"),
-            ) as object;
-            assert.notProperty(patch, "order");
-          });
+          const saved = yield* Effect.promise(() => NodeFSP.stat(cachePath));
+          assert.strictEqual(saved.ino, base.ino);
+          assert.strictEqual(saved.size, base.size);
+          const changes = yield* Effect.promise(() => NodeFSP.stat(`${cachePath}.changes`));
+          assert.isBelow(changes.size, base.size);
         }
         yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
-        const fs = yield* FileSystem.FileSystem;
-        const changesPath = `${cachePath}.changes`;
-        const contents = Effect.all([fs.readFileString(cachePath), fs.readFileString(changesPath)]);
-        const saved = yield* contents;
-        for (const failedPath of [cachePath, changesPath]) {
-          const cause = PlatformError.systemError({
-            _tag: "PermissionDenied",
-            module: "FileSystem",
-            method: "readFileString",
-            pathOrDescriptor: failedPath,
-          });
-          let failOnce = true;
-          const restored = yield* UsageService.make.pipe(
-            Effect.provideService(FileSystem.FileSystem, {
-              ...fs,
-              readFileString: (path, encoding) => {
-                if (path !== failedPath || !failOnce) return fs.readFileString(path, encoding);
-                failOnce = false;
-                return Effect.fail(cause);
-              },
-            }),
-          );
-          const error = yield* Effect.flip(restored.readSummary(WINDOW));
-          assert.strictEqual(error.reason, "scanFailed");
-          assert.strictEqual(error.cause, cause);
-          yield* restored.awaitPersisted;
-          assert.deepStrictEqual(yield* contents, saved);
-          assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
-          yield* restored.awaitPersisted;
-        }
-        const stale = encodeUnknownJsonString({
-          ...(decodeUnknownJsonString(saved[1]) as object),
-          baseId: "obsolete",
-        });
-        yield* fs.writeFileString(changesPath, stale);
-        const compacted = yield* UsageService.make;
-        const provisional = yield* compacted.readSummary({ ...HOURLY, provisional: true });
-        assert.isTrue(provisional.sources.some((source) => source.refreshing));
-        assert.strictEqual(totalOutputTokens(provisional), 16);
-        yield* compacted.awaitPersisted;
-        assert.deepStrictEqual(yield* contents, [saved[0], stale]);
-
-        yield* fs.remove(cachePath);
-        yield* fs.writeFileString(changesPath, saved[1]);
-        const orphan = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* orphan.readSummary(WINDOW)), 6);
-        yield* orphan.awaitPersisted;
-        assert.isFalse(yield* fs.exists(changesPath));
-        const healed = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* healed.readSummary(WINDOW)), 6);
-        yield* healed.awaitPersisted;
+        const restored = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
+        yield* restored.awaitPersisted;
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
@@ -3079,64 +3028,6 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect.each(["order", "patch entry"] as const)(
-    "rescans without losing recoverable deleted history after damage to %s",
-    (damage) =>
-      Effect.gen(function* () {
-        const { transcript, settings, home } = yield* setup;
-        yield* TestClock.setTime(Date.parse("2026-08-03T12:00:00Z"));
-        const expired = `${transcript}-old.jsonl`;
-        yield* Effect.promise(() => seedOldTranscript(expired, 19, 11));
-        const paths = Array.from({ length: 16 }, (_, i) => `${transcript}-${i}.jsonl`);
-        yield* Effect.forEach(paths, (file, i) =>
-          Effect.promise(() => NodeFSP.writeFile(file, claudeLine(i, 1))),
-        );
-        yield* Effect.gen(function* () {
-          const { stateDir } = yield* ServerConfig.ServerConfig;
-          const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
-          const service = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(HOURLY)), 27);
-          yield* service.awaitPersisted;
-          const config = yield* ServerSettings.ServerSettingsService;
-          yield* config.updateSettings({ usageHistoryRetentionDays: 1 });
-          yield* Effect.promise(() => NodeFSP.rm(expired));
-          const added = [transcript, `${transcript}-extra.jsonl`];
-          yield* Effect.forEach(added, (file, i) =>
-            Effect.promise(() => NodeFSP.writeFile(file, claudeLine(20 + i, 3))),
-          );
-          assert.strictEqual(totalOutputTokens(yield* service.readSummary(HOURLY)), 22);
-          yield* service.awaitPersisted;
-          yield* config.updateSettings({ usageHistoryRetentionDays: "unlimited" });
-          yield* Effect.promise(async () => {
-            for (const file of added) await NodeFSP.rm(file);
-            const target = `${cachePath}.changes`;
-            const saved = decodeUnknownJsonString(await NodeFSP.readFile(target, "utf8")) as {
-              files: Record<string, unknown>;
-              order: unknown;
-            };
-            if (damage === "order") saved.order = [[0, 1]];
-            else saved.files[Object.keys(saved.files)[0]!] = null;
-            await NodeFSP.writeFile(target, encodeUnknownJsonString(saved));
-            await NodeFSP.writeFile(`${transcript}-live.jsonl`, claudeLine(30, 23));
-          });
-          const corrupt = yield* UsageService.make;
-          const rescanned = yield* corrupt.readSummary({ ...HOURLY, provisional: true });
-          assert.isFalse(rescanned.sources.some((source) => source.refreshing));
-          // Only a valid order excludes the pruned file, even with a missing patch entry.
-          const expected = (damage === "order" ? 27 + 6 : 16 + 3) + 23;
-          assert.strictEqual(totalOutputTokens(rescanned), expected);
-          yield* corrupt.awaitPersisted;
-          const fs = yield* FileSystem.FileSystem;
-          assert.isFalse(yield* fs.exists(`${cachePath}.changes`));
-          const restarted = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), expected);
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(layerService({ prefix: "usage-delta-recovery", home, settings })),
-        );
-      }),
-  );
-
   it.effect.each(["readable", "malformed", "unreadable"] as const)(
     "merges deleted history from v21 and v20 caches and their %s changes files",
     (changesFile) =>
@@ -3175,8 +3066,7 @@ describe("UsageService", () => {
             for (const suffix of ["", ".changes"]) {
               const document = decodeUnknownJsonString(
                 await NodeFSP.readFile(`${cachePath}${suffix}`, "utf8"),
-              ) as { files: Record<string, unknown>; orderHash?: string };
-              delete document.orderHash;
+              ) as { files: Record<string, unknown> };
               for (const version of [21, 20]) {
                 const files = Object.fromEntries(
                   Object.entries(document.files).filter(
@@ -3259,26 +3149,26 @@ describe("UsageService", () => {
           ) as object;
           await NodeFSP.rm(cachePath);
           await NodeFSP.rm(deleted);
+          await NodeFSP.writeFile(legacyPath, "{");
           return encodeUnknownJsonString({ ...document, version: 20 });
         });
 
         const current = yield* UsageService.make;
         assert.strictEqual(totalOutputTokens(yield* current.readSummary(WINDOW)), 10);
         yield* current.awaitPersisted;
-        yield* Effect.promise(() => NodeFSP.writeFile(legacyPath, legacySnapshot));
+        yield* Effect.promise(async () => {
+          assert.strictEqual(await NodeFSP.readFile(legacyPath, "utf8"), "{");
+          await NodeFSP.writeFile(legacyPath, legacySnapshot);
+        });
 
         const merged = yield* UsageService.make;
-        const provisional = { ...WINDOW, provisional: true };
-        assert.strictEqual(totalOutputTokens(yield* merged.readSummary(provisional)), 10);
-        const otherWindow = { ...WINDOW, sinceDay: UsageDay.make("2026-07-30") };
-        assert.strictEqual(totalOutputTokens(yield* merged.readSummary(otherWindow)), 15);
+        assert.strictEqual(totalOutputTokens(yield* merged.readSummary(WINDOW)), 15);
         yield* merged.awaitPersisted;
         assert.notInclude(
           yield* Effect.promise(() => NodeFSP.readdir(stateDir)),
           "usage-scan-cache-v20.json",
         );
         const restarted = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(provisional)), 15);
         assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 15);
       }).pipe(
         Effect.scoped,

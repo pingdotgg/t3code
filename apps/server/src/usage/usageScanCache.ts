@@ -8,11 +8,7 @@ import * as Schema from "effect/Schema";
 
 import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
-import {
-  GUARD_LENGTH,
-  hashCacheDiscriminator,
-  type TranscriptParsePosition,
-} from "./usageTranscriptReader.ts";
+import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
 const USAGE_SCAN_CACHE_VERSION = 22 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
@@ -203,80 +199,60 @@ function rowCount(entry: CachedFile) {
   return 1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
 }
 
-/** Ranges index the base keys followed by newly added keys. Gaps remove files. */
+/**
+ * File order carries dedupe precedence, so a changes file saves it as ranges over the base paths
+ * followed by the paths the changes add. A path in no range was removed.
+ */
 export function scanCacheBase(id: string, files: ScanCache, paths = [...files.keys()]) {
-  const indexes = new Map<string, number>();
-  let baseRows = 0;
-  for (const path of paths) {
-    indexes.set(path, indexes.size);
-    const entry = files.get(path);
-    if (entry !== undefined) baseRows += rowCount(entry);
-  }
+  const indexes = new Map(paths.map((path, index) => [path, index]));
   const entries = new WeakSet(files.values());
-  // A missing or reordered key would shift every subsequent ordinal, even in a valid range.
-  const baseHash = hashCacheDiscriminator(JSON.stringify(paths));
-  const orderHash = (
-    patchPaths: readonly string[],
-    order: readonly (readonly number[])[] | undefined,
-  ) => hashCacheDiscriminator(JSON.stringify([baseHash, patchPaths, order]));
+  let baseRows = 0;
+  for (const entry of files.values()) baseRows += rowCount(entry);
   return {
     id,
+    /** Undefined when the base must be rewritten: a quarter of either side is new or obsolete. */
     changes(current: ScanCache) {
       const changes: ScanCache = new Map();
-      const ranges: PathRange[] = [];
+      const order: PathRange[] = [];
       let next = indexes.size;
       let totalRows = 0;
       let unchangedRows = 0;
       for (const [path, entry] of current) {
-        const index = indexes.get(path) ?? next++;
-        const last = ranges.at(-1);
-        if (last !== undefined && last[0] + last[1] === index) last[1]++;
-        else ranges.push([index, 1]);
+        const baseIndex = indexes.get(path);
+        const index = baseIndex ?? next++;
+        const last = order.at(-1);
+        if (last !== undefined && last[0] + last[1] === index) last[1] += 1;
+        else order.push([index, 1]);
         const rows = rowCount(entry);
         totalRows += rows;
-        if (index < indexes.size && entries.has(entry)) unchangedRows += rows;
+        if (baseIndex !== undefined && entries.has(entry)) unchangedRows += rows;
         else changes.set(path, entry);
       }
-      const changedRows = totalRows - unchangedRows;
-      const obsoleteRows = baseRows - unchangedRows;
       if (
-        totalRows === 0 ||
-        baseRows === 0 ||
-        changedRows * 4 >= totalRows ||
-        obsoleteRows * 4 >= baseRows
+        (totalRows - unchangedRows) * 4 >= totalRows ||
+        (baseRows - unchangedRows) * 4 >= baseRows
       ) {
         return undefined;
       }
-      const order = ranges.length === 1 && current.size === next ? undefined : ranges;
-      return { files: changes, order, orderHash: orderHash([...changes.keys()], order) };
+      const appendOnly = order.length === 1 && current.size === next;
+      return { files: changes, order: appendOnly ? undefined : order };
     },
+    /** Undefined when the saved order does not fit this base. */
     restoreOrder(
       overlaid: ScanCache,
-      patch: {
-        files: ScanCache;
-        paths: readonly string[];
-        order: unknown;
-        orderHash: unknown;
-      },
-    ) {
-      const { order } = patch;
-      if (order !== undefined && !isPathOrder(order)) return undefined;
-      if (patch.orderHash !== orderHash(patch.paths, order)) return undefined;
-      if (order === undefined) return overlaid;
-      const paths: (string | undefined)[] = [...indexes.keys()];
-      for (const path of patch.paths) if (!indexes.has(path)) paths.push(path);
+      patch: { readonly paths: readonly string[]; readonly order?: unknown },
+    ): ScanCache | undefined {
+      if (patch.order === undefined) return overlaid;
+      if (!isPathOrder(patch.order)) return undefined;
+      const ordered = [...paths, ...patch.paths.filter((path) => !indexes.has(path))];
       const restored: ScanCache = new Map();
-      for (const [start, count] of order) {
-        if (start < 0 || count <= 0 || start + count > paths.length) return undefined;
-        for (let i = start; i < start + count; i++) {
-          const path = paths[i];
-          if (path === undefined) return undefined;
-          paths[i] = undefined;
+      for (const [start, count] of patch.order) {
+        if (start < 0 || count <= 0 || start + count > ordered.length) return undefined;
+        for (const path of ordered.slice(start, start + count)) {
           const entry = overlaid.get(path);
           if (entry !== undefined) restored.set(path, entry);
         }
       }
-      for (const path of patch.files.keys()) if (!restored.has(path)) return undefined;
       return restored;
     },
   };

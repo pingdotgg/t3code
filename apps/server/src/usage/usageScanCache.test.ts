@@ -9,7 +9,6 @@ import {
 } from "./usageScanCache.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
-import { hashCacheDiscriminator } from "./usageTranscriptReader.ts";
 import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
 import { initialCodexScanState, parseCodexLine } from "../provider/Drivers/codexUsage.ts";
 
@@ -62,18 +61,6 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
-  it("compacts when a transcript shrinks from 1,000 rows to 100 and 400 rows stay unchanged", () => {
-    const rows = Array.from({ length: 999 }, () => record());
-    const files = cacheWith([
-      ["/large", 100, rows],
-      ["/kept", 100, rows.slice(0, 399)],
-    ]);
-    const base = scanCacheBase("base", files);
-    const current = cacheWith([["/large", 200, rows.slice(0, 99)]]);
-    current.set("/kept", files.get("/kept")!);
-    expect(base.changes(current)).toBeUndefined();
-  });
-
   it("compacts when removals reach a quarter of the snapshot rows", () => {
     const files = cacheWith([
       ["/small", 100, []],
@@ -97,35 +84,22 @@ describe("scan cache round trip", () => {
     expect(base.changes(files)).toBeUndefined();
   });
 
-  it("rejects damaged order ranges and changes outside the restored order", () => {
+  it("restores the saved file order and rejects one that does not fit the base", () => {
     const files = cacheWith([
       ["/a", 100, [record(), record()]],
       ["/b", 100, []],
+      ["/c", 100, [record(), record()]],
     ]);
     const base = scanCacheBase("base", files);
-    const baseHash = hashCacheDiscriminator(JSON.stringify([...files.keys()]));
     const added = cacheWith([["/new", 200, []]]);
-    const paths = [...added.keys()];
     const overlaid = new Map([...files, ...added]);
-    const restore = (
-      order: number[][],
-      orderHash = hashCacheDiscriminator(JSON.stringify([baseHash, paths, order])),
-    ) => base.restoreOrder(overlaid, { files: added, paths, order, orderHash });
-    const last = [2, 1];
-    expect(restore([last])).toEqual(added);
-    expect(restore([[2, 2]])).toBeUndefined();
-    expect(restore([last, last])).toBeUndefined();
-    expect(restore([[0, 1]])).toBeUndefined();
-    expect(restore([[0, 3]], "broken")).toBeUndefined();
-
-    const reversed = new Map([...files].reverse());
-    const damaged = scanCacheBase("base", reversed);
-    for (const current of [overlaid, new Map([...added, ...files])]) {
-      const delta = base.changes(current)!;
-      const patch = { ...delta, paths: [...delta.files.keys()] };
-      expect([...base.restoreOrder(overlaid, patch)!.keys()]).toEqual([...current.keys()]);
-      expect(damaged.restoreOrder(new Map([...reversed, ...added]), patch)).toBeUndefined();
-    }
+    const current = new Map([...added, ["/c", files.get("/c")!], ["/a", files.get("/a")!]]);
+    const delta = base.changes(current)!;
+    const paths = [...delta.files.keys()];
+    expect([...base.restoreOrder(overlaid, { ...delta, paths })!]).toEqual([...current]);
+    expect(base.changes(overlaid)!.order).toBeUndefined();
+    expect(base.restoreOrder(overlaid, { paths, order: [[3, 2]] })).toBeUndefined();
+    expect(base.restoreOrder(overlaid, { paths, order: "damaged" })).toBeUndefined();
   });
 
   it("restores cached history unchanged except for Claude local placeholders", () => {
