@@ -1519,6 +1519,36 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     }),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "reads limits from a custom binary that keeps its own Google sign-in",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          config: { binaryPath: "/custom/agy" },
+          usageAccess: Effect.succeed(true),
+          usageVersion: "1.5.22",
+          usageStdout: JSON.stringify({
+            status: "SUCCESS",
+            command: {
+              name: "usage",
+              data: {
+                groups: [
+                  {
+                    name: "Gemini Models",
+                    buckets: [{ id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5 }],
+                  },
+                ],
+              },
+            },
+          }),
+        });
+        const snapshot = yield* usageLimitsMatching(h);
+        expect(snapshot.usageLimits?.unavailable).toBeUndefined();
+        expect(snapshot.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
+        yield* h.assertClosed;
+      }),
+  );
+
   it.effect.skipIf(windowsHost)("stops reading usage as soon as usage access is denied", () =>
     Effect.gen(function* () {
       let allowed = true;
