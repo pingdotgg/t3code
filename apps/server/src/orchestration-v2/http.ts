@@ -158,31 +158,25 @@ export const layer = HttpApiBuilder.group(
           requestCompletionMarker: true,
           acceptShellDeltas: true,
         });
-        const changes: Array<OrchestrationV2ShellStreamItem> = [];
-        let resumable = true;
-        yield* replay.pipe(
-          Stream.takeUntil(
-            (item) => item.kind === "synchronized" || item.kind === "snapshot-required",
-          ),
-          Stream.runForEach((item) =>
-            Effect.sync(() => {
-              if (item.kind === "snapshot-required") resumable = false;
-              else if (item.kind === "synchronized") {
-                if (item.throughSequence !== undefined) {
-                  changes.push({ kind: "cursor", sequence: item.throughSequence });
-                }
-              }
-              // The socket sends repository identities again; early on, only rows matter.
-              else if (
-                item.kind !== "snapshot" ||
-                item.resolvedRepositoryIdentityRoots === undefined
-              ) {
-                changes.push(item);
-              }
-            }),
-          ),
+        // The snapshot marked with identity roots only names repositories, and the socket sends it
+        // again. An unmarked one is the whole list, for a cursor whose changes cannot stand alone.
+        const needsList = (item: OrchestrationV2ShellStreamItem) =>
+          item.kind === "snapshot-required" ||
+          (item.kind === "snapshot" && item.resolvedRepositoryIdentityRoots === undefined);
+        const items = yield* replay.pipe(
+          Stream.takeUntil((item) => item.kind === "synchronized" || needsList(item)),
+          Stream.runCollect,
         );
-        return { changes: resumable ? changes : null };
+        if (items.some(needsList)) return { changes: null };
+        return {
+          changes: items.flatMap((item): ReadonlyArray<OrchestrationV2ShellStreamItem> => {
+            if (item.kind === "snapshot") return [];
+            if (item.kind !== "synchronized") return [item];
+            return item.throughSequence === undefined
+              ? []
+              : [{ kind: "cursor", sequence: item.throughSequence }];
+          }),
+        };
       },
       Effect.scoped,
       Effect.provideContext(shellServices),
