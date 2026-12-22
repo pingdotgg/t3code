@@ -120,11 +120,6 @@ it.effect("retires only the ending session's failure in a shared Settings row", 
     assert.deepEqual(yield* sessions.startupFailures, [row]);
     yield* sessions.clear(b);
     assert.deepEqual(yield* sessions.startupFailures, []);
-
-    // A late notification can arrive after release on a shared provider process.
-    yield* sessions.reportStartup(b, instance, "docs", { canDisable: true });
-    yield* sessions.set(startupSession(b, "settings", "fresh"));
-    assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
 

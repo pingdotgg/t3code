@@ -406,7 +406,8 @@ const make = Effect.gen(function* () {
   /**
    * After T3 signs a server in: a server already routed takes the new grant on its next request,
    * but a provider that failed it at startup has to connect it again, in the same session. One the
-   * agent still holds natively needs its session reopened through the gateway.
+   * agent still holds natively needs its session reopened through the gateway. False when the
+   * thread still runs without the server, or hasn't confirmed it: its warning has to stay.
    */
   const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
     input: ProviderMcpSignInStartInput,
@@ -463,7 +464,7 @@ const make = Effect.gen(function* () {
           // A waiting thread may have recovered or unloaded since the grant check began.
           if (!(yield* mcpSessions.pendingStartupSignIns(server.name)).includes(signIn)) return;
           yield* recoverThread(input, signIn);
-        }).pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.ignoreCause),
+        }).pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.ignoreCause({ log: true })),
       { discard: true },
     );
   });
