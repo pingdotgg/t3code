@@ -15,26 +15,30 @@ const RULES: Record<string, () => Promise<{ default: string }>> = {
 
 let engine: Promise<typeof import("speech-rule-engine/mjs/common/system.js")> | null = null;
 let engineLocale = "";
+// The engine is one shared instance: each reply's setup and reading waits for the last one, so
+// overlapping locale switches cannot interleave their rule loads.
+let queue: Promise<void> = Promise.resolve();
 
-async function loadEngine(locale: string) {
-  if (!engine || engineLocale !== locale) {
-    engineLocale = locale;
-    engine = (async () => {
+function resolveMathLocale(locale: string) {
+  const language = (locale.split("-")[0] ?? "").toLowerCase();
+  return language !== "base" && Object.hasOwn(RULES, language) ? language : "en";
+}
+
+function loadEngine() {
+  if (!engine) {
+    const current = (engine = (async () => {
       // Importing system starts rule loading immediately, so install the bundled loader first.
       const { Engine } = await import("speech-rule-engine/mjs/common/engine.js");
       Engine.getInstance().setCustomLoader(async (name: string) => {
-        const load = RULES[name];
+        const load = Object.hasOwn(RULES, name) ? RULES[name] : undefined;
         if (!load) throw new Error(`No math speech rules for ${name}.`);
         return (await load()).default;
       });
       // The system module, not the package index, which loads the command line and its Node probes.
-      const sre = await import("speech-rule-engine/mjs/common/system.js");
-      await sre.setupEngine({ locale, domain: "clearspeak", modality: "speech" });
-      await sre.engineReady();
-      return sre;
-    })();
-    engine.catch(() => {
-      engine = null;
+      return import("speech-rule-engine/mjs/common/system.js");
+    })());
+    current.catch(() => {
+      if (engine === current) engine = null;
     });
   }
   return engine;
@@ -54,18 +58,28 @@ export function prepareReadAloudMath(
   return formulas.length ? speakFormulas(formulas, options.locale) : undefined;
 }
 
-async function speakFormulas(
+function speakFormulas(
   formulas: ReadonlyArray<{ readonly tex: string; readonly display: boolean }>,
   locale: string,
 ): Promise<SpeakMath> {
-  const language = locale.split("-")[0] ?? "en";
-  const [sre, katex] = await Promise.all([
-    loadEngine(language in RULES ? language : "en"),
-    import("katex"),
-  ]);
-  const spoken = new Map<string, string | undefined>();
-  for (const { tex, display } of formulas)
-    if (!spoken.has(tex)) spoken.set(tex, speakTex(katex.default, sre.toSpeech, tex, display));
-  // A formula KaTeX cannot parse is read as its source.
-  return (tex) => spoken.get(tex);
+  const mathLocale = resolveMathLocale(locale);
+  const run = queue.then(async () => {
+    const [sre, katex] = await Promise.all([loadEngine(), import("katex")]);
+    if (engineLocale !== mathLocale) {
+      engineLocale = "";
+      await sre.setupEngine({ locale: mathLocale, domain: "clearspeak", modality: "speech" });
+      await sre.engineReady();
+      engineLocale = mathLocale;
+    }
+    const spoken = new Map<string, string | undefined>();
+    for (const { tex, display } of formulas)
+      if (!spoken.has(tex)) spoken.set(tex, speakTex(katex.default, sre.toSpeech, tex, display));
+    // A formula KaTeX cannot parse is read as its source.
+    return (tex: string) => spoken.get(tex);
+  });
+  queue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
 }
