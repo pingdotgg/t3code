@@ -1039,11 +1039,13 @@ export const make = Effect.gen(function* () {
           lease.recentlyInteracted &&
           lease.scopes.some((scope) => scope.type === "vcs-status" && demandCwds.has(scope.cwd)),
       );
+      // Below 15 seconds the driver answers some polls from its fetch cache, which spaces fetches out.
+      const waitsLonger = !inUse && Duration.toMillis(activeInterval) >= 15_000;
+      const streak = waitsLonger ? Math.max(idle.streak, idle.unused) : idle.streak;
       if (
         !needsInitialRefresh &&
         activity.changes === idle.activity &&
-        idle.ticks <
-          Math.min(2 ** (inUse ? idle.streak : Math.max(idle.streak, idle.unused)), maxIdleTicks)
+        idle.ticks < Math.min(2 ** streak, maxIdleTicks)
       ) {
         return activeInterval;
       }

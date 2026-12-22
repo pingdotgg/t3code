@@ -1196,6 +1196,7 @@ describe("VcsStatusBroadcaster", () => {
   });
 
   it.effect("backs off idle remote polls and resumes the interval after a change", () => {
+    let interval = Duration.seconds(30);
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
       currentRemoteStatus: baseRemoteStatus,
@@ -1203,6 +1204,7 @@ describe("VcsStatusBroadcaster", () => {
       remoteStatusCalls: 0,
       localInvalidationCalls: 0,
       remoteInvalidationCalls: 0,
+      automaticFetchInterval: Effect.sync(() => interval),
     };
 
     return Effect.gen(function* () {
@@ -1254,11 +1256,12 @@ describe("VcsStatusBroadcaster", () => {
       };
       state.leases = [used];
       assert.deepStrictEqual(yield* pollsOverTicks(4), [true, true, true, true]);
-      state.leases = [
+      const unused = [
         { ...used, recentlyInteracted: false },
         { ...used, visible: false },
-        { ...used, scopes: [{ type: "vcs-status", cwd: "/other" }] },
+        { ...used, scopes: [{ type: "vcs-status" as const, cwd: "/other" }] },
       ];
+      state.leases = unused;
       assert.deepStrictEqual(yield* pollsOverTicks(9), [...idle.slice(1), false, false]);
       state.leases = [used];
       assert.deepStrictEqual(yield* pollsOverTicks(2), [true, true]);
@@ -1266,6 +1269,13 @@ describe("VcsStatusBroadcaster", () => {
       // Without a fetch, as on a branch that has no upstream, being used changes nothing.
       state.refsGeneration = () => refsRevision;
       assert.deepStrictEqual(yield* pollsOverTicks(7), idle.slice(1));
+
+      // Below 15 seconds the fetch cache spaces the fetches out, and nobody waits longer.
+      state.refsGeneration = () => ++refsRevision;
+      state.leases = unused;
+      interval = Duration.seconds(10);
+      yield* pollsOverTicks(8);
+      assert.deepStrictEqual(yield* pollsOverTicks(6), Array(6).fill(true));
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
