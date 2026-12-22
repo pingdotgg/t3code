@@ -44,7 +44,13 @@ const t = messagesFor(locale).home;
           </span>
           <Laurel side="right" />
         </span>
-        <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
+        <span class="said">
+          <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
+          <span class="who">
+            <img src="/pfps/viticci.webp" alt="" width="22" height="22" />
+            Federico Viticci, MacStories
+          </span>
+        </span>
       </a>
     </div>
   </div>
@@ -123,7 +129,8 @@ const t = messagesFor(locale).home;
 
   .award {
     display: grid;
-    gap: 24px;
+    justify-items: center;
+    gap: 20px;
     width: max-content;
     max-width: calc(var(--u) * 450);
     margin: calc(var(--u) * 44) 0 0 4px;
@@ -134,8 +141,10 @@ const t = messagesFor(locale).home;
   .award :global(.laurel) { height: 112px; }
   .award strong { font-size: 38px; letter-spacing: -0.035em; line-height: 1.05; }
   .wreath > span > span { color: var(--fg-muted); font-size: 17px; }
-  .award q { color: var(--fg-muted); font-size: 21px; letter-spacing: -0.01em; line-height: 1.4; quotes: none; text-wrap: balance; transition: color 0.16s ease; }
-  .award:hover q { color: var(--fg); }
+  .said { display: grid; justify-items: center; gap: 12px; text-align: center; }
+  .award q { font-size: 22px; font-weight: 500; letter-spacing: -0.025em; line-height: 1.25; quotes: "“" "”"; white-space: pre-line; text-wrap: balance; }
+  .who { display: flex; align-items: center; gap: 8px; color: var(--fg-muted); font-size: 14px; }
+  .who img { border-radius: 50%; }
 
   .hero-desktop {
     --r: -4deg;
@@ -166,12 +175,12 @@ const t = messagesFor(locale).home;
     .award :global(.laurel) { height: 78px; }
     .award strong { font-size: 23px; }
     .wreath > span > span { font-size: 14px; }
-    .award q { font-size: 16px; }
+    .award q { font-size: 18px; }
   }
 
   /* Here the window leaves less height, so only the award stays. */
   @media (min-width: 901px) and (max-width: 1240px) {
-    .award q { display: none; }
+    .said { display: none; }
     .proof { gap: 22px; margin-top: 20px; }
   }
 
