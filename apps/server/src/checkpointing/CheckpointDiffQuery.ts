@@ -117,10 +117,12 @@ function repositoryDiffRange(
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
-// A patch holding only the marker has no files, and web then shows the whole turn as raw text. It is
-// still sent after a complete patch, where nothing else says that changes are missing.
-const isBudgetSpent = (remainingBytes: number, lastPatch: string) =>
-  remainingBytes <= TRUNCATED_MARKER_BYTES && lastPatch.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+// Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
+const truncatePatch = (patch: string, maxBytes: number) =>
+  new TextDecoder().decode(
+    Buffer.from(patch).subarray(0, Math.max(0, maxBytes - TRUNCATED_MARKER_BYTES)),
+    { stream: true },
+  ) + CHECKPOINT_DIFF_TRUNCATED_MARKER;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -180,12 +182,7 @@ export const make = Effect.gen(function* () {
       diff += patch;
       if (Buffer.byteLength(rawPatch) > remainingBytes) {
         // Reserve marker space only on overflow, which may trim an earlier batch.
-        // Streaming decode drops an incomplete final UTF-8 character at the byte boundary.
-        diff =
-          new TextDecoder().decode(
-            Buffer.from(diff).subarray(0, Math.max(0, maxBytes - TRUNCATED_MARKER_BYTES)),
-            { stream: true },
-          ) + CHECKPOINT_DIFF_TRUNCATED_MARKER;
+        diff = truncatePatch(diff, maxBytes);
         break;
       }
       remainingBytes -= patchBytes;
@@ -204,12 +201,18 @@ export const make = Effect.gen(function* () {
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly threadPatch: string;
   }) {
-    let lastPatch = input.threadPatch;
+    let threadPatch = input.threadPatch;
     let remainingBytes = Math.max(
       0,
-      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(lastPatch),
+      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(threadPatch),
     );
-    if (isBudgetSpent(remainingBytes, lastPatch)) return [];
+    const repositories: Array<ThreadTurnRepositoryDiff> = [];
+    if (
+      remainingBytes <= TRUNCATED_MARKER_BYTES &&
+      threadPatch.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER)
+    ) {
+      return { threadPatch, repositories };
+    }
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
       (scope) => {
@@ -239,9 +242,19 @@ export const make = Effect.gen(function* () {
       },
       { concurrency: REPOSITORY_DIFF_CONCURRENCY },
     );
-    const repositories: Array<ThreadTurnRepositoryDiff> = [];
     for (const { scope, comparison } of changed.flat()) {
-      if (isBudgetSpent(remainingBytes, lastPatch)) break;
+      if (remainingBytes <= TRUNCATED_MARKER_BYTES) {
+        // A section holding only the marker has no files, and web then shows the whole turn as raw
+        // text. The last patch says that changes are missing instead.
+        const last = repositories.at(-1);
+        const patch = last?.diff ?? threadPatch;
+        if (!patch.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER)) {
+          const diff = truncatePatch(patch, Buffer.byteLength(patch) + remainingBytes);
+          if (last === undefined) threadPatch = diff;
+          else repositories[repositories.length - 1] = { ...last, diff };
+        }
+        break;
+      }
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("checkpoint repository diff unavailable", {
@@ -251,7 +264,6 @@ export const make = Effect.gen(function* () {
         ),
       );
       if (diff === "") continue;
-      lastPatch = diff;
       remainingBytes = Math.max(0, remainingBytes - Buffer.byteLength(diff));
       repositories.push({
         name: scope.label ?? path.basename(scope.cwd),
@@ -260,7 +272,7 @@ export const make = Effect.gen(function* () {
         diff,
       });
     }
-    return repositories;
+    return { threadPatch, repositories };
   });
 
   const getTurnDiff: CheckpointDiffQuery["Service"]["getTurnDiff"] = Effect.fn("getTurnDiff")(
@@ -378,7 +390,7 @@ export const make = Effect.gen(function* () {
           )
         : undefined;
       const withRepositories = Effect.fnUntraced(function* (diff: string) {
-        const repositories =
+        const patches =
           nested === undefined
             ? undefined
             : yield* repositoryDiffs({
@@ -390,7 +402,11 @@ export const make = Effect.gen(function* () {
                 nested,
                 threadPatch: diff,
               });
-        const turnDiff = buildTurnDiffResult(input, diff, repositories);
+        const turnDiff = buildTurnDiffResult(
+          input,
+          patches?.threadPatch ?? diff,
+          patches?.repositories,
+        );
         if (!isTurnDiffResult(turnDiff)) {
           return yield* new CheckpointDiffResultInvalidError({
             operation,

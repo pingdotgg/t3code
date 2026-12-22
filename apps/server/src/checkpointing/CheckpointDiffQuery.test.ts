@@ -532,16 +532,33 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
       fullRepository.repositories?.[0]?.diff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER),
     );
 
-    // A complete patch carries no marker, so the first repository left out still has to say so.
+    // A complete patch that leaves no room takes the marker for the repositories left out after it.
+    const markerBytes = Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+    const patchedCwds = () =>
+      calls.filter((input) => input.format !== "numstat").map((input) => input.cwd);
     largeCwd = "/work/app";
-    largeBytes =
-      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
-    const fitting = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
-    assert.strictEqual(fitting.diff.length, largeBytes);
-    assert.deepEqual(
-      fitting.repositories?.map((entry) => entry.diff),
-      [CHECKPOINT_DIFF_TRUNCATED_MARKER],
+    largeBytes = CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - markerBytes;
+    calls.length = 0;
+    const fittingThread = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.isTrue(fittingThread.diff === "x".repeat(largeBytes) + CHECKPOINT_DIFF_TRUNCATED_MARKER);
+    assert.deepEqual(fittingThread.repositories, []);
+    assert.deepEqual(patchedCwds(), ["/work/app"]);
+
+    largeCwd = "/work/earlier";
+    largeBytes = CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(result.diff);
+    calls.length = 0;
+    const fittingRepository = yield* query.getTurnDiff({
+      threadId,
+      fromTurnCount: 0,
+      toTurnCount: 2,
+    });
+    assert.strictEqual(fittingRepository.diff, result.diff);
+    assert.strictEqual(fittingRepository.repositories?.length, 1);
+    assert.isTrue(
+      fittingRepository.repositories?.[0]?.diff ===
+        "x".repeat(largeBytes - markerBytes) + CHECKPOINT_DIFF_TRUNCATED_MARKER,
     );
+    assert.deepEqual(patchedCwds(), ["/work/app", "/work/earlier"]);
   }).pipe(Effect.provide(layer));
 });
 
