@@ -9,8 +9,10 @@ import {
   MessageId,
   type OrchestrationV2ThreadProjection,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  type ServerProvider,
   ThreadId,
   type AuthSessionState,
   type ScopedThreadRef,
@@ -40,6 +42,7 @@ const state = vi.hoisted(() => ({
   statusAtom: null as unknown,
   refsAtom: null as unknown,
   limitSharesAtom: null as unknown,
+  providersAtom: null as unknown,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -144,6 +147,8 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
       ...actual.serverEnvironment,
       configValueAtom: (() => state.configAtom) as never,
       threadLimitShares: (() => state.limitSharesAtom) as never,
+      providersValueAtom: ((environmentId: EnvironmentId) =>
+        state.providersAtom ?? actual.serverEnvironment.providersValueAtom(environmentId)) as never,
     },
   };
 });
@@ -298,6 +303,8 @@ function setup(input: {
     handle: PopoverCreateHandle(),
     [Symbol.dispose]: () => {
       state.projection = null;
+      state.providersAtom = null;
+      vi.useRealTimers();
       if (input.dark) document.documentElement.classList.toggle("dark", wasDark);
       if (input.draftId) useComposerDraftStore.getState().clearDraftThread(input.draftId);
       anchor.remove();
@@ -324,6 +331,7 @@ function Panel({
   onMachines = false,
   withScripts = false,
   threadUsage,
+  usageAccount = null,
   canvas,
 }: {
   fixture: ReturnType<typeof setup>;
@@ -337,6 +345,7 @@ function Panel({
   onMachines?: boolean;
   withScripts?: boolean;
   threadUsage?: ComponentProps<typeof ThreadDetailsPanel>["threadUsage"];
+  usageAccount?: ProviderInstanceId | null;
   /** Lays the panel out on a real canvas of this width instead of the fixed placement. */
   canvas?: { store: ChatCanvasStore; width: number };
 }) {
@@ -380,7 +389,7 @@ function Panel({
       onUpdateProjectScript={scriptResult}
       onDeleteProjectScript={scriptResult}
       threadUsage={threadUsage ?? null}
-      usage={{} as never}
+      usage={{ providerInstanceId: usageAccount, model: null, sources: [], contextWindow: null }}
       taskList={null}
     />
   );
@@ -502,6 +511,46 @@ it("shows usage left of the chat, toggled with thread details, and in them when 
       ],
     }),
   );
+  const account = ProviderInstanceId.make("codex");
+  const checkedAt = "2026-12-21T15:00:00.000Z";
+  vi.setSystemTime(checkedAt);
+  state.providersAtom = Atom.make<ReadonlyArray<ServerProvider>>([
+    {
+      instanceId: account,
+      driver: ProviderDriverKind.make("codex"),
+      displayName: "Work",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models: [],
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          {
+            id: "primary",
+            kind: "session",
+            label: "Session",
+            usedPercent: 24,
+            windowDurationMins: 300,
+            resetsAt: "2026-12-21T18:10:00.000Z",
+          },
+          {
+            id: "secondary",
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 70,
+            windowDurationMins: 10_080,
+            resetsAt: "2026-12-24T13:00:00.000Z",
+          },
+        ],
+      },
+    },
+  ]);
   const onShowMessage = vi.fn();
   const threadUsage = {
     runs: turns.map(({ runId, completedAt }) => ({
@@ -527,6 +576,7 @@ it("shows usage left of the chat, toggled with thread details, and in them when 
       onMachines
       withScripts
       threadUsage={threadUsage}
+      usageAccount={account}
       canvas={{ store, width }}
     />
   );
@@ -541,6 +591,13 @@ it("shows usage left of the chat, toggled with thread details, and in them when 
   );
   expect(cardBox!.right).toBeLessThan(chatBox!.left);
   expect(chatBox!.right).toBeLessThan(detailsBox!.left);
+  // The whole account's limits follow right under this thread's share of them.
+  const weekly = page.getByRole("link", { name: /^Weekly: 30% left/ });
+  await expect.element(weekly).toBeVisible();
+  const weeklyBox = weekly.element().getBoundingClientRect();
+  expect(weeklyBox.top).toBeGreaterThan(cardBox!.bottom);
+  expect(weeklyBox.right).toBeLessThan(chatBox!.left);
+  await expect.element(details.getByText("Add project script")).not.toBeInTheDocument();
   await expect.element(card.getByText("3 of 5 turns counted")).toBeVisible();
   await expect.element(card.getByText("tokens = 1%")).toBeVisible();
 
@@ -570,6 +627,7 @@ it("shows usage left of the chat, toggled with thread details, and in them when 
   await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", false));
   await expect.element(details).not.toBeInTheDocument();
   await expect.element(total).not.toBeInTheDocument();
+  await expect.element(weekly).not.toBeInTheDocument();
   await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true));
   await expect.element(total).toBeVisible();
 
@@ -577,6 +635,7 @@ it("shows usage left of the chat, toggled with thread details, and in them when 
   await screen.rerender(panel(1200));
   await expect.element(page.getByText("~21%", { exact: true })).toHaveLength(1);
   await expect.element(details.getByText("~21%", { exact: true })).toBeVisible();
+  await expect.element(details.getByText("30% left")).toBeVisible();
   await capture("narrow");
 });
 

@@ -88,6 +88,7 @@ jobs:
         apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
+        apps/web/src/components/chat/ThreadDetailsUsage.tsx
         apps/web/src/components/chat/timelineMinimapItems.ts
         apps/web/src/components/ChatView.tsx
         apps/web/src/components/Sidebar.tsx

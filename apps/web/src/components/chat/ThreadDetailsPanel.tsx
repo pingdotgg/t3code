@@ -194,6 +194,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         onShowMessage={props.threadUsage.onShowMessage}
       />
     ) : null;
+  const limits = visible.usage ? (
+    <ThreadDetailsUsage {...props.usage} environmentId={props.environmentId} cwd={props.gitCwd} />
+  ) : null;
 
   return (
     <ThreadDetailsCard
@@ -205,7 +208,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       )
         .map((item) => item.id)
         .join()}`}
-      usage={usageBesideChat ? threadUsage : null}
+      usage={usageBesideChat && (threadUsage || limits) ? { thread: threadUsage, limits } : null}
       onContextMenu={(event) => {
         // Popups the card opens bubble here through React; they, fields, links, and selected text
         // keep their own menus.
@@ -231,7 +234,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           environment: density === "full" && visible.environment,
           workspace: density === "full" && visible.workspace,
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
-          scripts: visible.scripts && props.activeProjectScripts !== undefined,
+          // Project settings add the first one.
+          scripts: visible.scripts && !!props.activeProjectScripts?.length,
           branch: offersGit && folderIsRepo && visible.branch,
           // Without a branch selector, linked pull requests and issues still need somewhere to show.
           pullRequests: !(offersGit && folderIsRepo) && visible.branch,
@@ -378,13 +382,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.tasks && props.taskList ? (
               <ThreadDetailsTasks plan={props.taskList} compact={density !== "full"} />
             ) : null,
-          usage: visible.usage ? (
-            <ThreadDetailsUsage
-              {...props.usage}
-              environmentId={props.environmentId}
-              cwd={props.gitCwd}
-            />
-          ) : null,
+          usage: usageBesideChat ? null : limits,
           context:
             visible.context && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />

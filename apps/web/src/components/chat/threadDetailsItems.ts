@@ -4,9 +4,10 @@ import { msg } from "gt-react";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
-  { id: "environment", label: msg("Environment"), defaultVisible: true },
-  { id: "workspace", label: msg("Local checkout or worktree"), defaultVisible: true },
-  { id: "openIn", label: msg("Open in editor"), defaultVisible: true },
+  // The composer already names and changes these two for a new thread, and they are fixed after that.
+  { id: "environment", label: msg("Environment"), defaultVisible: false },
+  { id: "workspace", label: msg("Local checkout or worktree"), defaultVisible: false },
+  { id: "openIn", label: msg("Open in editor"), defaultVisible: false },
   { id: "scripts", label: msg("Project scripts"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: false },
@@ -31,7 +32,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "mcp", label: msg("MCP"), defaultVisible: true },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
   { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
-  { id: "usage", label: msg("Usage limits"), defaultVisible: false },
+  { id: "usage", label: msg("Usage limits"), defaultVisible: true },
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
     id: "machineLoad",
@@ -52,11 +53,11 @@ type ThreadDetailsItemSettings = Pick<
 // Items split out of an older one start as that one was set, until changed here.
 const SPLIT_FROM = { repositories: "gitActions", workspace: "environment" } as const;
 
-// People who turned on the retired Labs toggle keep Usage and Context until they change them here.
+// People who turned on the retired Labs toggle keep Context until they change it here.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "context") return settings.threadDetailsUsageEnabled;
   if (item.id === "repositories" || item.id === "workspace")
-    return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? true;
+    return settings.threadDetailsItems[SPLIT_FROM[item.id]] ?? item.defaultVisible;
   return item.defaultVisible;
 }
 
@@ -80,9 +81,11 @@ export function setThreadDetailsItem(
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
   const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
   // Changing the older item would otherwise change the split one's default with it.
-  const split = Object.entries(SPLIT_FROM).find(([, from]) => from === item.id)?.[0];
-  return split !== undefined && rest[split] === undefined
-    ? { ...next, [split]: settings.threadDetailsItems[item.id] ?? true }
+  const split = THREAD_DETAILS_ITEMS.find(
+    ({ id }) => id in SPLIT_FROM && SPLIT_FROM[id as keyof typeof SPLIT_FROM] === item.id,
+  );
+  return split !== undefined && rest[split.id] === undefined
+    ? { ...next, [split.id]: defaultVisible(split, settings) }
     : next;
 }
 
@@ -108,9 +111,9 @@ export const THREAD_DETAILS_BLOCKS = [
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
   { id: "threadUsage", group: null, label: msg("Thread usage") },
+  { id: "usage", group: null, label: msg("Usage limits") },
   { id: "mcp", group: null, label: msg("MCP") },
   { id: "tasks", group: null, label: msg("Agent tasks") },
-  { id: "usage", group: null, label: msg("Usage limits") },
   { id: "context", group: null, label: msg("Context window") },
   {
     id: "machineLoad",
@@ -156,7 +159,7 @@ export function isDefaultThreadDetailsOrder(order: ReadonlyArray<ThreadDetailsBl
   return order.join() === DEFAULT_BLOCK_ORDER.join();
 }
 
-/** Also clears the retired Labs flag, so Usage and Context return to off. */
+/** Also clears the retired Labs flag, so Context returns to off. */
 export const RESET_THREAD_DETAILS_ITEMS = {
   threadDetailsItems: {},
   threadDetailsOrder: [],

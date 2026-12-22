@@ -19,12 +19,12 @@ describe("thread details items", () => {
     },
     {
       legacy: false,
-      items: { usage: true, retired: false, gitActions: false },
+      items: { retired: false, gitActions: false },
       usage: true,
       context: false,
       repositories: false,
     },
-  ])("resolves Usage and Context from overrides and the retired Labs flag: %o", (row) => {
+  ])("resolves items from overrides and the retired Labs flag: %o", (row) => {
     const visibility = resolveThreadDetailsVisibility({
       threadDetailsItems: row.items,
       threadDetailsUsageEnabled: row.legacy,
@@ -40,20 +40,26 @@ describe("thread details items", () => {
     expect(visibility.repositories).toBe(row.repositories);
   });
 
-  it.each([{}, { gitActions: false }, { gitActions: true, repositories: false }])(
-    "keeps Repositories where it was when Git actions changes: %o",
-    (items) => {
-      const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
-      const before = resolveThreadDetailsVisibility(settings);
-      const gitActions = THREAD_DETAILS_ITEMS.find((item) => item.id === "gitActions")!;
-      const after = resolveThreadDetailsVisibility({
-        ...settings,
-        threadDetailsItems: setThreadDetailsItem(settings, gitActions, !before.gitActions),
-      });
-      expect(after.gitActions).toBe(!before.gitActions);
-      expect(after.repositories).toBe(before.repositories);
-    },
-  );
+  it.each([
+    { id: "gitActions", split: "repositories", items: {} },
+    { id: "gitActions", split: "repositories", items: { gitActions: false } },
+    { id: "gitActions", split: "repositories", items: { gitActions: true, repositories: false } },
+    { id: "environment", split: "workspace", items: {} },
+    { id: "environment", split: "workspace", items: { environment: true } },
+  ] as const)("changes $id without its split-off $split: $items", ({ id, split, items }) => {
+    const settings = { threadDetailsItems: items, threadDetailsUsageEnabled: false };
+    const before = resolveThreadDetailsVisibility(settings);
+    const after = resolveThreadDetailsVisibility({
+      ...settings,
+      threadDetailsItems: setThreadDetailsItem(
+        settings,
+        THREAD_DETAILS_ITEMS.find((item) => item.id === id)!,
+        !before[id],
+      ),
+    });
+    expect(after[id]).toBe(!before[id]);
+    expect(after[split]).toBe(before[split]);
+  });
 
   it("orders blocks from the saved list, keeping unknown ids out and missing ones near their default neighbor", () => {
     expect(
@@ -63,9 +69,9 @@ describe("thread details items", () => {
     ).toEqual([
       "relationships",
       "threadUsage",
+      "usage",
       "mcp",
       "tasks",
-      "usage",
       "context",
       "machineLoad",
       "environment",
@@ -88,7 +94,7 @@ describe("thread details items", () => {
       moveThreadDetailsBlock(
         resolveThreadDetailsOrder({ threadDetailsOrder: moved }),
         "usage",
-        "tasks",
+        "threadUsage",
       ),
     ).toEqual([]);
     expect(moveThreadDetailsBlock(order, "environment", "workspace").slice(0, 2)).toEqual([

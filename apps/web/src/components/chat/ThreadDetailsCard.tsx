@@ -34,7 +34,7 @@ function CardFrame({
     <div
       {...props}
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "dropdown-glass isolate contain-paint grid max-h-full min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
         maxHeight === undefined &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
@@ -62,14 +62,14 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
-  /** Shown in its own card left of the chat, open and closed together with this one. */
-  usage?: ReactNode;
+  /** Each shown in its own card left of the chat, open and closed together with this one. */
+  usage?: { readonly thread: ReactNode; readonly limits: ReactNode } | null;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
-  const usageArea = workspaceAreaProps("usage", 3, gt`Thread usage`);
+  const usageArea = workspaceAreaProps("usage", 3, gt`Usage`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
   const placement = canvas?.detailsCardPlacement ?? null;
@@ -192,7 +192,8 @@ export function ThreadDetailsCard({
         <aside
           {...usageArea}
           data-workspace-focus-key={`usage:${threadRef.environmentId}:${threadRef.threadId}`}
-          className="absolute z-20"
+          // A card whose content renders nothing, such as an account without limits, hides with it.
+          className="pointer-events-none absolute z-20 flex flex-col gap-3 *:pointer-events-auto *:has-[[data-slot=scroll-area-viewport]:empty]:hidden not-has-[[data-slot=scroll-area-viewport]:not(:empty)]:hidden"
           style={{
             left: usagePlacement.left,
             top: usagePlacement.y,
@@ -200,9 +201,17 @@ export function ThreadDetailsCard({
             maxHeight: usagePlacement.height,
           }}
         >
-          <CardFrame maxHeight={usagePlacement.height} onContextMenu={onContextMenu}>
-            {usage}
-          </CardFrame>
+          {[usage.thread, usage.limits].map((content, index) =>
+            content ? (
+              <CardFrame
+                key={index === 0 ? "thread" : "limits"}
+                maxHeight={usagePlacement.height}
+                onContextMenu={onContextMenu}
+              >
+                {content}
+              </CardFrame>
+            ) : null,
+          )}
         </aside>
       ) : null}
       {placement && inlineOpen ? (
