@@ -770,10 +770,6 @@ export function sameQuietThread(
   );
 }
 
-const threadShellIndexes = new WeakMap<
-  ReadonlyArray<OrchestrationV2ThreadShell>,
-  ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>
->();
 const presentedThreadShells = new WeakMap<
   OrchestrationV2ThreadShell,
   Map<EnvironmentId, EnvironmentThreadShell>
@@ -788,12 +784,7 @@ export function selectThreadShell(
   ref: ScopedThreadRef,
 ): EnvironmentThreadShell | null {
   if (snapshot === null) return null;
-  let index = threadShellIndexes.get(snapshot.threads);
-  if (index === undefined) {
-    index = new Map(snapshot.threads.map((thread) => [thread.id, thread] as const));
-    threadShellIndexes.set(snapshot.threads, index);
-  }
-  const source = index.get(ref.threadId);
+  const source = getThreadShellById(snapshot.threads, ref.threadId);
   if (source === undefined) return null;
   let byEnvironment = presentedThreadShells.get(source);
   if (byEnvironment === undefined) {

@@ -2929,7 +2929,7 @@ export function deriveThreadFeedPresentation(
     latestRow.message.role === "assistant" &&
     latestRow.message.streaming;
   const hasLiveTailRow = (() => {
-    for (let i = tailStart; i < result.length; i += 1) {
+    for (let i = 0; i < result.length; i += 1) {
       const row = result[i]!;
       if (
         row.id === LIVE_ACTIVITY_ROW_ID ||
