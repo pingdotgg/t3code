@@ -506,20 +506,20 @@ export function searchThreadList<
       thread,
     ]),
   );
-  let lead: T | undefined;
-  const contentMatches = [...messageMatches].flatMap(([key, { leads }]) => {
-    const thread = threadByKey.get(key);
-    if (thread === undefined || listed.has(thread)) return [];
-    if (leads) lead = thread;
-    return [thread];
-  });
-  const titled = titleMatches.map(({ item }) => item);
   const byName = new Set(
     titleMatches.flatMap(({ item, match }) => (match.contextOnly ? [item] : [])),
   );
-  if (lead === undefined || byName.size === 0) {
-    return { results: [...titled, ...contentMatches], contentMatches };
-  }
+  let lead: T | undefined;
+  const contentMatches = [...messageMatches].flatMap(([key, { leads }]) => {
+    const thread = threadByKey.get(key);
+    if (thread === undefined) return [];
+    // A title that is only a typo away lists the thread too, but its messages hold the word itself.
+    if (leads && byName.size > 0) lead = thread;
+    else if (listed.has(thread)) return [];
+    return [thread];
+  });
+  const titled = titleMatches.flatMap(({ item }) => (item === lead ? [] : [item]));
+  if (lead === undefined) return { results: [...titled, ...contentMatches], contentMatches };
   return {
     results: [
       ...insertLead(titled, lead, (thread) => byName.has(thread)),
@@ -546,10 +546,7 @@ export function canLeadThreadList(input: {
     subject !== undefined &&
     isMessageWordMatch(match.quality) &&
     scopedThreadKey(scopeThreadRef(match.environmentId, match.threadId)) !== input.openThreadKey &&
-    scoreThreadSearch(foldSearchQuery(input.query), subject, input.now, {
-      typos: true,
-      picks: false,
-    }) === null
+    scoreThreadSearch(foldSearchQuery(input.query), subject, input.now, { picks: false }) === null
   );
 }
 

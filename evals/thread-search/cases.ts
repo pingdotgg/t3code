@@ -126,6 +126,29 @@ export const cases: ReadonlyArray<SearchCase> = [
     expect: { thread: "Model rollout", within: VISIBLE_ROWS },
   },
   {
+    id: "title-a-typo-away-from-the-project",
+    kind: "bad",
+    source: "Review of #62632: a title close to the word must not cost the best match its row.",
+    query: "redis",
+    threads: [
+      ...inProject("redis", ["Fix login", "Speed up checkout", "Rename billing"]),
+      { title: "Redis latency", project: "ops", daysAgo: 1 },
+      {
+        title: "Redesign cache settings",
+        project: "ops",
+        daysAgo: 1,
+        messages: ["Move the cache to Redis.", "Is Redis up?"],
+      },
+      {
+        title: "Launch notes",
+        project: "ops",
+        daysAgo: 1,
+        messages: ["We should redistribute tasks before launch."],
+      },
+    ],
+    expect: { thread: "Redesign cache settings", within: 3, above: "Launch notes" },
+  },
+  {
     id: "mention-of-a-machine",
     kind: "bad",
     source: "The same report: a machine's name matches every thread on it, as a project's does.",
