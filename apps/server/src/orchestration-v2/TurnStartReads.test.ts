@@ -524,16 +524,14 @@ it.effect.each(["sqlite"] as const)(
       });
       const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
       const largeInput = switchItems.find((entry) => entry.id === largeInputId);
-      assert.ok(
-        largeInput && !("skipped" in largeInput) && largeInput.type === "command_execution",
-      );
+      assert.ok(largeInput && "type" in largeInput && largeInput.type === "command_execution");
       assert.isBelow(largeInput.input.length, 10_000);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
-      assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
+      assert.ok(tool && "type" in tool && tool.type === "dynamic_tool");
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
       assert.isUndefined(tool.output);
       const fetch = switchItems.find((entry) => entry.id === "attachment:fetch");
-      assert.ok(fetch && !("skipped" in fetch) && fetch.type === "web_search");
+      assert.ok(fetch && "type" in fetch && fetch.type === "web_search");
       assert.deepEqual(fetch.results, [{ url: "https://example.com/docs" }]);
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
