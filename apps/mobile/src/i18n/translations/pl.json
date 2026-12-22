@@ -14436,6 +14436,8 @@
   "5661986afecc9e5e": "Sterowanie · czeka na odczytanie",
   "270bc6ec122a3a2f": "Sterowanie czeka, aż agent je odczyta po zakończeniu działającego polecenia",
   "f79d0bbc0cdc88f6": "Steruj",
+  "70e007bc58648755": "Anulowano",
+  "c200964be0b383bb": "Zatrzymano, zanim agent potwierdził odczytanie. Wiadomość mogła nie zostać dostarczona.",
   "ad7ed8b0d622f0f2": "Sterowano bieżącą wymianą",
   "90005ecaf617a07c": "Początkowo w kolejce, potem podniesione do sterowania bieżącą wymianą",
   "94e2249f07c5618b": "Szczegóły konfiguracji worktree",
