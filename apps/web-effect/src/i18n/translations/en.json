@@ -15308,6 +15308,11 @@
   "77ce0bd6f40f4c08": "Give it a name without spaces.",
   "ea8581ebb8f9741b": "This name is already used above.",
   "053e2daa6d09b84c": "Enter a value, or remove it.",
+  "d0ac7748c5bef346": [
+    "Write ",
+    ["reference"],
+    " to read a value from the environment's variables instead of saving it here."
+  ],
   "be21b2f58d2e4c60": "Header name",
   "1894118c5ac15892": "Variable name",
   "e97d4e7821636f8b": "Saved. Type to replace it.",

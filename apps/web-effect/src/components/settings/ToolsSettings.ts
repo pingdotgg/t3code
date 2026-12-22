@@ -24,7 +24,7 @@ import {
   formatAgentSourcesCompact,
   formatAgentSourcesDetail,
   isAgentMcpServerInT3,
-  sortAgentMcpServers,
+  agentMcpServerList,
 } from "@t3tools/client-runtime/tools-settings";
 import { alwaysAllowedCount, T3_TOOLS_TITLE } from "@t3tools/client-runtime/state/shared-settings";
 import * as Effect from "effect/Effect";
@@ -2390,25 +2390,20 @@ const AgentServersSection = (
       null,
     );
   }
-  const found = agents.value.servers;
-  const agentList = agentsOf(found.flatMap((server) => server.sources));
-  const shown = agentList.some((source) => source.driver === filter.value)
-    ? filter.value
-    : ALL_AGENTS;
-  const servers = sortAgentMcpServers(
-    found.filter(
-      (server) => shown === ALL_AGENTS || server.sources.some((source) => source.driver === shown),
-    ),
-    configs,
+  const {
+    agents: agentList,
+    shown,
+    servers,
+    unlisted,
+  } = agentMcpServerList(
+    agents.value.servers,
+    off.settings ?? {
+      disabledAgentMcpServers: [],
+      mcpServers: configs,
+      projectSettingsOverrides: {},
+    },
+    filter.value,
   );
-  // A disabled server may come from a file T3 doesn't read, such as a plugin's.
-  const foundNames = new Set(found.map((server) => server.name));
-  const unlisted =
-    shown === ALL_AGENTS
-      ? (off.settings?.disabledAgentMcpServers ?? []).filter(
-          (name) => isOff(name) && !foundNames.has(name),
-        )
-      : [];
   if (servers.length === 0 && unlisted.length === 0) {
     return section(
       [

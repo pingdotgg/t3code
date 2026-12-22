@@ -15807,6 +15807,11 @@
   "77ce0bd6f40f4c08": "Gib ihm einen Namen ohne Leerzeichen.",
   "ea8581ebb8f9741b": "Dieser Name wird oben bereits verwendet.",
   "053e2daa6d09b84c": "Gib einen Wert ein oder entferne ihn.",
+  "d0ac7748c5bef346": [
+    "Schreibe ",
+    ["reference"],
+    ", um einen Wert aus den Variablen der Umgebung zu lesen, statt ihn hier zu speichern."
+  ],
   "be21b2f58d2e4c60": "Header-Name",
   "1894118c5ac15892": "Variablenname",
   "e97d4e7821636f8b": "Gespeichert. Tippe, um ihn zu ersetzen.",

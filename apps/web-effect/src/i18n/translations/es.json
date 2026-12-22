@@ -15758,6 +15758,11 @@
   "77ce0bd6f40f4c08": "Ponle un nombre sin espacios.",
   "ea8581ebb8f9741b": "Este nombre ya se usa arriba.",
   "053e2daa6d09b84c": "Escribe un valor o quítalo.",
+  "d0ac7748c5bef346": [
+    "Escribe ",
+    ["reference"],
+    " para leer un valor de las variables del entorno en lugar de guardarlo aquí."
+  ],
   "be21b2f58d2e4c60": "Nombre del encabezado",
   "1894118c5ac15892": "Nombre de la variable",
   "e97d4e7821636f8b": "Guardado. Escribe para reemplazarlo.",

@@ -16917,6 +16917,11 @@
   "77ce0bd6f40f4c08": "Nadaj nazwę bez spacji.",
   "ea8581ebb8f9741b": "Ta nazwa jest już używana powyżej.",
   "053e2daa6d09b84c": "Wpisz wartość lub ją usuń.",
+  "d0ac7748c5bef346": [
+    "Wpisz ",
+    ["reference"],
+    ", aby odczytać wartość ze zmiennych środowiska zamiast zapisywać ją tutaj."
+  ],
   "be21b2f58d2e4c60": "Nazwa nagłówka",
   "1894118c5ac15892": "Nazwa zmiennej",
   "e97d4e7821636f8b": "Zapisano. Wpisz, aby zastąpić.",

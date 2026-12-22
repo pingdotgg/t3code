@@ -15721,6 +15721,11 @@
   "77ce0bd6f40f4c08": "Dê um nome sem espaços.",
   "ea8581ebb8f9741b": "Este nome já está em uso acima.",
   "053e2daa6d09b84c": "Digite um valor ou remova-o.",
+  "d0ac7748c5bef346": [
+    "Escreva ",
+    ["reference"],
+    " para ler um valor das variáveis do ambiente em vez de salvá-lo aqui."
+  ],
   "be21b2f58d2e4c60": "Nome do cabeçalho",
   "1894118c5ac15892": "Nome da variável",
   "e97d4e7821636f8b": "Salvo. Digite para substituir.",
