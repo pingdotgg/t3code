@@ -516,7 +516,10 @@ describe("DesktopShellEnvironment", () => {
         env,
         platform: "linux",
         userShell: "/usr/local/bin/fish",
-        use: (service) => discovery(service).pipe(Effect.map(([, fromUserShell]) => fromUserShell)),
+        use: (service) =>
+          Effect.all([discovery(service), service.discoveryFinished]).pipe(
+            Effect.map(([[, fromUserShell], profileKnown]) => fromUserShell && !profileKnown),
+          ),
         handler: (command) => {
           if (command._tag !== "StandardCommand") return "";
           commands.push(command.command);
@@ -528,7 +531,8 @@ describe("DesktopShellEnvironment", () => {
 
       assert.deepEqual(commands, ["/bin/failing", "/usr/local/bin/fish"]);
       assert.equal(env.PATH, "/home/test/.local/bin:/usr/bin");
-      // The account's own login shell answered.
+      // The account's own login shell answered, which is enough for PATH. SHELL is where the user
+      // can have set a telemetry opt-out, and it failed, so telemetry stays paused.
       assert.isTrue(answered);
 
       // Only the platform fallback answered: its PATH can miss folders the user's shell adds.

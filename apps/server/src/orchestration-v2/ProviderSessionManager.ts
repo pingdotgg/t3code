@@ -13,7 +13,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
+  OrchestrationV2Subagent,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -137,6 +137,10 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
+
+const ACTIVE_SUBAGENT_STATUSES = OrchestrationV2Subagent.fields.status.literals.filter(
+  isOrchestrationV2WorkActive,
+);
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 const delegatedTaskWillWake = (records: {
@@ -387,6 +391,8 @@ interface LiveSessionEntry {
   readonly pinnedSinceMs: number | null;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
+  /** The machine's address each thread's connection was opened from, to notice that it is dead. */
+  readonly internetAddressByThread: Map<ThreadId, string | undefined>;
 }
 
 interface IdleThreadUnload {
@@ -567,6 +573,8 @@ export const layerWithOptions = (
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const agentScope = yield* AgentScope;
+      const internetAddress = yield* HostProcess.InternetAddress;
+      const networkInterfaces = yield* HostProcess.NetworkInterfaces;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
         Option.isNone(portDiscovery) || threadIds.size === 0
@@ -968,12 +976,23 @@ export const layerWithOptions = (
               mcpProject,
               ...gatewayHooks(threadId, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
-              hasPendingWake: projectionStore
-                .getThreadRecords(threadId, ["runs", "subagents"])
-                .pipe(
-                  Effect.map(delegatedTaskWillWake),
-                  Effect.orElseSucceed(() => false),
-                ),
+              hasPendingWake: Effect.gen(function* () {
+                const { subagents } = yield* projectionStore.getThreadRecords(
+                  threadId,
+                  ["subagents"],
+                  { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
+                );
+                const runIds = subagents.flatMap((task) =>
+                  task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
+                );
+                if (runIds.length === 0) return false;
+                const { thread, runs } = yield* projectionStore.getThreadRecords(
+                  threadId,
+                  ["runs"],
+                  { runIds },
+                );
+                return delegatedTaskWillWake({ thread, runs, subagents });
+              }).pipe(Effect.orElseSucceed(() => false)),
             });
             reserveMcpCredential(threadId, credential.config.providerSessionId);
             return { mcpCredentialId: credential.config.providerSessionId, issued: true };
@@ -2118,9 +2137,38 @@ export const layerWithOptions = (
                 cause,
               }),
             ),
+            // The session has left the live map, so a Stop here would leave its process running.
+            Effect.uninterruptible,
           );
         },
       );
+
+      // An open connection dies when its network is gone, or when a tunnel (an interface without a
+      // hardware address) takes over or ends. It usually lives on between two network cards.
+      // A sandbox can forbid the list, and then no connection counts as dead.
+      const areOnNetworkCards = (...addresses: ReadonlyArray<string | undefined>) =>
+        Effect.sync(() => {
+          const entries = Object.values(networkInterfaces()).flat();
+          const cards = entries.filter((entry) => entry?.mac !== "00:00:00:00:00:00");
+          return addresses.every((address) => cards.some((card) => card?.address === address));
+        }).pipe(Effect.catchCause(() => Effect.succeed(true)));
+
+      // After a network change an agent waits minutes for an answer on its dead connection. This runs
+      // the idle release now, with its guards for background work and dev servers. The timer it
+      // overtakes may be releasing already, so it is left to find its work done.
+      const dropIdleConnection = Effect.fn("ProviderSessionManager.dropIdleConnection")(function* (
+        entry: LiveSessionEntry,
+        threadId: ThreadId,
+      ) {
+        const { providerSessionId } = entry.runtime;
+        if (!entry.supportsMultipleProviderThreads && entry.idleFiber !== null) {
+          yield* releaseIfStillIdle({ providerSessionId, idleFiber: entry.idleFiber });
+        }
+        for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
+          if (owner !== threadId) continue;
+          yield* unloadIdleThread({ providerSessionId, threadId, providerThreadId, generation });
+        }
+      });
 
       const withActivityError = <A, E, R>(
         providerSessionId: ProviderSessionId,
@@ -2496,6 +2544,9 @@ export const layerWithOptions = (
           return [previous, updated] as const;
         });
 
+      // Never repeats, so a timer of an earlier load cannot unload a later one.
+      let unloadGeneration = 0;
+
       /**
        * Called before the thread is resumed or given a turn, so an unload
        * cannot land between a resume that found the thread loaded and the turn
@@ -2519,10 +2570,10 @@ export const layerWithOptions = (
           const previous = yield* updateIdleThreadUnload(
             input.providerSessionId,
             input.providerThread.id,
-            (current) => ({
+            () => ({
               threadId: input.threadId,
               providerThread: input.providerThread,
-              generation: (current?.generation ?? 0) + 1,
+              generation: ++unloadGeneration,
               fiber: null,
             }),
           );
@@ -2536,7 +2587,7 @@ export const layerWithOptions = (
           if (entry === undefined || hasBusyTurn(entry, providerThreadId)) return;
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
-          const generation = pending.generation + 1;
+          const generation = ++unloadGeneration;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
             unloadIdleThread({
@@ -2777,6 +2828,7 @@ export const layerWithOptions = (
                       );
                     const attachedThreadIds = new Set(latest.attachedThreadIds);
                     if (detach) attachedThreadIds.delete(input.threadId);
+                    if (detach) latest.internetAddressByThread.delete(input.threadId);
                     return [
                       detach,
                       new Map(current).set(key, {
@@ -3759,6 +3811,17 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               let existing = (yield* Ref.get(sessions)).get(key);
+              if (existing?.runtime.releaseOnNetworkChange) {
+                const now = yield* internetAddress;
+                const last = existing.internetAddressByThread.get(input.threadId) ?? now;
+                const dead = now && last !== now && !(yield* areOnNetworkCards(last, now));
+                if (dead && (yield* existing.runtime.releaseOnNetworkChange)) {
+                  yield* dropIdleConnection(existing, input.threadId);
+                  existing = (yield* Ref.get(sessions)).get(key);
+                }
+                // A session that is kept waits this once, then has a new connection.
+                existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
+              }
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
                 yield* releaseEntry({
@@ -3932,6 +3995,7 @@ export const layerWithOptions = (
                 idleFiber: null,
                 pinnedSinceMs: null,
                 idleThreadUnloads: new Map(),
+                internetAddressByThread: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a
               // live replacement whose release still looks stale.
@@ -3988,6 +4052,8 @@ export const layerWithOptions = (
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
               }
               yield* scheduleIdleRelease(input.providerSessionId);
+              if (runtime.releaseOnNetworkChange)
+                entry.internetAddressByThread.set(input.threadId, yield* internetAddress);
               return exposedRuntime;
             }),
           ),
@@ -4223,6 +4289,7 @@ export const layerWithOptions = (
               }
               const attachedThreadIds = new Set(entry.attachedThreadIds);
               attachedThreadIds.delete(input.threadId);
+              entry.internetAddressByThread.delete(input.threadId);
               const loadedProviderThreadKeyByThread = new Map(
                 entry.loadedProviderThreadKeyByThread,
               );

@@ -233,6 +233,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
     }).pipe(Effect.provide(layerServerSettings())),
   );
+
+  it.effect("reads telemetry as off from a settings file that exists but cannot be read", () =>
+    Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const savedTier = Effect.map(
+        ServerSettingsModule.readServerSettingsFromDisk,
+        (settings) => settings.telemetryTier,
+      );
+      // No file is a first run.
+      assert.equal(yield* savedTier, "minimal");
+      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "full" }`);
+      assert.equal(yield* savedTier, "full");
+      yield* fs.writeFileString(settingsPath, `{ "telemetryTier": "off"`);
+      assert.equal(yield* savedTier, "off");
+      // A read error is not a missing file: a directory stands in for a file that cannot be read.
+      yield* fs.remove(settingsPath);
+      yield* fs.makeDirectory(settingsPath);
+      assert.equal(yield* savedTier, "off");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-settings-disk-" }),
+          ManagedPolicy.layerTest(),
+        ),
+      ),
+    ),
+  );
+
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

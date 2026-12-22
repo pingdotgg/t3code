@@ -1,4 +1,5 @@
 import { maskMarkdownLinksAndCode } from "@t3tools/shared/markdownLinks";
+import { foldSearchText } from "@t3tools/shared/path";
 
 import { rankModelPickerSearch, type ModelPickerSearchableModel } from "./modelSearch.ts";
 
@@ -8,7 +9,7 @@ const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/gu, "\
 
 /** Mentions can't contain spaces, so `:`, `/` and `-` split words, as in `@gpt:traex`. */
 function mentionSearchQueries(query: string): ReadonlyArray<string> {
-  const spaced = query.toLowerCase().normalize("NFC").replace(/[:/]+/gu, " ").trim();
+  const spaced = foldSearchText(query).replace(/[:/]+/gu, " ").trim();
   const unhyphenated = spaced.replace(/-+/gu, " ").trim();
   // One letter would fill the menu with models and push files out of it.
   if (unhyphenated.replace(/\s+/gu, "").length < 2) return [];
@@ -28,17 +29,16 @@ export function rankComposerModelMentions<T>(
       .map((token) => new RegExp(`(?:^|[^\\p{L}\\p{M}\\p{N}])${escapeRegExp(token)}`, "u"));
     const literal = candidates.filter((candidate) => {
       const model = toSearchable(candidate);
-      const haystack = [
-        model.name,
-        model.shortName,
-        model.slug,
-        model.subProvider,
-        model.driverKind,
-        model.providerDisplayName,
-      ]
-        .join(" ")
-        .toLowerCase()
-        .normalize("NFC");
+      const haystack = foldSearchText(
+        [
+          model.name,
+          model.shortName,
+          model.slug,
+          model.subProvider,
+          model.driverKind,
+          model.providerDisplayName,
+        ].join(" "),
+      );
       return tokens.every((token) => token.test(haystack));
     });
     const ranked = rankModelPickerSearch(literal, words, toSearchable);
