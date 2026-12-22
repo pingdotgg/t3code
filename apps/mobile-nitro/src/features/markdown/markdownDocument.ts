@@ -768,13 +768,10 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     ? collectReferenceDefinitions(scanLines)
     : new Map<string, string>();
   // A list continuation can have just two spaces and no marker of its own.
-  if (scan !== markdown) {
-    visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
-      if (containerLine !== undefined && scanLines[containerLine] !== rawLines[containerLine]) {
-        scanLines[containerLine] = "";
-      }
-    });
-  }
+  const containerLines = new Set<number>();
+  visitMarkdownLines(scan, (_line, _start, _code, _boundary, containerLine) => {
+    if (containerLine !== undefined) containerLines.add(containerLine);
+  });
   const parts: MarkdownPart[] = [];
   let lines: string[] = [];
   let start = 0;
@@ -795,7 +792,9 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
     } else if (marker !== undefined) {
       fence = marker;
     } else {
-      const split = splitParagraphLineImages(scanLines[index]!, definitions);
+      const split = containerLines.has(index)
+        ? null
+        : splitParagraphLineImages(scanLines[index]!, definitions);
       if (split !== null) {
         if (split.prefix.length > 0) {
           lines.push(line.slice(0, split.prefix.length));
@@ -877,10 +876,9 @@ export function rewriteInlineMarkdownImageUrls(
   const rewriteLine = (line: string, source: string, inContainer: boolean) => {
     if (videos?.size) {
       // The same URL can also have a standalone player at the end of this line.
-      const inline =
-        inContainer && line !== source
-          ? line
-          : (splitParagraphLineImages(line, definitions)?.prefix ?? line);
+      const inline = inContainer
+        ? line
+        : (splitParagraphLineImages(line, definitions)?.prefix ?? line);
       let linked = "";
       let startOfText = 0;
       for (const { start, end, image } of findLineImages(inline, definitions)) {

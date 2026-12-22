@@ -77,6 +77,18 @@ describe("markdownParts", () => {
       },
     ]);
 
+    for (const text of [
+      "- Step 1\n  ![shot](./shot.png)\n- Step 2",
+      "- Step 1\n![shot](./shot.png)",
+      "> Quote\n![shot](./shot.png)",
+    ]) {
+      expect(markdownParts(text)).toEqual([{ kind: "markdown", line: 0, text }]);
+    }
+    expect(markdownParts("- Step 1\n\n![shot](./shot.png)").map((part) => part.kind)).toEqual([
+      "markdown",
+      "image",
+    ]);
+
     const listedExample = [
       "- ```markdown",
       "  ![code](./code.png)",
@@ -219,9 +231,11 @@ describe("inline markdown image extraction and rewriting", () => {
       "`![Demo](./clip.mp4)` and [![Demo](./clip.mp4)](https://example.com)",
       "Try `video:\n![Demo](./clip.mp4)` then ![Demo](./clip.mp4) here.",
     ];
-    expect(
-      inlineVideoLinks(clips.join("\n"), new Map([["./clip.mp4", { name: "clip.mp4" }]])).text,
-    ).toBe(
+    const videos = new Map([["./clip.mp4", { name: "clip.mp4" }]]);
+    expect(inlineVideoLinks("- Step 1\n  ![Demo](./clip.mp4)", videos).text).toBe(
+      "- Step 1\n  [Demo](<./clip.mp4>)",
+    );
+    expect(inlineVideoLinks(clips.join("\n"), videos).text).toBe(
       [
         ...clips.slice(0, 3),
         "Watch [Demo](<./clip.mp4>) here. ![Demo](./clip.mp4)",
