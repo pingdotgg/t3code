@@ -14,15 +14,6 @@ interface ActivityState {
 // One entry per window: a thread pop-out is its own window with its own focus.
 const states = new WeakMap<Window, ActivityState>();
 
-// Thread pop-outs share this renderer and mirror the main document's root attributes.
-const audibleSources = new Set<string | HTMLAudioElement>();
-
-export function setMediaAudible(source: string | HTMLAudioElement, audible: boolean) {
-  if (audible) audibleSources.add(source);
-  else audibleSources.delete(source);
-  document.documentElement.toggleAttribute("data-audible", audibleSources.size > 0);
-}
-
 function readActivity(view: Window, previous: DocumentActivity): DocumentActivity {
   const visible = view.document.visibilityState === "visible";
   const focused = view.document.hasFocus();
