@@ -308,7 +308,11 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
       if (bitmap != null) {
         bitmapCache.put(urlString, bitmap)
         mainHandler.post {
-          if (loadGeneration == gen) setImageBitmap(bitmap)
+          if (loadGeneration == gen) {
+            setImageBitmap(bitmap)
+            // A zoom made while loading was clamped to the view; clamp it to the image now.
+            applyTransform()
+          }
         }
       }
     }
