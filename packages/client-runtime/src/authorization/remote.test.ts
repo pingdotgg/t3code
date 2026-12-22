@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 
 import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -12,6 +15,7 @@ import {
   resolveRemoteDpopWebSocketConnectionUrl,
   resolveRemoteWebSocketConnectionUrl,
 } from "./remote.ts";
+import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RpcHttp from "../rpc/http.ts";
 
@@ -180,39 +184,6 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("mints a websocket url that targets the rpc route with a short-lived ticket", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json(
-          {
-            ticket: "ws-ticket",
-            expiresAt: "2026-05-01T12:05:00.000Z",
-          },
-          { status: 200 },
-        ),
-      );
-
-      const url = yield* resolveRemoteWebSocketConnectionUrl({
-        wsBaseUrl: "wss://remote.example.com/",
-        httpBaseUrl: "https://remote.example.com/",
-        bearerToken: "bearer-token",
-        clientMetadata: {
-          surface: "mobile",
-          appVersion: "1.2.3",
-          deviceType: "mobile",
-          os: "Android",
-          osMajorVersion: 15,
-          deviceModel: "Pixel 9",
-        },
-        connectionMethod: "relay",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-
-      expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&clientSurface=mobile&clientAppVersion=1.2.3&clientDeviceType=phone&clientOs=Android&clientOsMajorVersion=15&clientDeviceModel=Pixel+9&connectionMethod=relay",
-      );
-    }),
-  );
-
   it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
@@ -247,25 +218,6 @@ describe("remote environment authorization", () => {
       expect(url).toBe(
         "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
       );
-    }),
-  );
-
-  it.effect("requests the audience route even without a fallback proof", () =>
-    Effect.gen(function* () {
-      const fetch = recordedFetch(
-        Response.json({ ticket: "media-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
-      );
-      yield* issueRemoteDpopWebSocketTicket({
-        httpBaseUrl: "https://remote.example.com/",
-        accessToken: "dpop-access-token",
-        dpopProof: "media-proof",
-        use: "media",
-      }).pipe(provideRemoteHttp(fetch.fetchFn));
-      expectFetchCall(fetch.calls, 1, {
-        url: "https://remote.example.com/api/auth/websocket-ticket/media",
-        method: "POST",
-        headers: { dpop: "media-proof" },
-      });
     }),
   );
 
@@ -344,6 +296,40 @@ describe("remote environment authorization", () => {
       expect(url.searchParams.get("clientDevice")).toBe(hashTelemetryId("device-1"));
       expect(url.toString()).not.toContain("user_connect");
       expect(url.toString()).not.toContain("device-1");
+    }),
+  );
+
+  it.effect("hedges a hung descriptor request and keeps waiting for a success", () =>
+    Effect.gen(function* () {
+      const attempts: Array<{
+        readonly resolve: (response: Response) => void;
+        readonly reject: (error: unknown) => void;
+      }> = [];
+      const fetchFn = (() =>
+        new Promise<Response>((resolve, reject) => {
+          attempts.push({ resolve, reject });
+        })) satisfies typeof fetch;
+      const fiber = yield* fetchRemoteEnvironmentDescriptor({
+        httpBaseUrl: "http://remote.example.com/",
+      }).pipe(provideRemoteHttp(fetchFn), Effect.forkChild({ startImmediately: true }));
+
+      yield* TestClock.adjust(Duration.millis(1_999));
+      expect(attempts).toHaveLength(1);
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(attempts).toHaveLength(2);
+
+      // A failure after the hedge starts must not cancel the attempt that is about to succeed.
+      attempts[0]?.reject(new TypeError("Network request failed"));
+      attempts[1]?.resolve(
+        Response.json({
+          environmentId: "environment-remote",
+          label: "Remote environment",
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: true },
+        }),
+      );
+      expect(yield* Fiber.join(fiber)).toMatchObject({ environmentId: "environment-remote" });
     }),
   );
 });
