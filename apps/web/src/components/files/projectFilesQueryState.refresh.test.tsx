@@ -5,6 +5,7 @@ import {
   ProjectReadFileError,
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
+import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -179,6 +180,31 @@ describe("project query refresh", () => {
       // Keeping the old contents leaves the editor live, and its autosave recreates the file.
       expect(query.data).toBeNull();
       expect(query.isFile).toBe(false);
+    } finally {
+      registry.dispose();
+      atomHooks.registry = null;
+    }
+  });
+
+  it("hides unsaved file conflict state when the query is disabled", () => {
+    const read = Atom.make<AsyncResult.AsyncResult<ProjectReadFileResult, ProjectReadFileError>>(
+      AsyncResult.success(file("cached contents")),
+    ).pipe(Atom.keepAlive);
+    const optimistic = Atom.make<OptimisticProjectFile | null>({
+      saved: false,
+      data: file("unsaved draft"),
+      replaces: [],
+      changedOnDisk: true,
+    }).pipe(Atom.keepAlive);
+    projectMocks.readFile.mockReturnValue(read);
+    projectMocks.optimisticFile.mockReturnValue(optimistic);
+    const registry = AtomRegistry.make();
+    atomHooks.registry = registry;
+    try {
+      expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts", false)).toMatchObject({
+        data: null,
+        changedOnDisk: false,
+      });
     } finally {
       registry.dispose();
       atomHooks.registry = null;

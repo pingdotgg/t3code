@@ -12,6 +12,7 @@ import {
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { selectProjectWithProvider } from "@t3tools/client-runtime/state/new-thread-project";
 import { msg, mSource, type Msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
@@ -260,6 +261,8 @@ export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
   selectionEnvironmentId?: EnvironmentId;
+  /** Moves an entry off a machine that has no provider when another of its machines has one. */
+  hasReadyProvider?: (project: SidebarProjectGroupMember) => boolean | null;
 }) {
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
@@ -292,7 +295,9 @@ export function buildSidebarProjectPickerEntries(input: {
       input.selectionEnvironmentId && input.selectionEnvironmentId !== defaultTarget.environmentId
         ? (members.find((project) => project.environmentId === input.selectionEnvironmentId) ??
           defaultTarget)
-        : defaultTarget;
+        : input.hasReadyProvider
+          ? selectProjectWithProvider(defaultTarget, members, input.hasReadyProvider)
+          : defaultTarget;
 
     return [{ group, targetProject, isPreferred }];
   });

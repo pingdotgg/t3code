@@ -2149,15 +2149,11 @@ export class GhosttyTerminalSurface {
     this.scrollViewport(offset - state.offset);
   }
 
-  private updateScrollbar(): void {
-    const state = this.readScrollbarState();
+  private updateScrollbar(state: GhosttyScrollbar | null, mountHeight: number): void {
     const geometry =
       state === null
         ? null
-        : terminalScrollbarGeometry(
-            state,
-            Math.max(0, this.mount.clientHeight - CONTENT_PADDING * 2),
-          );
+        : terminalScrollbarGeometry(state, Math.max(0, mountHeight - CONTENT_PADDING * 2));
     this.scrollbar.hidden = geometry === null;
     if (state === null || geometry === null) return;
     this.scrollbar.setAttribute("aria-valuemin", "0");
@@ -2233,7 +2229,9 @@ export class GhosttyTerminalSurface {
       window.cancelAnimationFrame(this.frame);
       this.frame = 0;
     }
-    if (this.mount.clientWidth === 0 || this.mount.clientHeight === 0) {
+    // Read layout only here: every DOM write below comes after the last layout read.
+    const mountHeight = this.mount.clientHeight;
+    if (this.mount.clientWidth === 0 || mountHeight === 0) {
       this.hasSize = false;
       this.forceFullRender = true;
       this.cancelRender();
@@ -2297,7 +2295,7 @@ export class GhosttyTerminalSurface {
         : null;
     if (this.scrollbarDirty) {
       this.scrollbarDirty = false;
-      this.updateScrollbar();
+      this.updateScrollbar(scrollState, mountHeight);
     }
     this.forceFullRender = false;
     this.scheduleCursorBlink();

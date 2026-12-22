@@ -21,6 +21,7 @@ import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useUiTranslation } from "../../lib/useUiTranslation";
 import { useProjects } from "../../state/entities";
+import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -351,7 +352,8 @@ export function HomeRouteScreen() {
           onDeletePendingTask={confirmDeletePendingTask}
           onNewThreadOnBranch={handleNewThreadOnBranch}
           onRefresh={refreshThreads}
-          onNewThreadInProject={(project) => {
+          onNewThreadInProject={(folderProject) => {
+            const project = readNewThreadProject(folderProject);
             selectThreadRoute({
               draft: {
                 requestId: uuidv4(),
