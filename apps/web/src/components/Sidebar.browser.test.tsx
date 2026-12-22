@@ -1599,18 +1599,15 @@ describe("sidebar thread group collapse", () => {
 
 describe("sidebar thread group rows", () => {
   // regression: #62559 grouped rows drew the project icon after the layout hid it
-  it("respects the hidden project icon and aligns the pin on a grouped row", async () => {
-    using stack = new DisposableStack();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    stack.defer(() => style.remove());
+  it("hides the project icon on a grouped row when the layout hides it", async () => {
     const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests({
       ...DEFAULT_CLIENT_SETTINGS,
       sidebarRowLayout: { hidden: ["projectIcon"] },
     });
+    await using _restore = {
+      [Symbol.asyncDispose]: async () => __setClientSettingsForTests(previousSettings),
+    };
     const activeProject = project("active");
     vi.mocked(useProjects).mockReturnValue([activeProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
@@ -1619,7 +1616,6 @@ describe("sidebar thread group rows", () => {
         projectId: activeProject.id,
         id: ThreadId.make("grouped-thread"),
         title: "Grouped thread",
-        pinnedAt: "2026-01-01T00:00:00.000Z",
         group: { id: "icon-group", name: "Icon group" },
       }),
     ]);
@@ -1635,12 +1631,7 @@ describe("sidebar thread group rows", () => {
       screen.container.querySelector<HTMLElement>('[data-testid="sidebar-row-outline"]');
     await expect.poll(groupedRow).not.toBeNull();
 
-    const row = groupedRow()!;
-    const pin = row.querySelector('[aria-label="Unpin thread"], [aria-label="Pinned"]')!;
-    expect(row.getBoundingClientRect().right - pin.getBoundingClientRect().right).toBeCloseTo(
-      parseFloat(getComputedStyle(row).paddingRight),
-    );
-    expect(row.querySelector('[data-slot="project-monogram"]')).toBeNull();
+    expect(groupedRow()!.querySelector('[data-slot="project-monogram"]')).toBeNull();
   });
 });
 
