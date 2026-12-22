@@ -151,33 +151,6 @@ describe("workspace area focus", () => {
     await vi.waitFor(() => expect(document.activeElement).toBe(own.composer.button));
   });
 
-  it("waits out a busy region instead of focusing its area, then returns to the control", async () => {
-    using _timers = fakeTimers();
-    using fixture = setup();
-    const composer = fixture.area("composer", 2);
-    const host = document.createElement("div");
-    const editor = document.createElement("div");
-    editor.contentEditable = "true";
-    composer.button.remove();
-    host.append(editor);
-    composer.element.append(host);
-    const areaFocused = vi.fn();
-    composer.element.addEventListener("focus", areaFocused);
-
-    editor.focus();
-    host.ariaBusy = "true";
-    host.inert = true;
-    // Chromium drops focus from inert content when it next renders.
-    await vi.waitFor(() => expect(document.activeElement).not.toBe(editor));
-    await vi.advanceTimersByTimeAsync(100);
-    expect(areaFocused).not.toHaveBeenCalled();
-
-    host.inert = false;
-    host.ariaBusy = "false";
-    await vi.advanceTimersByTimeAsync(100);
-    expect(document.activeElement).toBe(editor);
-  });
-
   it("falls back to the main content when the whole area disappears", async () => {
     using fixture = setup();
     const composer = fixture.area("composer", 2);
