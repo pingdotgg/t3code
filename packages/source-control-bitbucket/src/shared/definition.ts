@@ -159,6 +159,7 @@ export const definition = defineSourceControl({
       ? `git clone --single-branch --branch ${headBranch} https://bitbucket.org/${headRepositoryNameWithOwner}.git t3code-pr-${number}`
       : null,
   authorProfileUrl: () => null,
+  githubEmoji: true,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: () => null,
   isChangeRequestReference: (reference) => {
