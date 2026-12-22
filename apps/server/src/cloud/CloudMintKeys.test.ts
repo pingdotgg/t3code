@@ -1,0 +1,367 @@
+import { describe, expect, it } from "@effect/vitest";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's Crypto has no generateKeyPairSync.
+import * as NodeCrypto from "node:crypto";
+import { RELAY_CLOUD_MINT_KEYS_PATH } from "@t3tools/contracts/relay";
+import {
+  RELAY_HEALTH_REQUEST_TYP,
+  type RelayMintKey,
+  relayMintKeyFromPem,
+  signRelayJwt,
+  signRelayKeyManifest,
+} from "@t3tools/shared/relayJwt";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Signature from "effect/crypto/Signature";
+import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse, UrlParams } from "effect/http";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as CloudMintKeys from "./CloudMintKeys.ts";
+import { CLOUD_MINT_KEY_MANIFEST, CLOUD_MINT_PUBLIC_KEY, RELAY_URL_SECRET } from "./config.ts";
+
+const ISSUER = "https://relay.example";
+const AUDIENCE = "t3-env:env-1";
+const Claims = Schema.Struct({ iss: Schema.String, sub: Schema.String });
+
+const keyPair = () => {
+  const pair = NodeCrypto.generateKeyPairSync("ed25519", {
+    privateKeyEncoding: { format: "pem", type: "pkcs8" },
+    publicKeyEncoding: { format: "pem", type: "spki" },
+  });
+  return { ...pair, listed: relayMintKeyFromPem(pair.publicKey) };
+};
+
+// An ML-DSA key in the JOSE `AKP` key type; this build carries it but cannot verify with it.
+const postQuantumKey: RelayMintKey = {
+  kid: "pq-key",
+  alg: "ML-DSA-65",
+  jwk: { kty: "AKP", alg: "ML-DSA-65", pub: "AAAA" },
+};
+
+const crypto = Layer.mergeAll(Signature.layerWebCrypto, Digest.layerWebCrypto).pipe(
+  Layer.provide(SecureRandom.layerWebCrypto),
+);
+
+const makeHost = () => {
+  const stored = new Map<string, Uint8Array>();
+  const relay = {
+    status: 200,
+    manifests: [] as Array<string>,
+    fetches: 0,
+    after: undefined as string | undefined,
+    // When set, a fetch waits for it, so a test can act while discovery is in flight.
+    gate: undefined as Deferred.Deferred<void> | undefined,
+    fetchStarted: undefined as Deferred.Deferred<void> | undefined,
+  };
+  const store = {
+    failManifestReads: false,
+    failManifestWrites: false,
+    manifestWritten: undefined as Deferred.Deferred<void> | undefined,
+  };
+  // Completes the signal a test is waiting on, once.
+  const signal = (done: Deferred.Deferred<void> | undefined) =>
+    done === undefined ? Effect.void : Deferred.succeed(done, undefined);
+  const secrets = ServerSecretStore.ServerSecretStore.of({
+    get: (name) =>
+      store.failManifestReads && name === CLOUD_MINT_KEY_MANIFEST
+        ? Effect.fail(
+            new ServerSecretStore.SecretStoreReadError({ resource: name, cause: "unreadable" }),
+          )
+        : Effect.sync(() => Option.fromUndefinedOr(stored.get(name))),
+    set: (name, value) =>
+      store.failManifestWrites && name === CLOUD_MINT_KEY_MANIFEST
+        ? Effect.fail(
+            new ServerSecretStore.SecretStorePersistError({ resource: name, cause: "unwritable" }),
+          )
+        : Effect.sync(() => void stored.set(name, value)).pipe(
+            Effect.andThen(
+              name === CLOUD_MINT_KEY_MANIFEST ? signal(store.manifestWritten) : Effect.void,
+            ),
+          ),
+    create: (name, value) => Effect.sync(() => void stored.set(name, value)),
+    getOrCreateRandom: () => Effect.die("unused"),
+    remove: (name) => Effect.sync(() => void stored.delete(name)),
+  });
+  const http = HttpClient.make((request) =>
+    Effect.gen(function* () {
+      relay.fetches += 1;
+      expect(request.url).toBe(`${ISSUER}${RELAY_CLOUD_MINT_KEYS_PATH}`);
+      relay.after = Option.getOrUndefined(UrlParams.getFirst(request.urlParams, "after"));
+      // Answer with what the relay served when the request arrived, even if held at the gate.
+      const { manifests, status, gate } = relay;
+      yield* signal(relay.fetchStarted);
+      if (gate !== undefined) yield* Deferred.await(gate);
+      return HttpClientResponse.fromWeb(request, Response.json({ manifests }, { status }));
+    }),
+  );
+  // A fresh layer per call models a server restart over the same secret store.
+  const layer = () =>
+    CloudMintKeys.layer.pipe(
+      Layer.provide(Layer.succeed(ServerSecretStore.ServerSecretStore, secrets)),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+      Layer.provide(crypto),
+    );
+  const pin = (publicKey: string) =>
+    Effect.all([
+      secrets.set(CLOUD_MINT_PUBLIC_KEY, new TextEncoder().encode(publicKey)),
+      secrets.set(RELAY_URL_SECRET, new TextEncoder().encode(ISSUER)),
+    ]);
+  const corruptManifest = () =>
+    secrets.set(CLOUD_MINT_KEY_MANIFEST, new TextEncoder().encode("not a manifest"));
+  return { relay, store, layer, pin, corruptManifest, stored, secrets };
+};
+
+const proof = (privateKey: string, kid: string | undefined) =>
+  Effect.gen(function* () {
+    const now = Math.floor((yield* Clock.currentTimeMillis) / 1_000);
+    const token = yield* signRelayJwt({
+      privateKey,
+      typ: RELAY_HEALTH_REQUEST_TYP,
+      kid,
+      payload: { iss: ISSUER, aud: AUDIENCE, sub: "user", iat: now, exp: now + 60 },
+    });
+    const keys = yield* CloudMintKeys.CloudMintKeys;
+    const verified = yield* keys.verify(Claims, {
+      token,
+      typ: RELAY_HEALTH_REQUEST_TYP,
+      issuer: ISSUER,
+      audience: AUDIENCE,
+    });
+    return verified._tag;
+  });
+const accepts = (privateKey: string, kid: string | undefined) =>
+  Effect.map(proof(privateKey, kid), (tag) => tag === "Verified");
+
+const manifest = (
+  signer: { readonly privateKey: string },
+  signerKid: string,
+  generation: number,
+  keys: ReadonlyArray<RelayMintKey>,
+) =>
+  signRelayKeyManifest({
+    privateKey: signer.privateKey,
+    signerKid,
+    issuer: ISSUER,
+    generation,
+    keys,
+  });
+
+// Runs `action` and waits for the background work it starts to reach `slot`. Later
+// verifications queue behind the refresh lock, so the fetch starting is enough to order them.
+const awaitSignal = <A, E, R>(
+  target: { [K in "fetchStarted" | "manifestWritten"]?: Deferred.Deferred<void> | undefined },
+  slot: "fetchStarted" | "manifestWritten",
+  action: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const done = yield* Deferred.make<void>();
+    target[slot] = done;
+    const result = yield* action;
+    yield* Deferred.await(done);
+    target[slot] = undefined;
+    return result;
+  });
+
+describe("CloudMintKeys", () => {
+  it.effect("follows signed manifests and retires the keys they drop", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const b = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const keyB = yield* b.listed;
+      yield* host.pin(a.publicKey);
+      yield* Effect.gen(function* () {
+        // The pinned key verifies with and without its id; the first verified token checks once.
+        expect(
+          yield* awaitSignal(host.relay, "fetchStarted", accepts(a.privateKey, undefined)),
+        ).toBe(true);
+        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(1);
+
+        // Generation 1 adds B next to A; generation 2, signed by B, keeps B and a key this build
+        // cannot verify, and drops A.
+        host.relay.manifests = [
+          yield* manifest(a, keyA.kid, 1, [keyA, keyB]),
+          yield* manifest(b, keyB.kid, 2, [keyB, postQuantumKey]),
+        ];
+        yield* TestClock.adjust("1 minute");
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        expect(host.relay.fetches).toBe(2);
+        // A and the pinned key's id-less tokens are retired along with its authority. A named key
+        // the host does not know is "not yet" rather than forged, so relay work is held.
+        expect(yield* proof(a.privateKey, keyA.kid)).toBe("Unavailable");
+        expect(yield* proof(a.privateKey, undefined)).toBe("Rejected");
+      }).pipe(Effect.provide(host.layer()));
+
+      // After a restart the followed generation still holds: B verifies from storage and A stays
+      // retired. B's token starts the once-per-start check, which finds nothing new.
+      yield* Effect.gen(function* () {
+        expect(
+          yield* awaitSignal(host.relay, "fetchStarted", accepts(b.privateKey, keyB.kid)),
+        ).toBe(true);
+        expect(host.relay.fetches).toBe(3);
+        expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+
+        // An unreadable manifest fails closed instead of reviving the pinned key.
+        host.store.failManifestReads = true;
+        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+        host.store.failManifestReads = false;
+
+        // So does a readable manifest that no longer decodes.
+        const followed = host.stored.get(CLOUD_MINT_KEY_MANIFEST);
+        yield* host.corruptManifest();
+        expect(yield* accepts(a.privateKey, undefined)).toBe(false);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+        host.stored.set(CLOUD_MINT_KEY_MANIFEST, followed!);
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+      }).pipe(Effect.provide(host.layer()));
+
+      // A relink pins another root; keys followed from the old one no longer count.
+      yield* host.pin(keyPair().publicKey);
+      yield* Effect.gen(function* () {
+        expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      }).pipe(Effect.provide(host.layer()));
+    }).pipe(Effect.provide(crypto));
+  });
+
+  it.effect(
+    "a restarted host picks up a published retirement from its first verified token",
+    () => {
+      const host = makeHost();
+      const a = keyPair();
+      const b = keyPair();
+      return Effect.gen(function* () {
+        const keyA = yield* a.listed;
+        const keyB = yield* b.listed;
+        yield* host.pin(a.publicKey);
+        host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+        yield* Effect.gen(function* () {
+          expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+        }).pipe(Effect.provide(host.layer()));
+
+        // The relay retires A while the host is down; it keeps using known keys after restarting.
+        host.relay.manifests = [...host.relay.manifests, yield* manifest(b, keyB.kid, 2, [keyB])];
+        const fetchesBefore = host.relay.fetches;
+        yield* Effect.gen(function* () {
+          // That verification refreshes in the background, without waiting for an unknown kid.
+          expect(
+            yield* awaitSignal(host.store, "manifestWritten", accepts(a.privateKey, keyA.kid)),
+          ).toBe(true);
+          expect(host.relay.fetches).toBe(fetchesBefore + 1);
+          expect(host.relay.after).toBe("1");
+          expect(yield* accepts(a.privateKey, keyA.kid)).toBe(false);
+        }).pipe(Effect.provide(host.layer()));
+      }).pipe(Effect.provide(crypto));
+    },
+  );
+
+  it.effect("ignores manifests no current key signed, and retries failed discovery", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const rogue = keyPair();
+    const b = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const keyRogue = yield* rogue.listed;
+      const keyB = yield* b.listed;
+      yield* host.pin(a.publicKey);
+
+      host.relay.manifests = [yield* manifest(rogue, keyRogue.kid, 1, [keyRogue])];
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(1);
+
+      // Within the interval after a successful fetch, unknown ids do not refetch.
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(1);
+
+      // A signed manifest whose key does not match its kid is not followed, so the set stays usable.
+      yield* TestClock.adjust("5 minutes");
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [{ ...keyB, kid: keyA.kid }])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      expect(yield* accepts(a.privateKey, keyA.kid)).toBe(true);
+      expect(host.relay.fetches).toBe(2);
+
+      yield* TestClock.adjust("5 minutes");
+      host.relay.status = 503;
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(3);
+
+      // Failed fetches and failed writes both back off for seconds, not the full interval.
+      host.relay.status = 200;
+      host.store.failManifestWrites = true;
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(4);
+      host.store.failManifestWrites = false;
+      yield* TestClock.adjust("4 seconds");
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+      expect(host.relay.fetches).toBe(5);
+
+      // A relay without the endpoint has nothing to follow: the full interval, not a retry.
+      host.relay.status = 404;
+      yield* TestClock.adjust("1 minute");
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(6);
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* accepts(rogue.privateKey, keyRogue.kid)).toBe(false);
+      expect(host.relay.fetches).toBe(6);
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+  });
+
+  it.effect("a relink during discovery is never undone by it", () => {
+    const host = makeHost();
+    const a = keyPair();
+    const b = keyPair();
+    const c = keyPair();
+    return Effect.gen(function* () {
+      const keyA = yield* a.listed;
+      const listedB = yield* b.listed;
+      const keyC = yield* c.listed;
+      // B is listed under the fully specified algorithm name, in the listing and the JWK.
+      const keyB = { ...listedB, alg: "Ed25519", jwk: { ...listedB.jwk, alg: "Ed25519" } };
+      const keys = yield* CloudMintKeys.CloudMintKeys;
+      yield* host.pin(a.publicKey);
+      host.relay.manifests = [yield* manifest(a, keyA.kid, 1, [keyA, keyB])];
+      expect(yield* accepts(b.privateKey, keyB.kid)).toBe(true);
+
+      // A day later B's token starts a background check that finds generation 2 trusting C. While
+      // that fetch is in flight, the same key A is linked again.
+      yield* TestClock.adjust("25 hours");
+      host.relay.manifests = [
+        ...host.relay.manifests,
+        yield* manifest(b, keyB.kid, 2, [keyB, keyC]),
+      ];
+      const gate = yield* Deferred.make<void>();
+      host.relay.gate = gate;
+      expect(yield* awaitSignal(host.relay, "fetchStarted", accepts(b.privateKey, keyB.kid))).toBe(
+        true,
+      );
+      yield* keys.replaceLink(
+        host.pin(a.publicKey).pipe(Effect.andThen(host.secrets.remove(CLOUD_MINT_KEY_MANIFEST))),
+      );
+      host.relay.gate = undefined;
+      host.relay.manifests = [];
+      // The new link's first verified token starts its own check even though the old one is still
+      // running; that check runs once the old one, which must not persist, releases the lock.
+      const releaseOldFetch = Deferred.succeed(gate, undefined);
+      expect(
+        yield* awaitSignal(
+          host.relay,
+          "fetchStarted",
+          accepts(a.privateKey, keyA.kid).pipe(Effect.tap(() => releaseOldFetch)),
+        ),
+      ).toBe(true);
+      expect(host.stored.has(CLOUD_MINT_KEY_MANIFEST)).toBe(false);
+      expect(yield* proof(c.privateKey, keyC.kid)).not.toBe("Verified");
+    }).pipe(Effect.provide(Layer.merge(host.layer(), crypto)));
+  });
+});
