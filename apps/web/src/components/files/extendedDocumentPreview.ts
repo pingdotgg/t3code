@@ -785,6 +785,13 @@ function record(value: unknown): Record<string, unknown> {
     : {};
 }
 const NOTEBOOK_TEXT_LIMIT = 256_000;
+// The plain text IPython saves beside these displays only names the object that holds them.
+const NOTEBOOK_OBJECT_LABELS = new Map([
+  ["<IPython.core.display.Markdown object>", "text/markdown"],
+  ["<IPython.core.display.Math object>", "text/latex"],
+  ["<IPython.core.display.Latex object>", "text/latex"],
+  ["<IPython.core.display.JSON object>", "application/json"],
+]);
 function notebookText(value: unknown, limit = NOTEBOOK_TEXT_LIMIT): string {
   const result =
     typeof value === "string"
@@ -822,11 +829,15 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
   const trimmedPlain = plain.trim();
   const plainIsBlank = !trimmedPlain;
   if (!plainIsBlank && output.text == null && output.output_type !== "stream") {
-    if (trimmedPlain === "<IPython.core.display.Markdown object>") {
-      // This Markdown is optional; when oversized, keep the label instead of failing the preview.
-      const raw = notebookText(data["text/markdown"], Infinity);
-      const markdown = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
-      if (markdown.trim()) return markdown;
+    const mime = NOTEBOOK_OBJECT_LABELS.get(trimmedPlain);
+    if (mime && data[mime] !== undefined) {
+      // This text is optional; when oversized, keep the label instead of failing the preview.
+      const raw =
+        mime === "application/json"
+          ? JSON.stringify(data[mime], null, 2)
+          : notebookText(data[mime], Infinity);
+      const saved = raw.length > NOTEBOOK_TEXT_LIMIT ? "" : notebookPlainText(raw);
+      if (saved.trim()) return saved;
     }
     return plain;
   }
@@ -834,6 +845,7 @@ function notebookOutputText(output: Record<string, unknown>, data: Record<string
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
       data["text/markdown"] ??
+      data["text/latex"] ??
       tracebackLines(output.traceback),
   );
   const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
