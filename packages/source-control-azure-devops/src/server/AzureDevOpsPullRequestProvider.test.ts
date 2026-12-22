@@ -225,6 +225,15 @@ describe("getChangeRequest", () => {
   );
 });
 
+it.effect("offers rebase as a merge method", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(Layer.mock(AzureDevOpsPullRequestCli.AzureDevOpsPullRequestCli)({})),
+    );
+    expect(provider.capabilities.mergeMethods).toContain("rebase");
+  }),
+);
+
 describe("policy checks", () => {
   const REPOSITORY = {
     cwd: "/w",
