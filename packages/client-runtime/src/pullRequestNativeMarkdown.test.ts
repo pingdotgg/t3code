@@ -1,7 +1,7 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
+import { changeRequestReferenceAutolinker } from "./pullRequestReferences.ts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
+import { nativePullRequestMarkdown } from "./pullRequestNativeMarkdown.ts";
 
 const github = changeRequestReferenceAutolinker({
   provider: "github",
@@ -37,5 +37,7 @@ describe("nativePullRequestMarkdown", () => {
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
+    const plain = nativePullRequestMarkdown("Ship **it** :tada: at 10:30:00", null, true);
+    expect(plain.markdown).toBe("Ship **it** 🎉 at 10:30:00");
   });
 });

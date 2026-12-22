@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-actions";
 
 import {
+  isAutolink,
   isEscapedAlertQuote,
   isMarkdownHardBreak,
   markdownHtmlComments,
@@ -747,8 +748,8 @@ function markdownExcerpt(
   const prose: string[] = [];
   // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
   // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
-  const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
-    { node: markdownTree(body), inCode: false },
+  const pending: Array<{ node: Nodes; inCode: boolean; inAutolink: boolean } | string> = [
+    { node: markdownTree(body), inCode: false, inAutolink: false },
   ];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (typeof next === "string") {
@@ -756,13 +757,14 @@ function markdownExcerpt(
       prose.push(next);
       continue;
     }
-    const { node, inCode } = next;
+    const { node, inCode, inAutolink } = next;
     if (node.type === "text") {
       if (inCode) {
         words.push(node.value);
         prose.push(node.value.replace(/\S/g, "·"));
       } else {
-        const value = githubEmoji ? expandGithubEmojiAliases(node.value) : node.value;
+        const value =
+          githubEmoji && !inAutolink ? expandGithubEmojiAliases(node.value) : node.value;
         words.push(value);
         prose.push(value);
       }
@@ -822,10 +824,11 @@ function markdownExcerpt(
       }
     }
     const code = inCode || (node.type === "element" && node.tagName === "code");
+    const autolink = node.type === "element" && isAutolink(node, body);
     if (block) pending.push(" ");
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {
-        pending.push({ node: node.children[index]!, inCode: code });
+        pending.push({ node: node.children[index]!, inCode: code, inAutolink: autolink });
       }
     }
   }

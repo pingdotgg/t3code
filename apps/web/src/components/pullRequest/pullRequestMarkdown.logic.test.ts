@@ -199,8 +199,8 @@ describe("pullRequestCommentPreview", () => {
       "Tasks keep the wrong computer",
     ],
     [
-      ":bulb: *Suggestion:* keep `:bulb:` and :custom_team_icon:",
-      "💡 Suggestion: keep :bulb: and :custom_team_icon:",
+      ":bulb: *Suggestion:* keep `:bulb:`, https://x.dev/:bulb:/a and :custom_team_icon:",
+      "💡 Suggestion: keep :bulb:, https://x.dev/:bulb:/a and :custom_team_icon:",
       "gitlab",
     ],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],

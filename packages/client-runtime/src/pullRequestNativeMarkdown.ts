@@ -1,10 +1,9 @@
-import { githubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
-import type { ReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { splitLeadingBom } from "../../lib/markdownDocument";
+import { githubEmojiAliases } from "./pullRequestMarkdown.ts";
+import type { ReferenceAutolinker } from "./pullRequestReferences.ts";
 
 type MarkdownNode = {
   readonly type: string;
@@ -30,6 +29,9 @@ const UNLINKED_TYPES = new Set([
   "definition",
 ]);
 
+// Any text that could hold code, a link, an image, HTML or a definition. Without it, all is prose.
+const MAY_HOLD_LITERAL = /[`<[@\t]|~~~| {4}|:\/\/|www\./iu;
+
 /**
  * Rewrites the references `autolinks` finds in the markdown's prose as markdown links, and GitHub's
  * `:alias:` emoji as the emoji, because the native renderer takes markdown text. Text is searched
@@ -41,10 +43,14 @@ export function nativePullRequestMarkdown(
   autolinks: ReferenceAutolinker | null,
   githubEmoji: boolean,
 ): { readonly markdown: string; readonly sourceOffset: (offset: number) => number } {
-  const [bom, source] = splitLeadingBom(markdown);
+  // remark-parse omits one initial BOM from its source offsets.
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
   const unchanged = { markdown: source, sourceOffset: (offset: number) => bom.length + offset };
   const mayLink = autolinks !== null && (autolinks.candidate?.test(source) ?? true);
-  if (!mayLink && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
+  const mayExpand =
+    githubEmoji && /:[^:\s]+:/u.test(source) && githubEmojiAliases(source).length > 0;
+  if (!mayLink && !mayExpand) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
@@ -95,7 +101,12 @@ export function nativePullRequestMarkdown(
       }
     }
   };
-  visit(parser.parse(markdown), false);
+  // Most comments are plain prose, and a parse for each would slow scrolling through them.
+  const prose: MarkdownNode = {
+    type: "text",
+    position: { start: { offset: 0 }, end: { offset: source.length } },
+  };
+  visit(mayLink || MAY_HOLD_LITERAL.test(source) ? parser.parse(markdown) : prose, false);
   if (edits.length === 0) return unchanged;
   let rewritten = "";
   let cursor = 0;

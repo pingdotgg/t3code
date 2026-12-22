@@ -990,6 +990,12 @@ function expandChildren(children: ElementContent[]) {
   };
 }
 
+/** A bare or `<url>` link, whose text is its address. Raw HTML has no position. */
+export function isAutolink(node: Element, source: string): boolean {
+  const start = node.position?.start.offset;
+  return node.tagName === "a" && start !== undefined && source[start] !== "[";
+}
+
 function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
   let loose: boolean | undefined;
   const listIsLoose = () => (loose ??= isLooseList(node, walk.source));
@@ -1175,7 +1181,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       child,
       walk,
       inLink || tagName === "a",
-      inCode || tagName === "code" || tagName === "pre",
+      inCode || tagName === "code" || tagName === "pre" || isAutolink(child, walk.source),
     );
   }
   if (expanded) node.children = expanded.finish();

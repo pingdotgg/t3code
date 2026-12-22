@@ -1,3 +1,4 @@
+import { nativePullRequestMarkdown } from "@t3tools/client-runtime/pull-request-native-markdown";
 import {
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -24,7 +25,6 @@ import {
   sourceControlClients,
   type ReferenceAutolink,
 } from "@t3tools/client-runtime/source-control-clients";
-import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
