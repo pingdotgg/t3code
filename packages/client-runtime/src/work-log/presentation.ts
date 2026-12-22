@@ -1251,3 +1251,17 @@ export function liveThoughtLine(markdown: string): string {
   const text = plainText(unlinkedText(markdown)).trim();
   return firstSentence(text) ?? text;
 }
+
+/**
+ * The id a group of tool calls opens and closes by. A closed group takes its first entry's. An open
+ * one keeps the id it opened with, so older entries that load in front of it do not close it.
+ */
+export function workGroupId(
+  entries: readonly [{ readonly id: string }, ...ReadonlyArray<{ readonly id: string }>],
+  openGroupIds?: ReadonlySet<string>,
+): string {
+  const opened = openGroupIds?.size
+    ? entries.find((entry) => openGroupIds.has(`work-group:${entry.id}`))
+    : undefined;
+  return `work-group:${(opened ?? entries[0]).id}`;
+}

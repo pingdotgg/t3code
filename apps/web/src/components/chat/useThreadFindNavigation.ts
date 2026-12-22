@@ -41,10 +41,10 @@ function revealThreadFindMatch(
     readonly state: RevealState;
     readonly listRef: RefObject<LegendListRef | null>;
     readonly readInputs: () => RevealInputs;
-    readonly onPositioned: () => void;
+    readonly onSettled: (shown: boolean) => void;
   },
 ): void {
-  const { state, listRef, readInputs, onPositioned } = context;
+  const { state, listRef, readInputs, onSettled } = context;
   const {
     matchKey,
     rowIndex,
@@ -120,7 +120,7 @@ function revealThreadFindMatch(
         state.positionedEntries = entries;
         state.settledMatch = matchKey;
         revealAgain();
-        onPositioned();
+        onSettled(true);
       });
   };
   if (!range) {
@@ -201,7 +201,7 @@ export function useThreadFindNavigation({
   listReady,
   historyControls,
   deferredTurnKey = null,
-  onPositioned,
+  onSettled,
 }: {
   container: HTMLElement | null;
   query: string;
@@ -222,8 +222,8 @@ export function useThreadFindNavigation({
       }
     | undefined;
   deferredTurnKey?: string | null;
-  /** The list scrolled to the match's row, or no more history can bring that row. */
-  onPositioned: () => void;
+  /** The list scrolled to the match's row, or `false` when no more history can bring that row. */
+  onSettled: (shown: boolean) => void;
 }) {
   const matchKey = match ? `${navigationId}:${query}:${match.entryId}:${match.occurrence}` : null;
   const historyLoading = historyControls?.loading ?? false;
@@ -271,7 +271,7 @@ export function useThreadFindNavigation({
     container.addEventListener("scroll", onScroll, { passive: true });
     return () => container.removeEventListener("scroll", onScroll);
   }, [container]);
-  const finishPositioning = useEffectEvent(onPositioned);
+  const settle = useEffectEvent(onSettled);
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),
@@ -288,14 +288,14 @@ export function useThreadFindNavigation({
         (historyControls?.gaps?.length ?? 0) > 0 ||
         deferredTurnKey !== null);
     if (!historyControls || !unloaded) {
-      finishPositioning();
+      settle(false);
       return;
     }
     if (historyControls.loading) return;
     // A failed request is not retried for the same match and page; a new match retries.
     const cursor = `${entries[0]?.id ?? "first"}:${deferredTurnKey ?? ""}`;
     if (requestedPagesRef.current.pages.has(cursor)) {
-      if (historyControls.error !== null) finishPositioning();
+      if (historyControls.error !== null) settle(false);
       return;
     }
     requestedPagesRef.current.pages.add(cursor);
@@ -307,7 +307,7 @@ export function useThreadFindNavigation({
       state: stateRef.current,
       listRef,
       readInputs,
-      onPositioned,
+      onSettled,
     }),
   );
 

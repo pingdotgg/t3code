@@ -38,6 +38,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { workGroupId } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -111,6 +112,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineEntryRowIndex,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -686,9 +688,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       )
     : null;
   const activeFindRunId =
-    findActive && activeFindMatch
-      ? findFoldRunIds?.get(activeFindMatch.unfoldEntryId ?? activeFindMatch.entryId)
-      : undefined;
+    findActive && activeFindMatch ? findFoldRunIds?.get(activeFindMatch.entryId) : undefined;
   const [expandedFindRunId, setExpandedFindRunId] = useState<RunId | undefined>();
   if (expandedFindRunId !== activeFindRunId) {
     setExpandedFindRunId(activeFindRunId);
@@ -797,6 +797,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const activeFindRowIndex = activeFindMatch
+    ? timelineEntryRowIndex(rows, activeFindMatch.entryId)
+    : -1;
+  // A command a search opened can be in a closed group, which opens under the command's own id.
+  if (
+    activeFindMatch &&
+    activeFindRowIndex === -1 &&
+    timelineEntries.some((entry) => entry.kind === "work" && entry.id === activeFindMatch.entryId)
+  ) {
+    const groupId = workGroupId([{ id: activeFindMatch.entryId }]);
+    if (!paintedExpandedWorkGroupIds.has(groupId))
+      setExpandedWorkGroupIds((previous) => new Set(previous).add(groupId));
+  }
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -1551,6 +1564,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    revealedWorkEntryId:
+      activeFindMatch && rows[activeFindRowIndex]?.kind === "work" ? activeFindMatch.entryId : null,
   };
   const compactionAwaitingRow =
     isCompacting &&
@@ -1775,10 +1790,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     query: normalizedFindQuery,
     match: activeFindMatch,
     navigationId: findNavigationId,
-    rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
+    rowIndex: activeFindRowIndex,
     listRef,
     contentInsetEndAdjustment,
-    onPositioned: () => finishThreadLanding(listIdentityKey),
+    onSettled: (shown) => finishThreadLanding(listIdentityKey, shown),
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.

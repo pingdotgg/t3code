@@ -56,8 +56,6 @@ export interface ThreadFindMatch {
   readonly entryId: string;
   readonly runId: RunId | null;
   readonly occurrence: number;
-  /** An entry whose fold opens with the match, when it is not the match's own. */
-  readonly unfoldEntryId?: string | undefined;
 }
 
 function clampThreadFindIndex(index: number, total: number): number {

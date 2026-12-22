@@ -32,7 +32,8 @@ export interface ThreadFindLocalSelection {
 interface ThreadLanding {
   readonly threadKey: string;
   readonly entryId: string;
-  readonly unfoldEntryId: string | undefined;
+  /** The message before the command, for a timeline that does not show the command. */
+  readonly fallbackEntryId: string | undefined;
 }
 
 /** Find is open in at most one thread of a window: the one its chat view shows. */
@@ -194,7 +195,7 @@ export function openThreadSearchMatch(
     openThreadFindOnQuery(threadKey, findForMessageMatch(match, query));
     return;
   }
-  const entryId = match.messageId ?? match.turnItemId;
+  const entryId = match.turnItemId ?? match.messageId;
   if (entryId === undefined) return;
   const store = findStoreFor(threadKey);
   const previous = store.getState();
@@ -202,14 +203,21 @@ export function openThreadSearchMatch(
   store.setState({
     ...CLOSED_THREAD_FIND,
     navigationId: previous.navigationId + 1,
-    landing: { threadKey, entryId, unfoldEntryId: match.turnItemId },
+    landing: { threadKey, entryId, fallbackEntryId: match.messageId },
   });
 }
 
-/** Lets go of a landing once the timeline shows it, or cannot. */
-export function finishThreadLanding(threadKey: string): void {
+/** Lets go of a landing the timeline shows, or moves it to its fallback when it cannot. */
+export function finishThreadLanding(threadKey: string, shown: boolean): void {
   const store = findStoreFor(threadKey);
-  if (store.getState().landing?.threadKey === threadKey) store.setState({ landing: null });
+  const { landing, navigationId } = store.getState();
+  if (landing?.threadKey !== threadKey) return;
+  if (shown || landing.fallbackEntryId === undefined) store.setState({ landing: null });
+  else
+    store.setState({
+      navigationId: navigationId + 1,
+      landing: { threadKey, entryId: landing.fallbackEntryId, fallbackEntryId: undefined },
+    });
 }
 
 /** Cmd+E changes the query without opening or focusing Find. */

@@ -13,7 +13,7 @@ const PENDING_JUMP_MS = 30_000;
 type ThreadMessageJump = {
   readonly threadKey: string;
   readonly messageId: MessageId;
-  /** A command the match is in, which its run's fold may hide. */
+  /** The command to open at. The message before it stands in if the feed cannot show it. */
   readonly commandId: TurnItemId | null;
   readonly at: number;
 };
@@ -48,6 +48,13 @@ export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump |
   return pending?.threadKey === threadKey && Date.now() - pending.at < PENDING_JUMP_MS
     ? pending
     : null;
+}
+
+/** The jump's command cannot load, so the thread opens at the message before it. */
+export function dropThreadJumpCommand(threadKey: string): void {
+  if (pending?.threadKey !== threadKey) return;
+  pending = { ...pending, commandId: null };
+  notify();
 }
 
 export function finishThreadMessageJump(threadKey: string): void {

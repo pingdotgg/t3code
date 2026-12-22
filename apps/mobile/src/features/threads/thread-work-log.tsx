@@ -504,6 +504,8 @@ interface ThreadWorkLogProps {
   readonly expandedRows: Readonly<Record<string, boolean>>;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  /** A row its open group must scroll to. */
+  readonly revealedRowId: string | null;
   readonly iconSubtleColor: ColorValue;
   readonly edgeFadeColor: string;
   readonly themeAppearance: "light" | "dark";
@@ -595,6 +597,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           groupId={props.anchorKey}
           rowSizing={props.rowSizing}
           scrollPositions={props.scrollPositions}
+          revealedRowId={props.revealedRowId}
           renderRow={renderRow}
         />
       ) : (
@@ -718,6 +721,7 @@ function ThreadWorkGroupList(props: {
   readonly groupId: string;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
   readonly scrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+  readonly revealedRowId: string | null;
   readonly renderRow: (row: ThreadFeedActivity) => ReactNode;
 }) {
   const estimatedRowsHeight = workLogRowsHeight(
@@ -737,6 +741,19 @@ function ThreadWorkGroupList(props: {
     previousTextSize.current = props.rowSizing.textSizeKey;
     listRef.current?.clearCaches({ mode: "sizes" });
   }, [props.rowSizing.textSizeKey]);
+  const revealedIndex =
+    props.revealedRowId === null
+      ? -1
+      : props.activities.findIndex((row) => row.id === props.revealedRowId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the group's own list to the command a search opened
+  useEffect(() => {
+    if (revealedIndex !== -1)
+      void listRef.current?.scrollToIndex({
+        index: revealedIndex,
+        viewPosition: 0.5,
+        animated: false,
+      });
+  }, [revealedIndex]);
   const loadedRef = useRef(false);
   const [contentHeight, setContentHeight] = useState(estimatedRowsHeight);
   const height = Math.min(contentHeight, WORK_GROUP_MAX_HEIGHT);
@@ -1035,6 +1052,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     | "onCopyRow"
     | "rowSizing"
     | "scrollPositions"
+    | "revealedRowId"
   > & {
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;

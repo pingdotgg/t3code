@@ -50,6 +50,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  workGroupId,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -444,6 +445,7 @@ const presentedActivityGroupsCache = new WeakMap<
     readonly failedRun: boolean;
     readonly windowsHost: boolean;
     readonly locale: string | undefined;
+    readonly openGroupIds: string;
     readonly rows: ReadonlyArray<ThreadFeedEntry>;
   }
 >();
@@ -3046,6 +3048,13 @@ function appendPresentedFeedEntry(
     return;
   }
 
+  const openGroupIds =
+    expandedWorkGroupIds.size === 0
+      ? ""
+      : entry.activities
+          .map((activity) => workGroupId([activity]))
+          .filter((groupId) => expandedWorkGroupIds.has(groupId))
+          .join("\n");
   let cached = presentedActivityGroupsCache.get(entry);
   if (
     !cached ||
@@ -3055,9 +3064,7 @@ function appendPresentedFeedEntry(
     cached.failedRun !== failedRun ||
     cached.windowsHost !== windowsHost ||
     cached.locale !== locale ||
-    cached.rows.some(
-      (row) => row.type === "work-toggle" && expandedWorkGroupIds.has(row.groupId) !== row.expanded,
-    )
+    cached.openGroupIds !== openGroupIds
   ) {
     const rows: ThreadFeedEntry[] = [];
     appendActivityGroupRows(
@@ -3072,7 +3079,16 @@ function appendPresentedFeedEntry(
       resolve,
       locale,
     );
-    cached = { activeRunId, isWorking, activeTail, failedRun, windowsHost, locale, rows };
+    cached = {
+      activeRunId,
+      isWorking,
+      activeTail,
+      failedRun,
+      windowsHost,
+      locale,
+      openGroupIds,
+      rows,
+    };
     presentedActivityGroupsCache.set(entry, cached);
   }
   for (const row of cached.rows) {
@@ -3117,7 +3133,11 @@ function appendActivityGroupRows(
   let groupableRun: ThreadFeedActivity[] = [];
   const flushGroupableRun = (isTrailingRun: boolean) => {
     if (groupableRun.length === 0) return;
-    const groupId = `work-group:${groupAnchorIdByActivityId.get(groupableRun[0]!.id) ?? groupableRun[0]!.id}`;
+    const first = groupableRun[0]!;
+    const groupId = workGroupId(
+      [{ id: groupAnchorIdByActivityId.get(first.id) ?? first.id }, ...groupableRun],
+      expandedWorkGroupIds,
+    );
     appendToolGroupRows(
       result,
       entry,

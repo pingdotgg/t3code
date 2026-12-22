@@ -183,6 +183,7 @@ import { useHtmlRenderTheme } from "./HtmlRenderWebView";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
+  dropThreadJumpCommand,
   finishThreadMessageJump,
   pendingThreadMessageJump,
   subscribeThreadMessageJump,
@@ -1123,35 +1124,39 @@ function ThreadDetailBody(
     pendingThreadMessageJump(selectedThreadKey),
   );
   const jumpMessageId = messageJump?.messageId ?? null;
-  const jumpMessageLoaded =
+  const jumpCommandId = messageJump?.commandId ?? null;
+  const jumpTargetLoaded =
     jumpMessageId !== null &&
-    (selectedThreadFeed !== undefined
-      ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
-      : props.pendingCreationMessage?.messageId === jumpMessageId ||
-        quietVisibleTurnItems.some(({ item }) => {
-          if (item.type === "user_message" || item.type === "assistant_message") {
-            return item.messageId === jumpMessageId;
-          }
-          return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
-        }));
+    (jumpCommandId !== null
+      ? quietVisibleTurnItems.some(({ item }) => item.id === jumpCommandId)
+      : selectedThreadFeed !== undefined
+        ? selectedThreadFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpMessageId))
+        : props.pendingCreationMessage?.messageId === jumpMessageId ||
+          quietVisibleTurnItems.some(({ item }) => {
+            if (item.type === "user_message" || item.type === "assistant_message") {
+              return item.messageId === jumpMessageId;
+            }
+            return item.type === "proposed_plan" && String(item.id) === String(jumpMessageId);
+          }));
   const historyForJump = props.historyControls;
   // History down to the message in one request; another page if it is not
   // there yet.
   const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpMessageId);
+    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpCommandId ?? jumpMessageId);
   });
-  // A message the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
+  // A target the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
   const jumpHistoryUnloaded =
     historyForJump !== undefined &&
     (historyForJump.hasMoreHistory ||
       historyForJump.gaps.length > 0 ||
       historyForJump.hasDeferredTurnWork);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target message loads, or ends the jump
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target loads, or ends the jump
   useEffect(() => {
-    if (jumpMessageId === null || jumpMessageLoaded || contentPresentationKind !== "ready") return;
+    if (jumpMessageId === null || jumpTargetLoaded || contentPresentationKind !== "ready") return;
     if (historyForJump?.loading) return;
     if (!jumpHistoryUnloaded || historyForJump?.error !== null) {
-      finishThreadMessageJump(selectedThreadKey);
+      if (jumpCommandId === null) finishThreadMessageJump(selectedThreadKey);
+      else dropThreadJumpCommand(selectedThreadKey);
       return;
     }
     loadEarlierForJump();
@@ -1161,7 +1166,8 @@ function ThreadDetailBody(
     historyForJump?.loading,
     jumpHistoryUnloaded,
     jumpMessageId,
-    jumpMessageLoaded,
+    jumpCommandId,
+    jumpTargetLoaded,
     selectedThreadKey,
   ]);
   const canRunThreadCommand =
@@ -1857,8 +1863,8 @@ function ThreadDetailBody(
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
-    jumpToMessageId: jumpMessageLoaded ? jumpMessageId : null,
-    jumpToCommandId: messageJump?.commandId ?? null,
+    jumpToMessageId: jumpTargetLoaded ? jumpMessageId : null,
+    jumpToCommandId: jumpCommandId,
     onJumpedToMessage: () => finishThreadMessageJump(selectedThreadKey),
     contentInsetEndAdjustment: combinedContentInsetEndAdjustment,
     keyboardOffset: composerKeyboardOffset,

@@ -122,12 +122,7 @@ export function useThreadFind({
         findOpen: true,
         findExpanded: true,
         findQuery: "",
-        activeFindMatch: {
-          entryId: landing.entryId,
-          runId: null,
-          occurrence: 0,
-          unfoldEntryId: landing.unfoldEntryId,
-        },
+        activeFindMatch: { entryId: landing.entryId, runId: null, occurrence: 0 },
         findNavigationId: stored.navigationId,
       }
     : {
@@ -327,8 +322,7 @@ function sameTimeline(a: TimelineFields, b: TimelineFields) {
       ? aMatch === bMatch
       : aMatch.entryId === bMatch.entryId &&
         aMatch.runId === bMatch.runId &&
-        aMatch.occurrence === bMatch.occurrence &&
-        aMatch.unfoldEntryId === bMatch.unfoldEntryId)
+        aMatch.occurrence === bMatch.occurrence)
   );
 }
 
