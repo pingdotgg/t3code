@@ -4,6 +4,9 @@ Web, desktop, and mobile share one connection owner per environment in `packages
 Platform code supplies storage, credentials, network signals, and lifecycle events; React views
 consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
 
+A session drops its socket after 15 seconds without a frame. A primary server on a loopback host gets
+60 seconds: if it exits the socket closes at once, so silence there means the machine is busy.
+
 ## One transport retry owner
 
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of

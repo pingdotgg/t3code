@@ -171,6 +171,9 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
+const RESTART_CONTINUATION_BATCH_SIZE = 4;
+const RESTART_CONTINUATION_BATCH_INTERVAL = Duration.seconds(30);
+
 export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
@@ -297,6 +300,9 @@ export interface EffectOutboxV2Shape {
     effectId: string,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly hasUnsettledCheckpointCapture: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasUnsettledContinuation: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listUnsettledCheckpointCaptureEffectIds: (
@@ -440,7 +446,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
-      excludeRestartContinuations = false,
       lane?: EffectLane,
       delegateFilter?: ClaimOptions["delegateFilter"],
     ) =>
@@ -503,12 +508,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               active.status = 'running'
               OR (
                 active.status = 'pending'
-                AND active.rowid < candidate.rowid
-                AND ${
-                  excludeRestartContinuations
-                    ? sql`active.effect_type != 'provider-runtime.continue'`
-                    : sql`1 = 1`
-                }
+                -- A pending continuation yields to everything else on its thread, including later
+                -- effects in retry backoff, so it cannot resume work a rollback is removing.
+                AND CASE
+                  WHEN candidate.effect_type = 'provider-runtime.continue'
+                    AND active.effect_type != 'provider-runtime.continue' THEN 1
+                  WHEN active.effect_type = 'provider-runtime.continue'
+                    AND candidate.effect_type != 'provider-runtime.continue' THEN 0
+                  ELSE active.rowid < candidate.rowid
+                END
               )
             )
             AND (
@@ -622,6 +630,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             Effect.mapError(
               (cause) =>
                 new EffectOutboxError({ operation: "has-unsettled-checkpoint-capture", cause }),
+            ),
+          ),
+      ),
+      hasUnsettledContinuation: Effect.fn("EffectOutbox.hasUnsettledContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "has-unsettled-continuation", cause }),
             ),
           ),
       ),
@@ -768,7 +795,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         yield* signalSettled([effectId]);
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
-        const now = DateTime.formatIso(yield* DateTime.now);
+        const startedAt = yield* DateTime.now;
+        const now = DateTime.formatIso(startedAt);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
           UPDATE orchestration_v2_effect_outbox
           SET
@@ -793,6 +821,36 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
+        // Resuming every thread at once starts all their builds and tests together. A retry
+        // already waiting longer keeps its own backoff and counts toward the batch it lands in.
+        const continuations = yield* sql<{
+          readonly effect_id: string;
+          readonly available_at: string;
+        }>`
+          SELECT effect_id, available_at FROM orchestration_v2_effect_outbox
+          WHERE status = 'pending' AND effect_type = 'provider-runtime.continue'
+          ORDER BY MAX(available_at, ${now}), created_at, effect_id
+        `;
+        const resumeAt: Array<DateTime.Utc> = [];
+        yield* Effect.forEach(
+          continuations,
+          ({ effect_id, available_at }, index) => {
+            const previousBatch = resumeAt[index - RESTART_CONTINUATION_BATCH_SIZE];
+            const at = DateTime.max(
+              DateTime.makeUnsafe(available_at),
+              previousBatch === undefined
+                ? startedAt
+                : DateTime.addDuration(previousBatch, RESTART_CONTINUATION_BATCH_INTERVAL),
+            );
+            resumeAt.push(at);
+            return sql`
+              UPDATE orchestration_v2_effect_outbox
+              SET available_at = ${DateTime.formatIso(at)}
+              WHERE effect_id = ${effect_id}
+            `;
+          },
+          { discard: true },
+        );
         if (requeuedRows.length > 0 || cancelledRows.length > 0) {
           yield* notifyAvailable(EFFECT_LANES, requeuedRows.length + cancelledRows.length);
         }
@@ -809,7 +867,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(nowIso, lane, delegateFilter)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -887,7 +945,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(undefined, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
