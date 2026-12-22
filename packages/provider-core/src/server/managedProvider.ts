@@ -36,7 +36,7 @@ interface ProviderSnapshotState {
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
   readonly checked: boolean;
-  // True while the limits shown were kept through a failed check instead of read by the last one.
+  // True from a failed check that kept the limits shown until a check replaces that reading.
   readonly keptUsage: boolean;
   // False while an explicit refresh holds publication for its one-shot enrichment.
   readonly published: boolean;
@@ -418,7 +418,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               enrichmentGeneration: nextGeneration,
               usageAuthLabel,
               checked: true,
-              keptUsage: keepsReading,
+              keptUsage:
+                keepsReading || (state.keptUsage && usageLimits === state.snapshot.usageLimits),
               published: !deferPublish,
             },
           ] as const;

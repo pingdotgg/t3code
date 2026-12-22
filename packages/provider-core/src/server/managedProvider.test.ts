@@ -415,6 +415,15 @@ describe("makeManagedServerProvider", () => {
           answered,
           failed({ status: "unknown" }),
           failed({ status: "unknown" }),
+          // The account answers but its limits read fails, which also keeps the old reading.
+          {
+            ...answered,
+            usageLimits: {
+              checkedAt: "2026-04-10T00:05:30.000Z",
+              windows: [],
+              unavailable: { reason: "probeFailed" },
+            },
+          },
           {
             ...refreshedSnapshot,
             status: "error",
@@ -447,6 +456,7 @@ describe("makeManagedServerProvider", () => {
           });
         }
 
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, limits);
         const signedOut = yield* provider.refresh;
         assert.deepStrictEqual(signedOut.usageLimits, signInNotice);
         assert.deepStrictEqual(signedOut.auth, { status: "unauthenticated" });
