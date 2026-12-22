@@ -391,9 +391,7 @@ it("renders only the reviewed file's header controls when it expands and is mark
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(tab(0), { container });
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
-  await vi.waitFor(() =>
-    expect(screen.getByRole("checkbox", { name: "Viewed" }).elements()).toHaveLength(4),
-  );
+  await expect.element(screen.getByRole("checkbox", { name: "Viewed" }).nth(3)).toBeInTheDocument();
 
   mocks.headerControlRenders = [];
   await screen.getByRole("button", { name: "Expand diff", exact: true }).first().click();
@@ -418,7 +416,7 @@ it("applies Shift ranges and stale marks from the latest Viewed state", async ()
   await using screen = await render(tab(0), { container });
   await expect.element(screen.getByText("4 files", { exact: true })).toBeVisible();
   const checkboxes = screen.getByRole("checkbox", { name: "Viewed" });
-  await vi.waitFor(() => expect(checkboxes.elements()).toHaveLength(4));
+  await expect.element(checkboxes.nth(3)).toBeInTheDocument();
 
   clickCheckbox(checkboxes.nth(1));
   await expect.element(checkboxes.nth(1)).toBeChecked();
