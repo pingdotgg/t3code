@@ -492,7 +492,10 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
-        ...(output?.trim() ? { outputOmitted: true } : {}),
+        // A count-mode search prints a lone "0" when nothing matches. Keep that
+        // bounded evidence so clients can still tell it apart from a failure;
+        // any other non-blank output, including diagnostics, stays omitted.
+        ...(output?.trim() === "0" ? { output } : output?.trim() ? { outputOmitted: true } : {}),
       };
     }
     case "file_change": {

@@ -331,6 +331,33 @@ describe("orchestration V2 wire projection", () => {
     },
   );
 
+  it("keeps a lone count-mode 0 so clients can recognise a search with no matches", () => {
+    const item = {
+      ...base,
+      type: "command_execution" as const,
+      status: "failed" as const,
+      input: "grep -c nope nomatch.txt",
+      output: "0\n",
+      exitCode: 1,
+    };
+    const projected = projectTurnItemForWire(item);
+    expect(projected).toMatchObject({ output: "0\n", exitCode: 1 });
+    expect(projected).not.toHaveProperty("outputOmitted");
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+
+    // Diagnostic output that merely contains a 0 is still omitted.
+    for (const output of [
+      "zsh:1: no matches found: *.md",
+      "bash: line 1: UNDEFINED_61593: invalid indirect expansion",
+      "0\n1\n",
+      "a.txt:0\n",
+    ]) {
+      const omitted = projectTurnItemForWire({ ...item, output });
+      expect(omitted).not.toHaveProperty("output");
+      expect(omitted).toMatchObject({ outputOmitted: true });
+    }
+  });
+
   it("omits inline file bodies but preserves file identity and change counts", () => {
     const item = {
       ...base,
