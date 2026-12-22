@@ -702,6 +702,12 @@ export const make = Effect.gen(function* () {
     const contents = keepsBom ? UTF8_BOM + input.contents : input.contents;
 
     const createsFile = input.createOnly === true;
+    const existsError = () =>
+      new WorkspaceFileExistsError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+      });
     const replaceable = createsFile ? (replacesFile ? [] : undefined) : input.ifRevisions;
     if (replaceable !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
@@ -720,15 +726,16 @@ export const make = Effect.gen(function* () {
         Effect.catchTags({ WorkspaceBinaryFileError: () => Effect.succeed(false) }),
       );
       if (!expected) {
-        const context = {
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-        };
         return yield* createsFile
-          ? new WorkspaceFileExistsError(context)
-          : new WorkspaceFileChangedError(context);
+          ? existsError()
+          : new WorkspaceFileChangedError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+            });
       }
+      // The file already holds this text.
+      if (createsFile) return { relativePath: target.relativePath };
     }
 
     yield* fileSystem.makeDirectory(path.dirname(realTargetPath), { recursive: true }).pipe(
@@ -751,18 +758,21 @@ export const make = Effect.gen(function* () {
           flag:
             NodeFS.constants.O_WRONLY |
             NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
+            // Another process can create the file after the check above.
+            (createsFile ? NodeFS.constants.O_EXCL : NodeFS.constants.O_TRUNC) |
             (NodeFS.constants.O_NOFOLLOW ?? 0),
         }),
       catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
+        createsFile && (cause as NodeJS.ErrnoException).code === "EEXIST"
+          ? existsError()
+          : new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: realTargetPath,
+              operationPath: realTargetPath,
+              operation: "write-file",
+              cause,
+            }),
       // An interrupted write goes on in the OS, so the lock is kept until it is done.
     }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
