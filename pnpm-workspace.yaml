@@ -285,7 +285,8 @@ patchedDependencies:
   "@ff-labs/fff-node@0.11.0": patches/@ff-labs__fff-node@0.11.0.patch
   # Exports the dependency-light subpaths mobile and the web diff parser import, re-measures
   # editor carets when the code font changes, stops the find bar reclaiming focus from the file,
-  # and keeps drag selections intact across virtualized scroll renders.
+  # keeps drag selections intact across virtualized scroll renders, and selects lines by their
+  # numbers in a thread pop-out.
   "@pierre/diffs@1.7.0-beta.4": patches/@pierre__diffs@1.7.0-beta.4.patch
   # Names whose middle-truncation split falls inside right-to-left text stay in one piece: split, their halves swapped places.
   "@pierre/trees@1.0.0": patches/@pierre__trees@1.0.0.patch
