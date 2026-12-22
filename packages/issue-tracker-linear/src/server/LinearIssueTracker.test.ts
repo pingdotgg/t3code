@@ -279,7 +279,7 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-  it.effect("batches keys by their own team and resolves moved issues under the saved key", () =>
+  it.effect("batches keys by their own team and resolves a moved issue asked for alone", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeLinear({
         T3LinkedIssues: ({ first, filter, comments }) => {
@@ -294,56 +294,32 @@ describe("LinearIssueTracker", () => {
         },
         T3LinkedIssue: ({ id, comments }) => {
           expect(comments).toBe(50);
-          return id === "ENG-2"
-            ? { issue: linkedIssue("NEW-7", 2, { state: state("Done", "completed") }) }
-            : new Response(JSON.stringify({ errors: [{ message: "Entity not found" }] }), {
-                status: 400,
-                headers: { "content-type": "application/json" },
-              });
+          expect(id).toBe("ENG-2");
+          return { issue: linkedIssue("NEW-7", 2, { state: state("Done", "completed") }) };
         },
       });
       const api = yield* tracker;
       const read = (keys: string[]) => api.getIssueSummaries({ ...target, keys });
       expect(yield* read(["invalid", "ENG-999999999999999999999"])).toEqual([]);
-      const rows = yield* read(["ENG-1", "eng-2", "ENG-1", "ENG-3", "OPS-1"]);
+      const rows = [
+        ...(yield* read(["ENG-1", "eng-2", "ENG-1", "ENG-3", "OPS-1"])),
+        ...(yield* read(["eng-2"])),
+      ];
       expect(
         rows.map((row) => [row.key, row.displayKey, row.state.category, row.commentCount]),
       ).toEqual([
         ["ENG-1", "ENG-1", "open", 0],
-        ["eng-2", "NEW-7", "closed", 2],
         ["OPS-1", "OPS-1", "open", 50],
+        ["eng-2", "NEW-7", "closed", 2],
       ]);
       expect(requests.map((request) => request.operation)).toEqual([
         "T3LinkedIssues",
-        "T3LinkedIssue",
         "T3LinkedIssue",
       ]);
       expect(requests[0]?.query).not.toMatch(
         /\b(description|body|labels|history|attachments|reactions|viewer)\b/,
       );
     }),
-  );
-
-  it.effect(
-    "keeps batch hits on fallback failures and stops looking up misses on a rate limit",
-    () =>
-      Effect.gen(function* () {
-        const tried: unknown[] = [];
-        const { tracker } = fakeLinear({
-          T3LinkedIssues: () => ({ issues: { nodes: [linkedIssue("ENG-1", 0)] } }),
-          T3LinkedIssue: ({ id }) => {
-            tried.push(id);
-            return new Response(null, { status: id === "ENG-2" ? 500 : 429 });
-          },
-        });
-        const rows = yield* (yield* tracker).getIssueSummaries({
-          ...target,
-          keys: Array.from({ length: 30 }, (_, n) => `ENG-${n + 1}`),
-        });
-        expect(rows.map((row) => row.key)).toEqual(["ENG-1"]);
-        expect(tried).toContain("ENG-3");
-        expect(tried).not.toContain("ENG-30");
-      }),
   );
 
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>

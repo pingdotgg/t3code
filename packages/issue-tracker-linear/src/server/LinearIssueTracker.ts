@@ -4,7 +4,6 @@
  * picks the team's first state of that type, as Linear's own "Done" and "Canceled" do.
  */
 import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   type IssueActor,
@@ -70,7 +69,6 @@ const VIEWER_PERMISSIONS: IssueViewerPermissions = {
 };
 
 const COMMENTS_PAGE = 50;
-const LINKED_LOOKUP_CONCURRENCY = 4;
 const CLOSED_STATE_TYPES = ["completed", "canceled", "duplicate"];
 /** The order Linear lists a workflow in; within a type, its own `position` decides. */
 const STATE_TYPE_ORDER = [
@@ -509,37 +507,25 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           requested.set(key, identifier);
         }
         if (requested.size === 0) return [];
+        const identifiers = [...new Set(requested.values())];
         const or = [...teams].map(([team, numbers]) => ({
           team: { key: { eq: team } },
           number: { in: [...numbers] },
         }));
-        const identifiers = [...new Set(requested.values())];
-        const rows = yield* linear.linkedIssues(
-          or.length === 1 ? or[0]! : { or },
-          identifiers.length,
-          COMMENTS_PAGE,
-        );
-        const byKey = new Map(rows.map((issue) => [issue.identifier.toUpperCase(), issue]));
-        // Filtering by current team and number misses old identifiers after a move.
-        // A failed lookup must not discard resolved neighbors. Stop on account-wide failures.
-        let stopped: IssueTrackerError | undefined;
-        yield* Effect.forEach(
-          identifiers.filter((id) => !byKey.has(id)),
-          Effect.fnUntraced(function* (id) {
-            if (stopped !== undefined) return;
-            const result = yield* Effect.result(linear.linkedIssue(id, COMMENTS_PAGE));
-            if (Result.isSuccess(result)) {
-              byKey.set(id, result.success);
-            } else if (
-              result.failure.reason === "rate-limited" ||
-              result.failure.reason === "unauthenticated"
-            ) {
-              stopped = result.failure;
-            }
-          }),
-          { concurrency: LINKED_LOOKUP_CONCURRENCY, discard: true },
-        );
-        if (stopped !== undefined && byKey.size === 0) return yield* stopped;
+        // The filter matches current identifiers only. A lookup also finds an issue under the key
+        // it had before moving to another team, so clients ask again for a missing key alone.
+        const byKey =
+          identifiers.length === 1
+            ? new Map([
+                [identifiers[0]!, yield* linear.linkedIssue(identifiers[0]!, COMMENTS_PAGE)],
+              ])
+            : new Map(
+                (yield* linear.linkedIssues(
+                  or.length === 1 ? or[0]! : { or },
+                  identifiers.length,
+                  COMMENTS_PAGE,
+                )).map((issue) => [issue.identifier.toUpperCase(), issue]),
+              );
         return [...requested].flatMap(([key, identifier]) => {
           const issue = byKey.get(identifier);
           return issue === undefined

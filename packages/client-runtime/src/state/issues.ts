@@ -340,36 +340,71 @@ export function createIssueEnvironmentAtoms<R, E>(
       const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
         JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
       );
-      yield* Effect.forEach(
-        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
-        Effect.fnUntraced(function* (batch) {
-          const { key: _key, ...scope } = batch[0].request.ref;
-          const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
-            ...scope,
-            keys: [...new Set(batch.map(({ request }) => request.ref.key))],
-          }).pipe(
-            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
-            Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
-            Effect.exit,
-          );
-          for (const entry of batch) {
-            entry.completeUnsafe(
-              Exit.map(result, (items) => items.get(entry.request.ref.key) ?? null),
-            );
+      const read = Effect.fnUntraced(function* (batch: typeof entries) {
+        const { key: _key, ...scope } = batch[0].request.ref;
+        const keys = [...new Set(batch.map(({ request }) => request.ref.key))];
+        const result = yield* requestInSession(session, WS_METHODS.issuesSummaries, {
+          ...scope,
+          keys,
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.map((items) => new Map(items.map((item) => [item.key, item]))),
+          Effect.exit,
+        );
+        const missing: Array<(typeof entries)[number]> = [];
+        for (const entry of batch) {
+          const { ref } = entry.request;
+          if (
+            ref.tracker === "linear" &&
+            keys.length > 1 &&
+            Exit.isSuccess(result) &&
+            !result.value.has(ref.key)
+          ) {
+            missing.push(entry);
+          } else {
+            entry.completeUnsafe(Exit.map(result, (items) => items.get(ref.key) ?? null));
           }
-        }),
-        { concurrency: 2, discard: true },
+        }
+        return missing;
+      });
+      const missing = yield* Effect.forEach(
+        Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
+        read,
+        { concurrency: 2 },
       );
+      // Asked for alone, a Linear key also resolves after its issue moved to another team.
+      // Found neighbours are already answered, so they never wait for these.
+      const alone = Arr.groupBy(missing.flat(), ({ request: { ref } }) => JSON.stringify(ref));
+      yield* Effect.forEach(Object.values(alone), read, { concurrency: 4, discard: true });
     }),
   });
+  // Summaries that already refreshed an open panel. An unchanged answer keeps its identity, so
+  // two reads that disagree for good cannot refresh each other forever.
+  const reconciled = new WeakSet<IssueSummary>();
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
-    execute: Effect.fnUntraced(function* (
-      ref: IssueRef,
-      _emit,
-      previous: Option.Option<IssueSummary | null>,
-    ) {
+    onAnswer: (target: IssueTarget, issue: IssueSummary | null, registry) =>
+      Effect.sync(() => {
+        if (issue?.tracker !== "linear" || reconciled.has(issue)) return;
+        const panel = detail(target);
+        // The held value, without building: a badge alone must not start a detail read.
+        const held = registry
+          .getNodes()
+          .get(panel.initialValueTarget ?? panel)
+          ?.valueOption() as Option.Option<AsyncResult.AsyncResult<IssueDetail>> | undefined;
+        const result = held && Option.getOrUndefined(held);
+        const current = result && AsyncResult.getOrElse(result, () => null);
+        // A read under way compares itself with this summary when it answers.
+        if (!current || result.waiting) return;
+        // A new comment leaves Linear's `updatedAt` alone.
+        if (issue.updatedAt > current.updatedAt || issue.commentCount !== current.commentCount) {
+          reconciled.add(issue);
+          owe(registry, panel);
+          registry.refresh(panel);
+        }
+      }),
+    execute: Effect.fnUntraced(function* (ref: IssueRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
       // Mounted badges can outlive a reconnect to a server without Linear summaries.
@@ -379,12 +414,7 @@ export function createIssueEnvironmentAtoms<R, E>(
           ? yield* requestInSession(session, WS_METHODS.issuesDetail, detailRef(ref))
           : null;
       }
-      const answer = yield* Effect.request(
-        new IssueSummaryRequest({ ref, session, supervisor }),
-        resolver,
-      );
-      // Linear omits a key whose own lookup failed, which must not blank a known state.
-      return answer ?? (ref.tracker === "linear" ? Option.getOrNull(previous) : null);
+      return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
