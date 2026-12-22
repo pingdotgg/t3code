@@ -17,6 +17,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -658,6 +659,75 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       yield* worker.drain();
       assert.deepEqual(yield* summaries, ["#12: checks passed", "#12: checks passed"]);
       yield* watch(false, "end");
+    }),
+  );
+
+  it.effect("stops watching a refused pull request on the first failed read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("watch-forbidden");
+      const projectId = ProjectId.make("watch-forbidden-project");
+      yield* seedProject({
+        projectId,
+        title: "Watch refused",
+        workspaceRoot: "/workspace/watch-forbidden",
+        defaultModelSelection: null,
+        createdAt: "2026-10-01T00:00:00.000Z",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("watch-forbidden-create"),
+        threadId,
+        projectId,
+        title: "Watch refused",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("watch-forbidden-start"),
+        threadId,
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 7,
+        watching: true,
+        link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+      });
+      const failure = new PullRequestOperationError({
+        operation: "detail",
+        detail:
+          "GitHub returned an error: Resource not accessible by personal access token (at repository.pullRequest.commits.nodes.0.commit.statusCheckRollup)",
+        cause: new PullRequestProviderError({
+          provider: SourceControlProviderKind.make("github"),
+          operation: "getChangeRequest",
+          reason: "forbidden",
+          detail:
+            "GitHub returned an error: Resource not accessible by personal access token (at repository.pullRequest.commits.nodes.0.commit.statusCheckRollup)",
+        }),
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            layerWatchSource({ detail: () => Effect.fail(failure) }),
+          ),
+        ),
+      );
+      yield* reactor.sweep;
+      yield* worker.drain();
+      const summaries = yield* Effect.map(
+        orchestrator.getThreadRecords(threadId, ["messages"]),
+        ({ messages }) => messages.flatMap((message) => message.notification?.summary ?? []),
+      );
+      assert.deepEqual(summaries, ["#7: stopped watching, could not read it"]);
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),
   );
 

@@ -246,6 +246,41 @@ it.effect("what a step does through the forge is kept against it, one key per th
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it("a wait for checks stays open only while the host hides checks that may be running", () => {
+  const standingWith = (name: string, status: "pending" | "action-required") =>
+    WorkflowForge.standingOf({
+      state: "open",
+      mergeability: "mergeable",
+      url: "https://github.com/me/app/pull/7",
+      checks: [{ name, status, description: null, url: null, placeholder: true }],
+    });
+  const hidden = standingWith("Overall check status", "pending");
+  assert.equal(hidden.checks, "pending");
+  assert.isFalse(WorkflowForge.isSettled("checks", hidden, 60 * 60_000));
+  // A denied rollup still hides running checks alongside a gated approval check.
+  const hiddenWithApproval = WorkflowForge.standingOf({
+    state: "open",
+    mergeability: "mergeable",
+    url: "https://github.com/me/app/pull/7",
+    checks: [
+      {
+        name: "Overall check status",
+        status: "pending",
+        description: null,
+        url: null,
+        placeholder: true,
+      },
+      { name: "Workflow approval status", status: "action-required", description: null, url: null },
+    ],
+  });
+  assert.equal(hiddenWithApproval.checks, "pending");
+  assert.isFalse(WorkflowForge.isSettled("checks", hiddenWithApproval, 60 * 60_000));
+  // An unread approval lookup on a PR with no CI still settles as having none.
+  const approval = standingWith("Workflow approval status", "action-required");
+  assert.equal(approval.checks, "none");
+  assert.isTrue(WorkflowForge.isSettled("checks", approval, 2 * 60_000));
+});
+
 const issueListResult = {
   entries: [
     {

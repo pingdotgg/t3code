@@ -276,6 +276,31 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
+  it.effect("marks checks unavailable when the host refuses the start read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          readFailure: new PullRequestProviderError({
+            provider: SourceControlProviderKind.make("github"),
+            operation: "getChangeRequestSummary",
+            reason: "forbidden",
+            detail:
+              "GitHub returned an error: Resource not accessible by personal access token (at repository.pullRequest.commits.nodes.0.commit.statusCheckRollup)",
+          }),
+        });
+        const result = yield* harness.setWatching(true, {
+          url: "https://github.com/t3tools/t3code/pull/9",
+        });
+        expect(result).toMatchObject({
+          wasWatching: false,
+          watching: true,
+          checksUnavailable: true,
+        });
+        expect(result.checksState).toBeUndefined();
+      }),
+    ),
+  );
+
   it.effect("watches and unwatches a PR named by number alone in the project's repository", () =>
     Effect.scoped(
       Effect.gen(function* () {

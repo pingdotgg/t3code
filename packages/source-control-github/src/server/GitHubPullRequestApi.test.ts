@@ -3509,6 +3509,110 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
+  const refusedRollup = {
+    type: "FORBIDDEN",
+    message: "Resource not accessible by personal access token",
+    path: ["repository", "pullRequest", "commits", "nodes", 0, "commit", "statusCheckRollup"],
+  };
+
+  it.effect(
+    "keeps the detail unknown and leaves the rollup out of retried reads when refused",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(encodeJson({ data: null, errors: [refusedRollup] }))),
+        );
+        const aggregate = coreResponse({
+          body: "Keep the description",
+          commits: { nodes: [{ commit: {} }] },
+        });
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const input = { ...pullRequestInput, repository: "acme/checks-rollup-refused" };
+        const detail = yield* cli.getPullRequestDetail(input);
+        expect(detail).toMatchObject({
+          body: "Keep the description",
+          checksState: null,
+          checksTruncated: false,
+          checks: [
+            {
+              name: "Overall check status",
+              status: "pending",
+              description: "Checks are unavailable with the current GitHub credential.",
+              url: "https://github.com/acme/web/pull/7/checks",
+              placeholder: true,
+            },
+          ],
+        });
+        expect(
+          variablesOf("PullRequestCore").map((variables) => [
+            variables["detailedChecks"],
+            variables["checks"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, false],
+        ]);
+
+        // The refusal is remembered, so the next read leaves the denied field out up front.
+        mockedExecute.mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+        yield* cli.getPullRequestDetail(input);
+        expect(
+          variablesOf("PullRequestCore").map((variables) => [
+            variables["detailedChecks"],
+            variables["checks"],
+          ]),
+        ).toEqual([
+          [true, true],
+          [false, false],
+          [false, false],
+        ]);
+      }),
+  );
+
+  it.effect("classifies a refused summary read as a forbidden API response", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: null,
+              errors: [
+                {
+                  ...refusedRollup,
+                  path: [
+                    "_0_repository",
+                    "pullRequest",
+                    "commits",
+                    "nodes",
+                    0,
+                    "commit",
+                    "statusCheckRollup",
+                  ],
+                },
+              ],
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const summary = yield* cli
+        .getPullRequestSummary({
+          ...pullRequestInput,
+          repository: "acme/summary-rollup-refused",
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 millis");
+      const error = yield* Effect.flip(Fiber.join(summary));
+      expect(error).toMatchObject({
+        _tag: "GitHubApiResponseError",
+        status: 200,
+        githubErrorTypes: ["FORBIDDEN"],
+      });
+      expect(error.message).toContain("statusCheckRollup");
+    }),
+  );
+
   it.effect.each([
     { name: "generic-forbidden", errors: [refusedChecks([], "Forbidden")] },
     { name: "unrelated-path", errors: [refusedChecks(["totalCount"])] },

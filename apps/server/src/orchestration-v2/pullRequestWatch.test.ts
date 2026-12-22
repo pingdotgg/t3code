@@ -946,6 +946,27 @@ describe("evaluatePullRequestWatch", () => {
       ["no-checks"],
     );
   });
+
+  it("stops holding for checks the host will not list, without calling them absent", () => {
+    const placeholder = { ...check("Overall check status", "pending"), placeholder: true };
+    const unread = detail({ checks: [placeholder] });
+    assert.deepEqual(anHourLater(watch({ awaitingBaseline: "all" }), unread).flat(), []);
+    const first = evaluate(watch({ awaitingBaseline: "all" }), unread, noRemarks, 0);
+    assert.isTrue(first.next.checksPending);
+    assert.isFalse(evaluate(first.next, unread, noRemarks, 16 * 60_000).next.checksPending);
+
+    // A visible run that finishes on the same head leaves only the placeholder, which must not
+    // hold the watch for good either.
+    const running = detail({ checks: [placeholder, check("build", "pending")] });
+    const seen = evaluate(watch(), running, noRemarks, 0);
+    assert.isTrue(seen.next.checksPending);
+    const hidden = evaluate(seen.next, unread, noRemarks, 5 * 60_000);
+    assert.deepEqual(hidden.changes, []);
+    assert.isTrue(hidden.next.checksPending);
+    const released = evaluate(hidden.next, unread, noRemarks, 21 * 60_000);
+    assert.deepEqual(released.changes, []);
+    assert.isFalse(released.next.checksPending);
+  });
 });
 
 describe("pullRequestWatchMessage", () => {

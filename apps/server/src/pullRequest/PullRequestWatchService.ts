@@ -5,6 +5,7 @@ import {
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
 } from "@t3tools/contracts";
+import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -74,6 +75,8 @@ export class PullRequestWatchService extends Context.Service<
         readonly checksState?: PullRequestChecksState;
         /** Set when a stop leaves the thread snoozed, so it does not return to the inbox yet. */
         readonly snoozedUntil?: string;
+        /** Set when the host refused the start read, so checks stay unknown for now. */
+        readonly checksUnavailable?: boolean;
       },
       | PullRequestWatchFailedError
       | PullRequestWatchFromSubagentError
@@ -83,6 +86,8 @@ export class PullRequestWatchService extends Context.Service<
     >;
   }
 >()("t3/pullRequest/PullRequestWatchService") {}
+
+const isProviderError = Schema.is(PullRequestProviderError);
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
@@ -171,8 +176,9 @@ const make = Effect.gen(function* () {
     // A pending rollup has no failure yet, so any failure the first read finds is news.
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
+    let checksUnavailable = false;
     if (watching && !wasWatching) {
-      const read = yield* pullRequests
+      const result = yield* pullRequests
         .summary(
           {
             projectId: thread.projectId,
@@ -187,9 +193,17 @@ const make = Effect.gen(function* () {
           Effect.catchTags({
             // Host and transport errors can recover while the watch is active.
             // A failed read leaves the seed to the link's last sync.
-            PullRequestOperationError: () => Effect.undefined,
+            // A refusal is surfaced so the agent knows the watch may never see its checks.
+            PullRequestOperationError: (error) =>
+              Effect.succeed(
+                isProviderError(error.cause) && error.cause.reason === "forbidden"
+                  ? ("forbidden" as const)
+                  : undefined,
+              ),
           }),
         );
+      checksUnavailable = result === "forbidden";
+      const read = result === "forbidden" ? undefined : result;
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
@@ -263,6 +277,7 @@ const make = Effect.gen(function* () {
       wasWatching,
       ...(checksStateAtStart !== undefined && { checksState: checksStateAtStart }),
       ...(snoozedUntil !== undefined && { snoozedUntil }),
+      ...(checksUnavailable && { checksUnavailable: true }),
     };
   }, Effect.scoped);
 
