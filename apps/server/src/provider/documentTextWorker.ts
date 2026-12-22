@@ -3260,6 +3260,28 @@ function* table(node: XmlNode): Generator<TextPart, void> {
   }
 }
 
+// SmartArt lists its shapes in one flat list; the parent connections hold the outline's order.
+function* diagramParagraphs(diagram: XmlNode): Generator<XmlNode, void> {
+  const points = new Map([...all(diagram, "pt")].map((point) => [point.attrs.modelId, point]));
+  const nested = Map.groupBy(
+    [...all(diagram, "cxn")]
+      .filter((link) => (link.attrs.type ?? "parOf") === "parOf")
+      .sort((a, b) => Number(a.attrs.srcOrd) - Number(b.attrs.srcOrd)),
+    (link) => link.attrs.srcId,
+  );
+  const pending = [...points.values()].filter((point) => point.attrs.type === "doc");
+  for (let point = pending.pop(); point; point = pending.pop()) {
+    const id = point.attrs.modelId;
+    // Each shape is drawn once, so a damaged file's connection loop ends here.
+    if (!points.delete(id)) continue;
+    yield* [...all(childNamed(point, "t") ?? point, "p")].filter(hasVisibleText);
+    for (const link of nested.get(id)?.toReversed() ?? []) {
+      const next = points.get(link.attrs.destId);
+      if (next) pending.push(next);
+    }
+  }
+}
+
 async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
   if (zip.entryCount > 2048) throw new Truncation("Archive limit");
   const files = new Map<string, string>();
@@ -3975,6 +3997,23 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           .filter((rel) => rel.attrs.TargetMode !== "External")
           .map((rel) => [rel.attrs.Id, rel.attrs]),
       );
+    // SmartArt text lives in its own part; put it where the slide or page draws the diagram.
+    const readDiagrams = (story: XmlNode, name: string) => {
+      const frames = [...all(story, "relIds")];
+      if (!frames.length) return;
+      const targets = relations(partRels(name));
+      for (const frame of frames) {
+        const target = targets.get(frame.attrs.dm)?.Target;
+        if (!target) continue;
+        const diagram = readText(
+          NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1),
+        );
+        // Like a text box, it holds its own paragraphs inside the one that anchors it.
+        frame.name = "txbxContent";
+        frame.children = [...diagramParagraphs(diagram)];
+        if (diagram.truncated) story.truncated = true;
+      }
+    };
     // The package relationship names the main part; Word for the web saves word/document2.xml.
     const mainPart = (fallback: string) => {
       const target = has("_rels/.rels")
@@ -4008,6 +4047,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const doc = readText(main, styleRunHidden);
       if (styles) applyWordStyleScripts(doc, styles);
       omitWordFieldCodes(doc);
+      readDiagrams(doc, main);
       let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
@@ -4361,6 +4401,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const slidePart = readText(name);
         // Notes pages follow the notes master, not the slide's layout.
         pptxTemplateSymbol = undefined;
+        readDiagrams(slidePart, name);
         // LibreOffice saves a slide number field with the same placeholder as in ODP.
         for (const field of all(slidePart, "fld"))
           if (field.attrs.type === "slidenum")
