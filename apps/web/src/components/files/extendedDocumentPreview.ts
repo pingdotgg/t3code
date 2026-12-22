@@ -884,6 +884,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
 const RTF_UNDERLINE_WORD =
   /^(?:ul|uld|uldash|uldashd|uldashdd|uldb|ulhair|ulhwave|ulldash|ulth|ulthd|ulthdash|ulthdashd|ulthdashdd|ulthldash|ululdbwave|ulw|ulwave)$/;
 
+// Text on either side of these belongs to different paragraphs, cells or pages.
+const RTF_LINE_SCOPE_END = /^(?:cell|nestcell|row|nestrow|sect|column|page|footnote|shptxt)$/;
+
 export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // Keep byte offsets intact for binary destinations and multibyte code pages.
   const input = new Uint8Array(bytes);
@@ -940,7 +943,28 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let noteCount = 0;
   let noteDepth: number | undefined;
   let noteParent = "";
+  // A table cell's lines share its column, so the row stays on one line.
+  const lineBreak = () => (state.inTable ? " " : "<br>");
+  // \pard and \intbl can follow the text they format, so the text before each \line waits here
+  // until its paragraph ends.
+  let heldLines: string[] = [];
+  const holdLine = () => {
+    heldLines.push(html);
+    completedLength += html.length;
+    html = "";
+  };
+  const resolveLines = () => {
+    if (!heldLines.length) return;
+    let resolved = "";
+    for (const line of heldLines) {
+      resolved += line + lineBreak();
+      completedLength -= line.length;
+    }
+    html = resolved + html;
+    heldLines = [];
+  };
   const finishPage = () => {
+    resolveLines();
     if (pages.length >= 500) throw new PreviewError({ code: "rtf-too-many-pages" });
     pages.push({
       title: undefined,
@@ -962,12 +986,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
+    resolveLines();
     if (noteDepth === undefined) paragraphStarted = false;
   };
   const hidden = (run = state) =>
     run.skip || (run.deleted ?? run.styleDeleted) || (run.hiddenText ?? run.styleHidden);
-  // A table cell's lines share its column, so the row stays on one line.
-  const lineBreak = () => (state.inTable ? " " : "<br>");
   const encoded = new Uint8Array(bytes.byteLength);
   let encodedLength = 0;
   const decodeBytes = () => {
@@ -1061,6 +1084,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     } else if (char === "}") {
       flush();
       fallback = 0;
+      if (noteDepth === stack.length || (!state.skip && stack.at(-1)?.inTable !== state.inTable))
+        resolveLines();
       if (noteDepth === stack.length) {
         notes += `<p data-rtf-whitespace>${html}</p>`;
         completedLength += html.length;
@@ -1122,6 +1147,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fallback--;
         continue;
       }
+      if (RTF_LINE_SCOPE_END.test(word!) && (!state.skip || state.nestedTableProperties))
+        resolveLines();
       if (word === "fonttbl") {
         state.fontTable = true;
         state.skip = true;
@@ -1258,8 +1285,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else if (!hidden()) {
           flush();
           startParagraph();
-          html += lineBreak();
-          if (arg === 0x2029) endParagraph();
+          if (code === 0x2028) holdLine();
+          else {
+            html += lineBreak();
+            endParagraph();
+          }
         }
         fallback = state.uc;
       } else if (word === "footnote") {
@@ -1287,10 +1317,13 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         else html += "<br>";
         nestedRowEnd = -1;
         endParagraph();
-      } else if (!hidden() && (word === "par" || word === "line")) {
+      } else if (!hidden() && word === "line") {
+        startParagraph();
+        holdLine();
+      } else if (!hidden() && word === "par") {
         startParagraph();
         html += lineBreak();
-        if (word === "par") endParagraph();
+        endParagraph();
       }
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
       // A footnote has no page of its own, so its \page is one of these breaks.

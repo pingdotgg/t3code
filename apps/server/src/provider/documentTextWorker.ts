@@ -3648,6 +3648,8 @@ function* rtfParts(
           if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
         if (control === "listtext" || control === "pntext") state.listText = true;
+        // A text box has its own paragraphs, so its \pard must not reach the text around it.
+        if (control === "shptxt" && !state.skip) yield RTF_PARAGRAPH_END;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl" || control === "pard") {
           state.inTable = control === "intbl";

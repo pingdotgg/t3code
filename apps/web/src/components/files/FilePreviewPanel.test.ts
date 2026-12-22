@@ -146,6 +146,14 @@ describe("document preview contents", () => {
       "<p data-rtf-whitespace>A<br>B<br></p>",
       "<p data-rtf-whitespace>C</p>",
     ]);
+    // \pard and \intbl can follow the lines they format.
+    const lateTableProperties = openRtf(
+      bytes(String.raw`{\rtf1\trowd\pard A\line B\intbl\cell\row E\line F\pard\par}`),
+    );
+    if (lateTableProperties.type !== "document") throw new Error("Expected document");
+    expect(lateTableProperties.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A B\t<br>E<br>F<br></p>",
+    );
     const underlines = openRtf(
       bytes(
         String.raw`{\rtf1\ansi{\ul single} {\uldb double\uldb0  plain} {\ulw words} {\uld dotted} {\ulwave wave} {\ulc1 color}}`,

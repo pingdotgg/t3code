@@ -710,8 +710,8 @@ describe("DocumentText", () => {
         ],
         [
           "table-reset-scope",
-          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
-          "A B\t\nC\nD E F",
+          String.raw`{\rtf1\pard\intbl A\u10?B{\*\unknown\pard skipped}{\shp{\*\shpinst{\shptxt\pard  Box\par}}}\cell\row {\pard C\u10?D}\par E\u10?F\cell\row}`,
+          "A B Box\n\t\nC\nD E F",
         ],
         [
           "leading-empty-cell",
