@@ -247,6 +247,8 @@ export const DeviceSession = Schema.Struct({
   deviceId: DeviceId,
   /** The id the device was opened by, when booting gave it another (an AVD name, a pool model). */
   openedAs: Schema.optional(DeviceId),
+  /** This thread's open booted the device, so settling the thread may shut it down. */
+  bootedByThread: Schema.optional(Schema.Boolean),
   platform: DevicePlatform,
   openedAt: Schema.String,
 });

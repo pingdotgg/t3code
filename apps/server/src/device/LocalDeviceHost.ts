@@ -240,7 +240,13 @@ const hubEnvironment = Effect.fn("LocalDeviceHost.hubEnvironment")(function* (
           Effect.orElseSucceed(() => ""),
         ),
     );
-    const overrides = cameraArgs.filter(Boolean).join(" ");
+    // The hub passes -gpu auto, which headless macOS renders in software at several times the CPU.
+    // A later -gpu wins, and one the user set comes after this default.
+    const gpu =
+      platform === "darwin" && !/(?:^|\s)-gpu\b/.test(env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS ?? "")
+        ? "-gpu host"
+        : "";
+    const overrides = [...cameraArgs, gpu].filter(Boolean).join(" ");
     if (overrides) {
       env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS = [overrides, env.EXPO_DEVICE_HUB_EMULATOR_EXTRA_ARGS]
         .filter(Boolean)

@@ -7124,86 +7124,9 @@
   "835eef455a42162d": "Rozłączono tutaj, ale T3 Connect nadal je wyświetla. Usuń je w sekcji Konto.",
   "05b23bfec4b2894d": "Zaloguj się do T3 Connect przed włączeniem tego.",
   "36d30c17a8318d98": "To połączenie wymaga uprawnienia konfiguracji relay, aby skonfigurować T3 Connect.",
-  "4dab407e4b5bb516": "Wybierz folder na drugim komputerze.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "26ae99e654c28a70": "Ten komputer",
-  "33571d2ca388952b": "brak plików",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["+ ", ["count"], " pliki"],
-        "many": ["+ ", ["count"], " plików"],
-        "one": ["+ ", ["count"], " plik"],
-        "other": ["+ ", ["count"], " plików"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Komputer, do którego dodać projekt",
-  "43679dd7aa6c6db3": "Brak dostępnego komputera",
-  "6406dacecc1569d7": "Protokół klonowania",
-  "b704172cf66b46a4": ["Folder na ", ["machine"]],
-  "e8e0c22eaa1306d4": "Folder na drugim komputerze",
-  "e713386e51caeebe": [["selected"], " z ", ["total"]],
-  "9af8c46d11370074": "Brak",
-  "cbc314e77b79f760": "Wszystkie",
-  "fb0893d6d8c80398": "Przeszukuj ignorowane pliki",
-  "5ca5c561a62a5daf": "Wyszukiwanie ignorowanych plików…",
-  "1332d1f048ab4a23": "Żadne ignorowane pliki nie pasują.",
-  "6f7e44be914c0df1": "Brak ignorowanych plików do skopiowania.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ],
-        "many": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ],
-        "one": "Wyświetlanie pierwszego pliku. Użyj wyszukiwania, aby znaleźć resztę.",
-        "other": [
-          "Wyświetlanie pierwszych ",
-          ["count"],
-          " plików. Użyj wyszukiwania, aby znaleźć resztę."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Wyświetlanie pierwszych ", ["count"], " plików."],
-        "many": ["Wyświetlanie pierwszych ", ["count"], " plików."],
-        "one": "Wyświetlanie pierwszego pliku.",
-        "other": ["Wyświetlanie pierwszych ", ["count"], " plików."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Uruchamianie…",
-  "e49538809b0d2537": ["Klonuj na ", ["machine"]],
-  "302c4be415537a44": "Klonuj na komputer",
-  "db8a12ebaa37d796": "Ponad 1 MB",
-  "dbb08d8033f0a1a8": "Dodaj na innym komputerze",
-  "4ce53b9fc5d1a8ac": [
-    "Sklonuj ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " i przenieś lokalne pliki, których git nie śledzi."
-  ],
-  "77494a56d6315a2e": "Klonowanie przez",
-  "1c7a3992dd8e38af": "Kopiuj ignorowane pliki",
-  "7d4bb884e519b298": "Pliki są kopiowane po zakończeniu klonowania. Foldery ignorowane w całości przez gita, jak node_modules, są pomijane.",
   "10da7d087cc8511f": "Zamknij",
   "68c3fc91482c027e": "Zamknij (Esc)",
   "cfbdf75fdb0c8102": "Własny frontend",
@@ -7291,7 +7214,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Dodaj na innym komputerze",
   "73aa44f35aa128cb": "Spostrzeżenie",
   "2336aeedb9bb9c14": "Uwaga",
   "721ed4a6fdc2fd3a": "Porada",
@@ -9338,7 +9260,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9347,7 +9273,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9356,7 +9286,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9365,7 +9299,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -10871,7 +10809,6 @@
   ],
   "053874d81eaeaa89": "Limity użycia",
   "3cf5edff32d8b019": "Zamknij limity użycia",
-  "08f979c38ed4282d": ["Użycie ", ["model"]],
   "895bec2dd692227a": ["Wyczerpano użycie ", ["provider"], " · reset ", ["time"]],
   "617eacd73691e907": ["Wyczerpano użycie ", ["provider"]],
   "8e06c110d8bdbf7b": ["Użyj ", ["model"]],
@@ -12147,7 +12084,18 @@
     }
   ],
   "91aadfc843c600de": "Zweryfikuj konto Google",
-  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "odpowiedź z:" }, " ", { "i": 2, "v": "v" }],
+  "0aee0f02b1b40ceb": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "odpowiedź z:"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Otwórz czat",
   "3a02a2fef4bc8115": "Aktywność",
   "2e3883e61e916493": "obraz",
@@ -14503,7 +14451,11 @@
   "eaedd21a082e28dd": [
     "T3 Code zbiera pseudonimowe dane o użytkowaniu produktu, aby ulepszać aplikację. Aby zmienić poziom lub ją wyłączyć, otwórz Ustawienia. Szczegóły opisuje",
     " ",
-    { "t": "a", "i": 1, "c": "polityka prywatności" },
+    {
+      "t": "a",
+      "i": 1,
+      "c": "polityka prywatności"
+    },
     "."
   ],
   "3ea437f214bc0c1d": "Wstecz",
@@ -14840,7 +14792,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16705,7 +16667,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17484,7 +17453,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -19313,7 +19287,6 @@
   "cba32673d613be50": "Wyłączone",
   "7cbf6648fc51999c": "Automatycznie balansuj obciążenie",
   "0437f14dc850d81d": ["Preferencje obciążenia: ", ["environment"]],
-  "a49a651079f9664d": "Nowe wątki we współdzielonych projektach uruchamiają się na komputerze z największą ilością wolnego CPU i pamięci, ważonym zgodnie z preferencjami każdego komputera.",
   "eee9cceb562f819c": "Nie udało się zmienić tego ustawienia.",
   "d05c902c7595fac6": "Uruchamiaj agentów na tym komputerze. Wyłącz, aby używać T3 Code tylko ze zdalnymi środowiskami.",
   "6dae9abc78e31699": "Wyłączono. Agenci uruchamiają się tylko w zdalnych środowiskach.",
@@ -20462,7 +20435,14 @@
       "i": 1
     }
   ],
-  "95b576909ec269d0": ["Zaplanowane przez:", " ", { "i": 1, "v": "v" }],
+  "95b576909ec269d0": [
+    "Zaplanowane przez:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "f2a687289f3b3c81": "Dostawy",
   "fdf273ca647a967f": "Usuń",
   "bb8f728be563f991": [
@@ -25549,8 +25529,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25574,11 +25567,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",
@@ -25595,6 +25598,119 @@
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
   "d474542c17ada902": "Dodaj nadpisanie",
   "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "897bd183292fee75": "Sklonuj tutaj",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek jest przenoszony na inny komputer."],
+        "other": [["count"], " wątku jest przenoszone na inne komputery."],
+        "few": [["count"], " wątki są przenoszone na inne komputery."],
+        "many": [["count"], " wątków jest przenoszonych na inne komputery."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek zostanie przeniesiony po zakończeniu tury."],
+        "other": [["count"], " wątku zostanie przeniesione po zakończeniu tur."],
+        "few": [["count"], " wątki zostaną przeniesione po zakończeniu tur."],
+        "many": [["count"], " wątków zostanie przeniesionych po zakończeniu tur."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " wątek zostaje: żaden inny komputer dostępny dla Auto nie może go przejąć."
+        ],
+        "other": [
+          ["count"],
+          " wątku zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "few": [
+          ["count"],
+          " wątki zostają: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ],
+        "many": [
+          ["count"],
+          " wątków zostaje: żaden inny komputer dostępny dla Auto nie może ich przejąć."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątku nie udało się przenieść."],
+        "other": [["count"], " wątku nie udało się przenieść."],
+        "few": [["count"], " wątków nie udało się przenieść."],
+        "many": [["count"], " wątków nie udało się przenieść."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Przenoszenie wątków Auto z ", ["machine"]],
+  "d78f8a5899b5fa86": ["Przenoszenie ", ["thread"], " na ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " zostaje na ", ["machine"]],
+  "867c76cfbe1c4f99": "Żaden inny komputer dostępny dla Auto nie może go przejąć.",
+  "cf3de2fac97e66b9": ["Korzysta z ", ["model"], " w ", ["provider"]],
+  "64e89360436e3b17": "Wiadomości dodane do kolejki przeniosą się razem z nim i zostaną tam wykonane.",
+  "ea7757dea8751393": "Skopiowano link publiczny",
+  "ffe2a1b67e10a9ea": "Nie udało się skopiować linku publicznego",
+  "dad4aa1a4acf21c0": ["Nie udało się udostępnić localhost:", ["port"]],
+  "850ba6fd38377f70": "Nie udało się zatrzymać udostępniania",
+  "0a06bc4362679bf2": ["Publicznie pod ", ["host"]],
+  "dae6f31022758d0d": ["Skopiuj link publiczny localhost:", ["port"]],
+  "37081c858d970959": ["Zatrzymaj udostępnianie localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Udostępnij localhost:", ["port"], " publicznie"],
+  "56165ac6a361e78b": "Skopiuj link publiczny",
+  "7bb29b555038c859": "Udostępnij publicznie przez NetBird, dopóki serwer działa",
+  "08f17fda8df39e08": [
+    "Publicznie pod ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Kliknij, aby zatrzymać udostępnianie."
+  ],
+  "90b17f20363bfb5f": "Nie udało się oddać wątku automatycznemu balansowaniu",
+  "baef6ea15dbe8221": "Nie udało się przypiąć wątku do tej maszyny",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Używaj ", ["environment"], " przy automatycznym wyborze komputera"],
+  "a48f6d959a7db167": "Nowe wątki we współdzielonych projektach są rozdzielane między komputery według ich rozmiaru, wolnego CPU i pamięci oraz liczby już działających wątków, ważone zgodnie z preferencjami każdego komputera. Gdy komputer pozostaje przeciążony, Auto przenosi działający wątek, który tam umieściło, na komputer z wolnymi zasobami. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
+  "b34bb790e2673ed6": "Profil",
+  "9da6536d88c81f79": "Dodaj profil",
+  "f22bb8631f47ffde": "Wybrane środowiska mają różne profile. Zapisanie zastąpi je wszystkie profilami widocznymi tutaj.",
+  "0bc83b390a8f41f5": "Wątki w profilu działają na jego pierwszym koncie z pozostałym limitem i przechodzą na następne, gdy limit się wyczerpie. Każde środowisko planuje własne wątki.",
+  "39937882067f12f9": ["Usuń profil ", ["profile"]],
+  "970b485c0df86bbd": "Nazwa profilu",
+  "6e183ae25789105c": "Wybierz profil w selektorze modelu albo przekaż go delegowanemu zadaniu.",
+  "7e467df0d3bba2de": "Próbowane od góry. Profil na liście oznacza w tym miejscu własnych dostawców. Profile nie mogą zawierać siebie nawzajem w pętli.",
+  "88ce0bd78f578838": ["Otwórz profil ", ["profile"]],
+  "a68895c86816f620": ["Konto ", ["position"]],
+  "7eeff150da8f7623": ["Przesuń konto ", ["position"], " w górę"],
+  "9b8f90bcd32e99fd": ["Przesuń konto ", ["position"], " w dół"],
+  "50b71ec6e1ff3c06": ["Usuń konto ", ["position"]],
+  "d3e45c2eafa4337b": ["Używaj konta ", ["position"]],
+  "1e765590279b89b4": "Dodaj dostawcę",
+  "02e2a7c04488e413": "Brak profili",
+  "c1686e1830394685": "Profile",
+  "95b9b6a1920371ac": "Profile przydziału",
+  "2e6eb08ec0f16c16": "konta kolejność użycie limit przełącz przenieś przydział harmonogram rotacja placement",
+  "d77588ea7765c64b": ["Nie udało się sklonować na ", ["machine"], "; wysyłanie tutaj"],
+  "62026da48b02429a": "Ten komputer jako host urządzeń",
+  "264845e31d505bd9": "Uruchamiaj symulatory i emulatory na tym komputerze. Po wyłączeniu panel urządzeń i agenci używają tylko innych hostów urządzeń.",
+  "677d9e4a1fe541da": "lokalny symulator emulator ios android wyłączony zdalny tylko pamięć",
   "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
   "8d152cc8a5489b5d": "Wartość",
   "9f42ea1a264a99bd": [

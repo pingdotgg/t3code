@@ -8,6 +8,7 @@ import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
   type ProjectId,
+  repositoryGroupingKeyOf,
   type ScopedThreadRef,
   type ThreadHandoffProjectChoice,
   type TurnItemId,
@@ -49,10 +50,16 @@ export function useHandoffProject(
           ...synced.filter((project) => !projectChoices.some(({ id }) => id === project.id)),
         ]
       : synced;
-  const key = source?.repositoryIdentity?.canonicalKey;
+  const key = source?.repositoryIdentity
+    ? repositoryGroupingKeyOf(source.repositoryIdentity)
+    : undefined;
   const matches =
     key && !projectChoices
-      ? synced.filter((project) => project.repositoryIdentity?.canonicalKey === key)
+      ? synced.filter(
+          (project) =>
+            project.repositoryIdentity &&
+            repositoryGroupingKeyOf(project.repositoryIdentity) === key,
+        )
       : [];
   const project =
     candidates.find(

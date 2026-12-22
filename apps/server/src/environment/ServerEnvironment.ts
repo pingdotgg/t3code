@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { findVoiceDecoder } from "@t3tools/shared/m4a";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isCommandAvailable } from "@t3tools/shared/shell";
 import { MAX_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -206,6 +207,7 @@ export const make = Effect.gen(function* () {
     { concurrency: "unbounded" },
   ).pipe(Effect.forkScoped);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const publicShare = hostPlatform !== "win32" && (yield* isCommandAvailable("netbird"));
   const launcher = yield* resolveServiceLauncherMode();
   const serverSelfUpdate = resolveServerSelfUpdateCapability({
     desktopManaged: serverConfig.mode === "desktop",
@@ -288,6 +290,7 @@ export const make = Effect.gen(function* () {
       threadStop: true,
       threadWorkspaceMoves: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
+      ...(publicShare ? { publicShare: true } : {}),
       previewTunnelSetting: true,
       environmentIcon: true,
       environmentName: true,
@@ -323,6 +326,7 @@ export const make = Effect.gen(function* () {
       linkThreadStream: true,
       linkClientPairing: true,
       linkPairingForLink: true,
+      placementCooldowns: true,
       threadImport: true,
       runScopedThreadWait: true,
       mcpApprovalCodes: true,

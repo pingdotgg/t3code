@@ -106,6 +106,7 @@ import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 
 const layerOfflineHttpClient = Layer.succeed(
   HttpClient.HttpClient,
@@ -180,6 +181,15 @@ const layerRoot = Layer.mergeAll(
   NativeTelemetryClient.layerTest(),
   layerCloudManagedEndpointRuntime,
   Layer.succeed(WorkflowForge.WorkflowForge, WorkflowForge.unavailable),
+  Layer.succeed(
+    UsageLimitSources.UsageLimitSources,
+    UsageLimitSources.UsageLimitSources.of({
+      current: Effect.succeed([]),
+      streamChanges: Stream.make([]),
+      refresh: Effect.void,
+      consumeResetCredit: () => Effect.succeed({ outcome: "noCredit" as const }),
+    }),
+  ),
 );
 
 const layerBase = Layer.mergeAll(
