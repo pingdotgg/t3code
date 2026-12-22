@@ -75,7 +75,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ChatComposerHandle } from "./ChatComposer";
 import {
-  environmentFileAttachmentBytes,
+  environmentFileUploadLimit,
   fileAttachmentCapabilityBlockReason,
 } from "./composerAttachmentFiles";
 import { composerDraftContentChanged } from "./composerSend.logic";
@@ -147,10 +147,7 @@ async function submitQueuedRunEdit(input: {
           environmentId,
           attachmentUploadsCapabilityKnown: config !== null,
           supportsAttachmentUploads: config !== null,
-          maxFileAttachmentBytes: environmentFileAttachmentBytes(
-            config,
-            readPreparedConnection(environmentId),
-          ),
+          ...environmentFileUploadLimit(config, readPreparedConnection(environmentId)),
         },
         m,
       );
@@ -704,7 +701,6 @@ export function useQueuedRunEdit(input: {
     if (currentRouteThreadKeyRef.current === editKey) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
-      focusComposerSoon();
     }
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.

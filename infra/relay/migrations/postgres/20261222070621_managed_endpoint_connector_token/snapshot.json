@@ -1,0 +1,42 @@
+{
+  "type": "diff",
+  "version": "9",
+  "dialect": "postgres",
+  "id": "17d0f0d6-803a-4a77-a252-7a0fc96c8707",
+  "prevIds": ["3eba2a90-0b4f-475b-8d2f-9b7319f89202"],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "relay_managed_endpoint_allocations",
+        "connector_token"
+      ],
+      "writes": [
+        "s|col|public.relay_managed_endpoint_allocations.connector_token",
+        "n|col|public.relay_managed_endpoint_allocations.connector_token",
+        "e|col|public.relay_managed_endpoint_allocations.connector_token"
+      ],
+      "reads": ["n|tbl|public.relay_managed_endpoint_allocations", "n|sch|public"]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "relay_managed_endpoint_allocations",
+        "name": "connector_token",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

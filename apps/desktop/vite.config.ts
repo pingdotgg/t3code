@@ -9,6 +9,7 @@ import { addonPublicKeyFromEnv } from "../../scripts/lib/addon-public-key.ts";
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { resolveExtensionSlot } from "../../scripts/lib/extension-slot.ts";
 import { withInstallIdentityBranding } from "../../scripts/lib/install-identity-branding.ts";
+import { brandText } from "../../packages/shared/src/installIdentity.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
@@ -41,6 +42,19 @@ const publicConfigDefine = {
   __TRUHUB_ADDON_PUBLIC_KEY__: JSON.stringify(
     addonPublicKeyFromEnv({ ...repoEnv, ...process.env }),
   ),
+};
+
+// vp pack uses Rolldown directly, without Vite's ?raw loader.
+const rawAssets: Rolldown.Plugin = {
+  name: "t3code:raw-assets",
+  async load(id) {
+    if (!id.endsWith("?raw")) return null;
+    const file = id.slice(0, -4);
+    this.addWatchFile(file);
+    // Loaded as text, so the branding transform never sees it.
+    const code = brandText(await this.fs.readFile(file, { encoding: "utf8" }));
+    return { code, moduleType: "text" };
+  },
 };
 
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
@@ -120,6 +134,7 @@ export default defineConfig({
       },
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
+      plugins: [rawAssets],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),

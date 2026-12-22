@@ -2249,12 +2249,6 @@
   "db330a304b3c7a17": "Não conectado",
   "f642a2c310cf519a": "Limpo.",
   "cb3de01825167957": "Não foi possível limpar o cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda em cache a lista de threads, as threads abertas e a configuração do servidor de cada ambiente em ",
-    ["path"],
-    ", para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O iOS também pode limpá-lo quando o armazenamento estiver baixo."
-  ],
   "d08ab04f7b784240": "Ambientes em cache",
   "544ce45e6b104f54": "Nenhum ambiente em cache.",
   "1ad69e8ba2851141": ["Limpar ", ["environment"]],
@@ -2528,7 +2522,6 @@
   "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "Compactação em segundo plano",
   "889c35cc22f62748": "Gateway MCP",
-  "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
   "6bcab932555ed08c": "Os relatórios vão para a equipe do T3. Um relatório que você pede é mostrado primeiro para você em um cartão, com um resumo dos turnos recentes. Ative \"Incluir a conversa\" nele para adicionar as mensagens dos turnos de que o relatório trata.",
   "e16a9dad2a2b646f": "Conecte um ambiente para experimentar os betas dele.",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -7360,7 +7353,6 @@
   "599789f783e8fee1": "Sem login",
   "c81395b5770debd2": "Não precisa de login. Todo agente deste projeto o recebe.",
   "9eac33b5dfe37339": "Não precisa de login. Todo agente o recebe.",
-  "df44fd2648fe2216": "Roda nesta máquina; os agentes o iniciam por conta própria.",
   "9707bea3eb79cb1a": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
   "87f474254f5564fe": "Desativado nas configurações.",
   "d6064ab3de2ceb9b": "Esquecer esta tentativa de envio?",
@@ -14881,5 +14873,70 @@
   "35191466396e93e0": ["+", ["percent"], "% agora"],
   "eb1790e015a8b351": ["+", ["percent"], "% Renova em instantes"],
   "8e371011c030c973": ["+", ["percent"], "% em ", ["duration"]],
-  "69b9a667f6add019": ["Referência em ", ["source"]]
+  "69b9a667f6add019": ["Referência em ", ["source"]],
+  "9e2624f11f648c4c": "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente no diretório de cache do app, para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O Android também pode limpá-lo quando o armazenamento estiver baixo.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente em ",
+    ["path"],
+    ", para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O iOS também pode limpá-lo quando o armazenamento estiver baixo."
+  ],
+  "26cd67453faa971d": "O T3 Code gerencia o login nos servidores MCP HTTP. Se você entrou em outro lugar, entre novamente aqui. Assim que o T3 Code identifica as ferramentas, o Claude inicia os servidores de comandos no primeiro uso. Para iniciar um servidor em todas as sessões, acesse Configurações → Ferramentas. As alterações entram em vigor quando o agente é reiniciado.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
+  "ad480c858a398334": "É executado nesta máquina.",
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB pelo T3 Connect. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' excede o limite de anexo de ",
+    ["limit"],
+    " MB nesta conexão. Conecte-se por LAN ou Tailscale para anexar arquivos de até ",
+    ["directLimit"],
+    " GB."
+  ],
+  "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
+        "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
+        "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
+        "other": ["Erro do provedor após ", ["progress"], " tentativas"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Novas tentativas no provedor interrompidas (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
+  "9e0d01a5e08c6f0a": "Esta linha é longa demais para leitores de tela. Desative a quebra de linha para lê-la.",
+  "01bec54f937f8e44": "Pesquisando usuários...",
+  "737cf82c622fa96f": "Iniciar a cada sessão do Claude"
 }

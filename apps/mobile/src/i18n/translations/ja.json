@@ -2144,12 +2144,6 @@
   "db330a304b3c7a17": "未接続",
   "f642a2c310cf519a": "消去しました。",
   "cb3de01825167957": "キャッシュを消去できませんでした。",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "このデバイスは、各環境のスレッド一覧、開いたスレッド、サーバー設定を ",
-    ["path"],
-    " にキャッシュし、読み込み前にスレッドを表示できるようにしています。消去しても環境、サインイン情報、設定は保持され、アプリを使うにつれてキャッシュは再び蓄積されます。ストレージが不足すると iOS が消去することもあります。"
-  ],
   "d08ab04f7b784240": "キャッシュされた環境",
   "544ce45e6b104f54": "キャッシュされた環境はありません。",
   "1ad69e8ba2851141": [["environment"], " を消去"],
@@ -2421,7 +2415,6 @@
   "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
   "889c35cc22f62748": "MCP ゲートウェイ",
-  "4674823505f89562": "エージェントは T3 Code を経由して HTTP MCP サーバーに接続します。T3 Code がサインインを行い、その情報をエージェントの設定に含めません。他の場所でサインインしたサーバーは、ここで改めてサインインします。開いているスレッドは、エージェントの再起動時に切り替わります。",
   "6bcab932555ed08c": "レポートは T3 チームに送信されます。依頼したレポートは、最近のターンの概要とともに、まずカードで表示されます。レポートの対象となるターンのメッセージ本文を加えるには、そこで「会話を含める」をオンにします。",
   "e16a9dad2a2b646f": "ベータ機能を試すには環境を接続してください。",
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
@@ -6946,7 +6939,6 @@
   "599789f783e8fee1": "サインイン不要",
   "c81395b5770debd2": "サインインは不要です。このプロジェクトのすべてのエージェントが利用できます。",
   "9eac33b5dfe37339": "サインインは不要です。すべてのエージェントが利用できます。",
-  "df44fd2648fe2216": "このマシンで動作し、エージェントが自分で起動します。",
   "9707bea3eb79cb1a": "別のマシンへの暗号化されていない HTTP のため、T3 Code はサインイン情報を送りません。",
   "87f474254f5564fe": "設定でオフになっています。",
   "d6064ab3de2ceb9b": "この送信の記録を削除しますか？",
@@ -14125,5 +14117,67 @@
   "35191466396e93e0": ["今すぐ +", ["percent"], "%"],
   "eb1790e015a8b351": ["+", ["percent"], "% まもなくリセット"],
   "8e371011c030c973": [["duration"], "後に +", ["percent"], "%"],
-  "69b9a667f6add019": [["source"], "内の参照"]
+  "69b9a667f6add019": [["source"], "内の参照"],
+  "9e2624f11f648c4c": "このデバイスは、各環境のスレッド一覧、開いたスレッドとその画像、サーバー設定をアプリのキャッシュディレクトリにキャッシュし、読み込み前にスレッドを表示できるようにしています。消去しても環境、サインイン情報、設定は保持され、アプリを使うにつれてキャッシュは再び蓄積されます。ストレージが不足すると Android が消去することもあります。",
+  "e82d9cb4f8739fb0": [
+    "このデバイスは、各環境のスレッド一覧、開いたスレッドとその画像、サーバー設定を ",
+    ["path"],
+    " にキャッシュし、読み込み前にスレッドを表示できるようにしています。消去しても環境、サインイン情報、設定は保持され、アプリを使うにつれてキャッシュは再び蓄積されます。ストレージが不足すると iOS が消去することもあります。"
+  ],
+  "26cd67453faa971d": "T3 Code が HTTP MCP サーバーへのサインインを管理します。他の場所でサインインした場合は、ここでもう一度サインインしてください。T3 Code がツールを把握すると、Claude は初回使用時にコマンドサーバーを起動します。毎回のセッションで起動するには、「設定 → ツール」で指定してください。変更はエージェントの再起動時に反映されます。",
+  "500ee9f256ddaf2f": "信頼されていない証明書",
+  "75bda118b81be0be": "T3 Code はサインイン方法の確認時に MCP サーバーの TLS 証明書を検証できませんでした。プライベート認証局を使用している場合は、NODE_EXTRA_CA_CERTS にその認証局の PEM ファイルのパスを設定し、T3 Code サーバーを再起動してください。",
+  "ad480c858a398334": "このマシンで実行されます。",
+  "2aabcddd7a2b2a6b": [
+    "「",
+    ["name"],
+    "」は T3 Connect 経由の添付ファイルの上限 ",
+    ["limit"],
+    " MB を超えています。LAN または Tailscale で接続すると、最大 ",
+    ["directLimit"],
+    " GB のファイルを添付できます。"
+  ],
+  "41bbc658cf19dbe0": [
+    "「",
+    ["name"],
+    "」はこの接続での添付ファイルの上限 ",
+    ["limit"],
+    " MB を超えています。LAN または Tailscale で接続すると、最大 ",
+    ["directLimit"],
+    " GB のファイルを添付できます。"
+  ],
+  "8d7d4c2cb1e435e6": ["プロバイダーを再試行しています (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["プロバイダーが復旧しました (再試行 ", ["progress"], " 回)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": [["progress"], " 回の再試行後に使用量の上限に達しました"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": [["progress"], " 回の再試行後にプロバイダーエラーが発生しました"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["プロバイダーの再試行を停止しました (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": [["delay"], " ミリ秒後に再試行します。"],
+  "6a566abbb26c0730": [["delay"], " 秒後に再試行します。"],
+  "9e0d01a5e08c6f0a": "この行はスクリーンリーダーには長すぎます。行の折り返しを無効にすると読めます。",
+  "01bec54f937f8e44": "ユーザーを検索しています...",
+  "737cf82c622fa96f": "Claude のセッションごとに起動"
 }
