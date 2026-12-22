@@ -80,11 +80,7 @@ import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import {
-  pollClosedPullRequest,
-  pullRequestEnvironment,
-  usePullRequestTurnRefresh,
-} from "~/state/pullRequests";
+import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
@@ -880,12 +876,6 @@ export function PullRequestDetailPanel({
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);
-  // A return takes the comments as read, so the detail has to know about every change by then.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the poll of the detail outlives the panel
-  useEffect(
-    () => () => pollClosedPullRequest(environmentId, reference),
-    [environmentId, reference],
-  );
   useLiveRefresh(
     () => {
       // Mounting a stale detail reads it; a refresh on top would cancel that read and pay twice.

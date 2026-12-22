@@ -598,15 +598,6 @@ export const pullRequestEnvironment = createPullRequestEnvironmentAtoms(connecti
     }),
 });
 
-/** Polls the detail of a closed panel on, for as long as its comments stay in memory. */
-export function pollClosedPullRequest(environmentId: EnvironmentId, reference: PullRequestRef) {
-  const input = { ...reference, allowStale: false };
-  setTimeout(
-    appAtomRegistry.mount(pullRequestEnvironment.detail({ environmentId, input })),
-    5 * 60_000,
-  );
-}
-
 export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFamily(
   connectionAtomRuntime,
   pullRequestEnvironment.refreshes,

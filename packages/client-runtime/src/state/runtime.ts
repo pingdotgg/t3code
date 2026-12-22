@@ -795,6 +795,12 @@ export function environmentSessionGenerationAtom<R, ER>(
   return family(environmentId);
 }
 
+/**
+ * A mount scope for a view to mount next to its query. Once no view does, the query polls on and
+ * runs after a reconnect, until `refreshTrigger` changes or the idle TTL ends.
+ */
+export const IDLE_POLL = "idle-poll";
+
 export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
   options: EnvironmentQueryAtomOptions<
@@ -811,13 +817,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = queryConnectionAtoms(runtime);
+  const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
   const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
     options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
     const target = parseEnvironmentRpcKey<Input>(key);
-    const idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
     const queryAtom = runtime
       .atom<
         A,
@@ -969,7 +975,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         refreshTrigger === undefined
           ? cache
           : cache.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
-      entry = { active, members: new Map() };
+      // Subscribes past the trigger wrapper, so a signal ends an idle poll without a run.
+      const idlePoll = Atom.make((get) => {
+        if (refreshTrigger !== undefined) get(refreshTrigger);
+        get.subscribe(cache, () => {});
+        return get.once(cache);
+      }).pipe(Atom.setIdleTTL(idleTtlMs));
+      entry = { active, members: new Map([[IDLE_POLL, idlePoll]]) };
       entriesByCache.set(cache, entry);
     }
     const existing = entry.members.get(mountScope);

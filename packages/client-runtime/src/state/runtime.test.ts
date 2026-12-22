@@ -47,6 +47,7 @@ import {
   atomCommandFailureMessage,
   createAtomCommandScheduler,
   createEnvironmentQueryAtomFamily,
+  IDLE_POLL,
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
@@ -2393,6 +2394,25 @@ describe("environment query lifecycle", () => {
       yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
       expect(yield* read).toBe(6);
       expect(executions).toBe(6);
+
+      // While a view mounts the idle poll, too, a signal still runs the query once.
+      const target = { environmentId: QUERY_ENVIRONMENT.environmentId, input: undefined };
+      const unmountPoll = registry.mount(harness.family(target, IDLE_POLL));
+      registry.set(trigger, 3);
+      expect(yield* read).toBe(7);
+      expect(executions).toBe(7);
+
+      // Closed, it polls on, and a signal ends that without a run.
+      coldRemount();
+      unmountPoll();
+      vi.advanceTimersByTime(1_000);
+      expect(executions).toBe(8);
+      yield* Effect.yieldNow;
+      vi.advanceTimersByTime(1_000);
+      expect(executions).toBe(9);
+      registry.set(trigger, 4);
+      vi.advanceTimersByTime(5_000);
+      expect(executions).toBe(9);
     }),
   );
 

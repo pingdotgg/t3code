@@ -55,6 +55,7 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  IDLE_POLL,
   queryPersistenceKey,
   type QueryAnswerHandler,
 } from "./runtime.ts";
@@ -1587,80 +1588,78 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   );
   const detailLabel = "environment-data:pull-requests:detail";
   const detailPersistence = persistQuery(PullRequestDetailSchema);
+  const detailQuery = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: detailLabel,
+    persistence: detailPersistence,
+    tag: WS_METHODS.pullRequestsDetail,
+    execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+    staleTimeMs: 60_000,
+    // No server event reports an edit made on the host, and never final: a merged pull
+    // request's title and description stay editable. Longer than the server's 60 s detail
+    // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
+    refreshIntervalMs: 65_000,
+    refreshTrigger: refRefreshTrigger,
+    onAnswer: (target, value, registry) =>
+      Effect.sync(() => {
+        // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
+        registry.update(detailAnswers(target), (previous) => ({
+          value,
+          version: (previous?.version ?? 0) + 1,
+        }));
+        for (const node of registry.getNodes().keys()) {
+          if (typeof node !== "string")
+            detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
+        }
+      }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
+  });
   const detail = normalizePullRequestQuery(
-    actionPatchedQuery(
-      createEnvironmentRpcQueryAtomFamily(runtime, {
-        label: detailLabel,
-        persistence: detailPersistence,
-        tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
-        staleTimeMs: 60_000,
-        // No server event reports an edit made on the host, and never final: a merged pull
-        // request's title and description stay editable. Longer than the server's 60 s detail
-        // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
-        refreshIntervalMs: 65_000,
-        refreshTrigger: refRefreshTrigger,
-        onAnswer: (target, value, registry) =>
-          Effect.sync(() => {
-            // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
-            registry.update(detailAnswers(target), (previous) => ({
-              value,
-              version: (previous?.version ?? 0) + 1,
-            }));
-            for (const node of registry.getNodes().keys()) {
-              if (typeof node !== "string")
-                detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
-            }
-          }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
-      }),
-      {
-        label: detailLabel,
-        persistence: detailPersistence,
-        onAnswer: onAnswer.detail,
-        concerns: samePullRequest,
-        rereadWithoutReply: true,
-        // Reopening or a new head changes branch data and permissions the reply lacks.
-        rereads: (value, reply) =>
-          !isStalePullRequestReply(value, reply) &&
-          ((value.state === "closed" && reply.state === "open") ||
-            (reply.headSha !== undefined && reply.headSha !== value.headSha)),
-        patch: (_input, value, _reference, reply) => {
-          if (isStalePullRequestReply(value, reply)) return value;
-          const patched = {
-            ...value,
-            ...pickDefined(reply, [
-              "title",
-              "url",
-              "author",
-              "state",
-              "isDraft",
-              "mergeability",
-              "additions",
-              "deletions",
-              "changedFiles",
-              "headBranch",
-              "baseBranch",
-              "updatedAt",
-              "mergedAt",
-              "closedAt",
-              "autoMergeEnabled",
-              "autoMergeMethod",
-              "mergeQueue",
-            ]),
-          };
-          return clearDisabledAutoMerge(patched);
-        },
-        edit: (_input, value, edits) =>
-          edits.reduce(
-            (current, edit) =>
-              withLabelEdit(
-                withEdit(current, edit, ["state", "isDraft", "autoMergeEnabled", "title", "body"]),
-                edit,
-              ),
-            value,
-          ),
+    actionPatchedQuery(detailQuery, {
+      label: detailLabel,
+      persistence: detailPersistence,
+      onAnswer: onAnswer.detail,
+      concerns: samePullRequest,
+      rereadWithoutReply: true,
+      // Reopening or a new head changes branch data and permissions the reply lacks.
+      rereads: (value, reply) =>
+        !isStalePullRequestReply(value, reply) &&
+        ((value.state === "closed" && reply.state === "open") ||
+          (reply.headSha !== undefined && reply.headSha !== value.headSha)),
+      patch: (_input, value, _reference, reply) => {
+        if (isStalePullRequestReply(value, reply)) return value;
+        const patched = {
+          ...value,
+          ...pickDefined(reply, [
+            "title",
+            "url",
+            "author",
+            "state",
+            "isDraft",
+            "mergeability",
+            "additions",
+            "deletions",
+            "changedFiles",
+            "headBranch",
+            "baseBranch",
+            "updatedAt",
+            "mergedAt",
+            "closedAt",
+            "autoMergeEnabled",
+            "autoMergeMethod",
+            "mergeQueue",
+          ]),
+        };
+        return clearDisabledAutoMerge(patched);
       },
-    ),
+      edit: (_input, value, edits) =>
+        edits.reduce(
+          (current, edit) =>
+            withLabelEdit(
+              withEdit(current, edit, ["state", "isDraft", "autoMergeEnabled", "title", "body"]),
+              edit,
+            ),
+          value,
+        ),
+    }),
   );
   // Pages read the strict detail and other surfaces the default one; patch whichever is loaded
   // without starting a read of the other.
@@ -2002,6 +2001,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       staleTimeMs: 5 * 60_000,
     }),
     detail,
+    detailIdlePoll: normalizePullRequestQuery((target) => detailQuery(target, IDLE_POLL)),
     detailReadVersion,
     preview,
     previewCard,

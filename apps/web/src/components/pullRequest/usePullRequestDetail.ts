@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -83,9 +83,10 @@ export function usePullRequestDetail(
   const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
-  const detailQuery = useEnvironmentQuery(
-    pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
-  );
+  const detailTarget = { environmentId, input: { ...reference, allowStale: false } };
+  const detailQuery = useEnvironmentQuery(pullRequestEnvironment.detail(detailTarget));
+  // A return takes the comments as read, so a closed panel polls on to know about every change.
+  useAtomMount(pullRequestEnvironment.detailIdlePoll(detailTarget));
   const activityQuery = useEnvironmentQuery(
     loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
