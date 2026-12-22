@@ -8,7 +8,7 @@ import {
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
 
-import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { markdownProseDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 

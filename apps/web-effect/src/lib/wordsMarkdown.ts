@@ -17,9 +17,9 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-  scriptNumber,
   setBareLinkMeasure,
 } from "@t3tools/shared/markdownClipboard";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
 import DOMPurify from "dompurify";

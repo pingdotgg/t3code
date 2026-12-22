@@ -84,6 +84,7 @@ export const fakeDesktopBridge = (overrides: Partial<DesktopBridge> = {}): Deskt
   onQuitShortcut: unfaked("onQuitShortcut"),
   getWindowFullscreenState: unfaked("getWindowFullscreenState"),
   onWindowFullscreenStateChange: unfaked("onWindowFullscreenStateChange"),
+  onWindowHiddenStateChange: unfaked("onWindowHiddenStateChange"),
   getWindowZoomFactor: unfaked("getWindowZoomFactor"),
   getUpdateState: unfaked("getUpdateState"),
   setUpdateChannel: unfaked("setUpdateChannel"),
