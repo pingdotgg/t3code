@@ -153,6 +153,7 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private var panY = 0f
   private var lastX = 0f
   private var lastY = 0f
+  private var scaledDuringDoubleTap = false
   private var loadGeneration = 0L
   private var currentUrl: String? = null
 
@@ -161,6 +162,11 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private val scaleDetector = ScaleGestureDetector(
     context,
     object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+      override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+        scaledDuringDoubleTap = true
+        return true
+      }
+
       override fun onScale(detector: ScaleGestureDetector): Boolean {
         zoomScale = (zoomScale * detector.scaleFactor).coerceIn(1f, 5f)
         if (zoomScale <= 1.02f) {
@@ -178,6 +184,14 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     context,
     object : GestureDetector.SimpleOnGestureListener() {
       override fun onDoubleTap(e: MotionEvent): Boolean {
+        scaledDuringDoubleTap = false
+        return true
+      }
+
+      // Zooming on the second tap's down would change this view's touch coordinates mid-gesture,
+      // so the next move would read as a drag away from the target.
+      override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked != MotionEvent.ACTION_UP || scaledDuringDoubleTap) return true
         if (isZoomed) {
           resetZoom()
         } else {
