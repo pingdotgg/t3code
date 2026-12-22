@@ -30,6 +30,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  TurnItemId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -232,7 +233,7 @@ const ThreadTransferTool = Tool.make("mn_thread_transfer", {
 const ThreadSearchTool = Tool.make("mn_thread_search", {
   ...commandTool,
   description:
-    "Search threads by title, branch, PR, project, then message text, not commands or their output. If a subagent wrote the match, read `subagentThreadId` for it. `projectId`: one project, else yours; `allProjects` searches every project. `includeArchived` also searches archived threads. `hasMore`: matches were left out, so narrow the query.",
+    "Search threads by title, branch, PR, project, then message text, then commands agents ran, not their output. If a subagent wrote the match, read `subagentThreadId` for it. A `command` match has the `itemId` to read for its output. `projectId`: one project, else yours; `allProjects` searches every project. `includeArchived` also searches archived threads. `hasMore`: matches were left out, so narrow the query.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -249,7 +250,8 @@ const ThreadSearchTool = Tool.make("mn_thread_search", {
         projectId: OrchestrationThreadSearchMatch.fields.projectId,
         title: Schema.String,
         link: Schema.optional(Schema.String),
-        source: Schema.Literals(["title", "user", "assistant"]),
+        source: Schema.Literals(["title", "user", "assistant", "command"]),
+        itemId: Schema.optional(TurnItemId),
         snippet: Schema.optional(OrchestrationThreadSearchMatch.fields.snippet),
         messageCreatedAt: Schema.optional(OrchestrationThreadSearchMatch.fields.messageCreatedAt),
         archived: Schema.optional(Schema.Boolean),

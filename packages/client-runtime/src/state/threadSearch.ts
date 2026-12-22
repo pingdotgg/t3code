@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
@@ -279,6 +280,16 @@ export function threadSearchMatchKey(
   return JSON.stringify([match.environmentId, match.threadId]);
 }
 
+/** Whose text the snippet is, for the label before it. A command reads the same whoever ran it. */
+export function threadSearchMatchAuthor(match: {
+  readonly source: EnvironmentThreadSearchMatch["source"];
+  readonly subagentThreadId?: ThreadId | undefined;
+}): "command" | "subagent" | "user" | "agent" {
+  if (match.source === "command") return "command";
+  if (match.subagentThreadId !== undefined) return "subagent";
+  return match.source === "user" ? "user" : "agent";
+}
+
 /** The thread a match opens: the subagent that holds the message, else the listed thread. */
 export function threadSearchMatchThread(
   match: Pick<EnvironmentThreadSearchMatch, "environmentId" | "threadId" | "subagentThreadId">,
@@ -371,6 +382,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             query,
             archivedOnly: true,
             includeSubagents: true,
+            includeCommands: true,
             ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
           };
         } else {
@@ -393,7 +405,9 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             ...((before !== null || wantArchived) && label !== undefined
               ? { environmentLabel: label }
               : {}),
-            ...(searchMessages ? { includeSubagents: true } : { titlesOnly: true }),
+            ...(searchMessages
+              ? { includeSubagents: true, includeCommands: true }
+              : { titlesOnly: true }),
             ...(wantArchived ? { includeArchived: true } : {}),
           };
         }

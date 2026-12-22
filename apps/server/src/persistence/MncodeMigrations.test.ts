@@ -149,6 +149,7 @@ describe("MncodeMigrations", () => {
           [13, "SubagentMessageSearch"],
           [14, "SearchTextLinkIndex"],
           [15, "WebhookSigning"],
+          [16, "CommandSearch"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -172,6 +173,7 @@ describe("MncodeMigrations", () => {
           [13, "SubagentMessageSearch"],
           [14, "SearchTextLinkIndex"],
           [15, "WebhookSigning"],
+          [16, "CommandSearch"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`

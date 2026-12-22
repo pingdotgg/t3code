@@ -1,4 +1,5 @@
 import { T, useGT, useMessages } from "gt-react";
+import { threadSearchMatchAuthor } from "@t3tools/client-runtime/state/thread-search";
 import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import {
   findSearchTokenRanges,
@@ -6,7 +7,7 @@ import {
   type SearchMatchHint,
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
-import type { ThreadId } from "@t3tools/contracts";
+import type { OrchestrationThreadSearchSource, ThreadId } from "@t3tools/contracts";
 import { textDirection } from "~/textDirection";
 
 /** `text` with each range in semibold foreground. */
@@ -42,18 +43,25 @@ export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
 
 export function ThreadSearchMatchExcerpt(props: {
   match: {
-    readonly source: "user" | "assistant";
+    readonly source: OrchestrationThreadSearchSource;
     readonly snippet: string;
     readonly query: string;
     readonly subagentThreadId?: ThreadId | undefined;
   };
 }) {
-  const isSubagent = props.match.subagentThreadId !== undefined;
-  const isUser = props.match.source === "user" && !isSubagent;
+  const author = threadSearchMatchAuthor(props.match);
   return (
     <span className="truncate text-xs text-muted-foreground/85">
-      <span className={isUser ? "text-info-foreground" : "text-success-foreground"}>
-        {isSubagent ? <T>Subagent:</T> : isUser ? <T>You:</T> : <T>Agent:</T>}
+      <span className={author === "user" ? "text-info-foreground" : "text-success-foreground"}>
+        {author === "command" ? (
+          <T>Command:</T>
+        ) : author === "subagent" ? (
+          <T>Subagent:</T>
+        ) : author === "user" ? (
+          <T>You:</T>
+        ) : (
+          <T>Agent:</T>
+        )}
       </span>{" "}
       <HighlightedSearchText
         text={props.match.snippet}

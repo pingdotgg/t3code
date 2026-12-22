@@ -2693,7 +2693,7 @@ const SUBAGENT_MESSAGE_BOOST = 0.5;
 /** `withoutTitleMatches` reserves message rows for threads with a better match in their messages. */
 export function rankMessageMatches<
   T extends {
-    readonly source?: "user" | "assistant";
+    readonly source?: "user" | "assistant" | "command";
     readonly quality?: number;
     readonly hits?: number;
     readonly messageCreatedAt?: string | null;

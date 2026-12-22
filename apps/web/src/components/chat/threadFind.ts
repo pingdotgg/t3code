@@ -56,6 +56,8 @@ export interface ThreadFindMatch {
   readonly entryId: string;
   readonly runId: RunId | null;
   readonly occurrence: number;
+  /** The match is a command a search found, not a word find highlights. */
+  readonly command?: boolean;
 }
 
 function clampThreadFindIndex(index: number, total: number): number {

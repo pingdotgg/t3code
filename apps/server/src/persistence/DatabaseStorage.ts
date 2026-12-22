@@ -16,6 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { resolveHostCliCommand } from "../cli/invocation.ts";
 import * as ServerConfig from "../config.ts";
+import { fillCommandSearch } from "../orchestration-v2/commandSearchIndex.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as DatabaseMaintenance from "./DatabaseMaintenance.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -157,20 +158,23 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Keeps background maintenance at 10% duty, including steps that exceed the budget.
+  const makePacer = Effect.gen(function* () {
+    let sliceStarted = yield* Clock.monotonicTimeNanos;
+    return Effect.gen(function* () {
+      const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
+      if (elapsed < 25_000_000n) return;
+      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
+      sliceStarted = yield* Clock.monotonicTimeNanos;
+    });
+  });
+
   // Even a pass that deletes nothing scans the event store. Persist completion
   // so restarting does not trigger another scan before the six-hour interval.
   // Versioned: a stamp from before passes purged deleted threads must not delay the first purge.
   const compactedAtPath = path.join(path.dirname(config.dbPath), "compacted-at-v2");
   const compact = Effect.gen(function* () {
-    let sliceStarted = yield* Clock.monotonicTimeNanos;
-    const betweenPages = Effect.gen(function* () {
-      const elapsed = (yield* Clock.monotonicTimeNanos) - sliceStarted;
-      if (elapsed < 25_000_000n) return;
-      // Keep background maintenance at 10% duty, including pages that exceed the budget.
-      yield* Effect.sleep((Number(elapsed) / 1_000_000) * 9);
-      sliceStarted = yield* Clock.monotonicTimeNanos;
-    });
-    const result = yield* maintenance.pruneEventStore(betweenPages);
+    const result = yield* maintenance.pruneEventStore(yield* makePacer);
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);
     if (
@@ -213,6 +217,22 @@ const make = Effect.gen(function* () {
       Effect.andThen(
         reclaim.pipe(Effect.andThen(publishStatus), Effect.repeat(Schedule.spaced("1 minute"))),
       ),
+    ),
+  );
+
+  yield* forkParked(
+    // Leaves the first minute to threads that resume with the server.
+    Effect.sleep("1 minute").pipe(
+      Effect.andThen(makePacer),
+      Effect.andThen((rest) => fillCommandSearch(sql, rest)),
+      Effect.tap((indexed) =>
+        indexed > 0
+          ? Effect.logInfo("Indexed earlier commands for search", { indexed })
+          : Effect.void,
+      ),
+      Effect.catch((cause) => Effect.logWarning("Command search indexing failed", { cause })),
+      // A batch is a few statements, and a large history takes thousands of them.
+      Effect.withTracerEnabled(false),
     ),
   );
 

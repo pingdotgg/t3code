@@ -112,6 +112,8 @@ export interface TimelineRowSharedState {
   onWorktreeSetupWorkLocally: (() => void) | null;
   onOpenWorktreeSetupTerminal: ((terminalId: string) => void) | null;
   workGroupViewState: WorkGroupViewState;
+  /** A tool call its open group must scroll to. */
+  revealedWorkEntryId: string | null;
 }
 
 export interface TimelineRowActivityState {

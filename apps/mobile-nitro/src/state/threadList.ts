@@ -14,6 +14,7 @@ import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   THREAD_SEARCH_SETTLE_MS,
+  threadSearchMatchAuthor,
   visibleThreadSearch,
   type EnvironmentThreadSearchMatch,
   type SettledThreadSearch,
@@ -179,11 +180,19 @@ const EMPTY_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
   hasMore: false,
 });
 
-// A row says who wrote its snippet only when picking it opens another thread than the one listed.
-export const threadSearchMatchDetail = (match: EnvironmentThreadSearchMatch, m: MessageResolver) =>
-  match.subagentThreadId === undefined
-    ? match.snippet
-    : `${m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)} ${match.snippet}`;
+// A row says what its snippet is only when it is a command, or picking it opens another thread than the one listed.
+export const threadSearchMatchDetail = (
+  match: EnvironmentThreadSearchMatch,
+  m: MessageResolver,
+) => {
+  const author = threadSearchMatchAuthor(match);
+  if (author === "command") {
+    return `${m(msg({ context: "label before a search snippet of a command an agent ran" })`Command:`)} ${match.snippet}`;
+  }
+  return author === "subagent"
+    ? `${m(msg({ context: "label before a search snippet a subagent wrote" })`Subagent:`)} ${match.snippet}`
+    : match.snippet;
+};
 
 function useDebouncedValue<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);

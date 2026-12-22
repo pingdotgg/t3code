@@ -32,7 +32,7 @@ import { useThreadSearch } from "../../state/queries";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { findForMessageMatch, openThreadFindOnQuery } from "../chat/threadFindStore";
+import { openThreadSearchMatch } from "../chat/threadFindStore";
 import { LoadingLine } from "../LoadingLine";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -348,10 +348,7 @@ export function ArchivedThreadsPanel() {
       ? threadSearchMatchThread(match)
       : scopeThreadRef(thread.environmentId, thread.id);
     if (match) {
-      openThreadFindOnQuery(
-        scopedThreadKey(target),
-        findForMessageMatch(match, archivedMessageSearch.query),
-      );
+      openThreadSearchMatch(scopedThreadKey(target), match, archivedMessageSearch.query);
     }
     void navigate({
       to: "/$environmentId/$threadId",

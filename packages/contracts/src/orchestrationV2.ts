@@ -4728,6 +4728,11 @@ export const OrchestrationV2SearchThreadsInput = Schema.Struct({
    * may ask: the match's message is not in the listed thread. Older servers ignore it.
    */
   includeSubagents: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Also lists threads whose agents, or their subagents, ran a matching command. Only clients that
+   * read the `command` source and `subagentThreadId` may ask. Older servers ignore it.
+   */
+  includeCommands: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SearchThreadsInput = typeof OrchestrationV2SearchThreadsInput.Type;
 

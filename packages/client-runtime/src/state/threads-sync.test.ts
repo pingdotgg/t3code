@@ -349,6 +349,9 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
               Layer.succeed(Persistence.EnvironmentCacheStore, cache),
               Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
               Layer.succeed(ThreadHistoryController.ThreadHistoryController, historyController),
+              options?.historyHttpClient === undefined
+                ? Layer.empty
+                : Layer.succeed(HttpClient.HttpClient, options.historyHttpClient),
             ),
           ),
         ),
@@ -947,6 +950,35 @@ describe("EnvironmentThreads", () => {
         expect((yield* SubscriptionRef.get(harness.threadState)).history.loading).toBe(false);
       }),
     );
+    it.effect("loads history asked for while a thread opened before is opening again", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: cachedItem(command("tail", "completed", 0, 1)),
+          cachedHistory: { historyCursor: "1", hasMoreHistory: true },
+          historyHttpClient: HttpClient.make((request) =>
+            Effect.succeed(
+              historyPage(request, [localRow(command("older", "completed", 0, 0), 0)], null),
+            ),
+          ),
+        });
+        const threads = yield* harness.threads;
+        const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
+        const shown = threads
+          .changes(ref)
+          .pipe(Stream.filter((state) => Option.isSome(state.data)));
+        yield* Stream.runHead(shown);
+
+        // A search result asks as soon as the kept rows paint, before the thread syncs.
+        const asked = shown.pipe(
+          Stream.take(1),
+          Stream.mapEffect(() => threads.loadEarlier(ref)),
+        );
+        expect(yield* Stream.runHead(asked)).toEqual(Option.some({ _tag: "loaded" }));
+
+        expect(yield* threads.loadEarlier(ref)).toEqual({ _tag: "noop" });
+      }),
+    );
+
     it.effect("a failed earlier page shows no request URL or cursor", () =>
       Effect.gen(function* () {
         const cursor = "eyJ2IjoxLCJzZXEiOjE2NjR9";

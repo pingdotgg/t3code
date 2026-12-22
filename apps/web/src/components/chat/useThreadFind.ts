@@ -112,16 +112,34 @@ export function useThreadFind({
   const navigationId = localSelection?.navigationId ?? remote.navigationId;
   const findExpanded = isOpen && state.query.trim().length > 0;
   const findQuery = isOpen && remote.data?.match ? state.query : "";
-  const nextTimeline: TimelineFields = {
-    findOpen: isOpen,
-    findExpanded,
-    findQuery,
-    activeFindMatch:
-      entryId !== undefined && occurrence !== undefined
-        ? { entryId, runId: runId ?? null, occurrence }
-        : null,
-    findNavigationId: navigationId,
-  };
+  const landing =
+    enabled && threadKey !== null && stored.landing?.threadKey === threadKey
+      ? stored.landing
+      : null;
+  // A landing moves the timeline as a find match does, without the bar or a highlighted word.
+  const nextTimeline: TimelineFields = landing
+    ? {
+        findOpen: true,
+        findExpanded: true,
+        findQuery: "",
+        activeFindMatch: {
+          entryId: landing.entryId,
+          runId: landing.runId,
+          occurrence: 0,
+          command: true,
+        },
+        findNavigationId: stored.navigationId,
+      }
+    : {
+        findOpen: isOpen,
+        findExpanded,
+        findQuery,
+        activeFindMatch:
+          entryId !== undefined && occurrence !== undefined
+            ? { entryId, runId: runId ?? null, occurrence }
+            : null,
+        findNavigationId: navigationId,
+      };
   // Keep timeline identity stable during count and response updates to avoid extra jumps.
   const [storedTimeline, setTimeline] = useState(nextTimeline);
   let timeline = storedTimeline;

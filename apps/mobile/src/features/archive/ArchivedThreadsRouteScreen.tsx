@@ -11,7 +11,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadSearchMatchJump } from "../threads/threadMessageJump";
 import { useCallback, useMemo, useState } from "react";
 
 import { useEnvironments } from "../../state/environments";
@@ -111,12 +111,7 @@ export function ArchivedThreadsRouteScreen() {
     const target = match
       ? threadSearchMatchThread(match)
       : { environmentId: thread.environmentId, threadId: thread.id };
-    if (match?.messageId) {
-      requestThreadMessageJump(
-        scopedThreadKey(target.environmentId, target.threadId),
-        match.messageId,
-      );
-    }
+    if (match) requestThreadSearchMatchJump(match);
     selectDetail({ name: "Thread", params: target });
   };
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {

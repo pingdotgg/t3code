@@ -17,6 +17,7 @@ import {
   ProjectId,
   THREAD_SEARCH_EXPANDED_LIMIT,
   ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -57,6 +58,7 @@ import {
   searchableThreadCondition,
   type PlainSearchTextWithHttpLinks,
 } from "./messageSearchIndex.ts";
+import { type CommandHit, makeCommandSearch } from "./commandSearch.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
@@ -94,6 +96,7 @@ export class ThreadSearchError extends Schema.TaggedError<ThreadSearchError>()(
 
 // Token lists bind as JSON arrays, so any number of them is one parameter.
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodeTokenList = Schema.encodeSync(TokenList);
 const SearchRequest = Schema.Struct({
   /** The trigram index's FTS5 query, or null when it cannot serve the query. */
   match: Schema.NullOr(Schema.String),
@@ -125,14 +128,20 @@ const SearchRequest = Schema.Struct({
   /** Reads only messages older than this row, where the page before it stopped. */
   beforeRowid: Schema.optionalKey(Schema.Number),
 });
-/** One word of a query as its index finds it. */
-const IndexedWord = Schema.Struct({
-  word: Schema.String,
+/** One word of a query as one message index finds it. */
+const WordInIndex = Schema.Struct({
   table: Schema.String,
   match: Schema.String,
   /** How many messages hold it, up to MESSAGE_CANDIDATE_LIMIT. */
   hits: Schema.Number,
-  includeSearchTextLinks: Schema.optionalKey(Schema.Boolean),
+});
+/** Where a word of a query can be: a thread's messages, its title, or its subagents' messages. */
+const SearchedWord = Schema.Struct({
+  word: Schema.String,
+  own: WordInIndex,
+  titledThreadIds: TokenList,
+  subagents: Schema.NullOr(WordInIndex),
+  includeSearchTextLinks: Schema.Boolean,
 });
 const SearchTextHttpLinkRequest = Schema.Struct({
   substrings: SearchRequest.fields.substrings,
@@ -145,7 +154,7 @@ const SearchTextHttpLinkRequest = Schema.Struct({
   subagents: Schema.optionalKey(Schema.Boolean),
 });
 const WordsApartRequest = Schema.Struct({
-  words: Schema.Array(IndexedWord),
+  words: Schema.Array(SearchedWord),
   projectIds: Schema.NullOr(TokenList),
   excludedThreadIds: TokenList,
   archived: Schema.Boolean,
@@ -522,53 +531,101 @@ const visibleThreadsQuery = (
     ${onlyThreadIds === undefined ? sql`` : sql`AND threads.thread_id IN (SELECT value FROM json_each(${onlyThreadIds}))`}
 `;
 
-/** The threads that hold every word, in any of their messages, latest first. */
+const subagentThreadsQuery = (sql: SqlClient.SqlClient) => sql`
+  SELECT
+    threads.thread_id,
+    json_extract(threads.payload_json, '$.lineage.parentThreadId') AS parent_id
+  FROM orchestration_v2_projection_threads AS threads
+  WHERE ${searchableSubagentThreadCondition(sql, "threads")}
+`;
+
+/** `subagent_parents`: each of `subagents` with every thread above it. */
+const subagentParents = (
+  sql: SqlClient.SqlClient,
+  subagents: ReturnType<typeof subagentThreadsQuery>,
+) => sql`
+  -- Up from each subagent to the first thread that is not one. UNION drops repeats, so a
+  -- lineage that loops still ends.
+  subagent_parents(thread_id, parent_id) AS (
+    ${subagents}
+    UNION
+    SELECT subagent_parents.thread_id, parents.parent_id
+    FROM subagent_parents
+    INNER JOIN (${subagentThreadsQuery(sql)}) AS parents
+      ON parents.thread_id = subagent_parents.parent_id
+  )
+`;
+
+/** Whether the thread `threadId` names has a message that holds the word. */
+const hasMessageWithWord = (
+  sql: SqlClient.SqlClient,
+  threadId: "threads.thread_id" | "subagent_parents.thread_id",
+  { table, match, hits }: typeof WordInIndex.Encoded,
+  { word, includeSearchTextLinks }: typeof SearchedWord.Encoded,
+) => {
+  const index = sql.literal(table);
+  const linkHoldsWord = sql`
+    messages.search_text IS NOT NULL
+    AND messages.payload_json LIKE '%](http%'
+    AND instr(lower(json_extract(messages.payload_json, '$.text')), ${word}) > 0
+  `;
+  // A rare word's few messages name its threads. For a common one, the thread's own
+  // index is checked instead: reading a row per hit is slow when they are not cached.
+  // The + keeps SQLite on that index rather than looking up each hit's row.
+  return hits <= HIT_THREAD_PROBE_LIMIT
+    ? sql`${sql.literal(threadId)} IN (
+        SELECT messages.thread_id
+        FROM ${index}
+        CROSS JOIN orchestration_v2_projection_messages AS messages
+          ON messages.rowid = ${index}.rowid
+        WHERE ${index} MATCH ${match}
+        ${
+          includeSearchTextLinks
+            ? sql`
+                UNION
+                SELECT messages.thread_id
+                FROM orchestration_v2_projection_messages AS messages
+                WHERE ${linkHoldsWord}
+              `
+            : sql``
+        }
+      )`
+    : sql`EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = ${sql.literal(threadId)}
+          AND (
+            +messages.rowid IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ${match})
+            ${includeSearchTextLinks ? sql`OR (${linkHoldsWord})` : sql``}
+          )
+      )`;
+};
+
+/** The threads that hold every word, wherever each one is, latest first. */
 const wordsApartThreadsQuery = (
   sql: SqlClient.SqlClient,
   input: typeof WordsApartRequest.Encoded,
 ) => sql`
+  ${
+    input.words.some(({ subagents }) => subagents !== null)
+      ? sql`WITH RECURSIVE ${subagentParents(sql, subagentThreadsQuery(sql))}`
+      : sql``
+  }
   ${visibleThreadsQuery(sql, input)}
     AND ${sql.and(
-      input.words.map(({ table, match, hits, word, includeSearchTextLinks }) => {
-        const index = sql.literal(table);
-        const searchTextLinkThreads = includeSearchTextLinks
-          ? sql`
-              UNION
-              SELECT messages.thread_id
-              FROM orchestration_v2_projection_messages AS messages
-              WHERE messages.search_text IS NOT NULL
-                AND messages.payload_json LIKE '%](http%'
-                AND instr(lower(json_extract(messages.payload_json, '$.text')), ${word}) > 0
-            `
-          : sql``;
-        const searchTextLinkExists = includeSearchTextLinks
-          ? sql`OR (
-                messages.search_text IS NOT NULL
-                AND messages.payload_json LIKE '%](http%'
-                AND instr(lower(json_extract(messages.payload_json, '$.text')), ${word}) > 0
-              )`
-          : sql``;
-        // A rare word's few messages name its threads. For a common one, the thread's own
-        // index is checked instead: reading a row per hit is slow when they are not cached.
-        // The + keeps SQLite on that index rather than looking up each hit's row.
-        return hits <= HIT_THREAD_PROBE_LIMIT
-          ? sql`threads.thread_id IN (
-              SELECT messages.thread_id
-              FROM ${index}
-              CROSS JOIN orchestration_v2_projection_messages AS messages
-                ON messages.rowid = ${index}.rowid
-              WHERE ${index} MATCH ${match}
-              ${searchTextLinkThreads}
-            )`
-          : sql`EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_messages AS messages
-              WHERE messages.thread_id = threads.thread_id
-                AND (
-                  +messages.rowid IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ${match})
-                  ${searchTextLinkExists}
-                )
-            )`;
-      }),
+      input.words.map(
+        (word) => sql`(
+          ${hasMessageWithWord(sql, "threads.thread_id", word.own, word)}
+          OR threads.thread_id IN (SELECT value FROM json_each(${word.titledThreadIds}))
+          ${
+            word.subagents === null
+              ? sql``
+              : sql`OR threads.thread_id IN (
+                  SELECT subagent_parents.parent_id FROM subagent_parents
+                  WHERE ${hasMessageWithWord(sql, "subagent_parents.thread_id", word.subagents, word)}
+                )`
+          }
+        )`,
+      ),
     )}
   ORDER BY threads.updated_at DESC
   LIMIT ${input.limit}
@@ -699,23 +756,9 @@ export const searchTextHttpLinkRowsQuery = (
     excludedThreadIds,
     onlyThreadIds,
   });
-  const subagentThreads = sql`
-    SELECT
-      threads.thread_id,
-      json_extract(threads.payload_json, '$.lineage.parentThreadId') AS parent_id
-    FROM orchestration_v2_projection_threads AS threads
-    WHERE ${searchableSubagentThreadCondition(sql, "threads")}
-  `;
   const eligible = isSubagents
     ? sql`
-        subagent_parents(thread_id, parent_id) AS (
-          ${subagentThreads}
-          UNION
-          SELECT subagent_parents.thread_id, parents.parent_id
-          FROM subagent_parents
-          INNER JOIN (${subagentThreads}) AS parents
-            ON parents.thread_id = subagent_parents.parent_id
-        ),
+        ${subagentParents(sql, subagentThreadsQuery(sql))},
         eligible AS MATERIALIZED (
           SELECT subagent_parents.thread_id, listed.project_id, listed.thread_id AS listed_id
           FROM subagent_parents
@@ -789,13 +832,6 @@ export const messageHitsQuery = (
     excludedThreadIds,
     onlyThreadIds,
   });
-  const subagentThreads = sql`
-    SELECT
-      threads.thread_id,
-      json_extract(threads.payload_json, '$.lineage.parentThreadId') AS parent_id
-    FROM orchestration_v2_projection_threads AS threads
-    WHERE ${searchableSubagentThreadCondition(sql, "threads")}
-  `;
   const threadsWithHits = (threads: typeof visibleThreads) =>
     indexMatch === null
       ? threads
@@ -817,16 +853,7 @@ export const messageHitsQuery = (
         `;
   const eligible = isSubagents
     ? sql`
-        -- Up from each subagent to the first thread that is not one. UNION drops repeats, so a
-        -- lineage that loops still ends.
-        subagent_parents(thread_id, parent_id) AS (
-          ${threadsWithHits(subagentThreads)}
-          UNION
-          SELECT subagent_parents.thread_id, parents.parent_id
-          FROM subagent_parents
-          INNER JOIN (${subagentThreads}) AS parents
-            ON parents.thread_id = subagent_parents.parent_id
-        ),
+        ${subagentParents(sql, threadsWithHits(subagentThreadsQuery(sql)))},
         eligible AS MATERIALIZED (
           SELECT subagent_parents.thread_id, listed.project_id, listed.thread_id AS listed_id
           FROM subagent_parents
@@ -964,8 +991,7 @@ const resolveLinkFindQuery = (
   const target =
     direct ??
     withLinks.httpLinks.find((link) => {
-      const rawSpan = withLinks.text.slice(link.start, link.end);
-      const span = rawSpan.includes("/hooks/") ? withoutWebhookUrlToken(rawSpan) : rawSpan;
+      const span = withoutWebhookUrlToken(withLinks.text.slice(link.start, link.end));
       return webUrlMatchers.some((matches) => matches(span) !== null);
     });
   if (!target) return undefined;
@@ -975,11 +1001,13 @@ const resolveLinkFindQuery = (
 
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
-  /** The subagent of `threadId` that wrote the matching message. */
+  /** The subagent of `threadId` that wrote the matching message or ran the matching command. */
   readonly subagentThreadId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
+  /** The matching command's own item. */
+  readonly turnItemId?: TurnItemId;
   readonly snippet?: string;
   readonly messageCreatedAt?: string | null;
   readonly archived?: boolean;
@@ -997,7 +1025,10 @@ export class ThreadSearch extends Context.Service<
     /** Message text matches, for clients that rank their own thread list. */
     readonly search: (
       input: OrchestrationSearchThreadsInput &
-        Pick<OrchestrationV2SearchThreadsInput, "projectIds" | "expanded" | "includeSubagents"> & {
+        Pick<
+          OrchestrationV2SearchThreadsInput,
+          "projectIds" | "expanded" | "includeSubagents" | "includeCommands"
+        > & {
           readonly archived?: boolean | undefined;
         },
     ) => Effect.Effect<OrchestrationSearchThreadsResult, ThreadSearchError>;
@@ -1339,6 +1370,8 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const collectCommands = makeCommandSearch(sql, read);
+
   const indexNames = (tables: ReturnType<typeof messageIndexTables>) =>
     sql<{ readonly name: string }>`
       SELECT name FROM sqlite_master
@@ -1458,7 +1491,7 @@ export const make = Effect.gen(function* () {
       // tokens are withheld before matching, so a snippet cut inside the URL has none.
       // search_text is already the readable text; streaming rows have none yet.
       const readable = row.hasSearchText === 1 ? row.text : plainSearchText(row.text);
-      const text = readable.includes("/hooks/") ? withoutWebhookUrlToken(readable) : readable;
+      const text = withoutWebhookUrlToken(readable);
       const match = matchMessage(text);
       if (match !== null) {
         recordHit(row, text, match, undefined);
@@ -1469,9 +1502,7 @@ export const make = Effect.gen(function* () {
       }
       const withLinks = plainSearchTextWithHttpLinks(row.text);
       if (withLinks.httpLinks.length === 0) return;
-      const sanitized = withLinks.text.includes("/hooks/")
-        ? withoutWebhookUrlToken(withLinks.text)
-        : withLinks.text;
+      const sanitized = withoutWebhookUrlToken(withLinks.text);
       const linkMatch = matchMessage(sanitized);
       if (linkMatch === null) return;
       const findQuery = resolveLinkFindQuery(
@@ -1515,16 +1546,53 @@ export const make = Effect.gen(function* () {
     return { best, hasMore: next !== null };
   });
 
+  const visibleTitles = SqlSchema.findAll({
+    Request: Schema.Struct({
+      projectIds: Schema.NullOr(TokenList),
+      excludedThreadIds: TokenList,
+      archived: Schema.Boolean,
+    }),
+    Result: Schema.Struct({ threadId: ThreadId, title: Schema.String }),
+    execute: (request) => sql`
+      SELECT threads.thread_id AS "threadId", threads.title
+      FROM (${visibleThreadsQuery(sql, request)}) AS listed
+      INNER JOIN orchestration_v2_projection_threads AS threads
+        ON threads.thread_id = listed.thread_id
+    `,
+  });
+
+  /** The word in one message index, or null without an index that finds it. */
+  const wordInIndex = Effect.fn("ThreadSearch.wordInIndex")(function* (
+    word: string,
+    tables: ReturnType<typeof messageIndexTables>,
+  ) {
+    const indexes = yield* indexNames(tables);
+    const search = buildMessageSearch(word, indexes.has(tables.trigram), indexes.has(tables.cjk));
+    const match = search?.match ?? search?.cjkMatch ?? null;
+    if (search === null || match === null) return null;
+    const table = search.match === null ? tables.cjk : tables.trigram;
+    const [counted] = yield* sql<{ readonly hits: number }>`
+      SELECT count(*) AS hits FROM (
+        SELECT 1 FROM ${sql.literal(table)}
+        WHERE ${sql.literal(table)} MATCH ${match}
+        LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+      )
+    `;
+    return { table, match, hits: counted?.hits ?? 0 };
+  });
+
   /**
-   * The threads that hold every word of the query, but in different messages. Each shows its hit
-   * for the rarest word, which says the most about the thread. Words too short to search on their
-   * own are ignored: nearly every thread holds them somewhere.
+   * The threads that hold every word of the query, but not in one message: in several, in the
+   * title, or in a subagent's messages. Each shows its hit for the rarest word that is not in the
+   * title, which says the most about the thread. Words too short to search on their own are
+   * ignored: nearly every thread holds them somewhere.
    */
   const collectWordsApart = Effect.fn("ThreadSearch.collectWordsApart")(function* (input: {
     readonly query: string;
     readonly projectIds: ReadonlyArray<ProjectId> | null;
     readonly excludedThreadIds: ReadonlyArray<ThreadId>;
     readonly archived: boolean;
+    readonly includeSubagents: boolean;
     readonly limit: number;
   }) {
     const none = { best: new Map<ThreadId, MessageHit>(), hasMore: false };
@@ -1532,30 +1600,23 @@ export const make = Effect.gen(function* () {
     const typed = [...new Set(long)];
     if (exact || typed.length < 2) return none;
     const webUrlTokens = queryWebUrlTokens(input.query);
-    const tables = messageIndexTables(input);
     const candidates = yield* read(
       Effect.gen(function* () {
-        const indexes = yield* indexNames(tables);
-        const words: (typeof IndexedWord.Type)[] = [];
+        const titles = yield* visibleTitles(input);
+        const words: Array<typeof SearchedWord.Type & { readonly hits: number }> = [];
         for (const word of typed) {
-          const search = buildMessageSearch(
-            word,
-            indexes.has(tables.trigram),
-            indexes.has(tables.cjk),
-          );
-          const match = search?.match ?? search?.cjkMatch ?? null;
+          const own = yield* wordInIndex(word, messageIndexTables(input));
           // Without an index, each word would scan every message.
-          if (search === null || match === null) return null;
+          if (own === null) return null;
+          const subagents = input.includeSubagents
+            ? yield* wordInIndex(word, messageIndexTables({ subagents: true }))
+            : null;
+          const matchTitle = messageMatcher(word);
+          const titledThreadIds = titles.flatMap(({ threadId, title }) =>
+            matchTitle(title) === null ? [] : [threadId],
+          );
           const includeSearchTextLinks = webUrlTokens.has(word);
-          const table = search.match === null ? tables.cjk : tables.trigram;
-          const [counted] = yield* sql<{ readonly hits: number }>`
-            SELECT count(*) AS hits FROM (
-              SELECT 1 FROM ${sql.literal(table)}
-              WHERE ${sql.literal(table)} MATCH ${match}
-              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
-            )
-          `;
-          let hits = counted?.hits ?? 0;
+          let hits = own.hits + (subagents?.hits ?? 0) + titledThreadIds.length;
           if (includeSearchTextLinks) {
             const [linkCounted] = yield* sql<{ readonly hits: number }>`
               SELECT count(*) AS hits FROM (
@@ -1568,46 +1629,57 @@ export const make = Effect.gen(function* () {
             `;
             hits += linkCounted?.hits ?? 0;
           }
-          words.push({
-            word,
-            table,
-            match,
-            hits,
-            ...(includeSearchTextLinks ? { includeSearchTextLinks: true } : {}),
-          });
+          if (hits === 0) return null;
+          words.push({ word, own, subagents, titledThreadIds, includeSearchTextLinks, hits });
         }
         words.sort((left, right) => left.hits - right.hits);
-        if (words[0]!.hits === 0) return null;
-        const threads = yield* wordsApartThreads({ ...input, words, limit: input.limit + 1 });
+        // A title with every word has no hit here, as its title match lists the thread. Many of
+        // them would use up the limit.
+        const inTitle = words.reduce<ReadonlyArray<ThreadId>>(
+          (threadIds, { titledThreadIds }) => {
+            const titled = new Set(titledThreadIds);
+            return threadIds.filter((threadId) => titled.has(threadId));
+          },
+          titles.map(({ threadId }) => threadId),
+        );
+        const threads = yield* wordsApartThreads({
+          ...input,
+          excludedThreadIds: [...input.excludedThreadIds, ...inTitle],
+          words,
+          limit: input.limit + 1,
+        });
         return { words, threadIds: threads.map((thread) => thread.thread_id) };
       }),
     );
     if (candidates === null) return none;
     let { threadIds } = candidates;
     let hasMore = threadIds.length > input.limit;
-    let shown: ReadonlyMap<ThreadId, MessageHit> | undefined;
+    const best = new Map<ThreadId, MessageHit>();
     // The index also holds a word inside another one, or in a message no one can reach, so each
     // word is matched as a search for it alone would be.
-    for (const { word, includeSearchTextLinks } of candidates.words) {
-      if (threadIds.length === 0) break;
-      const found = yield* collectHits({
-        ...input,
-        query: word,
-        onlyThreadIds: threadIds,
-        subagents: false,
-        expanded: true,
-        allowHttpLinkDestinations: includeSearchTextLinks === true,
-      });
-      shown ??= found.best;
-      hasMore ||= found.hasMore && found.best.size < threadIds.length;
-      threadIds = threadIds.filter((threadId) => found.best.has(threadId));
+    for (const { word, titledThreadIds, subagents, includeSearchTextLinks } of candidates.words) {
+      const titled = new Set<string>(titledThreadIds);
+      let missing = threadIds.filter((threadId) => !titled.has(threadId));
+      for (const inSubagents of subagents === null ? [false] : [false, true]) {
+        if (missing.length === 0) break;
+        const found = yield* collectHits({
+          ...input,
+          query: word,
+          onlyThreadIds: missing,
+          subagents: inSubagents,
+          expanded: true,
+          allowHttpLinkDestinations: includeSearchTextLinks,
+        });
+        for (const [threadId, hit] of found.best) {
+          if (!best.has(threadId)) best.set(threadId, { ...hit, quality: WORDS_APART_QUALITY });
+        }
+        missing = missing.filter((threadId) => !found.best.has(threadId));
+        hasMore ||= found.hasMore && missing.length > 0;
+      }
+      const without = new Set(missing);
+      threadIds = threadIds.filter((threadId) => !without.has(threadId));
+      for (const threadId of missing) best.delete(threadId);
     }
-    const best = new Map(
-      threadIds.map((threadId): [ThreadId, MessageHit] => [
-        threadId,
-        { ...shown!.get(threadId)!, quality: WORDS_APART_QUALITY },
-      ]),
-    );
     return { best, hasMore };
   });
 
@@ -1623,6 +1695,7 @@ export const make = Effect.gen(function* () {
       readonly archived?: boolean | undefined;
       readonly expanded?: boolean | undefined;
       readonly includeSubagents?: boolean | undefined;
+      readonly includeCommands?: boolean | undefined;
     },
   ) {
     const expanded = input.expanded === true;
@@ -1636,7 +1709,7 @@ export const make = Effect.gen(function* () {
     };
     const excludedThreadIds = [...(input.excludedThreadIds ?? [])];
     const own = yield* collectHits({ ...scope, excludedThreadIds, subagents: false });
-    const { best } = own;
+    const best = new Map<ThreadId, MessageHit | CommandHit>(own.best);
     let { hasMore } = own;
     // Opening a thread shows its own messages, so subagents only add the threads those miss.
     if (input.includeSubagents === true && best.size <= limit) {
@@ -1651,10 +1724,24 @@ export const make = Effect.gen(function* () {
     if (best.size <= limit) {
       const apart = yield* collectWordsApart({
         ...scope,
+        includeSubagents: input.includeSubagents === true,
         excludedThreadIds: [...excludedThreadIds, ...best.keys()],
       });
       for (const [threadId, hit] of apart.best) best.set(threadId, hit);
       hasMore ||= apart.hasMore;
+    }
+    if (input.includeCommands === true && best.size <= limit) {
+      const commands = yield* collectCommands({
+        query: input.query,
+        limit,
+        listedThreads: visibleThreadsQuery(sql, {
+          archived: scope.archived,
+          projectIds: input.projectIds === null ? null : encodeTokenList(input.projectIds),
+          excludedThreadIds: encodeTokenList([...excludedThreadIds, ...best.keys()]),
+        }),
+      });
+      for (const [threadId, hit] of commands.best) best.set(threadId, hit);
+      hasMore ||= commands.hasMore;
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
@@ -1699,7 +1786,9 @@ export const make = Effect.gen(function* () {
         hits,
         threadId: row.threadId,
         ...(row.subagentThreadId === null ? {} : { subagentThreadId: row.subagentThreadId }),
-        messageId: row.messageId,
+        ...(row.messageId === null ? {} : { messageId: row.messageId }),
+        ...("turnItemId" in row ? { turnItemId: row.turnItemId } : {}),
+        ...("runId" in row && row.runId !== null ? { runId: row.runId } : {}),
         projectId: row.projectId,
         source: row.source,
         snippet: buildSearchSnippet(text, offset),
@@ -1866,6 +1955,7 @@ export const make = Effect.gen(function* () {
       excludedThreadIds: shown,
       picks: false,
       includeSubagents: true,
+      includeCommands: true,
     });
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
@@ -1915,6 +2005,7 @@ export const make = Effect.gen(function* () {
         picks: false,
         archived: true,
         includeSubagents: true,
+        includeCommands: true,
       });
     const archivedMessageHits: ThreadSearchHit[] = archivedMessageMatches
       .filter((match) => archivedTitleById.has(match.threadId))

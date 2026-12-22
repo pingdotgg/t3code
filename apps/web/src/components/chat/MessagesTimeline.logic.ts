@@ -50,6 +50,7 @@ import {
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  workGroupId,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -775,8 +776,16 @@ export interface StableMessagesTimelineRowsState {
   result: MessagesTimelineRow[];
 }
 
-function workGroupId(timelineEntryId: string): string {
-  return `work-group:${timelineEntryId}`;
+/** The row an entry shows in, or -1 while a closed fold or group hides it. */
+export function timelineEntryRowIndex(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  entryId: string,
+): number {
+  return rows.findIndex(
+    (row) =>
+      row.id === entryId ||
+      (row.kind === "work" && row.groupedEntries.some((entry) => entry.id === entryId)),
+  );
 }
 
 function expandedWorkGroupRow(
@@ -2279,7 +2288,10 @@ export function deriveMessagesTimelineRows(
   const activeWorkRow =
     activeWorkAnchor && latestVisibleToolEntry && !latestToolFailed
       ? (() => {
-          const groupId = workGroupId(activeWorkAnchor.id);
+          const groupId = workGroupId(
+            [activeWorkAnchor, ...activeToolEntries],
+            input.expandedWorkGroupIds,
+          );
           return {
             kind: "work-live" as const,
             id: latestToolKeepsActivityLive
@@ -2628,9 +2640,12 @@ export function deriveMessagesTimelineRows(
         ),
       );
       if (visibleGroupedEntries.length > 0) {
+        const groupId = workGroupId(
+          [timelineEntry, ...visibleGroupedEntries],
+          input.expandedWorkGroupIds,
+        );
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
         if (activeInProgressToolEntries.length > 0) {
-          const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
           const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
           nextRows.push({
@@ -2668,7 +2683,6 @@ export function deriveMessagesTimelineRows(
             ...(displayLabel === undefined ? {} : { displayLabel }),
           });
         } else {
-          const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
           const summaryKind = toolGroupSummaryKind(visibleGroupedEntries);
           const primarySourceEntry = visibleGroupedEntries.find(
@@ -2717,13 +2731,7 @@ export function deriveMessagesTimelineRows(
             );
           }
         }
-        nextRows.push(
-          ...viewedImagesRows(
-            workGroupId(timelineEntry.id),
-            timelineEntry.createdAt,
-            visibleGroupedEntries,
-          ),
-        );
+        nextRows.push(...viewedImagesRows(groupId, timelineEntry.createdAt, visibleGroupedEntries));
       }
       index = cursor - 1;
       continue;
@@ -2955,7 +2963,10 @@ export function deriveMessagesTimelineRows(
   ) {
     const failedGroupAnchor = latestToolFailed ? activeWorkAnchor : undefined;
     if (failedGroupAnchor) {
-      const groupId = workGroupId(failedGroupAnchor.id);
+      const groupId = workGroupId(
+        [failedGroupAnchor, ...activeToolEntries],
+        input.expandedWorkGroupIds,
+      );
       const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
       const groupedEntries = visibleActiveToolEntries.map((entry) => entry.entry);
       nextRows.push({

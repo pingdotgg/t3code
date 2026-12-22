@@ -58,7 +58,7 @@ import {
 import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
-import { requestThreadMessageJump } from "../threads/threadMessageJump";
+import { requestThreadSearchMatchJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useCanMoveThreadWorkspace } from "../threads/useThreadWorkspace";
@@ -756,12 +756,7 @@ export function CommandPalette(props: {
     // A message result opens the thread at that message.
     const match = item.fromMessages ? contentMatchByKey.get(item.key) : undefined;
     const target = match ? threadSearchMatchThread(match) : undefined;
-    if (match?.messageId && target) {
-      requestThreadMessageJump(
-        scopedThreadKey(target.environmentId, target.threadId),
-        match.messageId,
-      );
-    }
+    if (match) requestThreadSearchMatchJump(match);
     // A pick sends its open with the query, always, so the server records it;
     // the thread screen then skips its own open. The open thread is no pick.
     if (thread && !item.secondary) threadOpens.claim(thread.environmentId, thread.id, Date.now());

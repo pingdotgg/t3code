@@ -3,13 +3,16 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type ServerProvider,
   IssueTrackerKind,
   type ThreadIssueLink,
@@ -30,9 +33,11 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import { makeMcpTestBaseLayer } from "../../testkit/McpToolkitSupport.ts";
+import { turnItemUpdatedEvent } from "../../testkit/PersistenceFixtures.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadSearch from "./ThreadSearch.ts";
+import { fillCommandSearch, resetCommandSearch } from "./commandSearchIndex.ts";
 import { plainSearchText, readableSearchText, rebuildMessageSearch } from "./messageSearchIndex.ts";
 import { resolveSearchThreadInput } from "../ws.ts";
 
@@ -193,6 +198,67 @@ const message = (
     updatedAt: at(options.minute ?? 1),
   },
 });
+
+const run = (
+  threadId: ThreadId,
+  runId: RunId,
+  status: OrchestrationV2Run["status"],
+): OrchestrationV2DomainEvent => ({
+  id: EventId.make(`run:${runId}`),
+  type: "run.created",
+  threadId,
+  runId,
+  occurredAt: at(0),
+  payload: {
+    id: runId,
+    threadId,
+    ordinal: 1,
+    providerInstanceId,
+    modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+    providerThreadId: null,
+    userMessageId: MessageId.make(`message:${runId}`),
+    rootNodeId: NodeId.make(`node:${runId}`),
+    activeAttemptId: null,
+    status,
+    requestedAt: at(0),
+    startedAt: at(0),
+    completedAt: at(1),
+    checkpointId: null,
+    contextHandoffId: null,
+  },
+});
+
+const turnItemBase = (threadId: ThreadId, id: string, ordinal: number, runId: RunId | null) => ({
+  id: TurnItemId.make(id),
+  threadId,
+  runId,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal,
+  title: null,
+  startedAt: at(ordinal),
+  completedAt: at(ordinal),
+  updatedAt: at(ordinal),
+});
+
+const command = (
+  threadId: ThreadId,
+  id: string,
+  ordinal: number,
+  input: string,
+  options: { readonly status?: "running" | "failed"; readonly runId?: RunId } = {},
+): OrchestrationV2DomainEvent => {
+  const status = options.status ?? "completed";
+  return turnItemUpdatedEvent(`item:${id}:${status}:${input}`, {
+    ...turnItemBase(threadId, id, ordinal, options.runId ?? null),
+    status,
+    type: "command_execution",
+    input,
+  });
+};
 
 const olderSettledIds = (
   search: ThreadSearch.ThreadSearch["Service"],
@@ -1627,13 +1693,21 @@ it.layer(layerTest)("ThreadSearch words apart", (it) => {
           message(id("elsewhere"), "elsewhere-2", "assistant", "The lighthouse."),
           message(id("archived"), "archived-1", "assistant", "A sandpiper."),
           message(id("archived"), "archived-2", "assistant", "The lighthouse."),
+          thread(id("titled"), project, { title: "Curlew survey" }),
+          message(id("titled"), "titled-1", "assistant", "The harbour is quiet."),
+          thread(id("named"), project, { title: "Curlew harbour" }),
+          message(id("named"), "named-1", "assistant", "Nothing yet."),
+          thread(id("lead"), project),
+          message(id("lead"), "lead-1", "assistant", "Asked for a curlew count."),
+          thread(id("lead-child"), project, { subagentOf: id("lead") }),
+          message(id("lead-child"), "lead-child-1", "assistant", "The harbour has three."),
         ],
         projections.apply,
         { discard: true },
       );
-      const found = (query: string, archived = false) =>
+      const found = (query: string, archived = false, includeSubagents = false) =>
         search
-          .search({ query, archived, projectIds: [project] })
+          .search({ query, archived, includeSubagents, projectIds: [project] })
           .pipe(
             Effect.map(({ matches }) =>
               matches.map((match): ReadonlyArray<string | undefined> => [
@@ -1656,6 +1730,151 @@ it.layer(layerTest)("ThreadSearch words apart", (it) => {
       assert.deepEqual(yield* found("sandpiper 检查"), [[id("apart"), "apart-3"]]);
       assert.deepEqual(yield* found('"sandpiper lighthouse"'), []);
       assert.deepEqual(yield* found("sandpiper turnstone"), []);
+      // The title or a subagent can hold a word too. A title with every word lists its thread
+      // without a message.
+      assert.deepEqual(yield* found("harbour curlew"), [[id("titled"), "titled-1"]]);
+      // Nor does such a title use up the limit.
+      const one = yield* search.search({
+        query: "harbour curlew",
+        projectIds: [project],
+        limit: 1,
+      });
+      assert.deepEqual([one.matches[0]?.threadId, one.hasMore], [id("titled"), undefined]);
+      assert.deepEqual(yield* found("harbour curlew", false, true), [
+        [id("titled"), "titled-1"],
+        [id("lead"), "lead-child-1"],
+      ]);
+    }),
+  );
+});
+
+it.layer(layerTest)("ThreadSearch commands", (it) => {
+  it.effect("finds threads by the commands their agents ran", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:commands");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:${name}`);
+      const rolledBack = RunId.make("run:rolled-back");
+      yield* Effect.forEach(
+        [
+          thread(id("ran"), project),
+          thread(id("said"), project),
+          thread(id("delegated"), project),
+          thread(id("delegated-child"), project, { subagentOf: id("delegated") }),
+          thread(id("undone"), project),
+          thread(id("archived"), project, { archivedAt: at(5) }),
+          run(id("undone"), rolledBack, "rolled_back"),
+          message(id("said"), "said-1", "assistant", "Run wrangler deploy next."),
+          turnItemUpdatedEvent("item:ran-ask", {
+            ...turnItemBase(id("ran"), "ran-ask-item", 1, null),
+            status: "completed",
+            type: "user_message",
+            messageId: MessageId.make("ran-ask"),
+            inputIntent: "turn_start",
+            createdBy: "user",
+            creationSource: "web",
+            text: "Please ship it.",
+            attachments: [],
+          }),
+          command(id("ran"), "ran-1", 2, "npx wrangler deploy --env staging"),
+          command(id("ran"), "ran-2", 3, "wrangler tail && echo deployed"),
+          command(id("delegated-child"), "child-1", 1, "wrangler deploy"),
+          command(id("undone"), "undone-1", 1, "wrangler deploy", { runId: rolledBack }),
+          command(id("archived"), "archived-1", 1, "wrangler deploy"),
+          command(id("ran"), "ran-running", 4, "sleep 90210", { status: "running" }),
+          command(id("ran"), "ran-setup", 5, "Preparing workspace"),
+          command(id("ran"), "ran-camel", 6, "vp test run ThreadSearch.test.ts"),
+          command(id("ran"), "ran-camels", 7, "wc -l MessagesTimeline.tsx useThreadFind.ts"),
+          command(id("ran"), "ran-camel-end", 8, "rg -n foo ProjectionStore commandSearch.ts"),
+          command(id("ran"), "ran-short", 9, "gh pr view 12"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const found = (query: string, archived = false) =>
+        search
+          .search({ query, archived, includeSubagents: true, includeCommands: true })
+          .pipe(
+            Effect.map(({ matches }) =>
+              matches.map((match): ReadonlyArray<string | undefined> => [
+                match.threadId,
+                match.subagentThreadId,
+                match.turnItemId ?? match.messageId,
+              ]),
+            ),
+          );
+      const said = [id("said"), undefined, "said-1"];
+      const ran = [id("ran"), undefined, "ran-1"];
+      const delegated = [id("delegated"), id("delegated-child"), "child-1"];
+
+      // A message match ranks above every command.
+      assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran, delegated]);
+      assert.deepEqual(yield* found("wrangler deploy", true), [
+        [id("archived"), undefined, "archived-1"],
+      ]);
+      const [hit] = (yield* search.search({ query: "env staging", includeCommands: true })).matches;
+      assert.deepInclude(hit, {
+        source: "command",
+        messageId: MessageId.make("ran-ask"),
+        snippet: "npx wrangler deploy --env staging",
+      });
+      // Words inside a name are found, and a command is only found once it has finished.
+      assert.deepEqual(yield* found("search.test"), [[id("ran"), undefined, "ran-camel"]]);
+      for (const [query, item] of [
+        ['"Timeline.tsx useThreadFind"', "ran-camels"],
+        ['"store commandSearch"', "ran-camel-end"],
+        ['"search.test.ts"', "ran-camel"],
+        ["gh pr", "ran-short"],
+        ['"gh pr"', "ran-short"],
+      ] as const)
+        assert.deepEqual(yield* found(query), [[id("ran"), undefined, item]], query);
+      assert.deepEqual(yield* found('"sages useThreadFind"'), []);
+      assert.deepEqual(yield* found("-- ."), []);
+      assert.deepEqual(yield* found("90210"), []);
+      yield* projections.apply(command(id("ran"), "ran-running", 4, "sleep 90210"));
+      assert.deepEqual(yield* found("90210"), [[id("ran"), undefined, "ran-running"]]);
+      // A finished command can be written again: with another outcome, reworded, or running again.
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90210", { status: "failed" }),
+      );
+      assert.deepEqual(yield* found("90210"), [[id("ran"), undefined, "ran-running"]]);
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90211", { status: "failed" }),
+      );
+      assert.deepEqual(yield* found("90210"), []);
+      assert.deepEqual(yield* found("90211"), [[id("ran"), undefined, "ran-running"]]);
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90211", { status: "running" }),
+      );
+      assert.deepEqual(yield* found("90211"), []);
+      assert.deepEqual(yield* found("preparing workspace"), []);
+      // Clients that do not ask get no source they cannot read.
+      assert.deepEqual(
+        (yield* search.search({ query: "wrangler deploy", includeSubagents: true })).matches.map(
+          (match) => match.source,
+        ),
+        ["assistant"],
+      );
+
+      // After a reset the fill finds the same commands, and a second one starts where a stopped
+      // one left off.
+      yield* resetCommandSearch(sql);
+      assert.deepEqual(yield* found("wrangler deploy"), [said]);
+      let batches = 0;
+      yield* fillCommandSearch(
+        sql,
+        Effect.suspend(() => (++batches === 3 ? Effect.interrupt : Effect.void)),
+      ).pipe(Effect.exit);
+      const rest = yield* fillCommandSearch(sql, Effect.void);
+      assert.isAbove(rest, 0);
+      assert.isBelow(rest, 11);
+      assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran, delegated]);
+      yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'child-1'`;
+      assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran]);
+      assert.deepEqual(yield* found("preparing workspace"), []);
     }),
   );
 });

@@ -63,7 +63,7 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
-import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { openThreadSearchMatch } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
   type EnvironmentThreadShell,
@@ -1937,7 +1937,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const selectThreadSearchResult = (thread: EnvironmentThreadShell, isArchived = false) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    // A row listed for a message match opens find on it, as the palette does.
+    // A row listed for a message or a command opens there, as the palette does.
     const match = (isArchived ? archivedSearchMatchByKey : threadSearchMatchByKey).get(
       threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
     );
@@ -1946,7 +1946,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : scopeThreadRef(thread.environmentId, thread.id);
     const query = threadSearch.query;
     navigateToThread(ref);
-    if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
+    if (match) openThreadSearchMatch(scopedThreadKey(ref), match, query);
   };
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;

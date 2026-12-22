@@ -85,6 +85,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly gapSeamItemId?: string;
   readonly throughStart?: boolean;
   readonly runId?: RunId | null;
+  readonly commands?: boolean;
 };
 
 export function createThreadEnvironmentAtoms<R, E>(
@@ -158,6 +159,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         detach: input.detach,
         gapSeamItemId: input.gapSeamItemId,
         runId: input.runId,
+        commands: input.commands,
         throughStart: input.throughStart,
       },
     );

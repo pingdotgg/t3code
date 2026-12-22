@@ -1,6 +1,9 @@
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchAuthor,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 
 import { useGT } from "gt-react-native";
 
@@ -15,8 +18,7 @@ export function ThreadSearchMatchExcerpt(props: {
   readonly sidebar?: boolean;
 }) {
   const gt = useGT();
-  const isSubagent = props.match.subagentThreadId !== undefined;
-  const isUser = props.match.source === "user" && !isSubagent;
+  const author = threadSearchMatchAuthor(props.match);
   const parts = splitSearchText(
     props.match.snippet,
     findSearchTokenRanges(props.match.snippet, props.query),
@@ -38,18 +40,20 @@ export function ThreadSearchMatchExcerpt(props: {
           props.compact ? "text-sm font-t3-medium" : "text-xs font-t3-medium",
           props.selected
             ? "text-thread-selected-foreground"
-            : isUser
+            : author === "user"
               ? props.sidebar
                 ? "text-drawer-foreground-muted"
                 : "text-foreground-secondary"
               : "text-adaptive-emerald-600-400",
         )}
       >
-        {isSubagent
-          ? gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`
-          : isUser
-            ? gt({ context: "label before a search snippet the user wrote" })`You:`
-            : gt({ context: "label before a search snippet the agent wrote" })`Agent:`}{" "}
+        {author === "command"
+          ? gt({ context: "label before a search snippet of a command an agent ran" })`Command:`
+          : author === "subagent"
+            ? gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`
+            : author === "user"
+              ? gt({ context: "label before a search snippet the user wrote" })`You:`
+              : gt({ context: "label before a search snippet the agent wrote" })`Agent:`}{" "}
       </Text>
       {textDirectionIsolate(props.match.snippet)}
       {parts.map((part) => (

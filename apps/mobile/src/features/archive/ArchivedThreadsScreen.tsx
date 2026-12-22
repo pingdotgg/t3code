@@ -17,7 +17,10 @@ import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
+import {
+  threadSearchMatchAuthor,
+  type EnvironmentThreadSearchMatch,
+} from "@t3tools/client-runtime/state/thread-search";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
@@ -193,6 +196,7 @@ function ArchivedThreadRow(props: {
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
+  const matchAuthor = props.messageMatch && threadSearchMatchAuthor(props.messageMatch);
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -231,9 +235,11 @@ function ArchivedThreadRow(props: {
         </View>
         {props.messageMatch ? (
           <Text className="min-w-0 text-xs text-foreground-muted" numberOfLines={2}>
-            {props.messageMatch.subagentThreadId === undefined
-              ? null
-              : `${gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`} `}
+            {matchAuthor === "command"
+              ? `${gt({ context: "label before a search snippet of a command an agent ran" })`Command:`} `
+              : matchAuthor === "subagent"
+                ? `${gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`} `
+                : null}
             {props.messageMatch.snippet}
           </Text>
         ) : null}

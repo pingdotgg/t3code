@@ -38,6 +38,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { workGroupId } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
@@ -111,6 +112,7 @@ import {
   resolveTimelineMinimapVisibleRange,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineEntryRowIndex,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -118,7 +120,7 @@ import {
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
 import { type ThreadFindMatch } from "./threadFind";
-import { useThreadFindNavigation } from "./useThreadFindNavigation";
+import { FIND_MATCH_VIEW_MARGIN, useThreadFindNavigation } from "./useThreadFindNavigation";
 import { TooltipProvider, TooltipScrollDismissArea } from "../ui/tooltip";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { useOpenPrLink } from "~/lib/openPullRequestLink";
@@ -172,6 +174,7 @@ import {
   type TimelineListOpening,
   type TimelineViewport,
 } from "./timelineViewport";
+import { finishThreadLanding } from "./threadFindStore";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
@@ -255,7 +258,8 @@ export interface MessagesTimelineHistoryControls {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly onLoadEarlier: (throughEntryId?: string, runId?: RunId | null) => void;
+  /** Loads the page above, or the ones that hold the match. */
+  readonly onLoadEarlier: (match?: ThreadFindMatch) => void;
   readonly gaps?: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap?: (seamItemId: string) => Promise<unknown>;
 }
@@ -794,6 +798,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const activeFindRowIndex = activeFindMatch
+    ? timelineEntryRowIndex(rows, activeFindMatch.entryId)
+    : -1;
+  // A command a search opened can be in a closed group, which opens under the command's own id.
+  if (
+    activeFindMatch &&
+    activeFindRowIndex === -1 &&
+    timelineEntries.some((entry) => entry.kind === "work" && entry.id === activeFindMatch.entryId)
+  ) {
+    const groupId = workGroupId([{ id: activeFindMatch.entryId }]);
+    if (!paintedExpandedWorkGroupIds.has(groupId))
+      setExpandedWorkGroupIds((previous) => new Set(previous).add(groupId));
+  }
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -955,7 +972,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     reportLeftEnd,
     restoreReady,
   ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the opening user message in place as LegendList's rows resize after the restore
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the viewport's follow for find that a cold thread learns of only once its data loads, after it opened
+  useEffect(() => {
+    if (findOpen && !restoringThreadPosition) attachedViewport?.navigate({ releasesFollow: true });
+  }, [attachedViewport, findOpen, restoringThreadPosition]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the message or command a thread opened at in place as LegendList's rows resize
   useLayoutEffect(() => {
     const list = listRef.current;
     const viewport = attachedViewport;
@@ -1015,6 +1036,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(heldOpeningTarget ? [heldOpeningTarget.target.rowId] : []),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1548,6 +1570,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
     workGroupViewState,
+    revealedWorkEntryId:
+      activeFindMatch && rows[activeFindRowIndex]?.kind === "work" ? activeFindMatch.entryId : null,
   };
   const compactionAwaitingRow =
     isCompacting &&
@@ -1753,11 +1777,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           .flatMap((entry) => {
             if (entry.kind !== "work") return [];
             const deferredWork = entry.entry.projectedItem?.item.deferredWork;
-            if (deferredWork?.deferredTurn !== true) return [];
-            if (activeFindMatch.runId !== null && entry.entry.runId !== activeFindMatch.runId) {
-              return [];
-            }
-            return [deferredWork.cursor];
+            const { runId, command } = activeFindMatch;
+            const mayHoldMatch =
+              (deferredWork?.deferredTurn === true || (command === true && runId !== null)) &&
+              (runId === null || entry.entry.runId === runId);
+            return deferredWork && mayHoldMatch ? [deferredWork.cursor] : [];
           })
           .join("\n") || null;
 
@@ -1772,9 +1796,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
     query: normalizedFindQuery,
     match: activeFindMatch,
     navigationId: findNavigationId,
-    rowIndex: activeFindMatch ? rows.findIndex((row) => row.id === activeFindMatch.entryId) : -1,
+    rowIndex: activeFindRowIndex,
     listRef,
     contentInsetEndAdjustment,
+    onSettled: (shown) => {
+      const row = rows[activeFindRowIndex];
+      // The jump used estimated heights, and no highlighted word is there to correct it.
+      if (finishThreadLanding(listIdentityKey, shown) && row)
+        setHeldOpeningTarget({
+          identity: listIdentityKey,
+          target: { rowId: row.id, offsetWithinRow: -FIND_MATCH_VIEW_MARGIN },
+        });
+    },
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.

@@ -2,6 +2,7 @@
 // opens the dev client paired with the scenario's server.
 import { test as base } from "@e2e-dev/mobile";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PRODUCT_MOBILE_APP_IDS } from "@t3tools/shared/productIdentity";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
@@ -11,7 +12,7 @@ import { APP_DIR, MOBILE, MOBILE_T3_HOME } from "../e2e.config.ts";
 import { run, ScenarioError } from "./shell.ts";
 import { makeState, runPromise, type T3State } from "./t3.ts";
 
-const APP_ID = "com.t3tools.t3code.dev";
+const APP_ID = PRODUCT_MOBILE_APP_IDS.development;
 const SCHEME = "t3code-dev";
 
 export interface MobileT3 extends T3State {
@@ -36,7 +37,7 @@ const devClientPath = Effect.gen(function* () {
     yield* HostProcess.HomeDirectory,
     ".cache/t3code/native-clients/artifacts/ios/development",
     fingerprint,
-    "T3CodeDev.app",
+    "mncodeDev.app",
   );
 });
 

@@ -103,6 +103,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -139,6 +140,7 @@ import {
   contextCompactionTokenCounts,
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
+  workGroupId,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   renderCodexInlineDirectivesAsMarkdown,
@@ -472,7 +474,7 @@ export interface ThreadFeedHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
-  readonly onLoadThrough: (entryId: string) => void;
+  readonly onLoadThrough: (entryId: string, commandRunId: RunId | null) => void;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
   /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
@@ -510,7 +512,9 @@ export interface ThreadFeedProps {
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
-  readonly jumpToMessageId?: MessageId | null;
+  readonly jumpToMessageId?: MessageId | TurnItemId | null;
+  /** The command after `jumpToMessageId` to scroll to instead, unless the feed cannot show it. */
+  readonly jumpToCommandId?: TurnItemId | null;
   readonly onJumpedToMessage?: () => void;
   /** Open at the last user message instead of the end. */
   readonly openAtLastUserMessage?: boolean;
@@ -2333,6 +2337,7 @@ function renderFeedEntry(
     readonly expandedWorkRows: Record<string, boolean>;
     readonly workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
     readonly workGroupScrollPositions: Map<string, ThreadWorkGroupScrollPosition>;
+    readonly revealedWorkRowId: string | null;
     readonly unsettledTurnId: RunId | null;
     readonly compactionLabelsByEntryId: ReadonlyMap<string, { title: string; compacting: string }>;
     readonly locale: string;
@@ -3171,6 +3176,7 @@ function renderFeedEntry(
       expandedRows={props.expandedWorkRows}
       rowSizing={props.workRowSizing}
       scrollPositions={props.workGroupScrollPositions}
+      revealedRowId={props.revealedWorkRowId}
       iconSubtleColor={iconSubtleColor}
       edgeFadeColor={props.screenColor}
       themeAppearance={props.themeAppearance}
@@ -3499,7 +3505,7 @@ function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
-  revealedMessageId: MessageId | null,
+  revealedMessageId: MessageId | TurnItemId | null,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3716,7 +3722,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
-    readonly revealedMessageId: MessageId | null;
+    readonly revealedMessageId: MessageId | TurnItemId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},
@@ -4624,17 +4630,44 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const pendingFoldMessageId =
     presentedFeed.findLast((entry) => entry.type === "pending-fold")?.messageId ?? null;
-  const jumpRunId =
-    jumpReady &&
-    !presentedFeed.some((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-      ? messageFoldRunId(props.feed, jumpToMessageId, presentedFeed, props.latestRun)
-      : null;
-  if (jumpRunId && !expandedTurnIds.has(jumpRunId)) {
+  const jumpCommandId = jumpReady && !jumpsToOpenAnchor ? props.jumpToCommandId : null;
+  const jumpCommand = jumpCommandId
+    ? props.feed
+        .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+        .find((activity) => activity.projectedItem.item.id === jumpCommandId)
+    : undefined;
+  const jumpCommandIndex = jumpCommand
+    ? presentedFeed.findIndex(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((activity) => activity.id === jumpCommand.id),
+      )
+    : -1;
+  const jumpIndex = !jumpReady
+    ? null
+    : jumpCommandIndex !== -1
+      ? jumpCommandIndex
+      : presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId));
+  // A run fold hides the target, and a closed group of tool calls hides a command.
+  const jumpRunIds = [
+    jumpCommand && jumpCommandIndex === -1 ? jumpCommandId : null,
+    jumpIndex === -1 ? jumpToMessageId : null,
+  ].flatMap((id) => {
+    const runId = id ? messageFoldRunId(props.feed, id, presentedFeed, props.latestRun) : null;
+    return runId && !expandedTurnIds.has(runId) ? [runId] : [];
+  });
+  const jumpGroupId =
+    jumpCommand && jumpCommandIndex === -1 ? workGroupId([jumpCommand]) : undefined;
+  if (jumpRunIds.length > 0 || (jumpGroupId && !expandedWorkGroups[jumpGroupId])) {
     setInteractionState((current) => ({
       ...current,
-      expandedTurnIds: new Set(current.expandedTurnIds).add(jumpRunId),
+      expandedTurnIds: new Set([...current.expandedTurnIds, ...jumpRunIds]),
+      expandedWorkGroups: jumpGroupId
+        ? { ...current.expandedWorkGroups, [jumpGroupId]: true }
+        : current.expandedWorkGroups,
     }));
   }
+  const revealedWorkRowId = jumpCommandIndex === -1 ? null : jumpCommand!.id;
   const handedOffSetup =
     props.worktreeSetup && worktreeSetupHandedOff(props.worktreeSetup)
       ? props.worktreeSetup.snapshot
@@ -4693,6 +4726,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setupFoldRowId,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    revealedWorkRowId,
   };
   const onLoadGap = props.historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
@@ -4713,9 +4747,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const bottom = contentInsetEndAdjustment.get();
     if (list && bottom > 0) list.reportContentInset({ bottom });
   };
-  const jumpIndex = jumpReady
-    ? presentedFeed.findIndex((entry) => threadFeedEntryMatchesSource(entry, jumpToMessageId))
-    : null;
   const landJump = useEffectEvent((index: number) => {
     const list = listRef.current;
     if (!list) return;
@@ -4751,7 +4782,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   useEffect(() => {
     if (jumpIndex !== null) return landJump(jumpIndex);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Jumping to a different message whose row index is unchanged must still land the jump.
-  }, [jumpToMessageId, jumpIndex]);
+  }, [jumpToMessageId, jumpCommandId, jumpIndex]);
 
   const viewportRef = useRef<ViewInstance>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this feed so read aloud can scroll the word it reads into view
@@ -5403,6 +5434,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             expandedWorkRows,
             workRowSizing,
             workGroupScrollPositions,
+            revealedWorkRowId,
             unsettledTurnId,
             compactionLabelsByEntryId,
             locale,

@@ -19,7 +19,7 @@ import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -194,11 +194,19 @@ function ExpandedWorkGroupEntries({
   groupedEntries: ReadonlyArray<TimelineWorkEntry>;
   workspaceRoot: string | undefined;
 }) {
-  const { workGroupViewState: viewState, onToggleWorkEntry } = use(TimelineRowCtx);
+  const {
+    workGroupViewState: viewState,
+    onToggleWorkEntry,
+    revealedWorkEntryId,
+  } = use(TimelineRowCtx);
   const gt = useGT();
   const [initialScrollIndex] = useState(() =>
     resolveWorkGroupScrollIndex(entries, viewState.scrollPositions.get(anchorKey)),
   );
+  const revealedIndex =
+    revealedWorkEntryId === null
+      ? -1
+      : entries.findIndex((entry) => entry.id === revealedWorkEntryId);
   const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
   const listRef = useRef<LegendListRef>(null);
   const [expandedContentHeight, setExpandedContentHeight] = useState(0);
@@ -214,6 +222,16 @@ function ExpandedWorkGroupEntries({
         shouldFollowWorkGroupAppend(appendState.entries, entries, fades.bottom ? Infinity : 0),
     });
   }
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the group's own list to the tool call a search opened
+  useEffect(() => {
+    if (revealedIndex >= 0)
+      void listRef.current?.scrollToIndex({
+        index: revealedIndex,
+        viewPosition: 0.5,
+        animated: false,
+      });
+  }, [revealedIndex]);
 
   const viewedImages = useWorkGroupViewedImages(groupedEntries);
   const groupView = {
