@@ -23,9 +23,9 @@ const HtmlPath = Schema.String.annotate({
 });
 
 const PAGE_RULES = [
-  "Self-contained: inline <style> and <script>; relative local paths are not served.",
-  "Only absolute-path local images are inlined, and only in full-access threads (embed local fonts and other assets, or images in lower-access threads, as data: URIs). Remote URLs load as-is.",
-  "Let content set height: viewport height units (vh/dvh/svh/lvh/vb/vmax) are rejected and height:100% on html/body loops.",
+  "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined in full-access threads. Remote URLs load as-is.",
+  "Relative paths do not load; embed fonts and other local files as data: URIs.",
+  "Let content set height: vh, vb, vmax and their s/d/l variants are rejected; height:100% on html/body loops.",
 ].join(" ");
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
