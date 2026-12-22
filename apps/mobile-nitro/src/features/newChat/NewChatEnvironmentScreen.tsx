@@ -1,15 +1,35 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { matchEnvironmentProject } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { readRefExists } from "@t3tools/client-runtime/state/vcs";
-import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ProjectId,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
+import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { readComposerDraft, setComposerDraftText } from "../../state/composerDrafts.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  newChatSourceEnvironmentId,
+  updateNewChat,
+} from "../../state/newChat.ts";
+import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -18,7 +38,9 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../home/ThreadListRow.tsx";
+import { nitroClientMetadata } from "../triage/useStartTriage.ts";
 import {
   ConnectionDiagnosisDetails,
   reconnectEnvironment,
@@ -37,6 +59,7 @@ function EnvironmentRow(props: {
   readonly title: string;
   readonly pinned: boolean;
   readonly selected: boolean;
+  readonly busy?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -56,7 +79,7 @@ function EnvironmentRow(props: {
           m,
         ));
   return (
-    <View>
+    <View style={{ opacity: props.busy === true ? 0.5 : 1 }}>
       <View layout={{ flexDirection: "row", alignItems: "center" }}>
         <Pressable
           onPress={props.onPress}
@@ -149,42 +172,158 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
-  const { targets, allProjects, environmentId, project, workspaceMode } = useNewChatContext(
-    props.draft,
+  const { targets, allProjects, environmentId, project, isScratchDraft, workspaceMode } =
+    useNewChatContext(props.draft);
+  const pendingSwitchRef = useRef<AbortController | null>(null);
+  const [switchingToEnvironmentId, setSwitchingToEnvironmentId] = useState<EnvironmentId | null>(
+    null,
   );
-  const select = (chosen: EnvironmentId) => {
-    if (chosen !== environmentId) {
-      // The same project on the other machine, matched by title as apps/mobile falls back to.
-      const match = allProjects.find(
-        (entry) => entry.environmentId === chosen && entry.title === project?.title,
-      );
-      // A base picked for a new worktree goes along; one the destination lacks falls back below.
-      const base =
-        match !== undefined && match.workspaceRoot !== "" && workspaceMode === "worktree"
-          ? props.draft.baseBranch
+  useEffect(() => {
+    const cancel = () => {
+      pendingSwitchRef.current?.abort();
+      pendingSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      cancel();
+    };
+  }, [navigation]);
+
+  const select = async (chosen: EnvironmentId) => {
+    if (chosen === environmentId) {
+      pendingSwitchRef.current?.abort();
+      pendingSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      navigation.goBack();
+      return;
+    }
+    const sourceEnvironmentId = newChatSourceEnvironmentId(props.draft, environmentId);
+    const sourceKey =
+      sourceEnvironmentId === null ? null : `${sourceEnvironmentId}:${props.draft.threadId}`;
+    const triageDraft =
+      sourceEnvironmentId !== null &&
+      sourceEnvironmentId !== chosen &&
+      sourceKey !== null &&
+      isTriagePrompt(readComposerDraft(sourceKey).text);
+
+    pendingSwitchRef.current?.abort();
+    pendingSwitchRef.current = null;
+    setSwitchingToEnvironmentId(null);
+
+    let preparedTriagePrompt: string | null = null;
+    let scratchProjectId: ProjectId | null = null;
+    if (isScratchDraft || triageDraft) {
+      const request = new AbortController();
+      pendingSwitchRef.current = request;
+      setSwitchingToEnvironmentId(chosen);
+      const triage = triageDraft
+        ? await runAtomCommand(
+            appAtomRegistry,
+            serverEnvironment.prepareTriage,
+            { environmentId: chosen, input: { client: nitroClientMetadata() } },
+            { reportFailure: false, signal: request.signal },
+          )
+        : null;
+      const scratch =
+        isScratchDraft && triage?._tag !== "Failure"
+          ? await runAtomCommand(
+              appAtomRegistry,
+              projectEnvironment.openScratch,
+              { environmentId: chosen, input: {} },
+              { reportFailure: false, signal: request.signal },
+            )
           : null;
-      updateNewChat({
+      if (request.signal.aborted || pendingSwitchRef.current !== request) return;
+      pendingSwitchRef.current = null;
+      setSwitchingToEnvironmentId(null);
+      if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
+      if (triage?._tag === "Failure") {
+        if (!isAtomCommandInterrupted(triage)) {
+          alert(
+            mNow(msg("Could not switch machine")),
+            errorDisplayMessage(squashAtomCommandFailure(triage), mNow) ??
+              mNow(msg("The server could not prepare triage.")),
+          );
+        }
+        return;
+      }
+      if (scratch?._tag === "Failure") {
+        if (!isAtomCommandInterrupted(scratch)) {
+          alert(
+            mNow(msg("Could not switch machine")),
+            errorDisplayMessage(squashAtomCommandFailure(scratch), mNow) ??
+              mNow(msg("The folder for threads without a project could not be created.")),
+          );
+        }
+        return;
+      }
+      if (triage?._tag === "Success") preparedTriagePrompt = triage.value.prompt;
+      if (scratch?._tag === "Success") scratchProjectId = scratch.value.id;
+    }
+
+    if (isScratchDraft) {
+      if (scratchProjectId === null) return;
+      const moved = updateNewChat(
+        {
+          environmentId: chosen,
+          projectId: scratchProjectId,
+          workspaceMode: "local",
+          baseBranch: null,
+          repositories: null,
+        },
+        { fromEnvironmentId: environmentId },
+      );
+      if (moved && preparedTriagePrompt !== null) {
+        const destKey = `${chosen}:${props.draft.threadId}`;
+        const text = readComposerDraft(destKey).text;
+        const nextText = replaceTriagePlaybookLink(text, preparedTriagePrompt);
+        if (nextText !== text) setComposerDraftText(destKey, nextText);
+      }
+      navigation.goBack();
+      return;
+    }
+
+    const match = matchEnvironmentProject(
+      allProjects.filter((entry) => entry.environmentId === chosen),
+      project,
+    );
+    // A base picked for a new worktree goes along; one the destination lacks falls back below.
+    const base =
+      match !== null && match.workspaceRoot !== "" && workspaceMode === "worktree"
+        ? props.draft.baseBranch
+        : null;
+    const moved = updateNewChat(
+      {
         environmentId: chosen,
         projectId: match?.id ?? null,
         baseBranch: base,
         repositories: null,
+      },
+      { fromEnvironmentId: environmentId },
+    );
+    if (moved && preparedTriagePrompt !== null) {
+      const destKey = `${chosen}:${props.draft.threadId}`;
+      const text = readComposerDraft(destKey).text;
+      const nextText = replaceTriagePlaybookLink(text, preparedTriagePrompt);
+      if (nextText !== text) setComposerDraftText(destKey, nextText);
+    }
+    if (match !== null && base !== null) {
+      void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+        environmentId: chosen,
+        cwd: match.workspaceRoot,
+        name: base,
+      }).then((exists) => {
+        const draft = appAtomRegistry.get(newChatDraftAtom);
+        if (
+          exists === false &&
+          draft?.environmentId === chosen &&
+          draft.projectId === match.id &&
+          draft.baseBranch === base
+        )
+          updateNewChat({ baseBranch: null });
       });
-      if (match !== undefined && base !== null) {
-        void readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
-          environmentId: chosen,
-          cwd: match.workspaceRoot,
-          name: base,
-        }).then((exists) => {
-          const draft = appAtomRegistry.get(newChatDraftAtom);
-          if (
-            exists === false &&
-            draft?.environmentId === chosen &&
-            draft.projectId === match.id &&
-            draft.baseBranch === base
-          )
-            updateNewChat({ baseBranch: null });
-        });
-      }
     }
     navigation.goBack();
   };
@@ -198,7 +337,8 @@ function EnvironmentPicker(props: { readonly draft: NewChatDraft }) {
         title={target.label}
         pinned={target.pinned}
         selected={target.environmentId === environmentId}
-        onPress={() => select(target.environmentId)}
+        busy={switchingToEnvironmentId === target.environmentId}
+        onPress={() => void select(target.environmentId)}
       />
     ));
   return (

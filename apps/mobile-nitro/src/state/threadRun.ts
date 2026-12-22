@@ -63,8 +63,8 @@ import {
 } from "./composerDrafts.ts";
 import { environmentCatalog } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { moveThreadDraftContent } from "./moveThreadDraft.ts";
 import {
-  moveReviewComments,
   readPendingReviewComments,
   reviewCommentsReadyAtom,
   reviewCommentThreadKeysAtom,
@@ -393,7 +393,6 @@ export function installMovedThreadDrafts(): () => void {
     threadShellAtom: environmentThreadShells.quietThreadShellAtom,
     catalogValueAtom: environmentCatalog.catalogValueAtom,
     move: (from, to) => {
-      const fromKey = threadKey(from);
       const toKey = threadKey(to);
       const destination = readComposerDraft(toKey);
       if (
@@ -403,13 +402,8 @@ export function installMovedThreadDrafts(): () => void {
       ) {
         return;
       }
-      const source = readComposerDraft(fromKey);
       Atom.batch(() => {
-        if (source.text !== "" || source.records.length > 0) {
-          moveComposerDraft(fromKey, toKey);
-        }
-        moveDraftAttachments(fromKey, toKey, to.environmentId);
-        moveReviewComments(from, to);
+        moveThreadDraftContent(from, to);
       });
     },
   });

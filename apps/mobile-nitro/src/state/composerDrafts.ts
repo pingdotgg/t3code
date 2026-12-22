@@ -34,7 +34,7 @@ const SAVE_DELAY_MS = 300;
 const NewChat = Schema.Struct({
   threadId: ThreadId,
   environmentId: EnvironmentId,
-  projectId: ProjectId,
+  projectId: Schema.NullOr(ProjectId),
   workspaceMode: Schema.NullOr(Schema.Literals(["local", "worktree"])),
   baseBranch: Schema.NullOr(Schema.String),
   startFromOrigin: Schema.NullOr(Schema.Boolean),
@@ -299,10 +299,18 @@ export function keepUnsentMessage(
   };
 }
 
+const draftRevisionFamily = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+
+/** Bumped when a draft is moved into `key`, so an already-mounted composer reloads its editor. */
+export function draftRevisionAtom(key: string) {
+  return draftRevisionFamily(key);
+}
+
 /** Moves `from`'s text and records over `to`'s, e.g. an edit whose queued message started. */
 export function moveComposerDraft(from: string, to: string): void {
-  const draft = readComposerDraft(from);
-  update(to, () => draft);
+  const { text, records } = readComposerDraft(from);
+  update(to, (existing) => ({ ...existing, text, records }));
+  appAtomRegistry.update(draftRevisionFamily(to), (revision) => revision + 1);
   clearComposerDraft(from);
 }
 

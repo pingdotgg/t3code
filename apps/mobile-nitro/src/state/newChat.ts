@@ -1,5 +1,6 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { reconcileMovedDraftSettings } from "@t3tools/client-runtime/draft-settings";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   CommandId,
@@ -22,11 +23,13 @@ import { msg } from "gt-i18n";
 
 import { buildModelOptions, findModelOption } from "../features/modelPicker/modelOptions.ts";
 import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
+import { globalVoiceSession } from "../features/voice/voiceSession.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import {
   type DraftAttachment,
   draftAttachmentsAtom,
+  draftImportsPending,
   readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
@@ -34,13 +37,21 @@ import {
   type ComposerDraft,
   composerDraftsAtom,
   forgetNewChatTarget,
+  isEmptyComposerDraft,
+  readComposerDraft,
+  setNewChatTarget,
   waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { moveThreadDraftContent } from "./moveThreadDraft.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
-import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComments.ts";
+import {
+  readPendingReviewComments,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} from "./reviewComments.ts";
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
@@ -253,19 +264,185 @@ export function beginNewChatFromPullRequest(input: {
   return draft;
 }
 
-export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
+function draftKeyHasContent(key: string, ref?: ScopedThreadRef): boolean {
+  if (
+    !isEmptyComposerDraft(readComposerDraft(key)) ||
+    readDraftAttachments(key).length > 0 ||
+    draftImportsPending(key)
+  ) {
+    return true;
+  }
+  if (ref !== undefined) return readPendingReviewComments(ref).length > 0;
+  const sep = key.indexOf(":");
+  if (sep <= 0) return false;
+  return (
+    readPendingReviewComments({
+      environmentId: EnvironmentId.make(key.slice(0, sep)),
+      threadId: ThreadId.make(key.slice(sep + 1)),
+    }).length > 0
+  );
+}
+
+/**
+ * Where a new-chat draft's active text and files live. Prefer the shown environment when it holds
+ * content (for example when `draft.environmentId` is disabled and the user typed on the fallback),
+ * else fall back to `draft.environmentId` and any saved target for this thread.
+ */
+export function newChatSourceEnvironmentId(
+  draft: NewChatDraft,
+  shownEnvironmentId?: EnvironmentId | null,
+): EnvironmentId | null {
+  if (
+    shownEnvironmentId !== undefined &&
+    shownEnvironmentId !== null &&
+    draftKeyHasContent(`${shownEnvironmentId}:${draft.threadId}`, {
+      environmentId: shownEnvironmentId,
+      threadId: draft.threadId,
+    })
+  ) {
+    return shownEnvironmentId;
+  }
+  if (
+    draft.environmentId !== null &&
+    draftKeyHasContent(`${draft.environmentId}:${draft.threadId}`, {
+      environmentId: draft.environmentId,
+      threadId: draft.threadId,
+    })
+  ) {
+    return draft.environmentId;
+  }
+  const suffix = `:${draft.threadId}`;
+  for (const key of Object.keys(appAtomRegistry.get(composerDraftsAtom))) {
+    if (!key.endsWith(suffix) || !draftKeyHasContent(key)) continue;
+    const prefix = key.slice(0, -suffix.length);
+    if (prefix !== "") return EnvironmentId.make(prefix);
+  }
+  if (draft.environmentId !== null) return draft.environmentId;
+  for (const saved of Object.values(appAtomRegistry.get(composerDraftsAtom))) {
+    if (saved.newChat?.threadId === draft.threadId) return saved.newChat.environmentId;
+  }
+  return shownEnvironmentId ?? null;
+}
+
+export function newChatHasContent(
+  draft: NewChatDraft,
+  targetEnvironmentId?: EnvironmentId,
+): boolean {
+  const sourceEnvironmentId = newChatSourceEnvironmentId(draft);
+  if (
+    sourceEnvironmentId !== null &&
+    draftKeyHasContent(`${sourceEnvironmentId}:${draft.threadId}`, {
+      environmentId: sourceEnvironmentId,
+      threadId: draft.threadId,
+    })
+  ) {
+    return true;
+  }
+  return (
+    targetEnvironmentId !== undefined &&
+    draftKeyHasContent(`${targetEnvironmentId}:${draft.threadId}`, {
+      environmentId: targetEnvironmentId,
+      threadId: draft.threadId,
+    })
+  );
+}
+
+/** Updates the active new-chat draft; returns true when draft content moved to a new environment. */
+export function updateNewChat(
+  patch: Partial<Omit<NewChatDraft, "threadId">>,
+  options?: { readonly fromEnvironmentId?: EnvironmentId | null },
+): boolean {
   const current = appAtomRegistry.get(newChatDraftAtom);
-  if (current === null) return;
+  if (current === null) return false;
   const { pullRequestReference, ...rest } = current;
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
     (patch.projectId === undefined || patch.projectId === current.projectId);
-  appAtomRegistry.set(newChatDraftAtom, {
+  const next: NewChatDraft = {
     ...rest,
     ...(sameProject && pullRequestReference !== undefined ? { pullRequestReference } : {}),
     ...patch,
+  };
+  const switchingEnvironment = patch.environmentId !== undefined;
+  const fromEnvironmentId = switchingEnvironment
+    ? newChatSourceEnvironmentId(current, options?.fromEnvironmentId)
+    : next.environmentId;
+  const nextEnvironmentId = next.environmentId;
+  const movedEnvironment =
+    switchingEnvironment &&
+    fromEnvironmentId !== null &&
+    nextEnvironmentId !== null &&
+    fromEnvironmentId !== nextEnvironmentId;
+
+  let movedContent = false;
+  Atom.batch(() => {
+    const toKey = nextEnvironmentId === null ? null : `${nextEnvironmentId}:${next.threadId}`;
+    // Never overwrite text or attachments already present on the destination key; leave the old
+    // source draft untouched in Unsent instead.
+    const shouldMoveContent = movedEnvironment && toKey !== null && !draftKeyHasContent(toKey);
+    if (shouldMoveContent) {
+      movedContent = true;
+      const fromRef: ScopedThreadRef = {
+        environmentId: fromEnvironmentId,
+        threadId: current.threadId,
+      };
+      const toRef: ScopedThreadRef = {
+        environmentId: nextEnvironmentId,
+        threadId: current.threadId,
+      };
+      const fromKey = `${fromEnvironmentId}:${current.threadId}`;
+      globalVoiceSession.cancel(fromKey);
+      // Drop the old target before moving attachments so clearing `fromKey` does not re-persist it.
+      forgetNewChatTarget(fromKey);
+      moveThreadDraftContent(fromRef, toRef, { keepPendingImports: true });
+      const fromSettings = appAtomRegistry.get(composerSettingsAtom(fromRef));
+      if (Object.keys(fromSettings).length > 0) {
+        const nextConfig = appAtomRegistry.get(
+          serverEnvironment.configValueAtom(nextEnvironmentId),
+        );
+        const nextProject =
+          next.projectId === null
+            ? null
+            : appAtomRegistry.get(
+                environmentProjects.projectAtom({
+                  environmentId: nextEnvironmentId,
+                  projectId: next.projectId,
+                }),
+              );
+        appAtomRegistry.set(composerSettingsAtom(fromRef), {});
+        appAtomRegistry.set(
+          composerSettingsAtom(toRef),
+          reconcileMovedDraftSettings({
+            settings: fromSettings,
+            config: nextConfig,
+            projectId: next.projectId,
+            fallbackModelSelection: defaultNewThreadModel(nextConfig, nextProject),
+          }),
+        );
+      }
+    }
+
+    appAtomRegistry.set(newChatDraftAtom, next);
+
+    if (
+      nextEnvironmentId !== null &&
+      toKey !== null &&
+      (movedEnvironment || current.projectId !== next.projectId)
+    ) {
+      if (appAtomRegistry.get(newChatReadyAtom(toKey)) && draftKeyHasContent(toKey)) {
+        const targetAttachments = readDraftAttachments(toKey);
+        const settings = appAtomRegistry.get(
+          composerSettingsAtom({ environmentId: nextEnvironmentId, threadId: next.threadId }),
+        );
+        setNewChatTarget(
+          { ...next, environmentId: nextEnvironmentId, projectId: next.projectId },
+          { ...settings, attachments: targetAttachments },
+        );
+      }
+    }
   });
+  return movedContent;
 }
 
 export function projectSettingsOf(config: ServerConfig | null, project: EnvironmentProject | null) {

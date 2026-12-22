@@ -228,6 +228,10 @@
       "types": "./src/scheduledTaskModel.ts",
       "default": "./src/scheduledTaskModel.ts"
     },
+    "./draft-settings": {
+      "types": "./src/draftSettings.ts",
+      "default": "./src/draftSettings.ts"
+    },
     "./scheduled-task-worktree": {
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"

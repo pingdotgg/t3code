@@ -20,6 +20,7 @@ import {
   addPastedTextAttachment,
   clearDraftAttachments,
   draftImportsPending,
+  moveDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -32,15 +33,21 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  writeCacheFile,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  writeCacheFile: vi.fn(async () => {}),
+}));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
@@ -50,7 +57,7 @@ vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
     readCacheFile: async () => undefined,
-    writeCacheFile: async () => {},
+    writeCacheFile,
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles: async () => {},
@@ -282,6 +289,29 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
     runtimeMode: "approval-required",
     attachments,
   });
+
+  // An in-flight paste redirected across a machine switch lands on the destination draft.
+  const { environmentId: otherEnv } = environment("new-chat-moved", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const writeGate = Promise.withResolvers<void>();
+  writeCacheFile.mockImplementationOnce(() => writeGate.promise);
+  const fromKey = `${environmentId}:moving`;
+  const toKey = `${otherEnv}:moving`;
+  const pasting = addPastedTextAttachment({
+    key: fromKey,
+    environmentId,
+    text: "still copying",
+  });
+  expect(draftImportsPending(fromKey)).toBe(true);
+  moveDraftAttachments(fromKey, toKey, otherEnv, { keepPendingImports: true });
+  expect(draftImportsPending(fromKey)).toBe(false);
+  expect(draftImportsPending(toKey)).toBe(true);
+  writeGate.resolve();
+  await pasting;
+  expect(draftImportsPending(toKey)).toBe(false);
+  expect(readDraftAttachments(fromKey)).toHaveLength(0);
+  expect(readDraftAttachments(toKey)).toHaveLength(1);
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

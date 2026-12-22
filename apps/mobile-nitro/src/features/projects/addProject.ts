@@ -22,8 +22,17 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  isEmptyComposerDraft,
+  readComposerDraft,
+  setComposerDraftText,
+} from "../../state/composerDrafts.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  newChatHasContent,
+  selectNewChatProject,
+} from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -134,11 +143,19 @@ export function openNewChatOnProject(
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+      const key = `${ref.environmentId}:${draft.threadId}`;
+      if (isEmptyComposerDraft(readComposerDraft(key))) {
+        setComposerDraftText(key, ref.prompt);
+      }
     }
   };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
+    const current = appAtomRegistry.get(newChatDraftAtom);
+    if (ref.prompt && current !== null && newChatHasContent(current, ref.environmentId)) {
+      // Keep the user's in-progress draft in Unsent and start the linked prompt in a fresh one.
+      beginNewChat();
+    }
     selectNewChatProject(ref.environmentId, ref.projectId);
     applyPrompt();
     navigation.popTo("NewChat");

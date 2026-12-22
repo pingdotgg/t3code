@@ -20,7 +20,7 @@ import { copyText, showAlert } from "../../ui/uikit.ts";
 
 const CLI_COMMAND = "npx t3 triage";
 
-function nitroClientMetadata(): AuthClientPresentationMetadata {
+export function nitroClientMetadata(): AuthClientPresentationMetadata {
   const build = t3Platform().getAppBuild();
   const osMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
   const deviceModel = build.deviceName.trim();

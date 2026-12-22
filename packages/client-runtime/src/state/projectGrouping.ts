@@ -7,7 +7,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
-import { isUncPath } from "@t3tools/shared/path";
+import { fileBasename, isUncPath } from "@t3tools/shared/path";
 
 import type { EnvironmentProject } from "./models.ts";
 import { normalizeProjectPathForComparison, preferredPathSeparator } from "./projects.ts";
@@ -646,4 +646,57 @@ export function resolveProjectDisplayTitle(
     return project.title;
   }
   return singleGroupRenameTitle(target.logicalKey, groupMembers) ?? project.title;
+}
+
+export function workspaceFolderName(workspaceRoot: string): string | null {
+  return /^(?:[a-zA-Z]:)?[/\\]*$/.test(workspaceRoot) ? null : fileBasename(workspaceRoot);
+}
+
+/**
+ * Finds the matching checkout of `selectedProject` on another environment: same repository
+ * (preferring matching title, then repository root), then workspace folder name, then title.
+ * Archived checkouts are skipped so switching machines never routes a draft into an archived project.
+ */
+export function matchEnvironmentProject<TProject extends EnvironmentProject>(
+  projectsOnTarget: ReadonlyArray<TProject>,
+  selectedProject: EnvironmentProject | null,
+): TProject | null {
+  if (selectedProject === null) return null;
+  const candidates = projectsOnTarget.filter(isPickableProjectMember);
+  const repositoryKey = selectedProject.repositoryIdentity
+    ? repositoryGroupingKeyOf(selectedProject.repositoryIdentity)
+    : null;
+  const workspaceBasename = workspaceFolderName(selectedProject.workspaceRoot);
+  // Use weaker signals only when identity is unknown; different known repositories never match by basename or title.
+  const isKnownMismatch = (project: EnvironmentProject) => {
+    const projectKey = project.repositoryIdentity
+      ? repositoryGroupingKeyOf(project.repositoryIdentity)
+      : null;
+    return repositoryKey !== null && projectKey !== null && projectKey !== repositoryKey;
+  };
+  if (repositoryKey !== null) {
+    const sameRepo = candidates.filter(
+      (project) =>
+        (project.repositoryIdentity
+          ? repositoryGroupingKeyOf(project.repositoryIdentity)
+          : null) === repositoryKey,
+    );
+    const sameRepoAndTitle = sameRepo.filter((project) => project.title === selectedProject.title);
+    const matched =
+      selectGroupDefaultProject(sameRepoAndTitle) ?? selectGroupDefaultProject(sameRepo);
+    if (matched !== undefined) return matched;
+  }
+  return (
+    (workspaceBasename !== null
+      ? candidates.find(
+          (project) =>
+            !isKnownMismatch(project) &&
+            workspaceFolderName(project.workspaceRoot) === workspaceBasename,
+        )
+      : undefined) ??
+    candidates.find(
+      (project) => !isKnownMismatch(project) && project.title === selectedProject.title,
+    ) ??
+    null
+  );
 }
