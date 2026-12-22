@@ -123,6 +123,27 @@ export function shouldShowComposerContextTrailing(input: {
 // Hysteresis prevents labels and icons from flapping at the width boundary.
 const CONTEXT_STRIP_COMPACT_EXPAND_HYSTERESIS_PX = 16;
 
+export const CONTEXT_STRIP_BRANCH_LABEL_BUDGET_PX = 64;
+export const CONTEXT_STRIP_OTHER_LABEL_BUDGET_PX = 72;
+
+export function resolveContextStripLabelDemand(input: {
+  readonly textWidth: number;
+  readonly maxWidth: number | null;
+  readonly kind: "branch" | "other" | "trailing";
+}): number {
+  const bounded =
+    input.maxWidth !== null && Number.isFinite(input.maxWidth)
+      ? Math.min(input.textWidth, input.maxWidth)
+      : input.textWidth;
+  // Trailing controls do not shrink before collapse, so they must reserve their full width.
+  if (input.kind === "trailing") return bounded;
+  const budget =
+    input.kind === "branch"
+      ? CONTEXT_STRIP_BRANCH_LABEL_BUDGET_PX
+      : CONTEXT_STRIP_OTHER_LABEL_BUDGET_PX;
+  return Math.min(bounded, budget);
+}
+
 export function resolveContextStripLabelsCompact(input: {
   compact: boolean;
   neededWidth: number;

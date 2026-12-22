@@ -29,8 +29,9 @@ const TEMP_WORKTREE_HEX_TOKEN = "[0-9a-f]{8}";
 const TEMP_WORKTREE_UUID_V4_TOKEN =
   "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
 const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
-  `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
+  `^(?:${WORKTREE_BRANCH_PREFIX}[-/]${TEMP_WORKTREE_HEX_TOKEN}|t3-multi-${TEMP_WORKTREE_UUID_V4_TOKEN}(?:-\\d+)?|t3code(?:[-/]${TEMP_WORKTREE_HEX_TOKEN}|\\/${TEMP_WORKTREE_UUID_V4_TOKEN}))$`,
 );
+const TEMP_HEX_ONLY_PATTERN = new RegExp(`^${TEMP_WORKTREE_HEX_TOKEN}$`);
 
 export function sanitizeBranchFragment(raw: string): string {
   const normalized = foldLatinDiacritics(raw)
@@ -148,8 +149,26 @@ export function flattenTemporaryWorktreeBranchName(refName: string): string {
   return `${WORKTREE_BRANCH_PREFIX}-${token}`;
 }
 
-export function isTemporaryWorktreeBranch(refName: string): boolean {
-  return TEMP_WORKTREE_BRANCH_PATTERN.test(refName.trim().toLowerCase());
+export function isTemporaryWorktreeBranch(refName: string, naming?: BranchNamingOptions): boolean {
+  const normalized = refName.trim().toLowerCase();
+  if (TEMP_WORKTREE_BRANCH_PATTERN.test(normalized)) return true;
+  if (naming?.mode === "custom") return TEMP_HEX_ONLY_PATTERN.test(normalized);
+  if (naming?.mode === "static") {
+    const sample = formatGeneratedBranchName("00000000", naming).toLowerCase();
+    const slash = sample.lastIndexOf("/");
+    if (slash < 0) return TEMP_HEX_ONLY_PATTERN.test(normalized);
+    const prefix = sample.slice(0, slash);
+    const flattenedPrefix = prefix.replaceAll("/", "-");
+    for (const candidate of [prefix, flattenedPrefix]) {
+      if (
+        (normalized.startsWith(`${candidate}/`) || normalized.startsWith(`${candidate}-`)) &&
+        TEMP_HEX_ONLY_PATTERN.test(normalized.slice(candidate.length + 1))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 const stripGitSuffix = (path: string) => path.replace(/\.git$/i, "");

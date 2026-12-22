@@ -75,6 +75,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import { generateWorktreeBranchName, renameWorktreeBranchForThreads } from "./branchRename.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isChildWorktree } from "../git/worktreeBranchPolicy.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
@@ -85,9 +86,6 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
-
-// The agent waits for its branch name; a rate-limited provider would hold it for minutes.
-const BRANCH_NAME_TIMEOUT = "20 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -759,131 +757,42 @@ const make = Effect.gen(function* () {
       input.projectId,
     ).settings;
     const initialMessage = input.initialMessage;
-    const generateBranchNameFor = Effect.fn("ThreadLaunchService.generateBranchNameFor")(function* (
-      cwd: string,
-      message: ThreadLaunchInitialMessage,
-    ) {
-      const settings = resolveProjectSettings(
-        yield* serverSettings.getSettings,
-        input.projectId,
-      ).settings;
-      const modelSelection =
-        settings.sourceControlWriterModelSelection === null
-          ? settings.textGenerationModelSelection
-          : ServerSettings.selectSourceControlWriterModelSelection(
-              settings,
-              yield* providerRegistry.getProviders,
-              input.projectId,
-            );
-      const current = yield* threads.getThreadShell(threadId);
-      const sessionModelSelection = current
-        ? {
-            instanceId: current.modelSelection.instanceId,
-            model: current.modelSelection.model,
-          }
-        : undefined;
-      const namingInput = {
-        naming: {
-          mode: settings.branchNamingMode,
-          prefix: settings.branchNamePrefix,
-          instructions: settings.branchNameInstructions,
-        },
+    const generateBranchNameFor = (cwd: string, message: ThreadLaunchInitialMessage) =>
+      generateWorktreeBranchName({
+        threadId,
+        projectId: input.projectId,
         cwd,
         message: message.text,
         attachments: message.attachments,
         ...(message.context ? { context: message.context } : {}),
-        projectId: input.projectId,
-      };
-      return yield* textGeneration
-        .generateBranchName({
-          ...namingInput,
-          modelSelection,
-          ...(sessionModelSelection ? { sessionModelSelection } : {}),
-          responseTimeout: BRANCH_NAME_TIMEOUT,
-        })
-        .pipe(
-          Effect.map((result) => ({
-            branch: result.branch,
-            exactName: settings.branchNamingMode === "custom",
-          })),
-        );
-    });
+        threads,
+        serverSettings,
+        textGeneration,
+        providerRegistry,
+      });
 
-    const renameBranchForThreads = Effect.fn("ThreadLaunchService.renameBranchForThreads")(
-      function* (
-        cwd: string,
-        oldBranch: string,
-        worktreePath: string | null,
-        name: { readonly branch: string; readonly exactName: boolean },
-        onRenamed?: (branch: string) => void,
-        taskFolderRoot?: string,
-      ) {
-        const current = yield* threads.getThreadShell(threadId);
-        if (
-          !current ||
-          current.deletedAt !== null ||
-          (taskFolderRoot === undefined && (yield* git.currentBranch(cwd)) !== oldBranch)
-        )
-          return null;
-        const renamed = yield* Effect.gen(function* () {
-          if (taskFolderRoot === undefined)
-            return yield* git.renameBranch({
-              cwd,
-              oldBranch,
-              newBranch: name.branch,
-              exactName: name.exactName,
-            });
-          return yield* taskFolders.renameBranch({
-            root: taskFolderRoot,
-            oldBranch,
-            newBranch: name.branch,
-            exactName: name.exactName,
-          });
-        }).pipe(
-          Effect.tap((renamed) => Effect.sync(() => onRenamed?.(renamed.branch))),
-          Effect.uninterruptible,
-        );
-        const owner = yield* threads.getThreadShell(threadId);
-        if (owner?.worktreePath === worktreePath && owner.branch === oldBranch) {
-          yield* threads.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make(`${input.commandId}:branch-rename`),
-            threadId,
-            branch: renamed.branch,
-            expectedBranch: oldBranch,
-            expectedWorktreePath: worktreePath,
-          });
-        }
-        const visited = new Set([threadId]);
-        // Reread after each pass so descendants that inherit their parent's branch are included.
-        while (true) {
-          const snapshot = yield* threads.getShellSnapshot(
-            worktreePath === null ? { projectId: input.projectId } : { worktreePath },
-          );
-          const sharing = [...snapshot.threads, ...snapshot.archivedThreads].filter(
-            (thread) =>
-              !visited.has(thread.id) &&
-              (worktreePath !== null || thread.projectId === input.projectId) &&
-              thread.worktreePath === worktreePath &&
-              thread.branch === oldBranch,
-          );
-          if (sharing.length === 0) break;
-          for (const thread of sharing) {
-            visited.add(thread.id);
-            yield* threads.dispatch({
-              type: "thread.metadata.update",
-              commandId: CommandId.make(`${input.commandId}:branch-rename:${thread.id}`),
-              threadId: thread.id,
-              branch: renamed.branch,
-              expectedBranch: oldBranch,
-              expectedWorktreePath: worktreePath,
-            });
-          }
-        }
-        yield* git.invalidateLocalStatus(cwd);
-        return renamed.branch;
-      },
-    );
+    const renameBranchForThreads = (
+      cwd: string,
+      oldBranch: string,
+      worktreePath: string | null,
+      name: { readonly branch: string; readonly exactName: boolean },
+      onRenamed?: (branch: string) => void,
+      taskFolderRoot?: string,
+    ) =>
+      renameWorktreeBranchForThreads({
+        commandIdPrefix: `${input.commandId}:branch-rename`,
+        threadId,
+        projectId: input.projectId,
+        cwd,
+        oldBranch,
+        worktreePath,
+        name,
+        onRenamed,
+        taskFolderRoot,
+        threads,
+        git,
+        taskFolders,
+      });
 
     if (workspaceThread?.workspaceConfiguration !== undefined) {
       let workspaceReleased = false;
@@ -922,7 +831,12 @@ const make = Effect.gen(function* () {
         const requestedBranch = input.workspaceStrategy.branch;
         const shouldNameBranch =
           input.workspaceStrategy.type === "worktree" &&
-          (requestedBranch === undefined || isTemporaryWorktreeBranch(requestedBranch)) &&
+          (requestedBranch === undefined ||
+            isTemporaryWorktreeBranch(requestedBranch, {
+              mode: settings.branchNamingMode,
+              prefix: settings.branchNamePrefix,
+              instructions: settings.branchNameInstructions,
+            })) &&
           initialMessage !== undefined;
         yield* setupTracker.stageStatus(
           threadId,
@@ -1340,7 +1254,9 @@ const make = Effect.gen(function* () {
           }
         }
         const shouldNameBranch =
-          branch !== null && isTemporaryWorktreeBranch(branch) && initialMessage !== undefined;
+          branch !== null &&
+          (generatedTemporaryBranch || isTemporaryWorktreeBranch(branch)) &&
+          initialMessage !== undefined;
         yield* setupTracker.stageStatus(
           threadId,
           "naming",

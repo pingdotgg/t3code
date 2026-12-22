@@ -4,22 +4,30 @@ import {
   CommandId,
   type ChatAttachment,
   EventId,
+  ExecutionResourceId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RepositoryStoreId,
   RunId,
   TextGenerationError,
   ThreadId,
+  WorkspaceRevisionId,
+  WorkspaceRootId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import type * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -29,6 +37,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { workspaceFixture } from "../../testkit/workspaceFixtures.ts";
 import { placeholderThreadTitle } from "./placeholderThreadTitle.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -50,11 +59,16 @@ const adapter = {
 function makeHarness(
   options: {
     readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
+    readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
   } = {},
 ) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const generateThreadTitle = vi.fn(
     options.generateTitle ?? (() => Effect.succeed({ title: "Generated title" })),
+  );
+  const generateBranchName = vi.fn(
+    options.generateBranchName ?? (() => Effect.succeed({ branch: "feat/generated-branch" })),
   );
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "thread-title-regeneration" },
@@ -62,7 +76,11 @@ function makeHarness(
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
-      textGeneration: { generateThreadTitle },
+      ...(options.settings === undefined ? {} : { settings: options.settings }),
+      textGeneration: {
+        generateThreadTitle,
+        ...(options.generateBranchName === undefined ? {} : { generateBranchName }),
+      },
     },
   );
   const createdAt = "2026-06-20T00:00:00.000Z";
@@ -99,6 +117,7 @@ function makeHarness(
       layerDatabase,
     ),
     generateThreadTitle,
+    generateBranchName,
   };
 }
 
@@ -794,5 +813,267 @@ describe("ThreadTitleRegenerationService", () => {
         assert.isNotOk(projection.thread.titleRegeneration);
       }).pipe(Effect.provide(harness.layer));
     }),
+  );
+
+  it.effect(
+    "renames temporary t3-multi branches across all forked multi-repo worktrees on the first message",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () => Effect.succeed({ title: "Alert mute phone filter" }),
+          generateBranchName: () => Effect.succeed({ branch: "lg/alert-mute-phone-filter" }),
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-fork-multi-rename-" }),
+        );
+        const tempBranch = "t3-multi-08dc5553-1234-4abc-8def-8fabd35e3449";
+        const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+          ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+            spawner.string(ChildProcess.make("git", args, { cwd })),
+          );
+        const initRepoOnBranch = (name: string) =>
+          Effect.gen(function* () {
+            const dir = path.join(tmp, name);
+            yield* fs.makeDirectory(dir, { recursive: true });
+            for (const args of [
+              ["init", "-b", tempBranch],
+              ["config", "user.email", "test@example.test"],
+              ["config", "user.name", "Test"],
+              ["commit", "--allow-empty", "-m", "init"],
+            ]) {
+              yield* runGit(dir, args);
+            }
+            return dir;
+          });
+        const currentGitBranch = (cwd: string) =>
+          runGit(cwd, ["symbolic-ref", "--short", "HEAD"]).pipe(Effect.map((out) => out.trim()));
+        const frontendDir = yield* initRepoOnBranch("power-dcim-static");
+        const backendDir = yield* initRepoOnBranch("beidou-dcim");
+
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+
+          const { forkThreadId } = yield* forkSeededSource("fork-multi-rename");
+          const workspace = workspaceFixture({
+            id: WorkspaceRevisionId.make("workspace:fork-multi"),
+            projectId,
+            primaryRootId: WorkspaceRootId.make("beidou-dcim"),
+            resources: [
+              {
+                id: ExecutionResourceId.make("res:backend"),
+                storeId: RepositoryStoreId.make("store:backend"),
+                name: "beidou-dcim",
+                checkoutRoot: backendDir,
+                ownership: "managed",
+                generation: 1,
+                identity: {
+                  checkoutRoot: backendDir,
+                  gitDir: path.join(backendDir, ".git"),
+                  commonDir: path.join(backendDir, ".git"),
+                  gitDirIdentity: "inode:backend",
+                  commonDirIdentity: "common:backend",
+                },
+              },
+              {
+                id: ExecutionResourceId.make("res:frontend"),
+                storeId: RepositoryStoreId.make("store:frontend"),
+                name: "power-dcim-static",
+                checkoutRoot: frontendDir,
+                ownership: "managed",
+                generation: 1,
+                identity: {
+                  checkoutRoot: frontendDir,
+                  gitDir: path.join(frontendDir, ".git"),
+                  commonDir: path.join(frontendDir, ".git"),
+                  gitDirIdentity: "inode:frontend",
+                  commonDirIdentity: "common:frontend",
+                },
+              },
+            ],
+            bindings: [
+              {
+                rootId: WorkspaceRootId.make("beidou-dcim"),
+                alias: "beidou-dcim",
+                description: "beidou-dcim",
+                accessIntent: "write",
+                resourceId: ExecutionResourceId.make("res:backend"),
+                relativeSubpath: "",
+                sourcePathAtBind: backendDir,
+                executionPath: backendDir,
+                launchBaseRef: "main",
+                launchBaseCommit: "abc123",
+                launchBranch: tempBranch,
+              },
+              {
+                rootId: WorkspaceRootId.make("power-dcim-static"),
+                alias: "power-dcim-static",
+                description: "power-dcim-static",
+                accessIntent: "write",
+                resourceId: ExecutionResourceId.make("res:frontend"),
+                relativeSubpath: "",
+                sourcePathAtBind: frontendDir,
+                executionPath: frontendDir,
+                launchBaseRef: "main",
+                launchBaseCommit: "abc123",
+                launchBranch: tempBranch,
+              },
+            ],
+          });
+          yield* threads.dispatch({
+            type: "thread.workspace.bind",
+            commandId: CommandId.make("command:fork-multi-rename:bind"),
+            threadId: forkThreadId,
+            expectedWorkspaceRevisionId: null,
+            workspace,
+          });
+          const requestId = CommandId.make("command:fork-multi-rename:first-msg");
+          const messageId = MessageId.make("message:fork-multi-rename:first-msg");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: requestId,
+            threadId: forkThreadId,
+            messageId,
+            text: "增加快捷筛选电话策略的功能",
+            titleSeed: "增加快捷筛选电话策略的功能",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+
+          yield* service.execute({
+            threadId: forkThreadId,
+            requestId,
+            kind: { type: "initial", messageId },
+          });
+
+          assert.equal(harness.generateBranchName.mock.calls.length, 1);
+          assert.equal(yield* currentGitBranch(backendDir), "lg/alert-mute-phone-filter");
+          assert.equal(yield* currentGitBranch(frontendDir), "lg/alert-mute-phone-filter");
+          const updated = yield* threads.getThreadProjection(forkThreadId);
+          assert.equal(updated.thread.branch, "lg/alert-mute-phone-filter");
+          assert.equal(updated.thread.title, "Alert mute phone filter");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "renames static-prefix temporary branches on forked single-repo worktrees and leaves custom branches intact",
+    () =>
+      Effect.gen(function* () {
+        const harness = makeHarness({
+          generateTitle: () => Effect.succeed({ title: "Fix login redirect" }),
+          generateBranchName: () => Effect.succeed({ branch: "lg/fix-login-redirect" }),
+          settings: {
+            branchNamingMode: "static",
+            branchNamePrefix: "lg",
+          },
+        });
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tmp = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-fork-single-rename-" }),
+        );
+        const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+          ChildProcessSpawner.ChildProcessSpawner.use((spawner) =>
+            spawner.string(ChildProcess.make("git", args, { cwd })),
+          );
+        const initRepoOnBranch = (name: string, branch: string) =>
+          Effect.gen(function* () {
+            const dir = path.join(tmp, name);
+            yield* fs.makeDirectory(dir, { recursive: true });
+            for (const args of [
+              ["init", "-b", branch],
+              ["config", "user.email", "test@example.test"],
+              ["config", "user.name", "Test"],
+              ["commit", "--allow-empty", "-m", "init"],
+            ]) {
+              yield* runGit(dir, args);
+            }
+            return dir;
+          });
+        const currentGitBranch = (cwd: string) =>
+          runGit(cwd, ["symbolic-ref", "--short", "HEAD"]).pipe(Effect.map((out) => out.trim()));
+        const tempDir = yield* initRepoOnBranch("temp-wt", "lg/08dc5553");
+        const namedDir = yield* initRepoOnBranch("named-wt", "lg/keep-my-name");
+
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+
+          const { forkThreadId: tempForkId } = yield* forkSeededSource("fork-single-temp");
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:fork-single-temp:ws"),
+            threadId: tempForkId,
+            branch: "lg/08dc5553",
+            worktreePath: tempDir,
+          });
+          const req1 = CommandId.make("command:fork-single-temp:msg");
+          const msg1 = MessageId.make("message:fork-single-temp:msg");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: req1,
+            threadId: tempForkId,
+            messageId: msg1,
+            text: "Fix login redirect loop",
+            titleSeed: "Fix login redirect loop",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* service.execute({
+            threadId: tempForkId,
+            requestId: req1,
+            kind: { type: "initial", messageId: msg1 },
+          });
+
+          assert.equal(harness.generateBranchName.mock.calls.length, 1);
+          assert.equal(yield* currentGitBranch(tempDir), "lg/fix-login-redirect");
+          assert.equal(
+            (yield* threads.getThreadProjection(tempForkId)).thread.branch,
+            "lg/fix-login-redirect",
+          );
+
+          // A manually named branch must not be overwritten.
+          const { forkThreadId: namedForkId } = yield* forkSeededSource("fork-single-named");
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("command:fork-single-named:ws"),
+            threadId: namedForkId,
+            branch: "lg/keep-my-name",
+            worktreePath: namedDir,
+          });
+          const req2 = CommandId.make("command:fork-single-named:msg");
+          const msg2 = MessageId.make("message:fork-single-named:msg");
+          yield* threads.dispatch({
+            type: "message.dispatch",
+            commandId: req2,
+            threadId: namedForkId,
+            messageId: msg2,
+            text: "Another change",
+            titleSeed: "Another change",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* service.execute({
+            threadId: namedForkId,
+            requestId: req2,
+            kind: { type: "initial", messageId: msg2 },
+          });
+
+          assert.equal(harness.generateBranchName.mock.calls.length, 1);
+          assert.equal(yield* currentGitBranch(namedDir), "lg/keep-my-name");
+        }).pipe(Effect.provide(harness.layer));
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

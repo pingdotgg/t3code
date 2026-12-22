@@ -54,6 +54,7 @@ import {
   ADD_TO_MACHINE_LABEL_CLASS,
   type EnvMode,
   type EnvironmentOption,
+  resolveContextStripLabelDemand,
   resolveContextStripLabelsCompact,
   resolveCurrentWorkspaceLabel,
   resolveEnvModeLabel,
@@ -389,7 +390,7 @@ const RunContextSelector = memo(function RunContextSelector({
     return (
       <span
         className={cn(
-          "inline-flex h-7 min-w-0 max-w-[48%] flex-initial items-center justify-start gap-1 rounded-md border border-transparent px-1.75 font-normal text-foreground/70 text-sm sm:h-6 sm:text-xs dark:text-muted-foreground",
+          "inline-flex h-7 min-w-0 max-w-[48%] flex-initial items-center justify-start gap-1.5 rounded-md border border-transparent px-1.75 font-normal text-foreground/70 text-sm sm:h-6 sm:text-xs dark:text-muted-foreground",
           isPanel && "max-w-full",
           isPanel && THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
         )}
@@ -592,12 +593,13 @@ const COMPOSER_CONTEXT_MOTION_DURATION_MS = 180;
 const COMPOSER_CONTEXT_MOTION_EASING = "cubic-bezier(0.32, 0.72, 0, 1)";
 const COMPOSER_CONTEXT_LABEL_SELECTOR = "[data-composer-label]";
 
-const NARROW_STRIP_MAX_WIDTH_PX = 576;
-const NARROW_BRANCH_LABEL_BUDGET_PX = 64;
-const NARROW_OTHER_LABEL_BUDGET_PX = 72;
+interface LabelAnimationStart {
+  readonly width: number;
+  readonly marginInlineStart: number;
+}
 
 /** A hidden or squeezed label's scrollWidth loses its tail, causing label/icon flapping. */
-function labelTextWidth(label: HTMLElement, range: Range, narrowStrip: boolean): number {
+function labelRequiredWidth(label: HTMLElement, range: Range): number {
   const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
   let width = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -606,33 +608,49 @@ function labelTextWidth(label: HTMLElement, range: Range, narrowStrip: boolean):
   }
   const motion = label.querySelector<HTMLElement>("[data-composer-label-motion]");
   const maxWidth = motion ? Number.parseFloat(getComputedStyle(motion).maxWidth) : Number.NaN;
-  const bounded = Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
-  if (!narrowStrip) return bounded;
-  // On mobile/narrow strips, let branch and context labels truncate cleanly instead of
-  // collapsing the entire strip to icon-only as soon as a long branch exceeds natural width.
-  const budget = label.closest('[data-branch-toolbar-branch="true"]')
-    ? NARROW_BRANCH_LABEL_BUDGET_PX
-    : NARROW_OTHER_LABEL_BUDGET_PX;
-  return Math.min(bounded, budget);
+  const kind = label.closest('[data-branch-toolbar-trailing="true"]')
+    ? "trailing"
+    : label.closest('[data-branch-toolbar-branch="true"]')
+      ? "branch"
+      : "other";
+  return resolveContextStripLabelDemand({
+    textWidth: width,
+    maxWidth: Number.isFinite(maxWidth) ? maxWidth : null,
+    kind,
+  });
 }
 
 function animateLabelWidths(
-  previousRects: ReadonlyMap<HTMLElement, DOMRect>,
+  previousStates: ReadonlyMap<HTMLElement, LabelAnimationStart>,
   animations: Map<HTMLElement, Animation>,
 ) {
   for (const animation of animations.values()) animation.cancel();
   animations.clear();
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-  for (const [label, previousRect] of previousRects) {
+  for (const [label, previous] of previousStates) {
     if (!label.isConnected) continue;
     const nextWidth = label.getBoundingClientRect().width;
-    if (Math.abs(previousRect.width - nextWidth) < 0.5) continue;
+    const nextMarginInlineStart = Number.parseFloat(getComputedStyle(label).marginInlineStart) || 0;
+    if (
+      Math.abs(previous.width - nextWidth) < 0.5 &&
+      Math.abs(previous.marginInlineStart - nextMarginInlineStart) < 0.5
+    ) {
+      continue;
+    }
 
     const animation = label.animate(
       [
-        { width: `${previousRect.width}px`, maxWidth: `${previousRect.width}px` },
-        { width: `${nextWidth}px`, maxWidth: `${nextWidth}px` },
+        {
+          width: `${previous.width}px`,
+          maxWidth: `${previous.width}px`,
+          marginInlineStart: `${previous.marginInlineStart}px`,
+        },
+        {
+          width: `${nextWidth}px`,
+          maxWidth: `${nextWidth}px`,
+          marginInlineStart: `${nextMarginInlineStart}px`,
+        },
       ],
       {
         duration: COMPOSER_CONTEXT_MOTION_DURATION_MS,
@@ -662,14 +680,14 @@ function useLabelsOverflow(): readonly [
 ] {
   const [overflows, setOverflows] = useState(false);
   const labelAnimationsRef = useRef(new Map<HTMLElement, Animation>());
-  const pendingPreviousRectsRef = useRef<Map<HTMLElement, DOMRect> | null>(null);
+  const pendingPreviousStatesRef = useRef<Map<HTMLElement, LabelAnimationStart> | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- FLIP-animates label widths immediately after overflows commits without nesting flushSync inside observeResize
   useLayoutEffect(() => {
-    const previousRects = pendingPreviousRectsRef.current;
-    if (!previousRects) return;
-    pendingPreviousRectsRef.current = null;
-    animateLabelWidths(previousRects, labelAnimationsRef.current);
+    const previousStates = pendingPreviousStatesRef.current;
+    if (!previousStates) return;
+    pendingPreviousStatesRef.current = null;
+    animateLabelWidths(previousStates, labelAnimationsRef.current);
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only animate when overflows commits a compact-mode transition
   }, [overflows]);
 
@@ -699,11 +717,12 @@ function useLabelsOverflow(): readonly [
               visit(child);
               continue;
             }
-            if (child.offsetWidth === 0) continue;
+            const rectWidth = child.getBoundingClientRect().width;
+            if (rectWidth === 0) continue;
             const position = style.position;
             if (position === "absolute" || position === "fixed") continue;
             width +=
-              child.offsetWidth +
+              rectWidth +
               (Number.parseFloat(style.marginInlineStart) || 0) +
               (Number.parseFloat(style.marginInlineEnd) || 0);
             counted += 1;
@@ -723,13 +742,16 @@ function useLabelsOverflow(): readonly [
         needed += width;
       }
       needed += stripGap * Math.max(0, groups - 1);
-      const narrowStrip = stripWidth < NARROW_STRIP_MAX_WIDTH_PX;
       const range = document.createRange();
-      for (const label of current.querySelectorAll<HTMLElement>("[data-composer-label]")) {
-        needed += Math.max(
+      for (const label of current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)) {
+        if (label.getClientRects().length === 0) continue;
+        // Replace each rendered label width (and any compact gap cancellation) with its required budget.
+        const collapsedMargin = Math.max(
           0,
-          labelTextWidth(label, range, narrowStrip) - label.getBoundingClientRect().width,
+          -(Number.parseFloat(getComputedStyle(label).marginInlineStart) || 0),
         );
+        needed +=
+          labelRequiredWidth(label, range) - label.getBoundingClientRect().width + collapsedMargin;
       }
       const nextOverflows = resolveContextStripLabelsCompact({
         compact,
@@ -737,10 +759,20 @@ function useLabelsOverflow(): readonly [
         availableWidth: available,
       });
       if (nextOverflows === compact) return;
-      pendingPreviousRectsRef.current = new Map(
-        Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR)).map(
-          (label) => [label, label.getBoundingClientRect()] as const,
-        ),
+      pendingPreviousStatesRef.current = new Map(
+        Array.from(current.querySelectorAll<HTMLElement>(COMPOSER_CONTEXT_LABEL_SELECTOR))
+          .filter((label) => label.getClientRects().length > 0)
+          .map(
+            (label) =>
+              [
+                label,
+                {
+                  width: label.getBoundingClientRect().width,
+                  marginInlineStart:
+                    Number.parseFloat(getComputedStyle(label).marginInlineStart) || 0,
+                },
+              ] as const,
+          ),
       );
       setOverflows(nextOverflows);
     };
@@ -776,7 +808,7 @@ function useLabelsOverflow(): readonly [
       document.fonts.removeEventListener("loadingdone", measure);
       for (const animation of labelAnimations.values()) animation.cancel();
       labelAnimations.clear();
-      pendingPreviousRectsRef.current = null;
+      pendingPreviousStatesRef.current = null;
     };
   };
 
@@ -1082,7 +1114,7 @@ export const BranchToolbar = memo(function BranchToolbar({
         ) : (
           <div
             data-branch-toolbar-branch="true"
-            className="flex min-w-0 flex-initial items-center [&_[data-composer-label-motion]]:max-w-[140px] [&_[data-composer-label]]:max-w-[140px] @xl/composer-surface:[&_[data-composer-label-motion]]:max-w-[240px] @xl/composer-surface:[&_[data-composer-label]]:max-w-[240px]"
+            className="flex min-w-0 flex-initial items-center [--composer-label-max-width:140px] @xl/composer-surface:[--composer-label-max-width:240px]"
           >
             <BranchToolbarBranchSelector
               forceNewWorktree={forceNewWorktree}
