@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { UsageSource } from "@t3tools/contracts";
 
-import { formatTokens, makeWindow, usageSourceMessages } from "./usageFormat.ts";
+import { formatTokens, formatUsageCost, makeWindow, usageSourceMessages } from "./usageFormat.ts";
 
 function malformedSource(count: number, overrides: Partial<UsageSource> = {}): UsageSource {
   return {
@@ -55,6 +55,14 @@ describe("token formatting", () => {
     expect(
       [2_665, 2_675, 10_350, 100_500, 10_350_000, 999_500, -10_350].map((n) => formatTokens(n)),
     ).toEqual(["2.67K", "2.68K", "10.4K", "101K", "10.4M", "1M", "-10.4K"]);
+  });
+});
+
+describe("cost formatting", () => {
+  it("marks partly priced totals as a lower bound and fully unpriced ones as unknown", () => {
+    const cost = (records: number, unpricedRecords: number) =>
+      formatUsageCost({ costUsd: 3.289, records, unpricedRecords });
+    expect([cost(4, 0), cost(4, 3), cost(4, 4)]).toEqual(["$3.29", "≥$3.28", null]);
   });
 });
 
