@@ -1067,6 +1067,16 @@ describe("evaluatePullRequestWatch", () => {
       anHourLater(watch({ awaitingBaseline: "all" }), detail({ checks: [held] })).flat(),
       ["checks-awaiting-approval"],
     );
+    // One that read as running first stopped the clock, and is still news on every host.
+    const anywhere = { capabilities: capabilities(false) };
+    const planning = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all" }),
+      detail({ ...anywhere, checks: [{ ...held, description: "Planning..." }] }),
+      noRemarks,
+    );
+    assert.deepEqual(anHourLater(planning.next, detail({ ...anywhere, checks: [held] })).flat(), [
+      "checks-awaiting-approval",
+    ]);
   });
 });
 
