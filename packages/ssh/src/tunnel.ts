@@ -75,6 +75,8 @@ const REMOTE_MIGRATION_GRACE_MS = 120_000;
 const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
+// How long a direct login may take to bind its forward before a live ControlMaster replaces it.
+const SSH_TUNNEL_DIRECT_STALL_MS = 5_000;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
 // Cold archive launches download and extract ~70 MB and may wait on an install lock.
 // Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
@@ -2330,28 +2332,47 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         scope: attemptScope,
       }).pipe(Effect.onError(() => Scope.close(attemptScope, Exit.void).pipe(Effect.ignore)));
     });
-    const startDirectTunnel = runWithSshAuth({
+    const net = yield* NetService.NetService;
+    // Completes only when the direct login has stalled and a live master can replace it.
+    const liveMasterAfterStall = Effect.gen(function* () {
+      yield* Effect.sleep(Duration.millis(SSH_TUNNEL_DIRECT_STALL_MS));
+      const controlPath = yield* findLiveControlPath(input.resolvedTarget);
+      if (controlPath === null || (yield* net.hasListenerOnHost(localPort, "127.0.0.1"))) {
+        return yield* Effect.never;
+      }
+      return { controlPath };
+    });
+    const tunnelEntry = yield* runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
-      operation: (authOptions) => startTunnelAttempt(null, authOptions),
-    });
-    // The user's signed-in ControlMaster has already answered any second factor or hardware key, so
-    // it goes before a fresh login. It can still refuse the forward, or accept it and carry no
-    // traffic, where a fresh login works.
-    const liveControlPath = yield* findLiveControlPath(input.resolvedTarget);
-    const fallBackToDirectTunnel = (cause: SshCommandError | SshReadinessError) =>
-      Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
-        ...sshTargetLogFields(input.resolvedTarget),
-        cause,
-      }).pipe(Effect.andThen(startDirectTunnel));
-    const tunnelEntry = yield* liveControlPath === null
-      ? startDirectTunnel
-      : startTunnelAttempt(liveControlPath, { batchMode: "yes", interactiveAuth: false }).pipe(
-          Effect.catchTags({
-            SshCommandError: fallBackToDirectTunnel,
-            SshReadinessError: fallBackToDirectTunnel,
+      // Direct goes first: a tunnel through the user's ControlMaster keeps their terminal's ssh from
+      // exiting and dies with it. But a fresh login can fail or stall on a second factor or hardware
+      // key that the signed-in master has already answered.
+      operation: (authOptions) =>
+        Effect.raceFirst(startTunnelAttempt(null, authOptions), liveMasterAfterStall).pipe(
+          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
+            findLiveControlPath(input.resolvedTarget).pipe(
+              Effect.flatMap((controlPath) =>
+                controlPath === null
+                  ? Effect.fail(error)
+                  : startTunnelAttempt(controlPath, authOptions),
+              ),
+            ),
+          ),
+          Effect.flatMap((started) => {
+            if (!("controlPath" in started)) return Effect.succeed(started);
+            // A stalled login may only be slow, so it gets its full time if the master fails.
+            const retryDirect = (cause: SshCommandError | SshReadinessError) =>
+              Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
+                ...sshTargetLogFields(input.resolvedTarget),
+                cause,
+              }).pipe(Effect.andThen(startTunnelAttempt(null, authOptions)));
+            return startTunnelAttempt(started.controlPath, authOptions).pipe(
+              Effect.catchTags({ SshCommandError: retryDirect, SshReadinessError: retryDirect }),
+            );
           }),
-        );
+        ),
+    });
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;

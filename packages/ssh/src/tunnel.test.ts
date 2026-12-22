@@ -632,8 +632,7 @@ describe("ssh tunnel scripts", () => {
       secondPort: 2222,
       retainSecond: false,
       killed: [2222],
-      // Each ensureEnvironment runs `ssh -G` once to resolve the target and once to probe ControlPath.
-      resolves: 4,
+      resolves: 2,
     },
   ])(
     "releases the failed add's tunnel with $name",
@@ -884,7 +883,7 @@ describe("ssh tunnel scripts", () => {
             const args = commandArgs(command);
             const isTarget = args.includes(target.alias);
             if (args.includes("-G")) {
-              if (isTarget && ++resolutions === 5) {
+              if (isTarget && ++resolutions === 4) {
                 yield* Deferred.succeed(reconnectsStarted, undefined);
               }
               return makeSuccessfulProcess("");
@@ -968,68 +967,92 @@ describe("ssh tunnel scripts", () => {
   );
 
   it.effect.each([
-    { master: "forwards", fallsBack: false },
-    { master: "refuses the forward", fallsBack: true },
-    { master: "carries no traffic", fallsBack: true },
-  ] as const)("tries a live ControlMaster first when it $master", ({ master, fallsBack }) =>
-    Effect.gen(function* () {
-      const muxProbed = yield* Deferred.make<void>();
-      const events: Array<string> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.sync(() => {
-          const args = commandArgs(command);
-          const forward = args[args.indexOf("-L") + 1];
-          if (args.includes("-G")) {
-            return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
+    { direct: "connects", master: "works", attempts: ["direct"] },
+    { direct: "is denied", master: "works", attempts: ["direct", "mux"] },
+    { direct: "stalls", master: "works", attempts: ["direct", "mux"] },
+    // The master keeps a forward after its client exits, so the cancel frees the local port.
+    {
+      direct: "stalls",
+      master: "carries no traffic",
+      attempts: ["direct", "mux", "cancel", "direct"],
+    },
+  ] as const)(
+    "with a live ControlMaster that $master when the direct tunnel $direct",
+    ({ direct, master, attempts }) =>
+      Effect.gen(function* () {
+        const directSpawned = yield* Deferred.make<void>();
+        const muxProbed = yield* Deferred.make<void>();
+        const events: Array<string> = [];
+        const latestWorks = () =>
+          events.at(-1) === "mux" ? master === "works" : direct === "connects" || events.length > 1;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const args = commandArgs(command);
+            if (args.includes("-G")) {
+              return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
+            }
+            if (args.includes("check")) return makeSuccessfulProcess("");
+            if (args.includes("cancel")) {
+              assert.equal(args[args.indexOf("-L") + 1], "127.0.0.1:41773:127.0.0.1:3773");
+              events.push("cancel");
+              return makeSuccessfulProcess("");
+            }
+            if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+            if (!args.includes("ControlPath=none")) {
+              events.push("mux");
+              return makeRunningProcess(() => undefined);
+            }
+            events.push("direct");
+            yield* Deferred.succeed(directSpawned, undefined);
+            return direct === "is denied"
+              ? {
+                  ...makeSuccessfulProcess(""),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+                  stderr: Stream.make(
+                    new TextEncoder().encode("julius@devbox: Permission denied (publickey).\n"),
+                  ),
+                }
+              : makeRunningProcess(() => undefined);
+          }),
+        );
+        const httpClient = HttpClient.make((request) =>
+          latestWorks()
+            ? testHttpClient.execute(request)
+            : Deferred.succeed(muxProbed, undefined).pipe(Effect.andThen(Effect.never)),
+        );
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, httpClient),
+          Layer.succeed(
+            NetService.NetService,
+            NetService.NetService.of({
+              ...testNetService,
+              hasListenerOnHost: () => Effect.sync(() => events.at(-1) === "mux" || latestWorks()),
+            }),
+          ),
+          SshAuth.SshPasswordPrompt.disabledLayer,
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const ensure = yield* Effect.forkChild(manager.ensureEnvironment(target));
+          if (direct === "stalls") {
+            yield* Deferred.await(directSpawned);
+            yield* TestClock.adjust(Duration.seconds(5));
           }
-          if (args.includes("check")) return makeSuccessfulProcess("");
-          if (args.includes("cancel")) {
-            events.push(`cancel ${forward}`);
-            return makeSuccessfulProcess("");
+          if (master === "carries no traffic") {
+            yield* Deferred.await(muxProbed);
+            yield* TestClock.adjust(Duration.minutes(1));
           }
-          if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
-          const direct = args.includes("ControlPath=none");
-          events.push(`${direct ? "direct" : "mux"} ${forward}`);
-          return !direct && master === "refuses the forward"
-            ? {
-                ...makeSuccessfulProcess(""),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-              }
-            : makeRunningProcess(() => undefined);
-        }),
-      );
-      const httpClient = HttpClient.make((request) =>
-        master === "forwards" || events.at(-1)?.startsWith("direct")
-          ? testHttpClient.execute(request)
-          : Deferred.succeed(muxProbed, undefined).pipe(Effect.andThen(Effect.never)),
-      );
-      const layer = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Layer.succeed(HttpClient.HttpClient, httpClient),
-        Layer.succeed(NetService.NetService, testNetService),
-        SshAuth.SshPasswordPrompt.disabledLayer,
-        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
-      );
-      const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
-      yield* Effect.gen(function* () {
-        const manager = yield* SshTunnel.SshEnvironmentManager;
-        const ensure = yield* Effect.forkChild(manager.ensureEnvironment(target));
-        if (master === "carries no traffic") {
-          yield* Deferred.await(muxProbed);
-          yield* TestClock.adjust(Duration.minutes(1));
-        }
-        yield* Fiber.join(ensure);
-        const mux = "mux 127.0.0.1:41773:127.0.0.1:3773";
-        // The master keeps a forward after its client exits, so the cancel frees the local port.
-        const cancel = "cancel 127.0.0.1:41773:127.0.0.1:3773";
-        const connected = fallsBack ? [mux, cancel, "direct 41773:127.0.0.1:3773"] : [mux];
-        assert.deepEqual(events, connected);
-        yield* manager.disconnectEnvironment(target);
-        assert.deepEqual(events, fallsBack ? connected : [mux, cancel]);
-      }).pipe(Effect.provide(layer), Effect.scoped);
-    }),
+          yield* Fiber.join(ensure);
+          assert.deepEqual(events, [...attempts]);
+          yield* manager.disconnectEnvironment(target);
+          assert.deepEqual(events, [...attempts, ...(attempts.at(-1) === "mux" ? ["cancel"] : [])]);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 });
 
