@@ -6,9 +6,8 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   AuthSourceControlWriteScope,
   EnvironmentId,
-  NodeId,
+  MessageId,
   type OrchestrationV2ThreadProjection,
-  ProviderDriverKind,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -16,6 +15,7 @@ import {
   type AuthSessionState,
   type ScopedThreadRef,
   ThreadIssueLink,
+  type ThreadLimitShares,
   type ThreadPullRequestLink,
   type VcsRef,
 } from "@t3tools/contracts";
@@ -39,6 +39,7 @@ const state = vi.hoisted(() => ({
   hasServerThread: true,
   statusAtom: null as unknown,
   refsAtom: null as unknown,
+  limitSharesAtom: null as unknown,
 }));
 
 // The read of t3.json is a cache: a re-read is the only way to see what is on disk now.
@@ -142,6 +143,7 @@ vi.mock(import("~/state/server"), async (importOriginal) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       configValueAtom: (() => state.configAtom) as never,
+      threadLimitShares: (() => state.limitSharesAtom) as never,
     },
   };
 });
@@ -204,12 +206,14 @@ vi.mock(import("~/state/vcs"), async (importOriginal) => {
   };
 });
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
-import { ChatCanvasContext } from "./ChatCanvasContext";
+import { ChatCanvas } from "./ChatCanvas";
+import { ChatCanvasContext, useChatCanvas } from "./ChatCanvasContext";
+import { createChatCanvasStore, type ChatCanvasStore } from "./canvasStore";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
@@ -321,6 +325,7 @@ function Panel({
   onMachines = false,
   withScripts = false,
   threadUsage,
+  canvas,
 }: {
   fixture: ReturnType<typeof setup>;
   draftId?: DraftId;
@@ -333,223 +338,312 @@ function Panel({
   onMachines?: boolean;
   withScripts?: boolean;
   threadUsage?: ComponentProps<typeof ThreadDetailsPanel>["threadUsage"];
+  /** Lays the panel out on a real canvas of this width instead of the fixed placement. */
+  canvas?: { store: ChatCanvasStore; width: number };
 }) {
   const noop = () => {};
   const scriptResult = async () => ({ ok: true }) as never;
+  const panel = (
+    <ThreadDetailsPanel
+      anchor={fixture.anchor}
+      handle={fixture.handle}
+      environmentId={threadRef.environmentId}
+      threadId={threadRef.threadId}
+      projectId={ProjectId.make("project")}
+      {...(draftId ? { draftId } : {})}
+      composerDraftTarget={draftId ?? threadRef}
+      worktreePath={
+        worktreePath !== undefined ? worktreePath : draftEnvMode === undefined ? state.folder : null
+      }
+      isServerThread={draftEnvMode === undefined}
+      activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
+      activeProjectScripts={withScripts ? [] : undefined}
+      preferredScriptId={null}
+      keybindings={[]}
+      availableEditors={[]}
+      showOpenInPicker={false}
+      openInShortcutEnabled={false}
+      gitCwd={state.folder}
+      workspaceMutationId={null}
+      isGitRepo={isGitRepo}
+      offersWorkspaceModes={offersWorkspaceModes}
+      forceNewWorktree={forceNewWorktree}
+      envLocked={draftEnvMode === undefined}
+      availableEnvironments={onMachines ? machines : []}
+      {...(onMachines ? { onEnvironmentChange: noop } : {})}
+      onEnvModeChange={noop}
+      envMode={draftEnvMode ?? "local"}
+      startFromOrigin={false}
+      onStartFromOriginChange={noop}
+      onComposerFocusRequest={noop}
+      onRunProjectScript={noop}
+      onAddProjectScript={scriptResult}
+      onUpdateProjectScript={scriptResult}
+      onDeleteProjectScript={scriptResult}
+      threadUsage={threadUsage ?? null}
+      usage={{} as never}
+      taskList={null}
+    />
+  );
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
-      <ChatCanvasContext
-        value={{
-          container,
-          lane: { padding: 48, minChatWidth: 640 },
-          layout: resolveChatCanvasLayout({ container, preview: null }),
-          previewKey: null,
-          measureDetailsCard: noop,
-          detailsCardTopInset: 0,
-          preferredDetailsCard: placement,
-          detailsCardPlacement: state.projection ? { ...placement, height: 720 } : placement,
-        }}
-      >
-        <ThreadDetailsPanel
-          anchor={fixture.anchor}
-          handle={fixture.handle}
-          environmentId={threadRef.environmentId}
-          threadId={threadRef.threadId}
-          projectId={ProjectId.make("project")}
-          {...(draftId ? { draftId } : {})}
-          composerDraftTarget={draftId ?? threadRef}
-          worktreePath={
-            worktreePath !== undefined
-              ? worktreePath
-              : draftEnvMode === undefined
-                ? state.folder
-                : null
-          }
-          isServerThread={draftEnvMode === undefined}
-          activeProjectName={state.workspaceRoot === SCRATCH_ROOT ? "No project" : "plain"}
-          activeProjectScripts={withScripts ? [] : undefined}
-          preferredScriptId={null}
-          keybindings={[]}
-          availableEditors={[]}
-          showOpenInPicker={false}
-          openInShortcutEnabled={false}
-          gitCwd={state.folder}
-          workspaceMutationId={null}
-          isGitRepo={isGitRepo}
-          offersWorkspaceModes={offersWorkspaceModes}
-          forceNewWorktree={forceNewWorktree}
-          envLocked={draftEnvMode === undefined}
-          availableEnvironments={onMachines ? machines : []}
-          {...(onMachines ? { onEnvironmentChange: noop } : {})}
-          onEnvModeChange={noop}
-          envMode={draftEnvMode ?? "local"}
-          startFromOrigin={false}
-          onStartFromOriginChange={noop}
-          onComposerFocusRequest={noop}
-          onRunProjectScript={noop}
-          onAddProjectScript={scriptResult}
-          onUpdateProjectScript={scriptResult}
-          onDeleteProjectScript={scriptResult}
-          threadUsage={threadUsage ?? null}
-          usage={{} as never}
-          taskList={null}
-        />
-      </ChatCanvasContext>
+      {canvas ? (
+        <div
+          data-testid="canvas"
+          className="flex bg-background"
+          style={{ width: canvas.width, height: 900 }}
+        >
+          <ChatCanvas
+            store={canvas.store}
+            rightPanelOpen={false}
+            threadRef={threadRef}
+            preview={null}
+            composerOverlayElement={null}
+          >
+            <ChatColumn />
+            {panel}
+          </ChatCanvas>
+        </div>
+      ) : (
+        <ChatCanvasContext
+          value={{
+            container,
+            lane: { padding: 48, minChatWidth: 640 },
+            layout: resolveChatCanvasLayout({ container, preview: null }),
+            previewKey: null,
+            measureDetailsCard: noop,
+            detailsCardTopInset: 0,
+            preferredDetailsCard: placement,
+            detailsCardPlacement: state.projection ? { ...placement, height: 720 } : placement,
+            usageCardPlacement: null,
+          }}
+        >
+          {panel}
+        </ChatCanvasContext>
+      )}
     </RegistryContext.Provider>
   );
 }
 
-it("shows observed quota separately from cumulative tokens and expands earlier readings", async () => {
+/** Stands in for the messages, exactly where the canvas lays the chat out. */
+function ChatColumn() {
+  const chat = useChatCanvas()?.layout.chat;
+  return (
+    <div
+      data-testid="chat"
+      className="absolute inset-y-0 bg-muted"
+      style={{ left: chat?.left, width: chat?.width }}
+    />
+  );
+}
+
+it("shows usage by turn left of the chat, toggled with thread details, and in them when narrow", async () => {
+  await page.viewport(1664, 940);
   using fixture = setup({ workspaceRoot: "/work/repo", folder: "/work/repo", dark: true });
-  const base = makeThreadProjectionFixture();
-  const threadId = threadRef.threadId;
-  state.projection = {
-    ...base,
-    thread: {
-      ...base.thread,
-      id: threadId,
-      lineage: { ...base.thread.lineage, rootThreadId: threadId },
-    },
-    subagents: [
-      {
-        id: NodeId.make("review"),
-        threadId,
-        runId: null,
-        parentNodeId: NodeId.make("parent"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("codex"),
-        providerInstanceId: base.thread.providerInstanceId,
-        providerThreadId: null,
-        childThreadId: ThreadId.make("review-thread"),
-        nativeTaskRef: null,
-        prompt: "Review the changes",
-        title: "Review",
-        model: null,
-        status: "completed",
-        result: null,
-        startedAt: base.thread.createdAt,
-        completedAt: base.thread.updatedAt,
-        updatedAt: base.thread.updatedAt,
-      },
-    ],
-  };
   const tokens = {
     status: "complete",
     inputTokens: 1300502,
     cachedInputTokens: 1100200,
-    cacheCreationTokens: 123,
+    cacheCreationTokens: 90123,
     outputTokens: 7947,
     reasoningTokens: 985,
     totalTokens: 1308449,
+    models: ["claude-opus-5-6"],
   } as const;
   const reading = {
-    id: "weekly",
-    label: "Weekly",
-    kind: "weekly",
+    id: "session",
+    label: "5 hour",
+    kind: "session",
     status: "available",
-    resetAt: "2026-12-24T00:00:00Z",
+    resetAt: "2026-12-21T18:00:00Z",
     beforeUsedPercent: 44,
-    afterUsedPercent: 45,
+    afterUsedPercent: 46.5,
     beforeCheckedAt: "2026-12-21T14:00:00Z",
     afterCheckedAt: "2026-12-21T14:10:00Z",
-    observedDeltaPercentagePoints: 1,
+    observedDeltaPercentagePoints: 2.5,
   } as const;
-  const subscription = {
-    scope: "account",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    sharedThreadCount: 2,
-    windows: [reading],
-  } as const;
-  const last = {
-    id: RunId.make("last"),
-    ordinal: 2,
-    startedAt: DateTime.makeUnsafe(reading.beforeCheckedAt),
-    completedAt: DateTime.makeUnsafe(reading.afterCheckedAt),
-    usage: { tokens, subscription },
-  };
-  const earlier = {
-    ...last,
-    id: RunId.make("earlier"),
-    ordinal: 1,
-    usage: {
-      tokens,
-      subscription: {
-        ...subscription,
-        sharedThreadCount: 1,
-        windows: (["stale", "reset", "unavailable"] as const).map((status) => ({
-          ...reading,
-          id: status,
-          status,
-          observedDeltaPercentagePoints: null,
-        })),
+  const base = makeThreadProjectionFixture();
+  const turn = (ordinal: number, text: string, share: number) => ({
+    text,
+    run: {
+      id: RunId.make(`run-${ordinal}`),
+      ordinal,
+      status: "completed" as const,
+      userMessageId: MessageId.make(`message-${ordinal}`),
+      modelSelection: base.thread.modelSelection,
+      startedAt: DateTime.makeUnsafe(`2026-12-21T14:${10 + ordinal * 4}:00Z`),
+      completedAt: DateTime.makeUnsafe(`2026-12-21T14:${10 + ordinal * 5}:${13 + ordinal * 11}Z`),
+      usage: {
+        tokens: {
+          ...tokens,
+          inputTokens: Math.round(tokens.inputTokens * share),
+          cachedInputTokens: Math.round(tokens.cachedInputTokens * share),
+          cacheCreationTokens: Math.round(tokens.cacheCreationTokens * share),
+          outputTokens: Math.round(tokens.outputTokens * share * 4),
+          totalTokens:
+            Math.round(tokens.inputTokens * share) + Math.round(tokens.outputTokens * share * 4),
+          ...(ordinal === 3 ? { otherUsage: { inputTokens: 88000, outputTokens: 1200 } } : {}),
+        },
+        subscription: {
+          scope: "account" as const,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          sharedThreadCount: 2,
+          windows: [
+            reading,
+            {
+              ...reading,
+              id: "weekly",
+              label: "Weekly",
+              kind: "weekly" as const,
+              afterUsedPercent: 44,
+              observedDeltaPercentagePoints: 0,
+            },
+          ],
+        },
       },
     },
+  });
+  const finished = [
+    turn(1, "Find where token usage is drawn", 0.12),
+    turn(2, "Move the **usage panel** to the left of the chat", 0.55),
+    turn(3, "Show more detail for each turn", 0.33),
+  ];
+  const running = turn(4, "Now check it on a narrow window", 0);
+  const threadUsage = {
+    threadTokens: tokens,
+    runs: [
+      ...finished.map(({ run }) => run),
+      { ...running.run, status: "running" as const, completedAt: null, usage: undefined },
+    ].map(({ usage, ...run }) => (usage ? { ...run, usage } : run)),
+    messages: [...finished, running].map(({ run, text }) => ({
+      id: run.userMessageId,
+      threadId: threadRef.threadId,
+      runId: run.id,
+      nodeId: null,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      role: "user" as const,
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: run.startedAt,
+      updatedAt: run.startedAt,
+    })),
   };
+  state.limitSharesAtom = Atom.make(
+    AsyncResult.success<ThreadLimitShares>({
+      neededPercentagePoints: 3,
+      lookbackDays: 14,
+      accounts: [
+        {
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          plan: "Claude Max Subscription",
+          model: "claude-opus-5-6",
+          finishedTurns: 4,
+          countedTurns: 3,
+          windows: [
+            {
+              id: "session",
+              label: "5 hour",
+              kind: "session",
+              observedPercentagePoints: 28,
+              share: {
+                threadPercent: 21,
+                averageTurnPercent: 7,
+                tokensPerPercent: { mixed: 2.4e6, cached: 5e6, newInput: 125e3, output: 5e4 },
+              },
+            },
+            {
+              id: "weekly",
+              label: "Weekly",
+              kind: "weekly",
+              observedPercentagePoints: 1,
+              share: null,
+            },
+          ],
+        },
+      ],
+      turns: finished.map(({ run }, index) => ({
+        runId: run.id,
+        windows: [{ id: "session", percent: [2.4, 11.6, 6.9][index]! }],
+      })),
+    }),
+  );
   const capture = async (name: string) => {
     if (import.meta.env.VITE_THREAD_USAGE_SCREENSHOTS !== "1") return;
     await document.fonts.ready;
     await page.screenshot({
-      element: page.getByRole("region", { name: "Thread details", exact: true }),
+      element: page.getByTestId("canvas"),
       path: `__screenshots__/usage-${name}.png`,
       animations: "disabled",
     });
   };
-  await using screen = await render(<Panel fixture={fixture} onMachines withScripts />);
-  await expect.element(page.getByRole("button", { name: /Previous agents/ })).toBeVisible();
-  await capture("before");
-  await screen.rerender(
+  const store = createChatCanvasStore();
+  const panel = (width: number) => (
     <Panel
       fixture={fixture}
       onMachines
       withScripts
-      threadUsage={{ runs: [earlier, last], threadTokens: tokens }}
-    />,
+      threadUsage={threadUsage}
+      canvas={{ store, width }}
+    />
   );
-  await expect.element(page.getByRole("heading", { name: "Thread usage" })).toBeInTheDocument();
-  await expect.element(page.getByText("44% → 45% (+1 pp)")).toBeInTheDocument();
-  await expect.element(page.getByText("Shared with 2 other threads")).toBeInTheDocument();
-  await expect.element(page.getByText("Run 1", { exact: true })).not.toBeInTheDocument();
-  await capture("after");
-  if (import.meta.env.VITE_THREAD_USAGE_SCREENSHOTS === "1") {
-    const section = page.getByRole("region", { name: "Thread usage", exact: true }).element();
-    if (section instanceof HTMLElement) {
-      section.style.outline = "2px solid #e8ab47";
-      section.style.outlineOffset = "-3px";
-      await capture("highlighted");
-      section.style.removeProperty("outline");
-      section.style.removeProperty("outline-offset");
-    }
-  }
-  const toggle = page.getByRole("button", { name: /Tokens.*1,308,449/ });
-  await toggle.click();
-  await expect.element(page.getByRole("table", { name: "Token breakdown" })).toBeVisible();
-  for (const name of ["Input", "Cached", "Cache creation", "Output", "Reasoning"]) {
-    await expect.element(page.getByRole("cell", { name, exact: true })).toBeInTheDocument();
-  }
-  await capture("tokens");
-  await toggle.click();
-  await page.getByRole("button", { name: /Earlier runs/ }).click();
-  for (const status of ["stale", "reset", "unavailable"]) {
-    await expect.element(page.getByText(`45% (${status})`)).toBeInTheDocument();
-  }
-  await expect.element(page.getByText("Shared with 1 other thread")).toBeInTheDocument();
-  await capture("history");
-  await screen.rerender(
-    <Panel
-      fixture={fixture}
-      threadUsage={{ runs: [], threadTokens: { ...tokens, status: "partial" } }}
-    />,
+  await using screen = await render(panel(1664));
+  const details = page.getByRole("region", { name: "Thread details", exact: true });
+  const card = page.getByRole("region", { name: "Thread usage", exact: true }).first();
+  const latest = card.getByRole("button", { name: /Show more detail for each turn/ });
+  const earlier = card.getByRole("button", { name: /Move the usage panel to the left/ });
+
+  await expect.element(card.getByText("Running")).toBeVisible();
+  const [cardBox, chatBox, detailsBox] = [card, page.getByTestId("chat"), details].map((locator) =>
+    locator.element().getBoundingClientRect(),
   );
-  await expect.element(page.getByText("1,308,449 (partial)")).toBeInTheDocument();
-  await screen.rerender(
-    <Panel
-      fixture={fixture}
-      threadUsage={{ runs: [], threadTokens: { ...tokens, status: "unavailable" } }}
-    />,
-  );
-  await expect.element(page.getByText("Tokens unavailable")).toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: /Tokens/ })).not.toBeInTheDocument();
+  expect(cardBox!.right).toBeLessThan(chatBox!.left);
+  expect(chatBox!.right).toBeLessThan(detailsBox!.left);
+  await expect.element(details.getByText("Turns", { exact: true })).not.toBeInTheDocument();
+
+  await expect.element(card.getByRole("row", { name: "This thread ~21%" })).toBeVisible();
+  await expect.element(card.getByRole("row", { name: "Average turn ~7.0%" })).toBeVisible();
+  await expect.element(card.getByRole("row", { name: "Only cached 5m" })).toBeVisible();
+  await expect
+    .element(card.getByText("Weekly needs 3% of use to estimate, 1% so far"))
+    .toBeVisible();
+  await expect.element(card.getByText(/Counts 3 of 4 turns/)).toBeVisible();
+
+  // Turns compare by bar, total and share first; one opens to its token types and limits.
+  await expect.element(latest).toHaveAccessibleName(/440k ?~6.9%/);
+  await expect.element(latest).toHaveAttribute("aria-expanded", "false");
+  await capture("left");
+  await card.getByText("New input").hover();
+  await expect.element(page.getByText("200,302 tokens, 15.3%")).toBeVisible();
+  await latest.click();
+  await expect.element(card.getByText("+89k")).toBeVisible();
+  await earlier.click();
+  await expect.element(card.getByText("~12%")).toHaveLength(2);
+  await capture("left-expanded");
+
+  // One toggle opens and closes both cards.
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", false));
+  await expect.element(details).not.toBeInTheDocument();
+  await expect.element(page.getByText("Tokens in this thread")).not.toBeInTheDocument();
+  await capture("closed");
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "inline", true));
+  await expect.element(latest).toBeVisible();
+  await expect.element(earlier).toHaveAttribute("aria-expanded", "true");
+  await card.getByRole("listitem").getByText("5 hour").first().hover();
+  await expect
+    .element(page.getByText("The account was at 44% when this turn started"))
+    .toBeVisible();
+  await capture("left-hover");
+
+  // Without room beside the chat, usage moves into the details card instead of covering it.
+  await screen.rerender(panel(1200));
+  const moved = page.getByRole("button", { name: /Move the usage panel to the left/ });
+  await expect.element(moved).toHaveLength(1);
+  await expect
+    .element(details.getByRole("button", { name: /Move the usage panel to the left/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await capture("narrow");
 });
 
 it("updates the draft base branch instead of checking out a previous worktree when forceNewWorktree is set", async () => {

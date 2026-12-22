@@ -411,7 +411,10 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       expect(replayed?.threadTokens).toEqual(threadTokens);
       expect(replayed?.runs[0]).toMatchObject({ usage, usageLimitsAtStart: null });
       const latest = { ...run, completedAt: DateTime.add(now, { seconds: 1 }) };
-      expect(threadUsageRuns([steerRun, { ...queuedRun, startedAt: null }, latest])).toEqual([
+      const working = { ...run, status: "running", completedAt: null } as const;
+      const queued = { ...queuedRun, startedAt: null };
+      expect(threadUsageRuns([steerRun, queued, latest, working])).toEqual([
+        working,
         latest,
         steerRun,
       ]);

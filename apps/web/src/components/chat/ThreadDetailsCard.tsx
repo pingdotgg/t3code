@@ -3,6 +3,7 @@ import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   useLayoutEffect,
   useState,
+  type ComponentProps,
   type MouseEventHandler,
   type ReactNode,
   type RefObject,
@@ -21,12 +22,38 @@ import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 
+function CardFrame({
+  maxHeight,
+  children,
+  ...props
+}: Omit<ComponentProps<"div">, "className" | "style"> & {
+  /** Set on the canvas. A popover's height follows its window instead. */
+  maxHeight: number | undefined;
+}) {
+  return (
+    <div
+      {...props}
+      className={cn(
+        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        maxHeight === undefined &&
+          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
+      )}
+      style={{ maxHeight }}
+    >
+      <ScrollArea scrollFade className="min-h-0">
+        {children}
+      </ScrollArea>
+    </div>
+  );
+}
+
 export function ThreadDetailsCard({
   threadRef,
   anchor,
   handle,
   contentKey,
   onContextMenu,
+  usage,
   children,
 }: {
   threadRef: ScopedThreadRef;
@@ -35,14 +62,18 @@ export function ThreadDetailsCard({
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
+  /** Shown in its own card left of the chat, open and closed together with this one. */
+  usage?: ReactNode;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
   const detailsArea = workspaceAreaProps("details", 3, gt`Thread details`);
+  const usageArea = workspaceAreaProps("usage", 3, gt`Thread usage`);
   const canvas = useChatCanvas();
   const preferredPlacement = canvas?.preferredDetailsCard ?? null;
   const placement = canvas?.detailsCardPlacement ?? null;
+  const usagePlacement = canvas?.usageCardPlacement ?? null;
   const mode = placement ? "inline" : "popover";
   const topInset = canvas?.detailsCardTopInset ?? 0;
   const inlineOpen = useRightPanelStore((state) =>
@@ -120,20 +151,13 @@ export function ThreadDetailsCard({
     threadId,
   ]);
   const card = (
-    <div
-      className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
-        mode === "popover" &&
-          "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
-      )}
-      style={placement ? { maxHeight: height } : undefined}
+    <CardFrame
+      maxHeight={placement ? height : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
-      <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
-      </ScrollArea>
-    </div>
+      <div ref={setContentElement}>{children(density)}</div>
+    </CardFrame>
   );
   return (
     <Popover
@@ -164,6 +188,23 @@ export function ThreadDetailsCard({
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
+      {usagePlacement && inlineOpen && usage ? (
+        <aside
+          {...usageArea}
+          data-workspace-focus-key={`usage:${threadRef.environmentId}:${threadRef.threadId}`}
+          className="absolute z-20"
+          style={{
+            left: usagePlacement.left,
+            top: usagePlacement.y,
+            width: usagePlacement.width,
+            maxHeight: usagePlacement.height,
+          }}
+        >
+          <CardFrame maxHeight={usagePlacement.height} onContextMenu={onContextMenu}>
+            {usage}
+          </CardFrame>
+        </aside>
+      ) : null}
       {placement && inlineOpen ? (
         <aside
           {...detailsArea}

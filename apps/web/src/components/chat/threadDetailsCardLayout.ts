@@ -1,5 +1,6 @@
 import type { PreviewMiniPlayerFrame } from "../preview/previewMiniPlayerLayout";
 import { DETAILS_CARD_CLEARANCE } from "./chatCanvasLayout";
+import { TIMELINE_MINIMAP_HIT_STRIP_END } from "./MessagesTimeline.logic";
 
 export const THREAD_DETAILS_CARD_GAP = 12;
 
@@ -51,4 +52,27 @@ export function resolveThreadDetailsCardLayout({
     y,
     height,
   } as const;
+}
+
+/**
+ * Where the usage card sits left of the chat, past the timeline minimap. Null when that would
+ * cover the chat or a preview; the details card shows usage instead, so the chat never moves for it.
+ */
+export function resolveThreadUsageCardLayout({
+  container,
+  width,
+  contentLeft,
+  frame,
+}: {
+  container: { width: number; height: number };
+  width: number;
+  /** The left edge of the chat column, or of a wider HTML preview in it. */
+  contentLeft: number;
+  frame: PreviewMiniPlayerFrame | null;
+}) {
+  const gap = THREAD_DETAILS_CARD_GAP;
+  const left = TIMELINE_MINIMAP_HIT_STRIP_END + gap;
+  if (left + width + DETAILS_CARD_CLEARANCE > contentLeft) return null;
+  if (frame && frame.x < left + width + gap) return null;
+  return { left, y: gap, width, height: container.height - gap * 2 } as const;
 }

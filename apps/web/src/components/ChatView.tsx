@@ -4844,6 +4844,7 @@ export default function ChatView(props: ChatViewProps) {
                       : {
                           threadTokens: serverProjection.threadTokens,
                           runs: serverProjection.runs,
+                          messages: serverProjection.messages,
                         }
                   }
                   usage={{

@@ -331,6 +331,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadHandoff,
   OrchestrationV2ThreadLaunchError,
+  ThreadLimitShares,
 } from "./orchestrationV2.ts";
 import {
   ProjectCreateNewInput,
@@ -719,6 +720,7 @@ export const WS_METHODS = {
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
+  serverGetThreadLimitShares: "server.getThreadLimitShares",
   serverRefreshUsageRates: "server.refreshUsageRates",
 
   workflowsSubscribe: "workflows.subscribe",
@@ -1402,6 +1404,12 @@ const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
 const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
   payload: UsageSummaryInput,
   success: UsageSummary,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetThreadLimitSharesRpc = Rpc.make(WS_METHODS.serverGetThreadLimitShares, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: ThreadLimitShares,
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
@@ -2927,6 +2935,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
+  WsServerGetThreadLimitSharesRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerSignalProcessRpc,
   WsWorkflowsSubscribeRpc,

@@ -1569,6 +1569,12 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-mcp",
       tag: WS_METHODS.toolsThreadMcp,
     }),
+    /** Mount it per finished turn: each new scope reads again and keeps the last answer meanwhile. */
+    threadLimitShares: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:thread-limit-shares",
+      tag: WS_METHODS.serverGetThreadLimitShares,
+      staleTimeMs: 0,
+    }),
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

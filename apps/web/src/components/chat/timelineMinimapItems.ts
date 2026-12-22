@@ -230,7 +230,7 @@ function markdownMinimapPreview(
 }
 
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
-function userMessagePreview(text: string) {
+export function userMessagePreview(text: string) {
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {

@@ -1,6 +1,9 @@
 import { createContext, useContext } from "react";
 import type { resolveChatCanvasLayout } from "./chatCanvasLayout";
-import type { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+import type {
+  resolveThreadDetailsCardLayout,
+  resolveThreadUsageCardLayout,
+} from "./threadDetailsCardLayout";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 /** The inline details card's measured full-density height at a card width. */
@@ -21,6 +24,8 @@ export const ChatCanvasContext = createContext<{
   preferredDetailsCard: ReturnType<typeof resolveThreadDetailsCardLayout>;
   /** Where the inline card sits now; null when it shows as a popover. */
   detailsCardPlacement: ReturnType<typeof resolveThreadDetailsCardLayout>;
+  /** Where the usage card sits left of the chat; null when usage belongs in the details card. */
+  usageCardPlacement: ReturnType<typeof resolveThreadUsageCardLayout>;
 } | null>(null);
 
 export const useChatCanvas = () => useContext(ChatCanvasContext);

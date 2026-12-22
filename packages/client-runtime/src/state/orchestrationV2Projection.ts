@@ -25,17 +25,33 @@ import {
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 
-type UsageRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "completedAt" | "startedAt" | "usage">;
+type UsageRun = Pick<
+  OrchestrationV2Run,
+  | "id"
+  | "ordinal"
+  | "status"
+  | "userMessageId"
+  | "modelSelection"
+  | "startedAt"
+  | "completedAt"
+  | "usage"
+>;
 
+/** Started runs, the one still working first, then by when they finished. */
 export function threadUsageRuns(runs: ReadonlyArray<UsageRun>) {
   // A queued run can start after a higher ordinal. The latest reading follows completion.
+  const finishedAt = (run: UsageRun) =>
+    run.completedAt === null ? Infinity : DateTime.toEpochMillis(run.completedAt);
   return runs
-    .filter((run) => run.completedAt !== null && run.startedAt !== null)
-    .sort(
-      (left, right) =>
-        DateTime.toEpochMillis(right.completedAt!) - DateTime.toEpochMillis(left.completedAt!) ||
-        right.ordinal - left.ordinal,
-    );
+    .filter(
+      (run) =>
+        run.startedAt !== null &&
+        (run.completedAt !== null || UNFINISHED_RUN_STATUSES.has(run.status)),
+    )
+    .sort((left, right) => {
+      const [a, b] = [finishedAt(left), finishedAt(right)];
+      return a === b ? right.ordinal - left.ordinal : b - a;
+    });
 }
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {

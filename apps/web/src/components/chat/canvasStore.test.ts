@@ -39,6 +39,40 @@ describe("chat canvas model", () => {
     expect(resolve(1400, 900)).toBe("popover");
   });
 
+  it("puts usage left of the chat only where it covers nothing", () => {
+    const resolve = (overrides: Partial<ChatCanvasMeasurements>, previewX?: number) => {
+      const model = resolveChatCanvasModel({
+        measurements: { ...measurements(1664), maxChatWidth: 736, ...overrides },
+        detailsCardMeasurement: null,
+        threadRef,
+        preview:
+          previewX === undefined
+            ? null
+            : {
+                key: "browser:one",
+                width: 320,
+                position: { x: previewX, y: 500 },
+                source: { width: 1600, height: 1000 },
+              },
+        detailsCardInlineOpen: true,
+      });
+      const card = model.usageCardPlacement;
+      if (card) {
+        const right = card.left + card.width;
+        expect(right).toBeLessThan(model.layout.chat.left);
+        expect(right).toBeLessThan(model.layout.htmlPreview.left);
+      }
+      return card !== null;
+    };
+    expect(resolve({})).toBe(true);
+    expect(resolve({ width: 1500 })).toBe(false);
+    // A panel sliding in has not narrowed the canvas yet, but will.
+    expect(resolve({ narrowestWidth: 1100 })).toBe(false);
+    expect(resolve({ maxChatWidth: 1152 })).toBe(false);
+    expect(resolve({ maxHtmlPreviewWidth: 1152 })).toBe(false);
+    expect(resolve({}, 12)).toBe(false);
+  });
+
   it("gives a closed card the presentation it opens in beside a dragged preview", () => {
     const resolve = (detailsCardInlineOpen: boolean, fullContentHeight: number | null = 400) =>
       resolveChatCanvasModel({

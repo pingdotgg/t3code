@@ -7,7 +7,10 @@ import {
   resolveChatCanvasLayout,
   type ChatCanvasPreview,
 } from "./chatCanvasLayout";
-import { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
+import {
+  resolveThreadDetailsCardLayout,
+  resolveThreadUsageCardLayout,
+} from "./threadDetailsCardLayout";
 
 interface CanvasEdges {
   readonly left: number;
@@ -240,6 +243,16 @@ export function resolveChatCanvasModel({
     topInset: detailsCardTopInset,
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
+  // A panel transition moves a centered chat by half of what the canvas narrows.
+  const narrowsBy = Math.max(0, measurements.width - (measurements.narrowestWidth ?? Infinity));
+  const usageCardPlacement =
+    detailsCardPlacement &&
+    resolveThreadUsageCardLayout({
+      container,
+      width: measurements.detailsCardWidth,
+      contentLeft: Math.min(layout.chat.left, layout.htmlPreview.left) - narrowsBy / 2,
+      frame: layout.frame,
+    });
   return {
     container,
     lane,
@@ -249,6 +262,7 @@ export function resolveChatCanvasModel({
     preferredDetailsCard,
     detailsCardPlacement,
     detailsCardMode,
+    usageCardPlacement,
   };
 }
 

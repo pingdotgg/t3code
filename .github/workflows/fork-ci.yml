@@ -73,7 +73,14 @@ jobs:
         apps/server/src/ws.ts
         apps/server/stories/DelegatedTasks.story.ts
         apps/server/testkit/story/ProviderEvents.ts
+        apps/web/src/components/chat/canvasStore.test.ts
+        apps/web/src/components/chat/canvasStore.ts
+        apps/web/src/components/chat/ChatCanvas.tsx
+        apps/web/src/components/chat/ChatCanvasContext.ts
+        apps/web/src/components/chat/MessagesTimeline.logic.ts
+        apps/web/src/components/chat/ThreadDetailsCard.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsCard.tsx
+        apps/web/src/components/chat/threadDetailsCardLayout.ts
         apps/web/src/components/chat/threadDetailsItems.test.ts
         apps/web/src/components/chat/threadDetailsItems.ts
         apps/web/src/components/chat/ThreadDetailsMcp.browser.test.tsx
@@ -81,6 +88,7 @@ jobs:
         apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
+        apps/web/src/components/chat/timelineMinimapItems.ts
         apps/web/src/components/ChatView.tsx
         apps/web/src/components/Sidebar.tsx
         apps/web/src/components/sidebar/mainAppLocation.ts
@@ -169,7 +177,11 @@ jobs:
         working-directory: apps/web
         env:
           VITE_THREAD_USAGE_SCREENSHOTS: "1"
-        run: vp test run src/components/chat/threadDetailsItems.test.ts src/components/chat/ThreadDetailsPanel.browser.test.tsx
+        run: >-
+          vp test run src/components/chat/threadDetailsItems.test.ts
+          src/components/chat/canvasStore.test.ts
+          src/components/chat/ThreadDetailsCard.browser.test.tsx
+          src/components/chat/ThreadDetailsPanel.browser.test.tsx
 
       - name: Upload Thread usage screenshots
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

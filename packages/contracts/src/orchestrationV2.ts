@@ -1006,6 +1006,56 @@ export const OrchestrationV2DelegatedTaskUsage = Schema.Struct({
 });
 export type OrchestrationV2DelegatedTaskUsage = typeof OrchestrationV2DelegatedTaskUsage.Type;
 
+const LimitTokenCounts = Schema.Struct({
+  /** At the thread's own mix of cached, new and output tokens. */
+  mixed: Schema.Finite,
+  cached: Schema.Finite,
+  newInput: Schema.Finite,
+  output: Schema.Finite,
+});
+
+/** How much of each account limit a thread used, estimated from tokens. */
+export const ThreadLimitShares = Schema.Struct({
+  /** Limit movement, in percentage points, an estimate needs before it is given. */
+  neededPercentagePoints: Schema.Finite,
+  lookbackDays: PositiveInt,
+  accounts: Schema.Array(
+    Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      /** The provider's own name for the subscription, such as "Claude Max Subscription". */
+      plan: Schema.NullOr(TrimmedNonEmptyString),
+      /** The model the token counts per percent are for. */
+      model: Schema.NullOr(TrimmedNonEmptyString),
+      finishedTurns: NonNegativeInt,
+      /** Finished turns with a token count and a known price; only these are in the shares. */
+      countedTurns: NonNegativeInt,
+      windows: Schema.Array(
+        Schema.Struct({
+          id: usageWindowFields.id,
+          label: usageWindowFields.label,
+          kind: usageWindowFields.kind,
+          /** Limit movement the estimate is based on. */
+          observedPercentagePoints: Schema.Finite,
+          share: Schema.NullOr(
+            Schema.Struct({
+              threadPercent: Schema.Finite,
+              averageTurnPercent: Schema.Finite,
+              tokensPerPercent: Schema.NullOr(LimitTokenCounts),
+            }),
+          ),
+        }),
+      ),
+    }),
+  ),
+  turns: Schema.Array(
+    Schema.Struct({
+      runId: RunId,
+      windows: Schema.Array(Schema.Struct({ id: usageWindowFields.id, percent: Schema.Finite })),
+    }),
+  ),
+});
+export type ThreadLimitShares = typeof ThreadLimitShares.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
