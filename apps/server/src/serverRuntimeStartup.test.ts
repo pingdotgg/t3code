@@ -740,6 +740,52 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
   }),
 );
 
+it.effect("automatic pull backs off a project folder that is gone or not a repository", () =>
+  Effect.gen(function* () {
+    const attempts: string[] = [];
+    // What the Git driver returns when the project folder was deleted: a success, not a failure.
+    const git = layerGitVcsDriver({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.sync(() => {
+          attempts.push(cwd);
+          return remoteStatusDetails({
+            isRepo: false,
+            hasPrimaryRemote: false,
+            defaultBranch: null,
+            isDefaultBranch: false,
+            branch: null,
+            upstreamRef: null,
+            hasUpstream: false,
+          });
+        }),
+    });
+    const workflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide([
+        git,
+        layerStubVcsDriverRegistry,
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map(),
+    };
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      [{ id: ProjectId.make("/gone"), workspaceRoot: "/gone" }],
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+
+    yield* pass;
+    for (let i = 0; i < 5; i++) {
+      yield* TestClock.adjust(Duration.seconds(30));
+      yield* pass;
+    }
+    // Six passes over three minutes: a missing folder must not spawn Git on every one of them.
+    assert.isBelow(attempts.length, 6);
+  }),
+);
+
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];

@@ -472,9 +472,30 @@ describe("GitHubRest", () => {
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const api = yield* GitHubRest.GitHubRest;
+      const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+      const quota = yield* GitHubQuota.GitHubQuota;
       const read = { host: "github.com", operation: "sweep", path: "repos/acme/web/pulls" };
+      const admitsRead = policy.admitsRead("github.com", "acme/web");
+      expect(yield* admitsRead).toBe(true);
       yield* Effect.flip(api.rest(read));
       expect((yield* Effect.flip(api.rest(read)))._tag).toBe("SourceControlRateLimitPausedError");
+      expect(yield* admitsRead).toBe(false);
+      for (const resource of ["core", "graphql"]) {
+        const reserve = {
+          "x-ratelimit-resource": resource,
+          "x-ratelimit-limit": "5000",
+          "x-ratelimit-remaining": "499",
+          "x-ratelimit-reset": String(reset),
+        };
+        const [before, , after] = yield* Effect.all([
+          admitsRead,
+          quota.observe("github.com", reserve),
+          admitsRead,
+        ]).pipe(
+          Effect.provideService(SourceControlRateLimit.CredentialScope, `${resource} account`),
+        );
+        expect({ resource, before, after }).toEqual({ resource, before: true, after: false });
+      }
       const merged = yield* api
         .rest({
           host: "github.com",

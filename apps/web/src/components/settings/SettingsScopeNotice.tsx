@@ -159,7 +159,12 @@ export function SettingsScopeNotice({
           </span>
           {choice.secondary ? (
             <SharedTooltipTrigger
-              render={<span className="min-w-16 flex-1 truncate text-xs text-muted-foreground" />}
+              render={
+                <span
+                  dir="ltr"
+                  className="min-w-16 flex-1 truncate text-xs text-muted-foreground"
+                />
+              }
               label={choice.secondary}
             >
               {choice.secondary}
