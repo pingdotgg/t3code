@@ -1643,16 +1643,16 @@ export const make = Effect.gen(function* () {
     const best = new Map<ThreadId, MessageHit>();
     // The index also holds a word inside another one, or in a message no one can reach, so each
     // word is matched as a search for it alone would be.
-    for (const { word, titledThreadIds, includeSearchTextLinks } of candidates.words) {
+    for (const { word, titledThreadIds, subagents, includeSearchTextLinks } of candidates.words) {
       const titled = new Set<string>(titledThreadIds);
       let missing = threadIds.filter((threadId) => !titled.has(threadId));
-      for (const subagents of input.includeSubagents ? [false, true] : [false]) {
+      for (const inSubagents of subagents === null ? [false] : [false, true]) {
         if (missing.length === 0) break;
         const found = yield* collectHits({
           ...input,
           query: word,
           onlyThreadIds: missing,
-          subagents,
+          subagents: inSubagents,
           expanded: true,
           allowHttpLinkDestinations: includeSearchTextLinks,
         });
