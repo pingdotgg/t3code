@@ -9,11 +9,12 @@ import {
   type TextGeneratorUpdate,
 } from "@t3tools/contracts";
 import { pickModelSelection } from "@t3tools/shared/model";
+import { foldSearchText } from "@t3tools/shared/path";
 import { AsyncResult } from "effect/reactivity";
 import { formatEnvironmentQueryError } from "~/state/query";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { CheckIcon, MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
+import { MoreVertical, PlusIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
@@ -677,23 +678,19 @@ function TextGenerationTaskPicker({
   );
 }
 
-/** Searchable models; selectable when `onSelect` is given. */
+/** Searchable models. */
 function TextGeneratorModelList({
   models,
-  selected,
-  onSelect,
 }: {
   readonly models: ReadonlyArray<TextGeneratorModel>;
-  readonly selected?: string | null;
-  readonly onSelect?: (id: string) => void;
 }) {
   const gt = useGT();
   const [query, setQuery] = useState("");
-  const needle = query.trim().toLowerCase();
+  const needle = foldSearchText(query.trim());
   const shown = needle
     ? models.filter(
         (model) =>
-          model.id.toLowerCase().includes(needle) || model.name.toLowerCase().includes(needle),
+          foldSearchText(model.id).includes(needle) || foldSearchText(model.name).includes(needle),
       )
     : models;
   return (
@@ -725,11 +722,10 @@ function TextGeneratorModelList({
             <T>No models match.</T>
           </p>
         ) : (
-          <ul role={onSelect ? "listbox" : "list"} aria-label={gt`Models`}>
-            {shown.map((model) => {
-              const isSelected = model.id === selected;
-              const label = (
-                <>
+          <ul role="list" aria-label={gt`Models`}>
+            {shown.map((model) => (
+              <li key={model.id}>
+                <div className="flex items-center gap-2 px-3 py-2 text-sm">
                   <span className="grid min-w-0 flex-1">
                     <span className="truncate">{model.name}</span>
                     {model.name !== model.id ? (
@@ -738,29 +734,9 @@ function TextGeneratorModelList({
                       </span>
                     ) : null}
                   </span>
-                  {isSelected ? <CheckIcon className="size-4 shrink-0 text-primary" /> : null}
-                </>
-              );
-              return (
-                <li
-                  key={model.id}
-                  role={onSelect ? "option" : undefined}
-                  aria-selected={onSelect ? isSelected : undefined}
-                >
-                  {onSelect ? (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none"
-                      onClick={() => onSelect(model.id)}
-                    >
-                      {label}
-                    </button>
-                  ) : (
-                    <div className="flex items-center gap-2 px-3 py-2 text-sm">{label}</div>
-                  )}
-                </li>
-              );
-            })}
+                </div>
+              </li>
+            ))}
           </ul>
         )}
       </div>

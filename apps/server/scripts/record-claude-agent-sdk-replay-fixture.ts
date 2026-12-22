@@ -25,17 +25,6 @@ import {
   MULTI_TURN_SECOND_PROMPT,
   SIMPLE_PROMPT,
   SUBAGENT_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT,
-  THREAD_FORK_NATIVE_PRIOR_TURN_REPEAT_PROMPT,
-  THREAD_FORK_NATIVE_SOURCE_PROMPT,
-  THREAD_FORK_NATIVE_TARGET_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-  THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
   THREAD_ROLLBACK_AFTER_PROMPT,
   THREAD_ROLLBACK_FIRST_PROMPT,
   THREAD_ROLLBACK_SECOND_PROMPT,
@@ -294,35 +283,6 @@ const CLAUDE_RECORDINGS = {
     queryMode: "resume_at_cursor",
     enableTools: true,
   },
-  thread_fork_native: {
-    prompts: [THREAD_FORK_NATIVE_SOURCE_PROMPT, THREAD_FORK_NATIVE_TARGET_PROMPT],
-    defaultTranscriptFile: "fixtures/thread_fork_native/claude_transcript.ndjson",
-    queryMode: "fork_session",
-    enableTools: true,
-  },
-  thread_fork_native_prior_turn: {
-    prompts: [
-      THREAD_FORK_NATIVE_PRIOR_TURN_ALPHA_PROMPT,
-      THREAD_FORK_NATIVE_PRIOR_TURN_BETA_PROMPT,
-      THREAD_FORK_NATIVE_PRIOR_TURN_REPEAT_PROMPT,
-    ],
-    defaultTranscriptFile: "fixtures/thread_fork_native_prior_turn/claude_transcript.ndjson",
-    queryMode: "fork_session_prior_turn",
-    enableTools: true,
-  },
-  thread_merge_back_siblings: {
-    prompts: [
-      THREAD_MERGE_BACK_SIBLINGS_SOURCE_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_FIRST_FORK_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_SECOND_FORK_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_FIRST_HANDOFF_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_SECOND_HANDOFF_PROMPT,
-      THREAD_MERGE_BACK_SIBLINGS_RECALL_PROMPT,
-    ],
-    defaultTranscriptFile: "fixtures/thread_merge_back_siblings/claude_transcript.ndjson",
-    queryMode: "fork_session_merge_back_siblings",
-    enableTools: true,
-  },
 } as const;
 
 function readArgValue(name: string): string | undefined {
@@ -340,9 +300,6 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
     raw === "streaming" ||
     raw === "restart" ||
     raw === "resume_at_cursor" ||
-    raw === "fork_session" ||
-    raw === "fork_session_prior_turn" ||
-    raw === "fork_session_merge_back_siblings" ||
     raw === "active_steering" ||
     raw === "interrupt" ||
     raw === "interrupt_restart"
@@ -350,7 +307,7 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
     return raw;
   }
   throw new Error(
-    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'resume_at_cursor', 'fork_session', 'fork_session_prior_turn', 'fork_session_merge_back_siblings', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
+    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'resume_at_cursor', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
   );
 }
 
