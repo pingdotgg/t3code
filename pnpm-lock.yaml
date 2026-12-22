@@ -451,7 +451,7 @@ patchedDependencies:
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.0': 62b608aaa02ac3c9e1307c4980f1544b74574da22b26fbca9c29ef8724a6911d
   app-builder-lib@26.16.1: c21e83315cd3cbd425c1a2a66acacd8c167820aad385253976c74e096a3f5c01
-  dbus-next@0.10.2: cfff57561b0ee59b5addb3b2e6c6f20906e967507a530ab67e8db8108e520ba4
+  dbus-next@0.10.2: 106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a
   effect@4.2.0: 15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca
   electron-updater@6.8.9: 1155dbd933faab74ff909296e2f5c7fcddd1aa1d150c42683260e7502a3e9293
   expo-audio@58.0.12: ba2ac6874680097b41e03051641696887cc84e875ca157075aa7aeb33e200cb2
@@ -542,7 +542,7 @@ importers:
         version: link:../../packages/tailscale
       dbus-next:
         specifier: 0.10.2
-        version: 0.10.2(patch_hash=cfff57561b0ee59b5addb3b2e6c6f20906e967507a530ab67e8db8108e520ba4)
+        version: 0.10.2(patch_hash=106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a)
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -1121,8 +1121,8 @@ importers:
   apps/server:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':
-        specifier: ^0.3.321
-        version: 0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
+        specifier: 0.3.326
+        version: 0.3.326(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)
       '@breezystack/lamejs':
         specifier: 1.2.7
         version: 1.2.7
@@ -3284,8 +3284,8 @@ packages:
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
 
-  '@anthropic-ai/claude-agent-sdk@0.3.321':
-    resolution: {integrity: sha512-Smer/h/jQLTtT+l4sxaAUwZq7wif/9RzzuqltS5Gy+kAFo/iP89H7JHa8avhVT0xGkPBvBD/1Bbdg3pcArhQcw==}
+  '@anthropic-ai/claude-agent-sdk@0.3.326':
+    resolution: {integrity: sha512-BUTSky/4YWfL/MxC+4kV0NDbJFjbJPoQMFEk/s9G6hV9LUfYPMbsWz94bFQ7ZIo2ubj2xwJ2c2NVxkNlQhVw+Q==}
     engines: {node: '>=18.14.0'}
     peerDependencies:
       '@anthropic-ai/sdk': '>=0.93.0'
@@ -15921,7 +15921,7 @@ snapshots:
       package-manager-detector: 1.8.0
       tinyexec: 1.3.1
 
-  '@anthropic-ai/claude-agent-sdk@0.3.321(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)':
+  '@anthropic-ai/claude-agent-sdk@0.3.326(@anthropic-ai/sdk@0.93.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(supports-color@8.1.1)(zod@4.6.7))(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.93.0(zod@4.6.7)
       '@modelcontextprotocol/sdk': 1.32.2(supports-color@8.1.1)(zod@4.6.7)
@@ -22993,7 +22993,7 @@ snapshots:
 
   dayjs@1.11.23: {}
 
-  dbus-next@0.10.2(patch_hash=cfff57561b0ee59b5addb3b2e6c6f20906e967507a530ab67e8db8108e520ba4):
+  dbus-next@0.10.2(patch_hash=106e4eb30a91772bdbd43527c94c8b69e4a6fd487119a572f9c9b7c68a0fe86a):
     dependencies:
       '@nornagon/put': 0.0.8
       event-stream: 3.3.4

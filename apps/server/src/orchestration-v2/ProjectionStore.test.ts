@@ -1872,6 +1872,13 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       latest.providerTurns.map((turn) => turn.ordinal),
       [15],
     );
+    const running = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], { runningProviderTurnsOnly: true })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      running.providerTurns.map((turn) => turn.ordinal),
+      [2, 15],
+    );
     const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
     assert.deepEqual(
       start.runs.map((run) => run.ordinal),
@@ -1957,6 +1964,64 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       assert.equal(after[i]!.rows, before[i]!.rows, query);
       assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
     }
+
+    // Older versions also stored delegated results as handoffs. Nothing ever delivers those rows.
+    const transferId = ContextTransferId.make("transfer:compacted:legacy");
+    const putTransfer = (type: "subagent_result" | "provider_handoff") =>
+      store.apply({
+        id: EventId.make(`event:compacted:transfer:${type}`),
+        type: "context-transfer.updated",
+        threadId,
+        occurredAt: created,
+        payload: {
+          id: transferId,
+          type,
+          sourceProviderInstanceId: providerInstanceId,
+          sourceThreadId: threadId,
+          sourcePoint: { threadId, runId: runId(3) },
+          basePoint: null,
+          targetThreadId: threadId,
+          targetProviderInstanceId: providerInstanceId,
+          targetRunId: runId(3),
+          status: "consumed",
+          resolution: null,
+          createdBy: "system",
+          error: null,
+          createdAt: created,
+          updatedAt: created,
+          consumedAt: created,
+        },
+      });
+    yield* store.apply({
+      id: EventId.make("event:compacted:legacy-handoff"),
+      type: "context-handoff.updated",
+      threadId,
+      occurredAt: created,
+      payload: {
+        id: ContextHandoffId.make("handoff:compacted:legacy"),
+        transferId,
+        threadId,
+        targetRunId: runId(3),
+        fromProviderThreadIds: [providerThreadId],
+        toProviderThreadId: providerThreadId,
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "Delegated result",
+        createdByProviderInstanceId: providerInstanceId,
+        createdAt: created,
+        updatedAt: created,
+      },
+    });
+    yield* putTransfer("provider_handoff");
+    assert.isFalse((yield* store.getTurnStartContext(threadId, runId(15))).omittedCompletedRuns);
+    yield* putTransfer("subagent_result");
+    const legacyStart = yield* store.getTurnStartContext(threadId, runId(15));
+    assert.deepEqual(
+      legacyStart.runs.map((run) => run.ordinal),
+      start.runs.map((run) => run.ordinal),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -2953,6 +3018,35 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     (yield* store.getThreadRecords(threadId, ["providerThreads"])).providerThreads,
     subagents.length,
   );
+  // A dispatch narrows to recent runs and still drops their settled tasks' nodes.
+  const dispatchTrace = traceSqlStatements();
+  const dispatchRecords = yield* store
+    .getThreadRecords(threadId, ["nodes", "subagents", "providerThreads"], {
+      omitSettledLeafNodes: true,
+      omitSettledSubagents: true,
+      omitSettledSubagentRecords: true,
+      recentCommandRuns: { keepRunIds: [settledRun.id] },
+    })
+    .pipe(Effect.withTracer(dispatchTrace.tracer));
+  assert.deepEqual(
+    dispatchRecords.nodes
+      .flatMap((node) => (node.kind === "subagent" ? [node.id.split(":").at(-1)] : []))
+      .toSorted(),
+    [...kept, "settled-subagent"],
+  );
+  // No read of a dispatch walks every task of the thread.
+  for (const table of ["nodes", "subagents", "provider_threads"]) {
+    const query = dispatchTrace.statements.find((statement) =>
+      statement.includes(`FROM orchestration_v2_projection_${table}`),
+    );
+    assert.isDefined(query);
+    const walks = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${query}`,
+    )).filter((row) =>
+      /subagents_\w+ \(thread_id=\?\)|SCAN \w*(subagent|task|settled)/.test(row.detail),
+    );
+    assert.deepEqual(walks, [], table);
+  }
   // Both reads stay inside their indexes: no scan of the thread's nodes or provider threads.
   // A dispatcher's statistics: the mostly NULL owner and session indexes match every row.
   yield* sql`ANALYZE orchestration_v2_projection_provider_threads`;
@@ -2966,6 +3060,11 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
     yield* sql`INSERT INTO sqlite_stat1 VALUES ('orchestration_v2_projection_provider_threads', ${index}, ${stat})`;
   }
   yield* sql`ANALYZE sqlite_schema`;
+  const unsettledTaskSeeks = [
+    "subagents_settled_idx (thread_id=? AND status=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=?)",
+    "subagents_settled_idx (thread_id=? AND status=? AND completion_delivery_state=? AND run_id=?)",
+  ];
   for (const [table, seeks] of [
     [
       "nodes",
@@ -2973,8 +3072,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         "SEARCH node USING INTEGER PRIMARY KEY",
         "SEARCH settled USING COVERING INDEX",
         "SEARCH settled_node USING COVERING INDEX",
-        "subagents_settled_idx (thread_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
     [
@@ -2982,7 +3080,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
         "provider_threads_session_idx (provider_session_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        ...unsettledTaskSeeks,
       ],
     ],
   ] as const) {
@@ -2995,6 +3093,7 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       .join("\n");
     for (const seek of seeks) assert.include(plan, seek);
     assert.notInclude(plan, `SCAN orchestration_v2_projection_${table}`);
+    assert.notInclude(plan, "subagents_settled_idx (thread_id=?)");
   }
   const subagentNames = (records: {
     readonly subagents: ReadonlyArray<{ readonly title: string | null }>;
