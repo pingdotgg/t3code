@@ -484,7 +484,8 @@ describe("omitOlderSettledShells", () => {
               workflowStep: true,
             },
           });
-        const steps = [step("new-step", 0), step("old-step", 30)];
+        // "late-step" is newer than the 25th listed thread, but not among the 25 newest settled.
+        const steps = [step("new-step", 0), step("late-step", 2.35), step("old-step", 30)];
         const all = [...newest, ...steps, old, moved, remoteParent, remoteChildParent, idleChild];
         const { snapshot } = yield* loadSubscriberShellSnapshot({
           sql,
