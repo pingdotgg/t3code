@@ -66,7 +66,6 @@ import {
   newestDisplayedPullRequestSummary,
   rememberPullRequestListAnswer,
   restorePullRequestList,
-  usePolledPullRequestUpdatedAt,
   usePullRequestList,
   useSharedPullRequestSummary,
 } from "./pullRequests";
@@ -322,43 +321,6 @@ describe("pull request list answers across a reload", () => {
         registry,
       );
       expect(read(conflicting).mergeability).toBe("mergeable");
-    }),
-  );
-
-  effectIt.effect("a returning panel learns a change when polling on would have shown it", () =>
-    Effect.gen(function* () {
-      const row = { ...listEntry(44), allowStale: false };
-      const at = (seconds: number) => new Date(seconds * 1_000).toISOString();
-      const answer = (seconds: number, changedAt: number, observedAt = seconds) =>
-        Effect.andThen(
-          TestClock.setTime(seconds * 1_000),
-          observations.handlers!.detail!(
-            { environmentId: local, input: row },
-            { ...openMergeRequest, ...row, updatedAt: at(changedAt), observedAt },
-            registry,
-          ),
-        );
-      const known = (changedAt: number, openedAt: number, isReading = false) =>
-        usePolledPullRequestUpdatedAt(local, row, at(changedAt), openedAt * 1_000, isReading);
-
-      yield* answer(0, 0);
-      // The panel closed and misses the poll at 65.
-      expect(known(0, 75, true)).toBeNull();
-      yield* answer(75, 70);
-      expect(known(70, 75)).toBe(at(0));
-      expect(known(70, -1), "a panel that stayed open").toBe(at(70));
-      // It closes and opens again, and the server answers from its copy.
-      yield* answer(100, 70, 75);
-      expect(known(70, 100)).toBe(at(0));
-      yield* answer(131, 70, 75);
-      expect(known(70, 100), "the next poll was due at 130").toBe(at(70));
-
-      yield* answer(210, 190);
-      expect(known(190, 210), "the missed poll at 196 had it").toBe(at(190));
-      yield* answer(280, 276);
-      expect(known(276, 280)).toBe(at(190));
-      yield* answer(282, 276);
-      expect(known(276, 280), "a refresh reads anew").toBe(at(276));
     }),
   );
 

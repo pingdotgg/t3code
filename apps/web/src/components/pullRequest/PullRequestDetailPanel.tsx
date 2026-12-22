@@ -81,9 +81,8 @@ import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query"
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import {
+  pollClosedPullRequest,
   pullRequestEnvironment,
-  pullRequestObservationReference,
-  usePolledPullRequestUpdatedAt,
   usePullRequestTurnRefresh,
 } from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -858,16 +857,7 @@ export function PullRequestDetailPanel({
     readonly updatedAt: string;
   } | null>(null);
   const [activityRevalidations, setActivityRevalidations] = useState(0);
-  // The activity costs the host far more than the detail, and a return must not cost more than
-  // polling on. So the activity follows the changes that polling on would have shown.
-  const [openedAt] = useState(() => Date.now());
-  const coreUpdatedAt = usePolledPullRequestUpdatedAt(
-    environmentId,
-    pullRequestObservationReference(reference, repositoryIdentity),
-    coreDetail?.updatedAt ?? null,
-    openedAt,
-    detailQuery.isPending,
-  );
+  const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
     loadActivity &&
     coreUpdatedAt !== null &&
@@ -890,6 +880,12 @@ export function PullRequestDetailPanel({
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);
+  // A return takes the comments as read, so the detail has to know about every change by then.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the poll of the detail outlives the panel
+  useEffect(
+    () => () => pollClosedPullRequest(environmentId, reference),
+    [environmentId, reference],
+  );
   useLiveRefresh(
     () => {
       // Mounting a stale detail reads it; a refresh on top would cancel that read and pay twice.
