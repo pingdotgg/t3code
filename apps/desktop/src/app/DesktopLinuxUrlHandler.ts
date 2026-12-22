@@ -69,7 +69,7 @@ export function escapeDesktopEntryExecArgument(value: string): string {
 }
 
 // Legacy xdg-open looks up the first Exec word without unquoting it.
-const needsExecQuoting = (value: string): boolean => /[ \t\n"'\\><~|&;$*?#()`]/.test(value);
+export const needsExecQuoting = (value: string): boolean => /[ \t\n"'\\><~|&;$*?#()`]/.test(value);
 
 const escapeUrlHandlerExecTarget = (value: string): string =>
   needsExecQuoting(value)
@@ -110,11 +110,19 @@ function parseUrlHandlerExecTarget(entry: string): string | null {
   ).replaceAll("%%", "%");
 }
 
-export const urlHandlerScriptPath = (
+export const appImageUrlHandlerPath = (
   applicationsDir: string,
   desktopEntryName: string,
   join: (...segments: ReadonlyArray<string>) => string,
 ): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+// The .deb installs into "/opt/T3 Code (Beta)", so its entry names this symlink to the executable.
+// A script here would not run from a home directory mounted noexec.
+export const executableLinkPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "t3code");
 
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
@@ -154,24 +162,6 @@ export function renderAppImageUrlHandler(input: {
     'exit "$status"',
     "",
   ].join("\n");
-}
-
-// The script the desktop entry must run, or null when it can name the target itself.
-export function renderUrlHandlerScript(input: {
-  readonly launcherPath: Option.Option<string>;
-  readonly appImagePath: Option.Option<string>;
-  readonly executablePath: string;
-  readonly pid: number;
-  readonly t3Home: Option.Option<string>;
-}): string | null {
-  if (Option.isNone(input.launcherPath) && Option.isSome(input.appImagePath)) {
-    return renderAppImageUrlHandler({ ...input, appImagePath: input.appImagePath.value });
-  }
-  const target = Option.getOrElse(input.launcherPath, () => input.executablePath);
-  // The .deb installs into "/opt/T3 Code (Beta)", which legacy xdg-open cannot read from Exec.
-  return needsExecQuoting(target)
-    ? `#!/bin/sh\n# Written by T3 Code: opens links in the app.\nexec ${shellWord(target)} "$@"\n`
-    : null;
 }
 
 const APPIMAGE_NAME_VERSION = /\d+\.\d+\.\d+/u;
@@ -224,7 +214,12 @@ export const make = Effect.gen(function* () {
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
   );
-  const handlerScriptPath = urlHandlerScriptPath(
+  const appImageHandlerPath = appImageUrlHandlerPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
+  const linkPath = executableLinkPath(
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
     environment.path.join,
@@ -234,33 +229,52 @@ export const make = Effect.gen(function* () {
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
   const themeIconDir = environment.path.join(hicolorDir, LINUX_THEME_ICON_SIZE, "apps");
 
+  const linkExecutable = Effect.gen(function* () {
+    const current = yield* fileSystem.readLink(linkPath).pipe(Effect.orElseSucceed(() => null));
+    if (current === process.execPath) return linkPath;
+    yield* fileSystem.makeDirectory(environment.path.dirname(linkPath), { recursive: true });
+    const staging = `${linkPath}.${process.pid}.tmp`;
+    yield* fileSystem.symlink(process.execPath, staging);
+    yield* fileSystem.rename(staging, linkPath);
+    return linkPath;
+  }).pipe(
+    Effect.catch((error) =>
+      logWarning("executable link failed", { linkPath, category: error._tag }).pipe(
+        Effect.as(process.execPath),
+      ),
+    ),
+  );
+
   const writeDesktopEntry = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
     // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
     // Inside the mounted AppImage, process.execPath points at a transient
     // /tmp/.mount_* path — the handler must reach the AppImage itself.
-    let execTarget = Option.getOrElse(environment.desktopLauncherPath, () => process.execPath);
-    const script = renderUrlHandlerScript({
-      launcherPath: environment.desktopLauncherPath,
-      appImagePath: environment.appImagePath,
-      executablePath: process.execPath,
-      pid: process.pid,
-      t3Home: Option.map(environment.configuredT3Home, environment.path.resolve),
-    });
-    if (script !== null) {
+    const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
+    const appImagePath = Option.getOrUndefined(environment.appImagePath);
+    let execTarget = launcherPath ?? process.execPath;
+    if (launcherPath === undefined && appImagePath !== undefined) {
+      const script = renderAppImageUrlHandler({
+        appImagePath,
+        executablePath: process.execPath,
+        pid: process.pid,
+        t3Home: Option.map(environment.configuredT3Home, environment.path.resolve),
+      });
       const currentScript = yield* fileSystem
-        .readFileString(handlerScriptPath)
+        .readFileString(appImageHandlerPath)
         .pipe(Effect.orElseSucceed(() => null));
       if (currentScript !== script) {
-        yield* fileSystem.makeDirectory(environment.path.dirname(handlerScriptPath), {
+        yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
           recursive: true,
         });
         // A link opened now must not read a half-written script.
-        const staging = `${handlerScriptPath}.${process.pid}.tmp`;
+        const staging = `${appImageHandlerPath}.${process.pid}.tmp`;
         yield* fileSystem.writeFileString(staging, script, { mode: 0o755 });
-        yield* fileSystem.rename(staging, handlerScriptPath);
+        yield* fileSystem.rename(staging, appImageHandlerPath);
       }
-      execTarget = handlerScriptPath;
+      execTarget = appImageHandlerPath;
+    } else if (launcherPath === undefined && needsExecQuoting(process.execPath)) {
+      execTarget = yield* linkExecutable;
     }
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,

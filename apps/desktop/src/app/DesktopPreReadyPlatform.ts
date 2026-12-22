@@ -15,10 +15,12 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
+  appImageUrlHandlerPath,
+  executableLinkPath,
+  needsExecQuoting,
+  renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
-  renderUrlHandlerScript,
   replacedVersionedAppImagePath,
-  urlHandlerScriptPath,
 } from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
@@ -155,19 +157,10 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
-        let execTarget = Option.getOrElse(
-          linuxDesktopEntryConfig.launcherPath,
-          () => process.execPath,
-        );
-        const script = renderUrlHandlerScript({
-          launcherPath: linuxDesktopEntryConfig.launcherPath,
-          appImagePath,
-          executablePath: process.execPath,
-          pid: process.pid,
-          t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
-        });
-        if (script !== null) {
-          const handlerPath = urlHandlerScriptPath(
+        let execTarget =
+          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+          const handlerPath = appImageUrlHandlerPath(
             applicationsDir,
             linux.linuxDesktopEntryName,
             NodePath.posix.join,
@@ -175,9 +168,31 @@ export const make = Effect.gen(function* () {
           // Only the instance holding the single-instance lock records itself, after startup.
           if (!NodeFS.existsSync(handlerPath)) {
             NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
-            NodeFS.writeFileSync(handlerPath, script, { encoding: "utf8", mode: 0o755 });
+            NodeFS.writeFileSync(
+              handlerPath,
+              renderAppImageUrlHandler({
+                appImagePath: appImagePath.value,
+                executablePath: process.execPath,
+                pid: process.pid,
+                t3Home: Option.map(linuxDesktopEntryConfig.t3Home, NodePath.posix.resolve),
+              }),
+              { encoding: "utf8", mode: 0o755 },
+            );
           }
           execTarget = handlerPath;
+        } else if (
+          Option.isNone(linuxDesktopEntryConfig.launcherPath) &&
+          needsExecQuoting(process.execPath)
+        ) {
+          // Registration creates the link after startup; a second instance must not undo its entry.
+          const linkPath = executableLinkPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          try {
+            if (NodeFS.readlinkSync(linkPath) === process.execPath) execTarget = linkPath;
+          } catch {}
         }
         NodeFS.writeFileSync(
           desktopEntryPath,

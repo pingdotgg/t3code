@@ -21,6 +21,7 @@ interface RecordedRegistration {
   readonly copies: Array<{ readonly source: string; readonly destination: string }>;
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
   readonly renames: Array<{ readonly from: string; readonly to: string }>;
+  readonly links: Array<{ readonly target: string; readonly path: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -127,6 +128,10 @@ const layerHandler = (
                 ? (input.existingHandler ?? CURRENT_HANDLER)
                 : (input.existingEntry ?? ""),
             ),
+          symlink: (target, path) =>
+            Effect.sync(() => {
+              recorded.links.push({ target, path });
+            }),
           rename: (from, to) =>
             Effect.sync(() => {
               recorded.renames.push({ from, to });
@@ -197,6 +202,7 @@ const emptyRecording = (): RecordedRegistration => ({
   copies: [],
   icons: [],
   renames: [],
+  links: [],
 });
 
 describe("DesktopLinuxUrlHandler", () => {
@@ -306,8 +312,8 @@ describe("DesktopLinuxUrlHandler", () => {
       const command = /^Exec=(\S+)/mu.exec(entry)?.[1];
       assert.match(command ?? "", /^\/[^"]*\/[^/"]+$/u);
       assert.notEqual(command, "/opt/T3");
-      assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
-      assert.include(recorded.files[0]?.content, `exec '/opt/T3 Code (Beta)/t3code' "$@"`);
+      assert.equal(recorded.links[0]?.target, process.execPath);
+      assert.deepEqual(recorded.renames, [{ from: recorded.links[0]?.path, to: command }]);
     }).pipe(
       Effect.ensuring(
         Effect.sync(() => {
