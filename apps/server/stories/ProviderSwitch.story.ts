@@ -428,6 +428,89 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       );
     },
   );
+
+  it.effect(
+    "[#62929] the first message after a fresh scheduled run on a new provider gets the conversation",
+    () => {
+      const t = Thread.ref("scheduled-reply");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "first reply")),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*first reply/, { provider: claude }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#62929] a message queued behind a fresh scheduled run on a new provider gets the conversation",
+    () => {
+      const t = Thread.ref("queued-reply");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.switchProvider(t, claudeModel)),
+        Story.when(
+          Thread.send(t, "daily check", {
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.when(Thread.queue(t, "queued reply")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#62929] queued messages that name their model do not follow a scheduled run queued ahead of them",
+    () => {
+      const t = Thread.ref("queued-behind-queued-schedule");
+      return story(
+        Story.runningTurn(t, "plan the release"),
+        Story.when(
+          Thread.queue(t, "daily check", {
+            modelSelection: claudeModel,
+            freshContext: true,
+            scheduledTaskId: ScheduledTaskId.make("task:daily"),
+          }),
+        ),
+        Story.when(Thread.queue(t, "queued reply", { modelSelection: claudeModel })),
+        Story.when(Thread.queue(t, "second reply", { modelSelection: claudeModel })),
+        Story.emit(Provider.assistantMessage(t, "CODEX_PLAN")),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.call(codex.unloadThread, { threadId: t }),
+        Story.succeed(codex.unloadThread),
+        Story.turnStarts(t, /daily check/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, /CODEX_PLAN[\s\S]*queued reply/, { provider: claude }),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.turnStarts(t, "second reply", { provider: claude }),
+        Story.projection(t, (p) => {
+          const runs = p.runs.toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.notEqual(runs[2]?.providerThreadId, runs[1]?.providerThreadId);
+          assert.equal(runs[3]?.providerThreadId, runs[2]?.providerThreadId);
+        }),
+      );
+    },
+  );
 });
 
 describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
