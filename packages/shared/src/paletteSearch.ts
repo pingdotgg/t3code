@@ -122,6 +122,7 @@ function foldCharacter(character: string): string {
     .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
+// Needs no limit: keys are single UTF-16 units, so it cannot outgrow the BMP.
 const foldedUnitCache = new Map<string, string>();
 
 function foldUnit(character: string): string {
