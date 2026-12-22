@@ -1,3 +1,7 @@
+import {
+  backgroundTaskCommand,
+  backgroundTaskMayStall,
+} from "@t3tools/client-runtime/state/command-progress-display";
 import type {
   EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
@@ -289,15 +293,8 @@ function backgroundWorkNowItem(
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
-      // A wait on the user, such as a device login, is quiet by design.
-      awaited: pending?.awaited === true && pending.needsUserAction !== true,
-      // The roster names the item too, for a shell a child thread started outside this projection.
-      command:
-        item?.type === "command_execution"
-          ? { threadId: pending?.sourceThreadId ?? item.threadId, itemId: item.id }
-          : pending?.kind === "command" && pending.itemId !== undefined
-            ? { threadId: pending.sourceThreadId ?? input.threadId, itemId: pending.itemId }
-            : null,
+      awaited: backgroundTaskMayStall(pending),
+      command: backgroundTaskCommand(pending, item, input.threadId),
       taskId: task.taskId,
       kind: task.kind,
       label:

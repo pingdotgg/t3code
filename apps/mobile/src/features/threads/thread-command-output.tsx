@@ -26,6 +26,8 @@ export function ThreadCommandOutput(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** Keeps streaming past the row's settlement, for work still in the background roster. */
+  readonly mode?: "background" | undefined;
   readonly resizeLabel?: string;
   readonly themeAppearance: "light" | "dark";
 }) {
@@ -33,7 +35,11 @@ export function ThreadCommandOutput(props: {
   const { data, error } = useEnvironmentQuery(
     orchestrationEnvironment.v2.commandOutput({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId },
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        ...(props.mode ? { mode: props.mode } : {}),
+      },
     }),
   );
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);

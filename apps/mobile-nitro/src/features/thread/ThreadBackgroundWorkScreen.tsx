@@ -9,6 +9,10 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  backgroundTaskCommand,
+  backgroundTaskMayStall,
+} from "@t3tools/client-runtime/state/command-progress-display";
 import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-display";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
@@ -75,6 +79,7 @@ import {
   toneColor,
 } from "../pull-requests/pullRequestPresentation.ts";
 import { DiffStats } from "../pull-requests/PullRequestUI.tsx";
+import { CommandProgress } from "./CommandProgress.tsx";
 import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 
@@ -277,6 +282,8 @@ function CommandOutput(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** Keeps streaming past the row's settlement, for work still in the background roster. */
+  readonly mode: "background" | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -284,7 +291,11 @@ function CommandOutput(props: {
   const result = useAtomValue(
     orchestrationEnvironment.v2.commandOutput({
       environmentId: props.environmentId,
-      input: { threadId: props.threadId, itemId: props.itemId },
+      input: {
+        threadId: props.threadId,
+        itemId: props.itemId,
+        ...(props.mode ? { mode: props.mode } : {}),
+      },
     }),
   );
   const view = AsyncResult.getOrElse(result, () => null);
@@ -320,15 +331,19 @@ function CommandOutput(props: {
 
 function WorkRow(props: {
   readonly row: Sections["work"][number];
-  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
   readonly streams: boolean;
+  readonly streamsBackground: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const { monoFont } = useAppearanceTypography();
   const [expanded, setExpanded] = useState(false);
   const { item, pending, turnItem } = props.row;
+  const { environmentId, threadId } = props.threadRef;
+  const source = backgroundTaskCommand(pending, turnItem, threadId);
   const execution = turnItem?.type === "command_execution" ? turnItem : null;
+  const running = execution?.status === "running";
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
@@ -359,7 +374,7 @@ function WorkRow(props: {
           {elapsed}
         </View>
       ) : null}
-      {command || execution ? (
+      {command || source ? (
         <View
           layout={{ overflow: "hidden", borderWidth: 1 }}
           style={{ background: theme.subtle, borderColor: theme.border, cornerRadius: 12 }}
@@ -400,14 +415,23 @@ function WorkRow(props: {
               {showHeader ? null : elapsed}
             </Pressable>
           ) : null}
-          {props.streams && execution?.status === "running" ? (
+          {props.streams && source && (running || props.streamsBackground) ? (
             <CommandOutput
-              environmentId={props.environmentId}
-              threadId={pending?.sourceThreadId ?? execution.threadId}
-              itemId={execution.id}
+              environmentId={environmentId}
+              threadId={source.threadId}
+              itemId={source.itemId}
+              mode={running ? undefined : "background"}
             />
           ) : null}
         </View>
+      ) : null}
+      {source && props.streamsBackground ? (
+        <CommandProgress
+          environmentId={environmentId}
+          threadId={source.threadId}
+          itemId={source.itemId}
+          mayStall={backgroundTaskMayStall(pending)}
+        />
       ) : null}
     </View>
   );
@@ -571,6 +595,10 @@ export function ThreadBackgroundWorkScreen() {
     (configs) =>
       configs.get(environmentId)?.environment.capabilities.commandOutputStreaming === true,
   );
+  const streamsBackground = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.commandProgress === true,
+  );
   const { empty, agents, work, watches, showRepository } = useMemo(() => {
     const items = presentPendingBackgroundWork(tasks, m)?.items;
     return {
@@ -668,8 +696,9 @@ export function ThreadBackgroundWorkScreen() {
               <WorkRow
                 key={row.item.taskId}
                 row={row}
-                environmentId={environmentId}
+                threadRef={threadRef}
                 streams={streams}
+                streamsBackground={streamsBackground}
               />
             ))}
           </View>

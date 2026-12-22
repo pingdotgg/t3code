@@ -1,3 +1,7 @@
+import {
+  backgroundTaskCommand,
+  backgroundTaskMayStall,
+} from "@t3tools/client-runtime/state/command-progress-display";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
@@ -394,20 +398,9 @@ function BackgroundWorkDetailsContent(
                           <CommandProgressDetail
                             target={{
                               environmentId: props.environmentId,
-                              command:
-                                item?.type === "command_execution"
-                                  ? {
-                                      threadId: task.sourceThreadId ?? item.threadId,
-                                      itemId: item.id,
-                                    }
-                                  : task.kind === "command" && task.itemId !== undefined
-                                    ? {
-                                        threadId: task.sourceThreadId ?? props.threadId,
-                                        itemId: task.itemId,
-                                      }
-                                    : null,
+                              command: backgroundTaskCommand(task, item, props.threadId),
                             }}
-                            awaited={task.awaited === true && task.needsUserAction !== true}
+                            awaited={backgroundTaskMayStall(task)}
                             layout="row"
                             className="px-2"
                           />
