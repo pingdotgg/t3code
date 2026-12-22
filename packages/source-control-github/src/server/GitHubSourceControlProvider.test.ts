@@ -165,6 +165,7 @@ function harness(input: {
   readonly resolved?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
+  readonly authStatus?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -208,7 +209,9 @@ function harness(input: {
         Effect.succeed(
           args.args[0] === "remote"
             ? processOutput(input.remotes)
-            : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
+            : args.args[0] === "auth" && input.authStatus !== undefined
+              ? processOutput(input.authStatus)
+              : processOutput(input.resolved ?? "", input.resolved ? 0 : 1),
         ),
     },
   });
@@ -692,6 +695,46 @@ describe("GitHubSourceControlProvider writes", () => {
       }
       assert.strictEqual(requests.length, 2);
     });
+  });
+
+  // regression: #63481
+  it.effect("looks up owner/name on the only signed-in host when no remote names one", () => {
+    const requests: Array<string> = [];
+    const { layer } = harness({
+      remotes: "",
+      authStatus: encodeJson({
+        hosts: {
+          "github.acme.example": [
+            { state: "success", active: true, host: "github.acme.example", login: "me" },
+          ],
+        },
+      }),
+      credential: (host) =>
+        host === "github.acme.example"
+          ? Effect.succeed({
+              host,
+              token: Redacted.make("token"),
+              source: "gh",
+              fingerprint: `${host}:token`,
+            })
+          : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+      api: {
+        rest: (input) =>
+          Effect.sync(() => {
+            requests.push(`${input.host} ${input.path}`);
+            return restResponse({
+              full_name: "acme/api",
+              html_url: `https://${input.host}/acme/api`,
+              ssh_url: `git@${input.host}:acme/api.git`,
+            });
+          }),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      yield* gh.getRepositoryCloneUrls({ cwd: "/not-a-repo", repository: "acme/api" });
+      assert.deepStrictEqual(requests, ["github.acme.example repos/acme/api"]);
+    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {}));
   });
 });
 
