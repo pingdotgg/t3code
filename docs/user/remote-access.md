@@ -58,6 +58,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
+While the app is open, Auto also moves a working thread off a machine that has been overloaded for several minutes, if another one has clear room. It stops the turn between two tool calls, and the agent carries on there. It moves one thread at a time and rarely the same one twice, and leaves threads you placed yourself and threads with running subagents where they are. The machines must be [linked](#link-another-environment) and both have the project. Files Git ignores stay behind, as in any [move](#continue-a-thread-on-another-machine).
+
 ### Machines that are often offline
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.

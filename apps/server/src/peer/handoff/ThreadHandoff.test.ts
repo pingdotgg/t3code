@@ -772,6 +772,86 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live("Auto moves a thread mid-turn, and its agent goes on there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_().pipe(Effect.forkScoped);
+      yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
+      const running = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+      const run = running.runs[0]!;
+      const command = (name: string, status: "running" | "completed") =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* a.sink.write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make(`event:laptop-login:${name}:${status}`),
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:laptop-login:${name}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: name === "build" ? 150 : 151,
+                  status,
+                  title: null,
+                  startedAt: now,
+                  completedAt: status === "completed" ? now : null,
+                  updatedAt: now,
+                  type: "command_execution",
+                  input: name,
+                },
+              },
+            ],
+          });
+        });
+      yield* command("build", "running");
+      yield* command("lint", "running");
+
+      const asked = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        autoPlaced: true,
+        midTurn: true,
+      });
+      expect(asked).toMatchObject({ state: "pending", idle: true });
+      yield* command("lint", "completed");
+      const departed = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.thread.handoff?.state === "departed",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* command("build", "completed");
+      const here = yield* Fiber.join(departed);
+      // The build was not cut short when the lint beside it ended.
+      expect(here.turnItems.find((item) => item.id.endsWith(":build"))?.status).toBe("completed");
+      expect(here.runs.at(-1)?.status).toBe("interrupted");
+      const moved = here.thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("The thread did not move.");
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.autoPlaced).toBe(true);
+      expect(there.runs).toHaveLength(1);
+      expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a thread waits for its subagents, then moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {

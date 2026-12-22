@@ -25530,7 +25530,7 @@
   "baef6ea15dbe8221": "Nie udało się przypiąć wątku do tej maszyny",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": ["Używaj ", ["environment"], " przy automatycznym wyborze komputera"],
-  "371d0d8dee69802d": "Nowe wątki we współdzielonych projektach są rozdzielane między komputery według ich rozmiaru, wolnego CPU i pamięci oraz liczby już działających wątków, ważone zgodnie z preferencjami każdego komputera. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
+  "a48f6d959a7db167": "Nowe wątki we współdzielonych projektach są rozdzielane między komputery według ich rozmiaru, wolnego CPU i pamięci oraz liczby już działających wątków, ważone zgodnie z preferencjami każdego komputera. Gdy komputer pozostaje przeciążony, Auto przenosi działający wątek, który tam umieściło, na komputer z wolnymi zasobami. Wyłączenie komputera sprawia, że można go wybrać tylko ręcznie, a wątki uruchomione tam przez Auto przenoszą się na inny komputer; wątki uruchomione tam przez Ciebie zostają.",
   "b34bb790e2673ed6": "Profil",
   "9da6536d88c81f79": "Dodaj profil",
   "f22bb8631f47ffde": "Wybrane środowiska mają różne profile. Zapisanie zastąpi je wszystkie profilami widocznymi tutaj.",

@@ -10,7 +10,9 @@ import {
   resolveProjectProviderInstanceEnabled,
   ScopedThreadRef,
   ThreadHandoffError,
+  type ThreadHandoffOption,
 } from "@t3tools/contracts";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { Schema } from "effect";
 import { getMessages, mSource, msg, part, plural } from "gt-react";
 
@@ -31,7 +33,16 @@ import { readEnvironment, readEnvironmentProviders } from "../state/environments
 import { environmentPresentations } from "../state/presentation";
 import { threadHandoffEnvironment } from "../state/threadHandoff";
 import { environmentThreadShells } from "../state/threads";
-import { machineCanRunThread } from "./autoPlacementMigration.logic";
+import {
+  eligibleMigrationTargets,
+  isAvailableForAuto,
+  machineCanRunThread,
+} from "./autoPlacementMigration.logic";
+import {
+  pickRebalanceMove,
+  threadIsWorthMoving,
+  trackOverload,
+} from "./autoPlacementRebalance.logic";
 import {
   createAutoPlacementMigration,
   type DrainState,
@@ -153,6 +164,51 @@ async function reportSummary(sourceEnvironmentId: EnvironmentId, summary: Migrat
   );
 }
 
+async function listMoveTargets(ref: ScopedThreadRef) {
+  const listed = await executeAtomQuery(
+    appAtomRegistry,
+    threadHandoffEnvironment.options({
+      environmentId: ref.environmentId,
+      input: { threadId: ref.threadId },
+    }),
+    { refresh: true, reportFailure: false, signal: AbortSignal.timeout(20_000) },
+  );
+  return listed._tag === "Success"
+    ? { ok: true as const, value: listed.value.options }
+    : { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
+}
+
+/** The moved thread keeps its model selection, so the target needs that provider instance. */
+function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
+  const instanceId = thread.modelSelection.instanceId;
+  const driver =
+    readEnvironmentProviders(thread.environmentId)?.find(
+      (provider) => provider.instanceId === instanceId,
+    )?.driver ?? null;
+  const targetSettings = readEnvironment(option.environmentId)?.serverConfig?.settings;
+  return machineCanRunThread(
+    readEnvironmentProviders(option.environmentId),
+    { instanceId, driver },
+    (provider) =>
+      targetSettings
+        ? resolveProjectProviderInstanceEnabled(
+            targetSettings,
+            option.projectId,
+            provider.instanceId,
+          )
+        : provider.enabled,
+  );
+}
+
+async function reportMoving(ref: ScopedThreadRef, target: ThreadHandoffOption) {
+  const m = await getMessages().catch(() => mSource);
+  toastManager.add({
+    type: "success",
+    title: m(msg`Moving ${{ thread: threadLabel(ref) }} to ${{ target: target.label }}`),
+    timeout: 5_000,
+  });
+}
+
 const migration = createAutoPlacementMigration({
   threadKey: scopedThreadKey,
   threadRef: (thread) => scopeThreadRef(thread.environmentId, thread.id),
@@ -168,40 +224,8 @@ const migration = createAutoPlacementMigration({
   },
   saveWeight,
   isConnected,
-  listTargets: async (ref) => {
-    const listed = await executeAtomQuery(
-      appAtomRegistry,
-      threadHandoffEnvironment.options({
-        environmentId: ref.environmentId,
-        input: { threadId: ref.threadId },
-      }),
-      { refresh: true, reportFailure: false, signal: AbortSignal.timeout(20_000) },
-    );
-    return listed._tag === "Success"
-      ? { ok: true, value: listed.value.options }
-      : { ok: false, message: failureMessage(squashAtomCommandFailure(listed)) };
-  },
-  // The moved thread keeps its model selection, so the target needs that provider instance.
-  canRunThread: (thread, option) => {
-    const instanceId = thread.modelSelection.instanceId;
-    const driver =
-      readEnvironmentProviders(thread.environmentId)?.find(
-        (provider) => provider.instanceId === instanceId,
-      )?.driver ?? null;
-    const targetSettings = readEnvironment(option.environmentId)?.serverConfig?.settings;
-    return machineCanRunThread(
-      readEnvironmentProviders(option.environmentId),
-      { instanceId, driver },
-      (provider) =>
-        targetSettings
-          ? resolveProjectProviderInstanceEnabled(
-              targetSettings,
-              option.projectId,
-              provider.instanceId,
-            )
-          : provider.enabled,
-    );
-  },
+  listTargets: listMoveTargets,
+  canRunThread: machineCanTakeThread,
   readResources: readHostResources,
   startMove: async (ref, target) => {
     const started = await runAtomCommand(
@@ -228,14 +252,7 @@ const migration = createAutoPlacementMigration({
       Schema.NullOr(DrainStateSchema),
     );
   },
-  reportMoving: async (ref, target) => {
-    const m = await getMessages().catch(() => mSource);
-    toastManager.add({
-      type: "success",
-      title: m(msg`Moving ${{ thread: threadLabel(ref) }} to ${{ target: target.label }}`),
-      timeout: 5_000,
-    });
-  },
+  reportMoving,
   reportStays: async (ref, outcome) => {
     const m = await getMessages().catch(() => mSource);
     toastManager.add(
@@ -297,4 +314,89 @@ export function startAutoPlacementMigration(): () => void {
   return () => {
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
+}
+
+const REBALANCE_CHECK_MS = 60_000;
+
+/**
+ * Moves working Auto threads, one at a time, off a machine that stays overloaded while another has
+ * room. Hosts are read only while some thread could move.
+ */
+export function startAutoPlacementRebalance(): () => void {
+  let overloadedSince = new Map<EnvironmentId, number>();
+  const lastMoveFrom = new Map<EnvironmentId, number>();
+  let checking = false;
+
+  const check = async () => {
+    const settings = getClientSettings();
+    if (!isClientSettingsHydrated() || !settings.loadBalancingEnabled) return;
+    const weights = settings.loadBalancingWeights;
+    const threads = readThreadShells();
+    const movable = threads.some((thread) => threadIsWorthMoving(thread, Date.now()));
+    const available = [
+      ...appAtomRegistry.get(environmentPresentations.presentationsAtom).keys(),
+    ].filter(
+      (environmentId) => isConnected(environmentId) && isAvailableForAuto(weights, environmentId),
+    );
+    if (!movable || available.length < 2) {
+      overloadedSince = new Map();
+      return;
+    }
+    const samples = [...(await readHostResources(available)).values()];
+    const now = Date.now();
+    overloadedSince = trackOverload(overloadedSince, samples, now);
+    const move = pickRebalanceMove({
+      threads,
+      samples,
+      weights,
+      overloadedSince,
+      lastMoveFrom,
+      now,
+    });
+    if (move === null) return;
+    // Set before trying: a move that cannot start is not worth asking for again every minute.
+    lastMoveFrom.set(move.threads[0]!.environmentId, now);
+    for (const thread of move.threads) {
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const listed = await listMoveTargets(ref);
+      if (!listed.ok) continue;
+      const eligible = eligibleMigrationTargets(listed.value, {
+        sourceEnvironmentId: ref.environmentId,
+        weights: getClientSettings().loadBalancingWeights,
+        isConnected,
+        canRunThread: (option) => machineCanTakeThread(thread, option),
+      });
+      const target = move.targets
+        .map((environmentId) => eligible.find((option) => option.environmentId === environmentId))
+        .find((option) => option !== undefined);
+      if (target === undefined) continue;
+      const started = await runAtomCommand(
+        appAtomRegistry,
+        threadHandoffEnvironment.start,
+        {
+          environmentId: ref.environmentId,
+          input: {
+            threadId: ref.threadId,
+            environmentId: target.environmentId,
+            autoPlaced: true,
+            midTurn: true,
+          },
+        },
+        { reportFailure: false },
+      );
+      if (started._tag === "Success") await reportMoving(ref, target);
+      return;
+    }
+  };
+
+  const timer = setInterval(() => {
+    if (checking) return;
+    checking = true;
+    void check()
+      .catch(() => undefined)
+      .finally(() => {
+        checking = false;
+      });
+  }, REBALANCE_CHECK_MS);
+  return () => clearInterval(timer);
 }
