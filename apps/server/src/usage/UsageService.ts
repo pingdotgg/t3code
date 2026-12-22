@@ -212,21 +212,20 @@ function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
 }
 
-function unresolvedTierCount(entry: CachedFile) {
-  let count = 0;
-  for (const records of [entry.records, entry.tailRecords]) {
-    for (const record of records) {
-      if (record.unresolvedServiceTierTurnId !== undefined) count++;
-    }
-  }
-  return count;
-}
+const recordIdentity = (record: UsageRecord) =>
+  encodeUsageRecordKey([
+    record.provider,
+    record.sessionId,
+    record.timestampMs,
+    record.model,
+    record.rateModel,
+    record.totals,
+    record.reportedCostUsd,
+    record.dedupeKey,
+  ]);
 
-function isBetterCachedFile(candidate: CachedFile, existing: CachedFile) {
-  if (candidate.mtimeMs !== existing.mtimeMs || candidate.size !== existing.size)
-    return isLaterRead(candidate, existing);
-  // A Codex tier repair changes the saved records without touching the transcript.
-  return unresolvedTierCount(candidate) < unresolvedTierCount(existing);
+function sameObservation(a: CachedFile, b: CachedFile) {
+  return a.provider === b.provider && a.mtimeMs === b.mtimeMs && a.size === b.size;
 }
 
 const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
@@ -478,6 +477,53 @@ export const make = Effect.gen(function* () {
   const correctedRecord = (record: UsageRecord) => resolvedRecords.get(record) ?? record;
   const correctedBatch = (records: readonly UsageRecord[]) =>
     records.some((record) => resolvedRecords.has(record)) ? records.map(correctedRecord) : records;
+  const correctedFile = (entry: CachedFile) => {
+    const records = correctedBatch(entry.records);
+    const tailRecords = correctedBatch(entry.tailRecords);
+    return records === entry.records && tailRecords === entry.tailRecords
+      ? entry
+      : { ...entry, records, tailRecords };
+  };
+  // Re-parses and other cache versions can lack corrections whose history is no longer available.
+  const reuseTierRepairs = (
+    saved: CachedFile,
+    current: Pick<CachedFile, "records" | "tailRecords">,
+  ) => {
+    const occurrences = new Map<string, UsageRecord[]>();
+    // Match equal requests in order, including ones already resolved on either side.
+    for (const batch of [saved.tailRecords, saved.records]) {
+      for (let i = batch.length - 1; i >= 0; i--) {
+        const previous = correctedRecord(batch[i]!);
+        const key = recordIdentity(previous);
+        const matches = occurrences.get(key);
+        if (matches === undefined) occurrences.set(key, [previous]);
+        else matches.push(previous);
+      }
+    }
+    for (const batch of [current.records, current.tailRecords]) {
+      for (const record of batch) {
+        const previous = occurrences.get(recordIdentity(record))?.pop();
+        if (
+          record.unresolvedServiceTierTurnId !== undefined &&
+          previous !== undefined &&
+          previous.unresolvedServiceTierTurnId === undefined
+        ) {
+          resolvedRecords.set(record, previous);
+        }
+      }
+    }
+  };
+
+  const mergeCachedFile = (existing: CachedFile, candidate: CachedFile, original?: CachedFile) => {
+    if (!sameObservation(existing, candidate)) {
+      if (original !== undefined && sameObservation(existing, original)) return candidate;
+      return isLaterRead(candidate, existing) ? candidate : existing;
+    }
+    if (!getFileMeta(existing).hasUnresolvedTier) return existing;
+    reuseTierRepairs(candidate, existing);
+    return correctedFile(existing);
+  };
+
   const sourceCache = new Map<string, typeof CachedSource.Type>();
   // Earliest window start a complete scan read each transcript directory from.
   const coveredSince = new Map<string, number>();
@@ -1027,16 +1073,13 @@ export const make = Effect.gen(function* () {
       if (changes.status === "corrupt") {
         complete = false;
       } else if (changes.status === "ok") {
-        if (savedSnapshot.status !== "ok") {
-          decoded = decodeScanCache(changes.document, transcriptFormats);
-          document = changes.document;
-        } else if (typeof changes.document.baseId !== "string") {
+        if (loaded !== undefined && typeof changes.document.baseId !== "string") {
           complete = false;
-        } else if (loaded !== undefined && changes.document.baseId === loaded.id) {
+        } else if (loaded === undefined || changes.document.baseId === loaded.id) {
           const patch = decodeSnapshot(changes.document);
-          // The patch may be the only copy of deleted history even when its order is corrupt.
+          // The patch may be the only copy of deleted history even when its base or order is corrupt.
           for (const [path, entry] of patch.files) decoded.set(path, entry);
-          const restored = loaded.restoreOrder(decoded, patch);
+          const restored = loaded?.restoreOrder(decoded, patch);
           complete = complete && patch.complete && restored !== undefined;
           decoded = restored ?? decoded;
           document = changes.document;
@@ -1049,10 +1092,13 @@ export const make = Effect.gen(function* () {
       const active = new Set<string>();
       const merged = new Map<string, { hasSidecar: boolean }>();
       let historyChanged = false;
-      const merge = (path: string, entry: CachedFile) => {
+      const merge = (path: string, entry: CachedFile, original?: CachedFile) => {
         const existing = decoded.get(path);
-        if (existing !== undefined && !isBetterCachedFile(entry, existing)) return;
-        decoded.set(path, entry);
+        if (existing === undefined && original !== undefined && !isLaterRead(entry, original))
+          return;
+        const next = existing === undefined ? entry : mergeCachedFile(existing, entry, original);
+        if (next === existing) return;
+        decoded.set(path, next);
         historyChanged = true;
       };
 
@@ -1070,10 +1116,8 @@ export const make = Effect.gen(function* () {
         }
         const legacy = decodeSnapshot(saved.document);
         const snapshotAlreadyImported = legacy.id !== undefined && imported.has(legacy.id);
-        if (!snapshotAlreadyImported) {
-          for (const [path, entry] of legacy.files) merge(path, entry);
-          document ??= saved.document;
-        }
+        if (legacy.id !== undefined) active.add(legacy.id);
+        let legacyDocument = saved.document;
         const sidecar =
           legacy.id !== undefined &&
           LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some((name) => name === fileName)
@@ -1086,20 +1130,20 @@ export const make = Effect.gen(function* () {
           } else {
             const patch = decodeSnapshot(sidecar.document);
             for (const [path, entry] of patch.files) {
-              if (snapshotAlreadyImported && !decoded.has(path)) {
-                const original = legacy.files.get(path);
-                if (original !== undefined && !isLaterRead(entry, original)) continue;
-              }
-              merge(path, entry);
+              // A matching sidecar replaces its own snapshot even if the transcript shrank.
+              if (snapshotAlreadyImported) merge(path, entry, legacy.files.get(path));
+              else legacy.files.set(path, entry);
             }
-            if (document === saved.document) document = sidecar.document;
+            legacyDocument = sidecar.document;
             changesDone = patch.complete;
           }
         }
+        if (!snapshotAlreadyImported) {
+          for (const [path, entry] of legacy.files) merge(path, entry);
+          document ??= legacyDocument;
+        }
         if (legacy.complete && changesDone) {
           merged.set(legacyPath, { hasSidecar: sidecar.status !== "missing" });
-        } else if (legacy.complete && legacy.id !== undefined) {
-          active.add(legacy.id);
         }
       }
 
@@ -1546,39 +1590,8 @@ export const make = Effect.gen(function* () {
         failed: true,
       };
 
-    const identity = (record: UsageRecord) =>
-      encodeUsageRecordKey([
-        record.provider,
-        record.sessionId,
-        record.timestampMs,
-        record.model,
-        record.rateModel,
-        record.totals,
-        record.reportedCostUsd,
-        record.dedupeKey,
-      ]);
     if (!parsed.resumed && cached !== undefined && cached.provider === provider) {
-      // A whole-file re-parse re-emits saved requests unresolved. Keep their saved tier
-      // corrections, since the history that resolved them may no longer be available.
-      // Equal requests keep their own corrections by matching occurrences in order.
-      const saved = new Map<string, UsageRecord[]>();
-      for (const previous of [...cached.records, ...cached.tailRecords]) {
-        const corrected = correctedRecord(previous);
-        const key = identity(corrected);
-        const occurrences = saved.get(key);
-        if (occurrences === undefined) saved.set(key, [corrected]);
-        else occurrences.push(corrected);
-      }
-      for (const record of [...parsed.records, ...parsed.tailRecords]) {
-        const corrected = saved.get(identity(record))?.shift();
-        if (
-          record.unresolvedServiceTierTurnId !== undefined &&
-          corrected !== undefined &&
-          corrected.unresolvedServiceTierTurnId === undefined
-        ) {
-          resolvedRecords.set(record, corrected);
-        }
-      }
+      reuseTierRepairs(cached, parsed);
     }
     if (parsed.resumed && cached !== undefined && cached.tailRecords.length > 0) {
       // Completing a tentative line reparses it. Reuse its saved correction only when the
@@ -1590,7 +1603,7 @@ export const make = Effect.gen(function* () {
         if (
           record?.unresolvedServiceTierTurnId !== undefined &&
           corrected.unresolvedServiceTierTurnId === undefined &&
-          identity(record) === identity(corrected)
+          recordIdentity(record) === recordIdentity(corrected)
         ) {
           resolvedRecords.set(record, corrected);
         }
@@ -1710,11 +1723,7 @@ export const make = Effect.gen(function* () {
             current === undefined ||
             isLaterRead(update.entry, current)
           ) {
-            const stored: CachedFile = {
-              ...update.entry,
-              records: correctedBatch(update.entry.records),
-              tailRecords: correctedBatch(update.entry.tailRecords),
-            };
+            const stored = correctedFile(update.entry);
             setFileCache(path, stored);
             cacheDirty = true;
             return { path, records, malformedRecords, cached: stored };
@@ -2334,11 +2343,9 @@ export const make = Effect.gen(function* () {
     const replacedCachedEntries = new Map<CachedFile, CachedFile>();
     if (resolvedAny) {
       for (const [filePath, entry] of fileCache) {
-        const records = correctedBatch(entry.records);
-        const tailRecords = correctedBatch(entry.tailRecords);
-        if (records === entry.records && tailRecords === entry.tailRecords) continue;
         // Update the current entry by identity; a slow resolver cannot restore an older file.
-        const updated: CachedFile = { ...entry, records, tailRecords };
+        const updated = correctedFile(entry);
+        if (updated === entry) continue;
         setFileCache(filePath, updated);
         scanFileCacheVersion += 1;
         replacedCachedEntries.set(entry, updated);

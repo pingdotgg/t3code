@@ -2982,14 +2982,18 @@ describe("UsageService", () => {
         yield* compacted.awaitPersisted;
         assert.deepStrictEqual(yield* contents, [saved[0], stale]);
 
-        yield* fs.remove(cachePath);
-        yield* fs.writeFileString(changesPath, saved[1]);
-        const orphan = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* orphan.readSummary(WINDOW)), 6);
-        yield* orphan.awaitPersisted;
-        assert.isFalse(yield* fs.exists(changesPath));
-        const healed = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* healed.readSummary(WINDOW)), 6);
+        for (const baseState of ["missing", "empty"]) {
+          if (baseState === "missing") yield* fs.remove(cachePath);
+          else yield* fs.writeFileString(cachePath, "{}");
+          yield* fs.writeFileString(changesPath, saved[1]);
+          const orphan = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* orphan.readSummary(WINDOW)), 6);
+          yield* orphan.awaitPersisted;
+          assert.isFalse(yield* fs.exists(changesPath));
+          const healed = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* healed.readSummary(WINDOW)), 6);
+          yield* healed.awaitPersisted;
+        }
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
@@ -3145,7 +3149,9 @@ describe("UsageService", () => {
           NodePath.join(NodePath.dirname(transcript), `session-${i}.jsonl`),
         );
         yield* Effect.forEach(paths, (file, i) =>
-          Effect.promise(() => NodeFSP.writeFile(file, claudeLine(i, 1))),
+          Effect.promise(() =>
+            i === 0 ? seedOldTranscript(file, i, 100) : NodeFSP.writeFile(file, claudeLine(i, 1)),
+          ),
         );
         yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
@@ -3159,7 +3165,8 @@ describe("UsageService", () => {
           yield* service.readSummary(WINDOW);
           yield* service.awaitPersisted;
           yield* Effect.promise(async () => {
-            await NodeFSP.appendFile(paths[0]!, claudeLine(20, 2));
+            // The same mtime and a smaller size still replace the v21 snapshot.
+            await seedOldTranscript(paths[0]!, 0, 3);
             await NodeFSP.appendFile(paths[1]!, claudeLine(21, 4));
           });
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 22);
@@ -3204,7 +3211,7 @@ describe("UsageService", () => {
 
           if (changesFile !== "readable") {
             const upgraded = yield* UsageService.make;
-            assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 16);
+            assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 115);
             yield* upgraded.awaitPersisted;
             yield* Effect.promise(() => NodeFSP.stat(cachePath));
             assert.deepStrictEqual(yield* cacheFiles, [
@@ -3238,7 +3245,7 @@ describe("UsageService", () => {
     { kept: 8, delta: true },
     { kept: 1, delta: false },
   ])(
-    "does not replay pruned v21 history when its changes recover with $kept retained files",
+    "does not replay pruned v21 history through partial import and interrupted cleanup with $kept retained files",
     ({ kept, delta }) =>
       Effect.gen(function* () {
         const { transcript, settings, home } = yield* setup;
@@ -3271,7 +3278,7 @@ describe("UsageService", () => {
               [expiredPath]: saved.files[expiredPath],
             },
           });
-          delete saved.files[addedPath];
+          saved.files[addedPath] = null;
           yield* fs.writeFileString(legacyPath, encodeUnknownJsonString({ ...saved, version: 21 }));
           yield* fs.makeDirectory(`${legacyPath}.changes`);
           yield* fs.remove(cachePath);
@@ -3292,6 +3299,9 @@ describe("UsageService", () => {
           const widened = yield* UsageService.make;
           assert.strictEqual(totalOutputTokens(yield* widened.readSummary(HOURLY)), kept);
           yield* widened.awaitPersisted;
+          delete saved.files[addedPath];
+          const legacy = encodeUnknownJsonString({ ...saved, version: 21 });
+          yield* fs.writeFileString(legacyPath, legacy);
           yield* fs.remove(`${legacyPath}.changes`, { recursive: true });
           yield* fs.writeFileString(`${legacyPath}.changes`, sidecar);
           const recovered = yield* UsageService.make;
@@ -3299,13 +3309,22 @@ describe("UsageService", () => {
           yield* recovered.awaitPersisted;
           assert.isFalse(yield* fs.exists(legacyPath));
           assert.isFalse(yield* fs.exists(`${legacyPath}.changes`));
-          const newest = delta ? `${cachePath}.changes` : cachePath;
+          // Simulate interruption after removing the sidecar but before unlinking its snapshot.
+          yield* fs.writeFileString(legacyPath, legacy);
+          const restarted = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), kept + 23);
+          yield* restarted.awaitPersisted;
+          assert.isFalse(yield* fs.exists(legacyPath));
+          const cleaned = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* cleaned.readSummary(HOURLY)), kept + 23);
+          yield* cleaned.awaitPersisted;
+          const newest = (yield* fs.exists(`${cachePath}.changes`))
+            ? `${cachePath}.changes`
+            : cachePath;
           assert.notProperty(
             decodeUnknownJsonString(yield* fs.readFileString(newest)) as object,
             "importedLegacyBaseIds",
           );
-          const restarted = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), kept + 23);
         }).pipe(
           Effect.scoped,
           Effect.provide(layerService({ prefix: "usage-legacy-prune", home, settings })),
@@ -3323,7 +3342,11 @@ describe("UsageService", () => {
         const fs = yield* FileSystem.FileSystem;
         const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v21.json");
         const root = yield* fs.realPath(sessions);
-        const entry = (id: string, speed: "fast" | "ultrafast" | undefined): CachedFile => {
+        const entry = (
+          id: string,
+          speed: "fast" | "ultrafast" | undefined,
+          turnId = id,
+        ): CachedFile => {
           const record: UsageRecord = {
             provider: "codex",
             timestampMs: OLD_TRANSCRIPT_MTIME * 1000,
@@ -3338,7 +3361,7 @@ describe("UsageService", () => {
             },
             reportedCostUsd: null,
             speed: speed ?? "standard",
-            ...(speed === undefined ? { unresolvedServiceTierTurnId: id } : {}),
+            ...(speed === undefined ? { unresolvedServiceTierTurnId: turnId } : {}),
             dedupeKey: null,
           };
           return {
@@ -3360,6 +3383,12 @@ describe("UsageService", () => {
                 : entry(id, repaired ? "fast" : undefined);
             files.set(NodePath.join(root, `${id}.jsonl`), file);
           }
+          const first = entry("pair", repaired ? "fast" : undefined, "turn-a");
+          const second = entry("pair", version === 22 ? "ultrafast" : undefined, "turn-b");
+          files.set(NodePath.join(root, "pair.jsonl"), {
+            ...first,
+            tailRecords: second.records,
+          });
           const encoded = [...makeScanCacheWriter()(files, { baseId: String(version) })].join("");
           return encodeUnknownJsonString({
             ...(decodeUnknownJsonString(encoded) as object),
@@ -3381,11 +3410,11 @@ describe("UsageService", () => {
           yield* service.awaitPersisted;
           return summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
         });
-        assert.strictEqual(yield* readCost, 8);
+        assert.strictEqual(yield* readCost, 15);
         yield* fs.writeFileString(`${legacyPath}.changes`, snapshot(21, true));
-        assert.strictEqual(yield* readCost, 10);
+        assert.strictEqual(yield* readCost, 18);
         assert.isFalse(yield* fs.exists(legacyPath));
-        assert.strictEqual(yield* readCost, 10);
+        assert.strictEqual(yield* readCost, 18);
       }).pipe(
         Effect.scoped,
         Effect.provide(
