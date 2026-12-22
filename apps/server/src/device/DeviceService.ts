@@ -589,14 +589,32 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     lifecycleLock.withPermit,
   );
 
+  const hasPlatform = Effect.fn("DeviceService.hasPlatform")(function* (
+    host: DeviceHost.DeviceHost["Service"],
+  ) {
+    if ((yield* host.summary).kind !== "local") return true;
+    // The local summary repeats the last Xcode check; this runs a new one when that is old.
+    yield* host.platformAvailability("ios");
+    const summary = yield* host.summary;
+    if (summary.platforms.some((platform) => platform.available)) return true;
+    // Nothing is listed on such a host, so this is where a changed reason reaches clients.
+    const { state } = yield* SynchronizedRef.get(stateRef);
+    const published = state.hosts.find((candidate) => candidate.id === host.id);
+    if (published?.platforms.some((platform) => platform.available)) {
+      yield* publish((current) => ({
+        ...current,
+        hosts: current.hosts.map((candidate) => (candidate.id === host.id ? summary : candidate)),
+      }));
+    }
+    return false;
+  });
+
   const readinessIfSupported: DeviceService["Service"]["readinessIfSupported"] = Effect.fn(
     "DeviceService.readinessIfSupported",
   )(function* (hostId) {
     if (!(yield* readDeviceSettings).enabled) return null;
     const host = yield* resolveHost(hostId);
-    const summary = yield* host.summary;
-    if (summary.kind === "local" && !summary.platforms.some((platform) => platform.available))
-      return null;
+    if (!(yield* hasPlatform(host))) return null;
     return yield* readiness(host.id);
   });
 
@@ -605,13 +623,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const deviceSettings = yield* applySettings;
       if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
       const host = yield* resolveHost(hostId);
-      if (platform !== undefined) {
-        yield* ensurePlatform(host, platform);
-      } else {
-        const summary = yield* host.summary;
-        if (summary.kind === "local" && !summary.platforms.some((candidate) => candidate.available))
-          return null;
-      }
+      if (platform !== undefined) yield* ensurePlatform(host, platform);
+      else if (!(yield* hasPlatform(host))) return null;
       const ready = yield* host
         .ensureAgentReady((phase, detail) =>
           setHostStatus(host.id, { status: phase, detail }).pipe(Effect.asVoid),
@@ -1756,6 +1769,7 @@ export const make = Effect.gen(function* () {
     (host) =>
       Effect.gen(function* () {
         if (yield* isLocalSshDeviceHost(host).pipe(Effect.provide(localTargetContext))) {
+          yield* localHost.platformAvailability("ios");
           return yield* localHost.summary;
         }
         return yield* SshDeviceHost.probe(host).pipe(Effect.provide(probeContext));

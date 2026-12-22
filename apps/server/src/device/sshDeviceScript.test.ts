@@ -30,7 +30,7 @@ const completeSdk = async (sdk: string, adb = "echo Android Debug Bridge") => {
 };
 
 /** Runs the probe through the SSH shell setup, then `after` in that same shell. */
-const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, after = "true") =>
+const probePlatforms = (setup: (home: string) => Promise<Record<string, string>>, after = "true") =>
   Effect.promise(async () => {
     const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-sdk-"));
     try {
@@ -52,10 +52,10 @@ const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, 
         },
       );
       const [inventory = "", ...rest] = result.stdout.trim().split("\n");
-      const android = JSON.parse(inventory).platforms.find(
-        (entry: { platform: string }) => entry.platform === "android",
-      );
-      return { android, after: rest.join("\n") };
+      const { platforms } = JSON.parse(inventory);
+      const find = (platform: string) =>
+        platforms.find((entry: { platform: string }) => entry.platform === platform);
+      return { android: find("android"), ios: find("ios"), after: rest.join("\n") };
     } finally {
       await NodeFSP.rm(home, { recursive: true, force: true });
     }
@@ -65,7 +65,7 @@ it.effect("uses the SDK the probe accepted for later SSH commands", () =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     let sdk = "";
-    const result = yield* probeAndroid(async (home) => {
+    const result = yield* probePlatforms(async (home) => {
       // Incomplete default locations must not shadow the configured SDK.
       await NodeFSP.mkdir(NodePath.join(home, "Library/Android/sdk"), { recursive: true });
       await NodeFSP.mkdir(NodePath.join(home, "Android/Sdk"), { recursive: true });
@@ -304,45 +304,24 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
   }),
 );
 
-it.effect(
-  "marks iOS unavailable without calling simctl when xcodebuild first launch is unfinished",
-  () =>
-    Effect.gen(function* () {
-      if ((yield* HostProcess.Platform) !== "darwin") return;
-      yield* Effect.promise(async () => {
-        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-xcode-"));
-        try {
-          await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");
-          await executable(NodePath.join(home, "bin/xcodebuild"), "exit 69");
-          const simctlMarker = NodePath.join(home, "simctl-called");
-          await executable(NodePath.join(home, "bin/xcrun"), `touch "${simctlMarker}"; exit 0`);
-          const probe = NodePath.join(home, "probe.cjs");
-          await NodeFSP.writeFile(probe, remoteDeviceScript("fixture", "probe"));
-          const result = await exec(
-            "/bin/sh",
-            ["-c", `${remoteDeviceEnvironment}\n"$NODE" "$PROBE"`],
-            {
-              env: {
-                HOME: home,
-                PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
-                NODE: process.execPath,
-                PROBE: probe,
-              },
-            },
-          );
-          const ios = JSON.parse(result.stdout.trim()).platforms.find(
-            (entry: { platform: string }) => entry.platform === "ios",
-          );
-          expect(ios).toEqual({
-            platform: "ios",
-            available: false,
-            reason:
-              "Xcode setup is unfinished. Run `sudo xcodebuild -runFirstLaunch` (or open Xcode) to complete it, then retry.",
-          });
-          await expect(NodeFSP.stat(simctlMarker)).rejects.toThrow();
-        } finally {
-          await NodeFSP.rm(home, { recursive: true, force: true });
-        }
-      });
-    }),
+// regression: #62940 each Apple tool call on such a Mac left another admin prompt behind
+it.effect("runs no Apple device tool while Xcode setup is unfinished", () =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const result = yield* probePlatforms(async (home) => {
+      await executable(NodePath.join(home, "bin/xcodebuild"), "exit 69");
+      await executable(NodePath.join(home, "bin/xcrun"), 'touch "$HOME/apple-tool-ran"');
+      const preload = NodePath.join(home, "darwin.cjs");
+      await NodeFSP.writeFile(
+        preload,
+        'Object.defineProperty(process, "platform", { value: "darwin" });',
+      );
+      return { NODE_OPTIONS: `--require ${preload}` };
+    }, 'test ! -e "$HOME/apple-tool-ran" && echo untouched');
+    expect(result.ios).toMatchObject({
+      available: false,
+      reason: expect.stringContaining("Xcode setup is unfinished"),
+    });
+    expect(result.after).toBe("untouched");
+  }),
 );
