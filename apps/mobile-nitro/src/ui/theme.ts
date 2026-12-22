@@ -114,8 +114,10 @@ function applyAndroidThemeVariables(
     "--color-header-foreground": variables["--color-drawer-foreground"],
     "--color-drawer": screen,
     "--color-grouped-card": groupedCard,
-    // Android has no blur behind it, so anything less than opaque shows the text it floats over.
-    "--color-composer-surface": groupedCard,
+    "--color-composer-surface": themeColorWithAlpha(
+      groupedCard,
+      appearance === "dark" ? 0.94 : 0.96,
+    ),
   };
 }
 
@@ -189,7 +191,11 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     appearance,
     header: flattenThemeColor(v["--color-header"], v["--color-screen"]),
     headerForeground: v["--color-header-foreground"],
-    composerSurface: v["--color-composer-surface"],
+    // Android has no blur behind it, so anything less than opaque shows the text it floats over.
+    composerSurface:
+      Platform.OS === "android"
+        ? flattenThemeColor(v["--color-composer-surface"], v["--color-screen"])
+        : v["--color-composer-surface"],
     composerBorder: v["--color-composer-border"],
     screen: v["--color-screen"],
     drawer: v["--color-drawer"],

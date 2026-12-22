@@ -2567,7 +2567,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   // Without a swipeable, Pressable treats a drag across the row as a tap.
   const pressStartX = useRef<number | null>(null);
   const rowPress = (close: () => void) => ({
-    onPressIn:
+    // Not onPressIn, which a quick touch on Android only reports with its release.
+    onTouchStart:
       primaryAction === null
         ? (event: GestureResponderEvent) => {
             pressStartX.current = event.nativeEvent.pageX;
