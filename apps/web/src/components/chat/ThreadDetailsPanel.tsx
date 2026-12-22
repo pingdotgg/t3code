@@ -19,6 +19,7 @@ import ProjectScriptsControl, { type ProjectScriptActionResult } from "../Projec
 import { T } from "gt-react";
 import { useState, type ComponentProps, type ReactNode } from "react";
 import { AgentTree } from "./AgentTree";
+import { ProviderUsagePanel } from "./ProviderUsagePanel";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -200,7 +201,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         event.preventDefault();
         setMenuPosition({ x: event.clientX, y: event.clientY });
       }}
-      below={!props.draftId && visible.agentTree ? <AgentTree threadRef={activeThreadRef} /> : null}
+      below={
+        <>
+          {visible.providerUsage ? <ProviderUsagePanel /> : null}
+          {!props.draftId && visible.agentTree ? <AgentTree threadRef={activeThreadRef} /> : null}
+        </>
+      }
     >
       {(density) => {
         // Section flags follow the rows that will render, so no empty section steals the divider rule.

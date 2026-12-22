@@ -10366,6 +10366,16 @@
   "bd43ef78050fc7b2": [["hours"], "h ", ["minutes"], "m"],
   "d982aa7a55f924d6": [["minutes"], "m"],
   "288031dec53431e0": [["hours"], "h"],
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -11363,6 +11373,8 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",
+  "7225a793a0b1ce07": "Zużycie według dostawcy",
+  "530f74a851a898ec": "Pozostało u dostawców",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
   "c2d2854c41d42826": [
     [
@@ -11887,6 +11899,7 @@
   "e9cc11706d0f04d4": "Więcej akcji wątku",
   "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
+  "06de1dfee1b18bdf": "Zużycie u wszystkich dostawców",
   "89dbdb4e59a009c0": [
     {
       "i": 1,

@@ -8585,6 +8585,16 @@
   "bd43ef78050fc7b2": [["hours"], " 小时 ", ["minutes"], " 分钟"],
   "d982aa7a55f924d6": [["minutes"], " 分钟"],
   "288031dec53431e0": [["hours"], " 小时"],
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -9518,6 +9528,8 @@
   "cca1b18e73991009": [["model"], " 子智能体：", ["status"]],
   "ae51240f58f43cb1": "独立运行",
   "6e213186f9f6f071": "打开父会话",
+  "7225a793a0b1ce07": "各提供商已用量",
+  "530f74a851a898ec": "各提供商剩余量",
   "660cc8dae49b790d": "无法发送排队消息",
   "c2d2854c41d42826": [
     [
@@ -10009,6 +10021,7 @@
   "e9cc11706d0f04d4": "更多会话操作",
   "e570baebc968676c": ["侧聊 · ", ["runningSideChats"], " 个运行中"],
   "f3867dc4375508d8": "侧聊",
+  "06de1dfee1b18bdf": "所有提供商的用量",
   "89dbdb4e59a009c0": [
     {
       "i": 1,

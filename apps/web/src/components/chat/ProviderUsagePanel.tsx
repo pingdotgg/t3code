@@ -1,0 +1,91 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  usageLimitDisplayPercent,
+} from "@t3tools/shared/usageLimits";
+import { useGT } from "gt-react";
+
+import { useNowMinute } from "../../hooks/useNowMinute";
+import { useClientSettings } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
+import { environmentPresentations } from "../../state/presentation";
+import { providerClients } from "../settings/providerDriverMeta";
+import { ScrollArea } from "../ui/scroll-area";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { providerUsageWindows } from "./ThreadDetailsUsage.logic";
+
+/** Remaining limits of every provider on every environment, between the details card and agent tree. */
+export function ProviderUsagePanel() {
+  const gt = useGT();
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const now = Date.parse(`${useNowMinute()}:00Z`);
+  const providers = collectLimitPools(collectLimitAccounts(presentations), now)
+    .map((pool) => ({ driver: pool.driver, windows: providerUsageWindows(pool) }))
+    .filter((provider) => provider.windows.length > 0);
+  if (providers.length === 0) return null;
+  const title = showUsed ? gt`Used by provider` : gt`Remaining by provider`;
+  return (
+    <section
+      aria-label={title}
+      className="dropdown-glass isolate flex min-h-0 flex-col overflow-hidden rounded-2xl"
+      data-provider-usage
+      // Themes style the details card by this attribute, as for the agent tree.
+      data-thread-details-card
+    >
+      <h3 className="shrink-0 px-4 pt-3 pb-1 text-2xs font-medium text-muted-foreground select-none">
+        {title}
+      </h3>
+      <ScrollArea scrollFade className="min-h-0 flex-1">
+        <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 pt-1 pb-3 text-xs">
+          {providers.map(({ driver, windows }) => {
+            const label = providerClients.get(driver)?.label ?? driver;
+            return (
+              <div key={driver} className="col-span-3 grid grid-cols-subgrid items-center gap-y-1">
+                <h4 className="col-span-3 flex items-center gap-2 pt-1 font-medium">
+                  <ProviderInstanceIcon
+                    driverKind={driver}
+                    displayName={label}
+                    iconClassName="size-4"
+                  />
+                  <span className="truncate">{label}</span>
+                </h4>
+                {windows.map((window) => {
+                  const displayed = usageLimitDisplayPercent(window.remainingPercent, showUsed);
+                  return (
+                    <div
+                      key={window.id}
+                      className="col-span-3 grid h-5 grid-cols-subgrid items-center"
+                    >
+                      <span className="max-w-28 truncate text-muted-foreground">
+                        {window.label}
+                      </span>
+                      <span
+                        aria-hidden
+                        className="relative h-[3px] rounded-full bg-muted-foreground/30 dark:bg-muted-foreground/20 forced-colors:outline"
+                      >
+                        <span
+                          className={cn(
+                            "absolute inset-y-0 left-0 rounded-full forced-colors:bg-[Highlight]",
+                            window.remainingPercent <= 10
+                              ? "bg-error"
+                              : window.remainingPercent <= 20
+                                ? "bg-warning"
+                                : "bg-foreground/80",
+                          )}
+                          style={{ width: `${displayed}%` }}
+                        />
+                      </span>
+                      <span className="text-end font-medium tabular-nums">{displayed}%</span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </ScrollArea>
+    </section>
+  );
+}

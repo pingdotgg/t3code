@@ -145,7 +145,7 @@ export function ThreadDetailsCard({
     <div
       ref={setBelowElement}
       className={cn(
-        "pointer-events-auto flex shrink-0 flex-col empty:hidden",
+        "pointer-events-auto flex shrink-0 flex-col gap-3 empty:hidden",
         mode === "inline" ? "max-h-1/2" : "max-h-[40dvh]",
       )}
     >

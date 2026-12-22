@@ -8789,6 +8789,16 @@
   "bd43ef78050fc7b2": [["hours"], "시간 ", ["minutes"], "분"],
   "d982aa7a55f924d6": [["minutes"], "분"],
   "288031dec53431e0": [["hours"], "시간"],
+  "5e4196764e0017e8": "Orchestrator",
+  "b588caa9f1077c9a": "Worker",
+  "c53b4acb04115457": "Reviewer",
+  "81415fcde8af349f": "Tester",
+  "e29d95ef59c89682": "Researcher",
+  "b88c67bbab5dd058": "Designer",
+  "cdc908b3aaca4cf8": "Planner",
+  "368847897cf93ad9": "Completed",
+  "153dca26049e2574": "Finished",
+  "ee015fe2b7776baa": "Agent tree",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -9726,6 +9736,8 @@
   "cca1b18e73991009": [["model"], " 서브에이전트: ", ["status"]],
   "ae51240f58f43cb1": "독립적으로 실행",
   "6e213186f9f6f071": "상위 항목 열기",
+  "7225a793a0b1ce07": "제공업체별 사용량",
+  "530f74a851a898ec": "제공업체별 잔여량",
   "660cc8dae49b790d": "대기 중인 메시지를 보낼 수 없습니다",
   "c2d2854c41d42826": [
     [
@@ -10218,6 +10230,7 @@
   "e9cc11706d0f04d4": "스레드 작업 더 보기",
   "e570baebc968676c": ["사이드 채팅 · ", ["runningSideChats"], "개 실행 중"],
   "f3867dc4375508d8": "사이드 채팅",
+  "06de1dfee1b18bdf": "모든 제공업체의 사용량",
   "89dbdb4e59a009c0": [
     {
       "i": 1,
