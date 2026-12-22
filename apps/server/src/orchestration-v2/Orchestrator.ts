@@ -19532,7 +19532,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.type === "message.dispatch") {
       const startedAt = yield* DateTime.now;
-      // Record and register cleanup atomically so fiber interruption cannot leak attempt_count.
+      let rejectedReceiptCommitted = false;
+      // Record and register cleanup atomically so fiber interruption cannot leak attempt_count;
+      // once exhausted, keep the row until the rejected receipt commits so retries stay capped.
       const attemptCount = yield* Effect.acquireRelease(
         commandReceipts
           .recordDispatchAttempt({
@@ -19542,7 +19544,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: startedAt,
           })
           .pipe(mapDispatchError(command)),
-        () => commandReceipts.clearDispatchAttempt(command.commandId).pipe(Effect.ignore),
+        (count) =>
+          count > MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS && !rejectedReceiptCommitted
+            ? Effect.void
+            : commandReceipts.clearDispatchAttempt(command.commandId).pipe(Effect.ignore),
       );
       if (attemptCount > MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS) {
         yield* Effect.logWarning("Rejecting message dispatch after repeated server crashes", {
@@ -19563,6 +19568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             error: REPEATED_CRASH_DISPATCH_ERROR,
           })
           .pipe(mapDispatchError(command));
+        rejectedReceiptCommitted = true;
         return yield* replayCommandReceipt(command, receipt);
       }
       yield* attemptCount > 1
