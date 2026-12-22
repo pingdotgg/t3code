@@ -36,18 +36,33 @@ const attr = (node: AdfNode, key: string): string | null => {
 const escape = (text: string) =>
   text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 
-/** An address markdown links by itself, where a backslash would become part of the address. */
-const BARE_URL = /(?<![a-z])(?:https?:\/\/|www\.)[^\s<]*[^\s<*~]/giu;
-
-function escapeText(text: string): string {
-  let escaped = "";
-  let end = 0;
-  for (const url of text.matchAll(BARE_URL)) {
-    escaped += escape(text.slice(end, url.index)) + url[0];
-    end = url.index + url[0].length;
+/** Where an address ends: markdown leaves closing punctuation after a link, but not `Foo_(bar)`. */
+function addressEnd(run: string): number {
+  const unopened = new Map([
+    [")", run.split(")").length - run.split("(").length],
+    ["]", run.split("]").length - run.split("[").length],
+  ]);
+  let end = run.length;
+  for (; end > 0; end--) {
+    const last = run[end - 1]!;
+    const extra = unopened.get(last) ?? 0;
+    if (extra > 0) unopened.set(last, extra - 1);
+    else if (!"?!.,:;*_~'\"".includes(last)) break;
   }
-  return escaped + escape(text.slice(end));
+  return end;
 }
+
+/** Markdown links a bare address with any backslashes in it, so one that needs them gets `<>`. */
+const escapeText = (text: string) =>
+  text
+    .split(/((?<![a-z])https?:\/\/[^\s<>]+)/iu)
+    .map((part, index) => {
+      if (index % 2 === 0) return escape(part);
+      if (escape(part) === part) return part;
+      const end = addressEnd(part);
+      return `<${part.slice(0, end)}>${escape(part.slice(end))}`;
+    })
+    .join("");
 
 /** Line openers that would make a paragraph a heading, quote, list or setext underline. */
 const escapeLineStarts = (text: string) =>
