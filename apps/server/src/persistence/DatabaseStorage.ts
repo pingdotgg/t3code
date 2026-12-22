@@ -112,7 +112,14 @@ const make = Effect.gen(function* () {
     // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
     const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
       const writer = yield* sql.reserve;
-      return yield* writer.execute(`PRAGMA incremental_vacuum(${pages})`, [], undefined).pipe(
+      let allowed = pages;
+      if (reservePages > 0) {
+        // Foreground writes can reuse pages before we acquire the writer for each batch.
+        const [current] = yield* writer.execute("PRAGMA freelist_count", [], undefined);
+        allowed = Math.min(pages, current.freelist_count - reservePages);
+        if (allowed <= 0) return 0;
+      }
+      return yield* writer.execute(`PRAGMA incremental_vacuum(${allowed})`, [], undefined).pipe(
         Effect.map((rows) => {
           reclaimed += rows.length;
           return rows.length;
@@ -128,7 +135,6 @@ const make = Effect.gen(function* () {
         // Immediately rejoining the writer queue increases foreground write latency.
         if (reclaimed > 0) yield* Effect.sleep(2);
         const batch = Math.min(RECLAIM_BATCH_SIZE, limit - reclaimed);
-        // A foreground write can reuse free pages between batches.
         if ((yield* reclaimBatch(batch)) < batch) break;
       }
       return undefined;

@@ -133,17 +133,45 @@ it.effect("publishes reusable WAL pages while the writer is reserved", () =>
   }).pipe(Effect.provide(storageLayer(true))),
 );
 
+const prepareChurn = Effect.fnUntraced(function* (bytes: number) {
+  const sql = yield* SqlClient.SqlClient;
+  const storage = yield* DatabaseStorage.DatabaseStorage;
+  yield* storage.status.pipe(
+    Stream.filter((value) => value !== null),
+    Stream.runHead,
+  );
+  yield* sql`CREATE TABLE churn (body BLOB)`;
+  yield* sql`INSERT INTO churn VALUES (zeroblob(${bytes}))`;
+  yield* sql`DELETE FROM churn`;
+  return { sql, storage };
+});
+
+it.effect.each([1024 + 32, 1024 - 32])(
+  "keeps the reserve when inserts leave %i pages between scheduled batches",
+  (remaining) =>
+    Effect.gen(function* () {
+      const { sql, storage } = yield* prepareChurn(5 * 1024 * 1024);
+      const free = yield* freePages;
+      yield* TestClock.adjust("1 minute");
+      const afterBatch = yield* freePages;
+      assert.equal(afterBatch, free - 64);
+      yield* sql`
+        INSERT INTO churn SELECT zeroblob(${afterBatch - remaining} * page_size) FROM pragma_page_size
+      `;
+      assert.equal(yield* freePages, remaining);
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* freePages, Math.min(remaining, 1024));
+
+      const reclaim = yield* Effect.forkChild(storage.reclaim);
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(reclaim);
+      assert.equal(yield* freePages, 0);
+    }).pipe(Effect.provide(storageLayer(false))),
+);
+
 it.effect("drains large backlogs every minute, then backs off and keeps a pass for reuse", () =>
   Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const storage = yield* DatabaseStorage.DatabaseStorage;
-    yield* storage.status.pipe(
-      Stream.filter((value) => value !== null),
-      Stream.runHead,
-    );
-    yield* sql`CREATE TABLE churn (body BLOB)`;
-    yield* sql`INSERT INTO churn VALUES (zeroblob(10485760))`;
-    yield* sql`DELETE FROM churn`;
+    const { sql } = yield* prepareChurn(10 * 1024 * 1024);
     const free = yield* freePages;
     assert.isAbove(free, 2048);
     yield* TestClock.adjust("61 seconds");
