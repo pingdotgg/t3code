@@ -344,7 +344,7 @@ function stripInternalRegexFlags(error: string): string {
 // spaces and tabs, but not in extended mode, escapes or braced syntax like a{1, 2}.
 function preserveRegexWhitespace(query: string): string {
   if (!/^ | $|  |\t/.test(query) || !query.trim()) return query;
-  if (/\(\?[A-Za-z-]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
+  if (/\(\?[A-Za-z]*x|\\[ \t]|\{[^{}]*[ \t]/.test(query)) return query;
   // Joining words could consume an existing filter or create a new one (e.g. a glob).
   if (query.split(/\s+/).some((word) => isGrepFilterWord(word) || /^\\[*!/]/.test(word))) {
     return query;
