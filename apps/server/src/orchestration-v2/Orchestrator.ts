@@ -1748,10 +1748,14 @@ function appendContextHandoffId(
   return handoffId === null ? handoffIds : Array.from(new Set([...handoffIds, handoffId]));
 }
 
-/** Provider threads started by a fresh-session schedule run stay out of conversation routing. */
+/** Provider threads started by a fresh-session schedule stay out of routing unless adopted first. */
 function startedByScheduledFreshRunPredicate(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems" | "messages"
+  >,
 ): (providerThread: OrchestrationV2ProviderThread) => boolean {
+  const boundary = contextBoundaryOrdinal(projection);
   const freshScheduleIds = new Set(
     projection.runs
       .filter(
@@ -1762,24 +1766,69 @@ function startedByScheduledFreshRunPredicate(
       )
       .map((run) => scheduledRunTaskId(run, projection.turnItems)),
   );
-  // A fresh-session schedule that launched the thread sent its first run without freshContext;
-  // once another run continued that session, it is the thread's conversation.
-  return (providerThread) =>
+  const startedByFreshSchedule = (providerThread: OrchestrationV2ProviderThread) =>
     projection.runs.some(
       (run) =>
         run.ordinal === providerThread.firstRunOrdinal &&
         (isScheduledFreshRun(run, projection.turnItems) ||
           (run.ordinal === 1 &&
-            providerThread.lastRunOrdinal === run.ordinal &&
             freshScheduleIds.has(scheduledRunTaskId(run, projection.turnItems)))),
     );
+  const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
+  const isConversationRun = (run: OrchestrationV2Run) => {
+    const message = messagesById.get(run.userMessageId);
+    return (
+      run.status !== "rolled_back" &&
+      run.restartContinuationOfRunId === undefined &&
+      run.usageLimitContinuationOfRunId === undefined &&
+      message?.delegatedCompletion === undefined &&
+      message?.notification === undefined &&
+      message?.idleCompaction === undefined
+    );
+  };
+  const excluded = new Set<ProviderThreadId>();
+  let hasConversation = false;
+  const rootThreads = projection.providerThreads
+    .filter(
+      (candidate) =>
+        candidate.appThreadId === projection.thread.id &&
+        candidate.ownerNodeId === null &&
+        candidate.lastRunOrdinal !== null &&
+        !providerThreadPredatesBoundary(candidate, boundary),
+    )
+    .toSorted((left, right) => (left.firstRunOrdinal ?? 0) - (right.firstRunOrdinal ?? 0));
+  for (const candidate of rootThreads) {
+    if (!startedByFreshSchedule(candidate)) {
+      hasConversation = true;
+      continue;
+    }
+    const first = candidate.firstRunOrdinal;
+    const last = candidate.lastRunOrdinal;
+    const followUps =
+      !hasConversation && first !== null && last !== null && last > first
+        ? projection.runs.filter(
+            (run) =>
+              run.providerThreadId === candidate.id &&
+              run.ordinal > first &&
+              run.status !== "queued" &&
+              !cancelledBeforeStart(run),
+          )
+        : undefined;
+    // Pruned command projections omit older completed runs; an empty list means one advanced lastRunOrdinal.
+    if (followUps !== undefined && (followUps.length === 0 || followUps.some(isConversationRun))) {
+      hasConversation = true;
+    } else {
+      excluded.add(candidate.id);
+    }
+  }
+  return (providerThread) => excluded.has(providerThread.id);
 }
 
 /** The provider thread a message continues: the active one, unless a fresh-session schedule run started it or it predates the latest fresh start. */
 function conversationProviderThread(
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "providerThreads" | "runs" | "turnItems"
+    "thread" | "providerThreads" | "runs" | "turnItems" | "messages"
   >,
 ): OrchestrationV2ProviderThread | undefined {
   const startedByScheduledFreshRun = startedByScheduledFreshRunPredicate(projection);
@@ -1814,7 +1863,7 @@ function conversationProviderThread(
 function dispatchProviderThread(
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "providerThreads" | "runs" | "turnItems"
+    "thread" | "providerThreads" | "runs" | "turnItems" | "messages"
   >,
   message: Pick<OrchestrationV2ConversationMessage, "notification" | "delegatedCompletion">,
   freshContext: boolean,
@@ -1875,7 +1924,7 @@ function uniqueSessions(
 function rootProviderThreadsForProvider(
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "providerThreads" | "thread" | "runs" | "turnItems"
+    "providerThreads" | "thread" | "runs" | "turnItems" | "messages"
   >,
   providerInstanceId: ModelSelection["instanceId"],
   retiredByCompaction: ReadonlySet<ProviderThreadId>,
