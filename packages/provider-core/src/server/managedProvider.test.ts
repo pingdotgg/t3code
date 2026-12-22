@@ -878,10 +878,18 @@ describe("makeManagedServerProvider", () => {
             windows: [],
             unavailable: { reason: "unsupported" as const },
           };
+          const teamCLimits = {
+            checkedAt: "2026-04-10T00:05:00.000Z",
+            windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 75 }],
+          } as const;
           const fullCheckStarted = yield* Deferred.make<void>();
           const usageSwitched = yield* Deferred.make<void>();
           const clearCheckStarted = yield* Deferred.make<void>();
           const usageCleared = yield* Deferred.make<void>();
+          const staleSignOutStarted = yield* Deferred.make<void>();
+          const usageSignedIn = yield* Deferred.make<void>();
+          const realSignOutStarted = yield* Deferred.make<void>();
+          const usageConfirmedOut = yield* Deferred.make<void>();
           const checkResults = yield* Ref.make<
             ReadonlyArray<
               Effect.Effect<
@@ -937,6 +945,28 @@ describe("makeManagedServerProvider", () => {
                 usageLimits: teamBLimits,
               }),
             ),
+            // 7. Slow full check that saw sign-out while refreshUsage commits authenticated team-c.
+            Deferred.succeed(staleSignOutStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageSignedIn)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.2.0",
+                status: "error" as const,
+                auth: { status: "unauthenticated" as const },
+                message: "Run `fx login` to sign in.",
+              }),
+            ),
+            // 8. Slow full check that saw sign-out while refreshUsage also confirms no workspace.
+            Deferred.succeed(realSignOutStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(usageConfirmedOut)),
+              Effect.as({
+                ...refreshedSnapshot,
+                version: "2.3.0",
+                status: "error" as const,
+                auth: { status: "unauthenticated" as const },
+                message: "Run `fx login` to sign in.",
+              }),
+            ),
           ]);
           const probes = yield* Ref.make<
             ReadonlyArray<{
@@ -946,11 +976,17 @@ describe("makeManagedServerProvider", () => {
           >([
             // Discovering a workspace from an unknown one keeps retained limits and label.
             { usageLimits: failedLimits, auth: { workspaceId: "org-1" } },
-            // Usage-only refresh gaining team-a from confirmed no-team must drop no-team windows.
+            // Usage-only refresh gaining team-a from confirmed no-team must drop no-team windows and label.
             { usageLimits: failedLimits, auth: { workspaceId: "team-a" } },
             // Concurrent usage refresh publishing team-b while full check #5 is in flight.
             { usageLimits: teamBLimits, auth: { workspaceId: "team-b" } },
             // Concurrent usage refresh clearing team-b while full check #6 is in flight.
+            { usageLimits: unsupportedLimits, auth: { workspaceId: null } },
+            // Concurrent usage refresh publishing team-c while full check #7 saw sign-out.
+            { usageLimits: teamBLimits, auth: { workspaceId: "team-c" } },
+            // Follow-up usage refresh verifying the provider stays authenticated after #7.
+            { usageLimits: teamCLimits, auth: { workspaceId: "team-c" } },
+            // Concurrent usage refresh confirming no workspace while full check #8 also saw sign-out.
             { usageLimits: unsupportedLimits, auth: { workspaceId: null } },
           ]);
           const provider = yield* makeManagedServerProvider<TestSettings>({
@@ -982,12 +1018,13 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(afterFullGain.auth.workspaceId, "team-a");
           assert.deepStrictEqual(afterFullGain.usageLimits, failedLimits);
 
-          // Usage-only refresh gaining team-a from confirmed no-team drops no-team windows too.
+          // Usage-only refresh gaining team-a from confirmed no-team drops no-team windows and stale label.
           yield* provider.refresh;
           assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, noTeamLimits);
           yield* provider.refreshUsage!();
           const afterUsageGain = yield* provider.getSnapshot;
           assert.strictEqual(afterUsageGain.auth.workspaceId, "team-a");
+          assert.isUndefined(afterUsageGain.auth.label);
           assert.deepStrictEqual(afterUsageGain.usageLimits, failedLimits);
 
           // Full check #5 starts on team-a; concurrent refreshUsage commits team-b before #5 finishes.
@@ -1009,6 +1046,30 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(cleared.version, "2.1.0");
           assert.isUndefined(cleared.auth.workspaceId);
           assert.deepStrictEqual(cleared.usageLimits, unsupportedLimits);
+
+          // Full check #7 saw sign-out while concurrent refreshUsage committed team-c: keep team-c authenticated.
+          const staleSignOut = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(staleSignOutStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageSignedIn, undefined);
+          const keptSignedIn = yield* Fiber.join(staleSignOut);
+          assert.strictEqual(keptSignedIn.version, "2.2.0");
+          assert.strictEqual(keptSignedIn.status, "ready");
+          assert.strictEqual(keptSignedIn.auth.status, "authenticated");
+          assert.strictEqual(keptSignedIn.auth.workspaceId, "team-c");
+          assert.deepStrictEqual(keptSignedIn.usageLimits, teamBLimits);
+          yield* provider.refreshUsage!();
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, teamCLimits);
+
+          // Full check #8 saw real sign-out while concurrent refreshUsage also cleared workspace: commit sign-out.
+          const realSignOut = yield* provider.refresh.pipe(Effect.forkChild);
+          yield* Deferred.await(realSignOutStarted);
+          yield* provider.refreshUsage!();
+          yield* Deferred.succeed(usageConfirmedOut, undefined);
+          const signedOut = yield* Fiber.join(realSignOut);
+          assert.strictEqual(signedOut.status, "error");
+          assert.strictEqual(signedOut.auth.status, "unauthenticated");
+          assert.isUndefined(signedOut.auth.workspaceId);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
