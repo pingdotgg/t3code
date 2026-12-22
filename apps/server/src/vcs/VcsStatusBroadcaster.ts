@@ -241,8 +241,6 @@ interface WatchProgress {
   refSignals: number;
   reconciledRefSignals: number;
   reconciledIndex: string | null;
-  /** Survives retries, because publishing a new branch clears the cached remote. */
-  remoteOwed: boolean;
 }
 
 export class VcsAutoPullPolicy extends Context.Reference<{
@@ -429,6 +427,8 @@ export const make = Effect.gen(function* () {
     string,
     GitVcsDriver.GitIndexRefresh & { readonly published: boolean }
   >();
+  // Watched checkouts whose cached remote a branch change dropped and no read has replaced yet.
+  const owedRemotes = new Set<string>();
   const branches = new Map<
     string,
     {
@@ -584,6 +584,7 @@ export const make = Effect.gen(function* () {
           retainCachedStatus(cache, cwd, { local: nextLocal, remote }),
         ] as const;
       });
+      if (remoteCleared && detailedSubscribers.has(cwd)) owedRemotes.add(cwd);
       yield* publishBranch(cwd, local, observation);
       if (options?.publish && remoteCleared) {
         yield* publishChange(cwd, { _tag: "remoteUpdated", remote: null });
@@ -602,14 +603,16 @@ export const make = Effect.gen(function* () {
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
     function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
       upstreamReads.delete(cwd);
-      const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
+      const [changed, value, cached] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const next = remote?.branch === previous.local?.value.refName ? remote : null;
         return [
-          [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
+          [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null, next !== null],
           retainCachedStatus(cache, cwd, { ...previous, remote: next }),
         ] as const;
       });
+      if (cached) owedRemotes.delete(cwd);
+      else if (detailedSubscribers.has(cwd)) owedRemotes.add(cwd);
       if (options?.publish && changed) {
         yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value });
       }
@@ -1357,18 +1360,20 @@ export const make = Effect.gen(function* () {
       const covered = indexOnly
         ? yield* localRefreshLocks.withLock(cwd, takeCoveredIndexRefresh(cwd, progress))
         : null;
-      // A first snapshot can carry a remote cached before anyone watched its refs.
-      if (!covered?.published && (yield* getCachedStatus(cwd))?.remote) progress.remoteOwed = true;
+      // A switch writes the index before HEAD, so an earlier read may have dropped the remote.
+      // A first snapshot can also carry a remote cached before anyone watched its refs.
+      const readsRemote =
+        owedRemotes.has(cwd) ||
+        (!covered?.published && (yield* getCachedStatus(cwd))?.remote != null);
       if (covered) {
-        if (progress.remoteOwed) {
+        if (readsRemote) {
           yield* refreshRemoteStatus(cwd, { refreshUpstream: false, watch: { localRead: true } });
-          progress.remoteOwed = false;
         }
         return;
       }
       const index = yield* workflow.readIndexStamp(cwd, progress.indexPath);
       const readLocal = refreshLocalStatusCore(cwd).pipe(Effect.as(true));
-      if (progress.remoteOwed) {
+      if (readsRemote) {
         // Staging changes only local totals, so they do not wait for the remote read. That read
         // goes first when Git may still hold index.lock, which fails a local read: after a ref
         // moves, or when `git add && git commit` already took the lock again.
@@ -1377,7 +1382,6 @@ export const make = Effect.gen(function* () {
       } else {
         yield* readLocal;
       }
-      progress.remoteOwed = false;
       progress.reconciledRefSignals = refSignals;
       progress.reconciledIndex = index;
     },
@@ -1477,7 +1481,6 @@ export const make = Effect.gen(function* () {
       reconciledRefSignals: 0,
       // Read before the watch starts, so a write in between cannot pass as already covered.
       reconciledIndex: yield* workflow.readIndexStamp(cwd, indexPath),
-      remoteOwed: false,
     };
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
@@ -1646,6 +1649,7 @@ export const make = Effect.gen(function* () {
               if (remaining === 0) {
                 detailedSubscribers.delete(cwd);
                 coveredIndexRefreshes.delete(cwd);
+                owedRemotes.delete(cwd);
               } else detailedSubscribers.set(cwd, remaining);
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );

@@ -1796,6 +1796,24 @@ describe("VcsStatusBroadcaster", () => {
         assert.deepStrictEqual(yield* next, [
           { _tag: "remoteUpdated", remote: remoteStatusWithPr },
         ]);
+
+        // `git switch` writes the index first, so its HEAD move can discard the read that started.
+        const switched = withInsertions(2, "switched");
+        state.beforeRemoteStatus = Effect.sync(() => {
+          state.currentLocalStatus = switched;
+          state.beforeRemoteStatus = Effect.void;
+        });
+        yield* Queue.offer(events, indexWritten);
+        const cleared = [...(yield* next)];
+        while (cleared.length < 2) cleared.push(...(yield* next));
+        assert.deepStrictEqual(cleared, [
+          { _tag: "remoteUpdated", remote: null },
+          { _tag: "localUpdated", local: switched },
+        ]);
+        yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        assert.deepStrictEqual(yield* next, [
+          { _tag: "remoteUpdated", remote: remoteStatusWithPr },
+        ]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );
