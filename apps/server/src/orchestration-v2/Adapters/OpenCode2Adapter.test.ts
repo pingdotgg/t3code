@@ -2547,7 +2547,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             harness
               .eventsOf("turn_item.updated")
               .flatMap((e) => (e.turnItem.type === "assistant_message" ? [e.turnItem.text] : [])),
-            ["Before", "Before", "Before and after.", "Before and after."],
+            ["Before", "Before", "Before and after."],
+          );
+          assert.deepEqual(
+            harness
+              .eventsOf("node.updated")
+              .flatMap((e) => (e.node.kind === "assistant_message" ? [e.node.status] : [])),
+            ["running", "completed"],
           );
         }
       }),
