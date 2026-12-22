@@ -481,34 +481,22 @@ function skipInlineLinkWs(text: string, from: number, multilineQuoteDepth?: numb
   }
 }
 
-interface InlineLinkTailCache {
+interface InlineLinkTailModeCache {
   readonly matchingClose: Map<number, number>;
   bareOpenParen: number;
   bareStart: number;
   bareEnd: number;
   bareAfterEnd: number;
-  bareQuoteDepth: number;
   angledStart: number;
   angledEnd: number;
   angledLastNonWs: number;
   angledAfterEnd: number;
-  angledQuoteDepth: number;
 }
 
+type InlineLinkTailCache = Map<number, InlineLinkTailModeCache>;
+
 function createInlineLinkTailCache(): InlineLinkTailCache {
-  return {
-    matchingClose: new Map(),
-    bareOpenParen: -1,
-    bareStart: -1,
-    bareEnd: -1,
-    bareAfterEnd: -1,
-    bareQuoteDepth: -2,
-    angledStart: -1,
-    angledEnd: -1,
-    angledLastNonWs: -1,
-    angledAfterEnd: -1,
-    angledQuoteDepth: -2,
-  };
+  return new Map();
 }
 
 function parseInlineLinkPostDest(
@@ -565,22 +553,36 @@ function parseInlineLinkTail(
   let pos = skipInlineLinkWs(text, openParen + 1, multilineQuoteDepth);
   if (pos < 0 || pos >= text.length) return null;
   const mode = multilineQuoteDepth ?? -1;
+  let entry = cache?.get(mode);
+  const ensureEntry = (): InlineLinkTailModeCache | undefined => {
+    if (cache === undefined) return undefined;
+    if (entry === undefined) {
+      entry = {
+        matchingClose: new Map(),
+        bareOpenParen: -1,
+        bareStart: -1,
+        bareEnd: -1,
+        bareAfterEnd: -1,
+        angledStart: -1,
+        angledEnd: -1,
+        angledLastNonWs: -1,
+        angledAfterEnd: -1,
+      };
+      cache.set(mode, entry);
+    }
+    return entry;
+  };
 
   if (text[pos] === "<") {
     const destStart = pos + 1;
-    if (
-      cache !== undefined &&
-      cache.angledQuoteDepth === mode &&
-      destStart >= cache.angledStart &&
-      destStart <= cache.angledEnd
-    ) {
-      if (cache.angledAfterEnd < 0 || destStart > cache.angledLastNonWs) return null;
-      const url = text.slice(destStart, cache.angledEnd).trim();
+    if (entry !== undefined && destStart >= entry.angledStart && destStart <= entry.angledEnd) {
+      if (entry.angledAfterEnd < 0 || destStart > entry.angledLastNonWs) return null;
+      const url = text.slice(destStart, entry.angledEnd).trim();
       return url.length > 0
         ? {
-            end: cache.angledAfterEnd,
+            end: entry.angledAfterEnd,
             destStart,
-            destEnd: cache.angledEnd,
+            destEnd: entry.angledEnd,
             angled: true,
             url,
           }
@@ -601,12 +603,12 @@ function parseInlineLinkTail(
     const destEnd = pos;
     const afterEnd =
       text[destEnd] === ">" ? parseInlineLinkPostDest(text, destEnd + 1, multilineQuoteDepth) : -1;
-    if (cache !== undefined) {
-      cache.angledStart = destStart;
-      cache.angledEnd = destEnd;
-      cache.angledLastNonWs = lastNonWs;
-      cache.angledAfterEnd = afterEnd;
-      cache.angledQuoteDepth = mode;
+    const cached = ensureEntry();
+    if (cached !== undefined) {
+      cached.angledStart = destStart;
+      cached.angledEnd = destEnd;
+      cached.angledLastNonWs = lastNonWs;
+      cached.angledAfterEnd = afterEnd;
     }
     if (afterEnd < 0 || lastNonWs < destStart) return null;
     const url = text.slice(destStart, destEnd).trim();
@@ -615,14 +617,13 @@ function parseInlineLinkTail(
 
   const destStart = pos;
   if (
-    cache !== undefined &&
-    cache.bareQuoteDepth === mode &&
-    destStart >= cache.bareStart &&
-    destStart < cache.bareEnd &&
-    (openParen === cache.bareOpenParen ||
-      (openParen >= cache.bareStart && text[openParen - 1] !== "\\"))
+    entry !== undefined &&
+    destStart >= entry.bareStart &&
+    destStart < entry.bareEnd &&
+    (openParen === entry.bareOpenParen ||
+      (openParen >= entry.bareStart && text[openParen - 1] !== "\\"))
   ) {
-    const matched = cache.matchingClose.get(openParen);
+    const matched = entry.matchingClose.get(openParen);
     if (matched !== undefined) {
       return matched > destStart
         ? {
@@ -634,17 +635,18 @@ function parseInlineLinkTail(
           }
         : null;
     }
-    if (cache.bareAfterEnd < 0) return null;
+    if (entry.bareAfterEnd < 0) return null;
     return {
-      end: cache.bareAfterEnd,
+      end: entry.bareAfterEnd,
       destStart,
-      destEnd: cache.bareEnd,
+      destEnd: entry.bareEnd,
       angled: false,
-      url: text.slice(destStart, cache.bareEnd),
+      url: text.slice(destStart, entry.bareEnd),
     };
   }
 
-  const matchingClose = cache ? cache.matchingClose : null;
+  const cached = ensureEntry();
+  const matchingClose = cached ? cached.matchingClose : null;
   matchingClose?.clear();
   const stack: number[] = [openParen];
   while (pos < text.length) {
@@ -667,12 +669,11 @@ function parseInlineLinkTail(
   const destEnd = pos;
   const afterEnd =
     destEnd > destStart ? parseInlineLinkPostDest(text, destEnd, multilineQuoteDepth) : -1;
-  if (cache !== undefined) {
-    cache.bareOpenParen = openParen;
-    cache.bareStart = destStart;
-    cache.bareEnd = destEnd;
-    cache.bareAfterEnd = afterEnd;
-    cache.bareQuoteDepth = mode;
+  if (cached !== undefined) {
+    cached.bareOpenParen = openParen;
+    cached.bareStart = destStart;
+    cached.bareEnd = destEnd;
+    cached.bareAfterEnd = afterEnd;
   }
   if (afterEnd < 0) return null;
   return {
@@ -684,15 +685,16 @@ function parseInlineLinkTail(
   };
 }
 
-interface ImageBracketCache {
+interface ImageBracketModeCache {
   readonly matchingClose: Map<number, number>;
   runStart: number;
   runEnd: number;
-  quoteDepth: number;
 }
 
+type ImageBracketCache = Map<number, ImageBracketModeCache>;
+
 function createImageBracketCache(): ImageBracketCache {
-  return { matchingClose: new Map(), runStart: -1, runEnd: -1, quoteDepth: -2 };
+  return new Map();
 }
 
 function findMatchingImageBracket(
@@ -702,15 +704,15 @@ function findMatchingImageBracket(
   cache?: ImageBracketCache,
 ): number {
   const mode = multilineQuoteDepth ?? -1;
-  if (
-    cache !== undefined &&
-    cache.quoteDepth === mode &&
-    openBracket >= cache.runStart &&
-    openBracket < cache.runEnd
-  ) {
-    return cache.matchingClose.get(openBracket) ?? -1;
+  let entry = cache?.get(mode);
+  if (entry !== undefined && openBracket >= entry.runStart && openBracket < entry.runEnd) {
+    return entry.matchingClose.get(openBracket) ?? -1;
   }
-  const matchingClose = cache ? cache.matchingClose : null;
+  if (cache !== undefined && entry === undefined) {
+    entry = { matchingClose: new Map(), runStart: -1, runEnd: -1 };
+    cache.set(mode, entry);
+  }
+  const matchingClose = entry ? entry.matchingClose : null;
   matchingClose?.clear();
   const stack: number[] = [openBracket];
   let pos = openBracket + 1;
@@ -733,20 +735,18 @@ function findMatchingImageBracket(
       const open = stack.pop()!;
       matchingClose?.set(open, pos);
       if (stack.length === 0) {
-        if (cache !== undefined) {
-          cache.runStart = openBracket;
-          cache.runEnd = pos + 1;
-          cache.quoteDepth = mode;
+        if (entry !== undefined) {
+          entry.runStart = openBracket;
+          entry.runEnd = pos + 1;
         }
         return pos;
       }
     }
     pos += 1;
   }
-  if (cache !== undefined) {
-    cache.runStart = openBracket;
-    cache.runEnd = pos;
-    cache.quoteDepth = mode;
+  if (entry !== undefined) {
+    entry.runStart = openBracket;
+    entry.runEnd = pos;
   }
   return -1;
 }
@@ -1305,7 +1305,18 @@ function escapeLinkLabel(
         }
         s += 1;
       }
-      pos = close >= 0 ? close + ticks : pos + ticks;
+      if (close >= 0 && !preserveAnchorImages) {
+        const end = close + ticks;
+        const span = text.slice(pos, end);
+        const escaped = span.replace(/[\\[\]]/g, "\\$&");
+        if (escaped !== span) {
+          out += text.slice(cursor, pos) + escaped;
+          cursor = end;
+        }
+        pos = end;
+      } else {
+        pos = close >= 0 ? close + ticks : pos + ticks;
+      }
       continue;
     }
     if (ch === "!" && text[pos + 1] === "[") {
@@ -1739,6 +1750,7 @@ function maskHtmlComments(source: string): string {
     let inTable = false;
     let prevEnd = -1;
     let skipUntil = -1;
+    let noCommentClose = false;
     for (let i = 0; i < lines.length; i += 1) {
       const { line, start, code, boundary, containerLine } = lines[i]!;
       const hadBlank = prevEnd >= 0 && start > prevEnd + 1;
@@ -1821,11 +1833,14 @@ function maskHtmlComments(source: string): string {
             if (advanceTo(close + ticks)) break;
           } else pos += ticks;
         } else if (ch === "<" && line.startsWith("<!--", pos)) {
-          const close = current.indexOf("-->", start + pos + 4);
+          const close = noCommentClose ? -1 : current.indexOf("-->", start + pos + 4);
           if (close >= 0) {
             if (close > start + pos + 4) ranges.push([start + pos + 4, close]);
             if (advanceTo(close + 3)) break;
-          } else pos += 4;
+          } else {
+            noCommentClose = true;
+            pos += 4;
+          }
         } else if (ch === "<") {
           AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
           if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
@@ -1884,6 +1899,7 @@ function scanMarkdownHtml(
   const linkTailCache = createInlineLinkTailCache();
   let inTable = false;
   let commentStart = -1;
+  let noCommentClose = false;
   let prevEnd = -1;
   let skipUntil = -1;
   let stopped = false;
@@ -2004,17 +2020,24 @@ function scanMarkdownHtml(
           s += 1;
         pos = s >= 0 ? s + ticks : pos + ticks;
       } else if (ch === "<" && line.startsWith("<!--", pos)) {
-        const close = line.indexOf("-->", pos + 4);
-        if (close >= 0) {
-          if (emit(start + pos, start + close + 3)) return;
-          pos = close + 3;
-        } else if (stopOnOpenComment) {
-          stopped = true;
-          return;
-        } else if (scan.indexOf("-->", start + pos + 4) >= 0) {
-          commentStart = start + pos;
-          return;
-        } else pos += 4;
+        if (noCommentClose) {
+          pos += 4;
+        } else {
+          const close = line.indexOf("-->", pos + 4);
+          if (close >= 0) {
+            if (emit(start + pos, start + close + 3)) return;
+            pos = close + 3;
+          } else if (stopOnOpenComment) {
+            stopped = true;
+            return;
+          } else if (scan.indexOf("-->", start + pos + 4) >= 0) {
+            commentStart = start + pos;
+            return;
+          } else {
+            noCommentClose = true;
+            pos += 4;
+          }
+        }
       } else if (ch === "<") {
         AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
         if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
