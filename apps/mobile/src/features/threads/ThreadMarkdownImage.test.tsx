@@ -85,6 +85,8 @@ vi.mock("expo-image", () => ({
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("react-native-svg", () => ({ parse: vi.fn(), SvgAst: () => null }));
 vi.mock("@t3tools/client-runtime/state/assets", () => ({ MISSING_FILE_ACCESS_MESSAGE: "" }));
+// The published build of the CSS middleware requires React Native itself; its source runs on the mocks.
+vi.mock("react-native-svg/css", () => vi.importActual("react-native-svg/src/css/css.tsx"));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -102,7 +104,7 @@ import { RegistryContext } from "@effect/atom-react";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { fetch } from "expo/fetch";
-import { parse } from "react-native-svg";
+import { parse, type JsxAST, type XmlAST } from "react-native-svg";
 
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal.types";
@@ -309,6 +311,51 @@ it("does not parse an obsolete SVG response after its last reader unmounts", asy
   } finally {
     await act(async () => root.unmount());
     registry.dispose();
+  }
+});
+
+it("still renders an SVG whose stylesheet the CSS middleware cannot apply", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const css = '@namespace svg "http://www.w3.org/2000/svg"; svg|rect { stroke: red }';
+  const xml = `<svg width="100" height="50"><style>${css}</style><rect width="100"/></svg>`;
+  vi.mocked(parse).mockImplementation((_source, middleware) => {
+    const Tag = () => null;
+    const svg: XmlAST = {
+      tag: "svg",
+      Tag,
+      props: { width: "100", height: "50" },
+      children: [],
+      parent: null,
+    };
+    const element = (tag: string, children: string[]): XmlAST => ({
+      tag,
+      Tag,
+      props: {},
+      children,
+      parent: svg,
+    });
+    svg.children = [element("style", [css]), element("rect", [])];
+    return (middleware ? middleware(svg) : svg) as unknown as JsxAST;
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <ThreadMarkdownImageView
+          uri={`data:image/svg+xml,${encodeURIComponent(xml)}`}
+          sourceKey="workspace:diagram.svg"
+          format="svg"
+          unavailable={false}
+          alt={null}
+          onPressPreview={() => {}}
+        />,
+      ),
+    );
+    await vi.waitFor(() => expect(parse).toHaveBeenLastCalledWith(xml));
+    expect(container.textContent).not.toContain("Image unavailable");
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 
