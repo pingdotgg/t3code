@@ -29,6 +29,7 @@ const makeEnabled = Effect.fnUntraced(function* (secret: Redacted.Redacted<strin
   const digest = yield* Digest.Digest;
   const random = yield* SecureRandom.SecureRandom;
   const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
   const keyBytes = yield* digest.digest(Digest.sha256, encoder.encode(Redacted.value(secret)));
   const key = yield* Aead.key(algorithm, keyBytes);
 
@@ -68,7 +69,7 @@ const makeEnabled = Effect.fnUntraced(function* (secret: Redacted.Redacted<strin
           aad: encoder.encode(tunnelId),
         })
         .pipe(
-          Effect.map((plaintext) => Option.some(new TextDecoder().decode(plaintext))),
+          Effect.map((plaintext) => Option.some(decoder.decode(plaintext))),
           Effect.orElseSucceed(() => Option.none<string>()),
         );
     }),
