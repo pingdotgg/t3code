@@ -570,7 +570,7 @@ function WorkspaceAudioPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  const { assetUrl } = useOpenAssetUrlState(
+  const { assetUrl, reconnects } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     props.workspaceMutationId ?? undefined,
@@ -584,7 +584,10 @@ function WorkspaceAudioPreview(props: {
       ? ""
       : `${assetUrl._tag === "Success" && assetUrl.url.includes("?") ? "&" : "?"}${fileRevision !== undefined ? "file" : "workspace"}-revision=${encodeURIComponent(revision)}`;
   const url = assetUrl._tag === "Success" ? `${assetUrl.url}${revisionSuffix}` : null;
-  if (assetUrl._tag === "Failure" || (url !== null && failedUrl === url)) {
+  // An unchanged file gets the same URL back after an outage, so a failure belongs to one
+  // attempt at it. A working player is not remounted.
+  const attempt = url === null ? null : `${reconnects}:${url}`;
+  if (assetUrl._tag === "Failure" || (attempt !== null && failedUrl === attempt)) {
     return (
       <FileSurfaceFailure
         message={gt`Unable to load audio.`}
@@ -601,7 +604,7 @@ function WorkspaceAudioPreview(props: {
       src={url}
       name={props.name}
       revision={revision}
-      onError={() => setFailedUrl(url)}
+      onError={() => setFailedUrl(attempt)}
     />
   );
 }

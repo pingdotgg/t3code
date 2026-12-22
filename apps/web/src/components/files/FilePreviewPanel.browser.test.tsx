@@ -905,6 +905,31 @@ describe("workspace image previews", () => {
   });
 });
 
+describe("workspace audio previews", () => {
+  it("loads audio again when the URL it failed on comes back after a dropped connection", async () => {
+    using _settings = setup();
+    const resolved = {
+      _tag: "Success",
+      url: "/missing-clip.mp3",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "revision-1",
+    } as const;
+    state.assetUrl = resolved;
+    await using screen = await render(filePreview("clip.mp3", "mutation-1"));
+    await expect.element(screen.getByText("Unable to load audio.")).toBeVisible();
+
+    // A new mutation id only makes the panel read the URL state again.
+    state.assetUrl = { _tag: "Loading" };
+    await screen.rerender(filePreview("clip.mp3", "mutation-2"));
+    state.assetUrl = { ...resolved };
+    await screen.rerender(filePreview("clip.mp3", "mutation-3"));
+    expect(
+      screen.container.querySelector("audio"),
+      "the failure of the earlier attempt hid the player",
+    ).not.toBeNull();
+  });
+});
+
 describe("open file in preview browser", () => {
   it("mints a fresh asset URL on every click so the browser cannot reuse cached bytes", async () => {
     using _settings = setup();
