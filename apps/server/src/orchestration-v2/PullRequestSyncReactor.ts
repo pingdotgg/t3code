@@ -89,9 +89,10 @@ const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)
 // writes one itself only before a `^`.
 const POWERSHELL_WRAPPER =
   /^\s*(?:"(?:[^"]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:\S*[\\/])?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-NoProfile\s+)?-c(?:ommand)?\s+((?:"(?:\\.|[^"\\])*"(?!")|'[^']*'(?!'(?!\^)))+)\s*$/iu;
-// A function, filter or script block that a PowerShell script defines, which may never run.
+// PowerShell code that may only be defined, such as `function F {` or `$s = ({`: a block that no
+// control flow, call operator or pipeline cmdlet opens. `@{` and `${` are not blocks.
 const POWERSHELL_DEFINITION =
-  /(?:^|[;{}(\n])[^\S\n]*(?:function|filter)\s+[^\s({]+\s*[({]|\$[\w:]+\s*=\s*\{/iu;
+  /\b(?:function|filter)\s+[^\s(]+\s*\(|(?<!(?:[)&.%?]|\b(?:else|try|catch|finally|do|(?:ForEach|Where)(?:-Object)?))\s*|[@$])\{/iu;
 const SHELL_WORD_PIECE = /"((?:\\[\s\S]|[^"\\])*)"|'([^']*)'|\\([\s\S])|(\S)/gu;
 const HEREDOC_OPENER = /<<-?[ \t]*(['"]?)(\w+)\1/uy;
 const COMMAND_SEPARATOR = /&&|\|\||[;|\n]/u;
@@ -114,10 +115,11 @@ function shellScript(input: string): string {
   if (posix !== undefined) return script;
   // PowerShell backslashes are literal. Leave scripts with PowerShell-specific quoting, escapes,
   // here-strings, block comments, `--%` arguments or definitions opaque to the POSIX scanner.
+  const literal = script.replaceAll("\\", "\\\\");
   return /[`‘’‚‛“”„]|<#|@["'][^\S\n]*\n|(?:^|\s)--%/u.test(script) ||
-    POWERSHELL_DEFINITION.test(script)
+    (script.includes("{") && POWERSHELL_DEFINITION.test(shellCode(literal)))
     ? input
-    : script.replaceAll("\\", "\\\\");
+    : literal;
 }
 
 function heredocOpener(script: string, at: number) {
@@ -287,9 +289,11 @@ function shellSegments(script: string): ReadonlyArray<string> {
   return segments;
 }
 
-// Every completed command comes through here, so only one that names a push is unwrapped and scanned.
+// Every completed command comes through here, so one that names no push is not scanned. A POSIX
+// wrapper can split the word between quoted pieces, so it always is.
 const isPushCommand = (input: string) =>
-  /push|submit/u.test(input) && PUSH_COMMAND.test(shellCode(shellScript(input)));
+  (/push|submit/u.test(input) || SHELL_WRAPPER.test(input)) &&
+  PUSH_COMMAND.test(shellCode(shellScript(input)));
 
 type CommandExecution = Extract<OrchestrationV2TurnItem, { readonly type: "command_execution" }>;
 

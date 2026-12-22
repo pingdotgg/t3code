@@ -1066,7 +1066,13 @@ describe("PullRequestSyncReactor", () => {
     },
     {
       name: "a create in a PowerShell function that is never called",
-      input: 'pwsh -Command "function F { gh pr create --fill }; cat notes.txt"',
+      input: 'pwsh -Command "function F($title) { gh pr create --title $title }; cat notes.txt"',
+      output: "https://github.com/owner/repository/pull/124",
+      linked: [],
+    },
+    {
+      name: "a create in a PowerShell script block that is only stored",
+      input: 'pwsh -Command "$s = ({ gh pr create --fill }); cat notes.txt"',
       output: "https://github.com/owner/repository/pull/124",
       linked: [],
     },
