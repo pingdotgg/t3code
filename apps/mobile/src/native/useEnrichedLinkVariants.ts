@@ -44,8 +44,9 @@ export function enrichedContextLinkCustomization(
   href: string,
   records?: ReadonlyArray<ComposerContextRecord>,
   resolve?: MessageResolver,
+  locale?: string,
 ) {
-  return chipCustomization(enrichedContextLinkPresentation(href, records, resolve));
+  return chipCustomization(enrichedContextLinkPresentation(href, records, resolve, locale));
 }
 
 export function enrichedThreadLinkCustomization(href: string) {
@@ -129,11 +130,14 @@ export function useEnrichedLinkVariants(
     for (const url of urls) {
       if (byUrl.has(url)) continue;
       const label = fileHrefs.has(url) ? fileEmbedLabel?.(url, false) : null;
+      const link = label ? resolveMarkdownLinkPresentation(url) : null;
       const value = label
         ? {
             label,
             color: textStyle.fileTextColor,
-            icon: markdownFileIconSource(resolveMarkdownFileIcon(label)),
+            icon: markdownFileIconSource(
+              link?.kind === "file" ? link.icon : resolveMarkdownFileIcon(label),
+            ),
           }
         : presentation(url, { linkCustomization, skills, models, textStyle });
       if (value) byUrl.set(url, value);

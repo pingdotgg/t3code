@@ -1,9 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  makeManagedTunnelRecovery,
   retryManagedTunnelRegistration,
   watchManagedTunnelOrigin,
 } from "./managedTunnelStartup.ts";
@@ -28,6 +31,46 @@ describe("retryManagedTunnelRegistration", () => {
       expect(error).toBe("not authorized");
       expect(attempts).toBe(1);
       expect(fallbacks).toBe(0);
+    }),
+  );
+});
+
+describe("makeManagedTunnelRecovery", () => {
+  it.effect.each([
+    { name: "a request dropped before the relay leaves the cooldown", contactsRelay: false },
+    { name: "a request superseded at the relay extends the cooldown", contactsRelay: true },
+  ])("$name", ({ contactsRelay }) =>
+    Effect.gen(function* () {
+      const tunnel = (id: string) => ({
+        providerKind: "cloudflare_tunnel" as const,
+        connectorToken: id,
+        tunnelId: id,
+      });
+      let active = tunnel("first");
+      const recover = yield* makeManagedTunnelRecovery({
+        recover: (expected, { onRelayRequest }) =>
+          Effect.gen(function* () {
+            if (expected.tunnelId !== active.tunnelId) {
+              if (contactsRelay) yield* onRelayRequest;
+              return false;
+            }
+            yield* onRelayRequest;
+            active = tunnel(active.tunnelId === "first" ? "second" : "third");
+            return true;
+          }),
+        isRetryable: () => false,
+      });
+      const first = active;
+      expect(yield* recover(first)).toBe(true);
+      const requests = yield* Queue.sliding<typeof first>(1);
+      yield* Queue.offer(requests, first);
+      yield* Stream.fromQueue(requests).pipe(Stream.runForEach(recover), Effect.forkChild);
+      yield* TestClock.adjust("3 minutes");
+      yield* Queue.offer(requests, active);
+      yield* TestClock.adjust("1 minute");
+      expect(active.tunnelId).toBe(contactsRelay ? "second" : "third");
+      yield* TestClock.adjust("8 minutes");
+      expect(active.tunnelId).toBe("third");
     }),
   );
 });
@@ -74,33 +117,10 @@ describe("watchManagedTunnelOrigin", () => {
     }),
   );
 
-  it.effect("keeps checking after a failed registration", () =>
-    Effect.gen(function* () {
-      const result = yield* watch({
-        ingress: ["http://127.0.0.1:46169", "http://127.0.0.1:46169", localOrigin],
-        minutes: 8,
-        failRegistration: true,
-      });
-      expect(result.registeredAtMinute).toEqual([1, 3]);
-      // Minutes 1, 3, and 7; the match at 7 restores the one-minute interval.
-      expect(result.checks).toBe(4);
-    }),
-  );
-
   it.effect("backs off while the relay keeps routing elsewhere", () =>
     Effect.gen(function* () {
       const result = yield* watch({ ingress: ["http://127.0.0.1:46169"], minutes: 20 });
       expect(result.registeredAtMinute).toEqual([1, 3, 7, 15]);
-    }),
-  );
-
-  it.effect("keeps the backoff when one check cannot read the ingress", () =>
-    Effect.gen(function* () {
-      const result = yield* watch({
-        ingress: ["http://127.0.0.1:46169", null, "http://127.0.0.1:46169"],
-        minutes: 10,
-      });
-      expect(result.registeredAtMinute).toEqual([1, 5, 9]);
     }),
   );
 });

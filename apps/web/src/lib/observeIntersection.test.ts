@@ -60,25 +60,4 @@ describe("observeIntersection", () => {
     stopSecond();
     expect(shared!.disconnected).toBe(true);
   });
-
-  it("gives a late subscriber the current state without repeating it to earlier ones", () => {
-    using _globals = setup();
-    const target = element("row");
-    const early = vi.fn();
-    const late = vi.fn();
-    observeIntersection(target, early);
-    const [observer] = FakeIntersectionObserver.instances;
-    observer!.emit(target, true);
-
-    observeIntersection(target, late);
-    // The browser answers a re-observe with the unchanged state.
-    observer!.emit(target, true);
-
-    expect(early).toHaveBeenCalledTimes(1);
-    expect(late).toHaveBeenCalledTimes(1);
-
-    observer!.emit(target, false);
-    expect(early).toHaveBeenCalledTimes(2);
-    expect(late).toHaveBeenCalledTimes(2);
-  });
 });

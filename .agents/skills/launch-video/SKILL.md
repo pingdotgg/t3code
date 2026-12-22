@@ -103,6 +103,12 @@ harness's task stop; it ends its servers' process groups.
   on; the CLI needs them too, because a link introduces the machine by its label.
 - **Linked environments** refuse loopback addresses ("this machine"), and plain http works
   only on tailnet names. `serve.mjs` links to this machine's tailnet DNS name.
+- **Projects on two machines** match by their `origin` URL, never by title, so a thread handoff
+  needs the same remote on both (add it before `createProject`; it is never fetched). Use a host
+  that is not a real forge, or the server looks the repository up with the developer's login.
+- **Agents' own config files** (`~/.claude.json`, `~/.codex/config.toml`, `~/.kiro/...`) are read
+  from `HOME`. Pass `env: { HOME: <fake dir> }` to `startEnvironment` when a screen lists them,
+  or the developer's real servers show up.
 - **Leaks.** Grep the beats for the real hostname, username and tailnet name before
   rendering. `snapshot.mjs` drops hidden inputs' values (they hold local paths).
 - **Timeline rows** (`[data-timeline-row-id]`) are placed by a transform; `rise`/`pop` on one

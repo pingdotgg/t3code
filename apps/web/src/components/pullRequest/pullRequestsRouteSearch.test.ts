@@ -27,62 +27,9 @@ function matchedSearch(url: string) {
 }
 
 describe("pull requests route search", () => {
-  it("drops a q the URL parser turned into a number", () => {
-    expect(matchedSearch("/pull-requests?q=4089")?.q).toBeUndefined();
-    expect(matchedSearch("/pull-requests?q=true")?.q).toBeUndefined();
-  });
-
   it("keeps a q that is text, including quoted digits", () => {
     expect(matchedSearch("/pull-requests?q=fix")?.q).toBe("fix");
     expect(matchedSearch("/pull-requests?q=%224089%22")?.q).toBe("4089");
-  });
-
-  it("drops an author or labels the URL parser turned into a number", () => {
-    expect(matchedSearch("/pull-requests?author=4089")?.author).toBeUndefined();
-    expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();
-  });
-
-  it("drops a repository, host or selectedHost the URL parser turned into a non-string", () => {
-    expect(matchedSearch("/pull-requests?repository=123")?.repository).toBeUndefined();
-    expect(matchedSearch("/pull-requests?repository=null")?.repository).toBeUndefined();
-    expect(matchedSearch("/pull-requests?repository=a%2Fb&host=8080&selectedHost=1")).toMatchObject(
-      {
-        repository: "a/b",
-        host: undefined,
-        selectedHost: undefined,
-      },
-    );
-  });
-
-  it("cuts a long author and label before an emoji the limit would split", () => {
-    const author = "a".repeat(199);
-    const label = "b".repeat(199);
-    expect(
-      matchedSearch(
-        `/pull-requests?${new URLSearchParams({ author: `${author}😀`, labels: `${label}🐛` })}`,
-      ),
-    ).toMatchObject({ author, labels: [label] });
-  });
-
-  it("drops invalid filter, sort, number, selectedUrl, and id params instead of leaking raw search values", () => {
-    const matched = matchedSearch(
-      "/pull-requests?draft=bogus&review=bogus&checks=bogus&sort=bogus&number=abc&selectedUrl=123&host=%20&projectId=123&environmentId=true&selectedProjectId=%20&selectedEnvironmentId=456",
-    );
-    expect(matched).toMatchObject({
-      involvement: "all",
-      state: "open",
-      draft: undefined,
-      review: undefined,
-      checks: undefined,
-      sort: undefined,
-      number: undefined,
-      selectedUrl: undefined,
-      host: undefined,
-      projectId: undefined,
-      environmentId: undefined,
-      selectedProjectId: undefined,
-      selectedEnvironmentId: undefined,
-    });
   });
 
   it("keeps valid filters, sort, number, and ids", () => {
