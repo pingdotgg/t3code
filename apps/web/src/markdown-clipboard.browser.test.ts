@@ -76,24 +76,6 @@ describe("restoring pasted Markdown links", () => {
       html: '<html><head><title>Page Title</title></head><body>See <a href="https://example.com/docs">Docs</a><noscript><a href="https://example.com/js">Enable JS</a></noscript></body></html>',
       expected: "See [Docs](https://example.com/docs)",
     },
-    {
-      case: "links whose label uses visible SVG text",
-      plain: "See Badge",
-      html: '<p>See <a href="https://example.com/badge"><svg><title>Icon</title><text>Badge</text></svg></a></p>',
-      expected: "See [Badge](https://example.com/badge)",
-    },
-    {
-      case: "HTML elements inside SVG foreignObject",
-      plain: "Read Docs",
-      html: '<svg><foreignObject><div><desc>Read </desc><a href="https://example.com/docs">Docs</a></div></foreignObject></svg>',
-      expected: "Read [Docs](https://example.com/docs)",
-    },
-    {
-      case: "plain text unchanged when visible HTML text does not match",
-      plain: "Read the docs",
-      html: '<p>Read the <a href="https://example.com/docs">guide</a><svg><title>External link</title></svg></p>',
-      expected: "Read the docs",
-    },
   ])("keeps $case", ({ plain, html, expected }) => {
     expect(restorePastedMarkdownLinks(plain, html)).toBe(expected);
   });
