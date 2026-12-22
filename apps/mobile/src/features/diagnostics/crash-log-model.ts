@@ -17,6 +17,8 @@ export interface StartupCrashRecord {
 const FATAL_PREFIX = "ErrorRecovery fatal exception: ";
 // Android writes the exception first, then the crash if it could not fall back to another update.
 const ANDROID_EXCEPTION_PREFIX = "ErrorRecovery: exception encountered: ";
+const ANDROID_RECOVERY_START_MESSAGE =
+  "UpdatesErrorRecovery: attempting to fetch a new update, waiting";
 const ANDROID_CRASH_MESSAGE = "UpdatesErrorRecovery: could not recover from error, crashing";
 const ANDROID_NOT_READY_PREFIX = "[runtime not ready]: ";
 const ANDROID_STACK_SEPARATOR = ", stack:\n";
@@ -27,15 +29,23 @@ export function parseStartupCrashRecords(
   entries: ReadonlyArray<UpdatesLogEntryLike>,
 ): ReadonlyArray<StartupCrashRecord> {
   const records: StartupCrashRecord[] = [];
-  let androidException: UpdatesLogEntryLike | undefined;
+  let latestException: UpdatesLogEntryLike | undefined;
+  // Android crashes with the exception that started recovery, even if others followed it.
+  let primaryException: UpdatesLogEntryLike | undefined;
   for (const entry of entries) {
     if (entry.message.startsWith(ANDROID_EXCEPTION_PREFIX)) {
-      androidException = entry;
+      latestException = entry;
       continue;
     }
-    if (entry.message === ANDROID_CRASH_MESSAGE && androidException !== undefined) {
-      records.push(androidCrashRecord(entry.timestamp, androidException));
-      androidException = undefined;
+    if (entry.message === ANDROID_RECOVERY_START_MESSAGE) {
+      primaryException = latestException;
+      continue;
+    }
+    if (entry.message === ANDROID_CRASH_MESSAGE) {
+      const exception = primaryException ?? latestException;
+      if (exception) records.push(androidCrashRecord(entry.timestamp, exception));
+      latestException = undefined;
+      primaryException = undefined;
       continue;
     }
     if (entry.code !== "JSRuntimeError" || !entry.message.startsWith(FATAL_PREFIX)) continue;
