@@ -13,8 +13,8 @@ const ModelSelectionWire = Schema.Struct({
 });
 
 const ModelSelectionSource = Schema.Struct({
-  provider: Schema.optional(Schema.NullOr(Schema.String)),
-  instanceId: Schema.optional(Schema.NullOr(Schema.String)),
+  provider: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
+  instanceId: Schema.optional(Schema.NullOr(Schema.String)).annotateKey({ advertiseNull: true }),
   model: Schema.String,
   // Keep decoding array or object forms; advertised MCP JSON Schema uses the object map.
   options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
