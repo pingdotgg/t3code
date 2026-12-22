@@ -428,6 +428,29 @@ export function createSourceControlEnvironmentAtoms<R, E>(
       label: "environment-data:server:source-control-discovery",
       tag: WS_METHODS.serverDiscoverSourceControl,
     }),
+    repositoryReviewers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:source-control:repository-reviewers",
+      tag: WS_METHODS.sourceControlRepositoryReviewersList,
+      staleTimeMs: 30_000,
+    }),
+    syncRepositoryReviewers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:sync-repository-reviewers",
+      tag: WS_METHODS.sourceControlRepositoryReviewersSync,
+      scheduler: commandScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    updateRepositoryReviewers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:update-repository-reviewers",
+      tag: WS_METHODS.sourceControlRepositoryReviewersUpdate,
+      scheduler: commandScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
+    deleteRepositoryReviewers: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:source-control:delete-repository-reviewers",
+      tag: WS_METHODS.sourceControlRepositoryReviewersDelete,
+      scheduler: commandScheduler,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:source-control:app-access",
       tag: WS_METHODS.sourceControlAppAccess,

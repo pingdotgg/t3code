@@ -697,6 +697,7 @@ const retryingMeituanOidc: { retryValue: MeituanOidcStatus } = {
   retryValue: {
     status: "unauthenticated",
     modifiedAt: null,
+    mis: null,
     error: null,
   },
 };

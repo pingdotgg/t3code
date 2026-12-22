@@ -9,9 +9,13 @@ import {
   meituanToolIdsForSection,
   shouldDiscoverMeituanProjectSources,
 } from "@t3tools/client-runtime/meituanSettings";
+import {
+  readMeituanCodeMis,
+  resolveMeituanCodeMis,
+} from "@t3tools/client-runtime/source-control-clients";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { useUiTranslation } from "../../lib/useUiTranslation";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentQuery } from "../../state/query";
 import { useProjects } from "../../state/entities";
@@ -199,6 +203,38 @@ function EnvironmentIntegration({
   const canMutateOidc = useAtomValue(
     serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId),
   );
+  const manualMis = readMeituanCodeMis(settings.sourceControlHosts.meituan);
+  const oidcMis = oidcQuery.data?.mis ?? null;
+  const effectiveMis = resolveMeituanCodeMis(settings.sourceControlHosts.meituan, oidcMis);
+  const [misExpanded, setMisExpanded] = useState(false);
+  const [misDraft, setMisDraft] = useState<string | null>(null);
+  const [misError, setMisError] = useState<string | null>(null);
+  const misValue = misDraft ?? manualMis;
+  const parsedMis = readMeituanCodeMis({ mis: misValue });
+  const misInvalid = Boolean(misValue.trim() && !parsedMis);
+  const misDirty = misValue.trim() !== manualMis;
+  const saveMis = async (nextMis: string) => {
+    if (!enabled || !allowed || busy) return;
+    setBusy(true);
+    setMisError(null);
+    const result = await update({
+      environmentId,
+      input: {
+        patch: {
+          sourceControlHosts: {
+            meituan: { mis: nextMis },
+          },
+        },
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      setMisDraft(null);
+      setMisExpanded(false);
+    } else {
+      setMisError(t("Could not save the MIS ID. Try again."));
+    }
+  };
   const refreshTools = useAtomCommand(sourceControlEnvironment.refreshTools);
   const discovery = useEnvironmentQuery(
     codeEnabled ? sourceControlEnvironment.discovery({ environmentId, input: {} }) : null,
@@ -294,26 +330,85 @@ function EnvironmentIntegration({
   };
   return (
     <>
-      {!section && oidcSupported ? (
+      {!section ? (
         <SettingsSection>
+          {oidcSupported ? (
+            <SettingsRow
+              icon="person.crop.circle"
+              label={t("Meituan OIDC authorization")}
+              value={t(
+                oidcQuery.data?.status === "signing_in"
+                  ? "Waiting for OIDC sign-in…"
+                  : oidcQuery.data?.status === "authenticated"
+                    ? "Authenticated (auto-renewal)"
+                    : "Not authenticated · Sign in from Web or Desktop",
+              )}
+              valuePosition="below"
+              disabled={!enabled || !canMutateOidc || busy}
+              onPress={() => {
+                void mutateOidc({ environmentId, input: { action: "refresh" } }).then(() =>
+                  oidcQuery.refresh(),
+                );
+              }}
+            />
+          ) : null}
           <SettingsRow
             icon="person.crop.circle"
-            label={t("Meituan OIDC authorization")}
-            value={t(
-              oidcQuery.data?.status === "signing_in"
-                ? "Waiting for OIDC sign-in…"
-                : oidcQuery.data?.status === "authenticated"
-                  ? "Authenticated (auto-renewal)"
-                  : "Not authenticated · Sign in from Web or Desktop",
-            )}
+            label={t("MIS ID")}
+            value={
+              effectiveMis
+                ? `${effectiveMis} · ${t(manualMis ? "Manual override" : "From OIDC")}`
+                : t("Not set")
+            }
             valuePosition="below"
-            disabled={!enabled || !canMutateOidc || busy}
+            disabled={!enabled || !allowed || busy}
             onPress={() => {
-              void mutateOidc({ environmentId, input: { action: "refresh" } }).then(() =>
-                oidcQuery.refresh(),
-              );
+              setMisError(null);
+              setMisExpanded((open) => !open);
             }}
           />
+          {misExpanded ? (
+            <>
+              <View className="gap-2 px-4 py-3">
+                <AppTextInput
+                  accessibilityLabel={t("MIS ID")}
+                  value={misValue}
+                  onChangeText={setMisDraft}
+                  placeholder={oidcMis ?? t("Enter your MIS ID")}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  maxLength={64}
+                  editable={enabled && allowed && !busy}
+                  className="min-h-11 rounded-xl border border-border px-3 py-2 text-base text-foreground"
+                />
+                {misInvalid ? (
+                  <Text accessibilityRole="alert" className="text-sm text-destructive">
+                    {t(
+                      "Use letters, numbers, dots, underscores or hyphens, starting with a letter.",
+                    )}
+                  </Text>
+                ) : misError ? (
+                  <Text accessibilityRole="alert" className="text-sm text-destructive">
+                    {misError}
+                  </Text>
+                ) : null}
+              </View>
+              <SettingsRow
+                icon="checkmark"
+                label={t("Save")}
+                disabled={!enabled || !allowed || busy || misInvalid || !misDirty}
+                onPress={() => void saveMis(parsedMis)}
+              />
+              {manualMis ? (
+                <SettingsRow
+                  icon="arrow.clockwise"
+                  label={t(oidcMis ? "Use OIDC" : "Clear")}
+                  disabled={!enabled || !allowed || busy}
+                  onPress={() => void saveMis("")}
+                />
+              ) : null}
+            </>
+          ) : null}
         </SettingsSection>
       ) : null}
       {section && (section === "daxiang" ? canToggleDaxiang : canToggle) ? (
@@ -368,9 +463,9 @@ function EnvironmentIntegration({
                   ? "Disabled"
                   : item?.auth.status === "authenticated"
                     ? "Authenticated"
-                    : settings.sourceControlHosts.meituan?.mis
-                      ? "Configuration retained"
-                      : "Not authenticated",
+                    : item?.auth.status === "unauthenticated"
+                      ? "Not authenticated"
+                      : "Status unknown",
             )}
             onPress={() => navigation.navigate("SettingsMeituanCode", { environmentId })}
             {...(canToggle ? { toggle: toggles.code } : {})}

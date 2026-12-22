@@ -14,6 +14,10 @@ import {
   type SkillSource,
 } from "@t3tools/contracts";
 import { listedProjectIssueSources } from "@t3tools/client-runtime/issueSources";
+import {
+  readMeituanCodeMis,
+  resolveMeituanCodeMis,
+} from "@t3tools/client-runtime/source-control-clients";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentType } from "react";
 import {
   ArrowLeftIcon,
@@ -25,6 +29,7 @@ import {
   MessagesSquareIcon,
   PauseIcon,
   RefreshCwIcon,
+  UserRoundIcon,
 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useUiTranslation } from "~/hooks/useUiTranslation";
@@ -35,8 +40,10 @@ import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { sourceControlEnvironment } from "~/state/sourceControl";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Dialog, DialogFooter, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -372,6 +379,166 @@ function MeituanOidcAuthRow({
   );
 }
 
+function MeituanMisRow({
+  environmentId,
+  enabled,
+  oidcSupported,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly enabled: boolean;
+  readonly oidcSupported: boolean;
+}) {
+  const t = useUiTranslation();
+  const saved = useEnvironmentSettings(
+    environmentId,
+    (settings) => settings.sourceControlHosts.meituan,
+  );
+  const oidcQuery = useEnvironmentQuery(
+    oidcSupported ? serverEnvironment.meituanOidc({ environmentId, input: {} }) : null,
+  );
+  const canSave = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const manualMis = readMeituanCodeMis(saved);
+  const oidcMis = oidcQuery.data?.mis ?? null;
+  const effectiveMis = resolveMeituanCodeMis(saved, oidcMis);
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const parsedMis = readMeituanCodeMis({ mis: draft });
+  const invalid = editing && Boolean(draft.trim() && !parsedMis);
+  const dirty = draft.trim() !== manualMis;
+
+  const save = async (nextMis: string) => {
+    if (!enabled || !canSave || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await update({
+      environmentId,
+      input: {
+        patch: {
+          sourceControlHosts: {
+            meituan: { mis: nextMis },
+          },
+        },
+      },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      setEditing(false);
+    } else {
+      setError(t("Could not save the MIS ID. Try again."));
+    }
+  };
+
+  return (
+    <SettingsRow
+      title={
+        <span className="flex items-center gap-2">
+          <UserRoundIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <span>{t("MIS ID")}</span>
+        </span>
+      }
+      description={
+        invalid ? (
+          <span role="alert" className="text-xs text-destructive">
+            {t("Use letters, numbers, dots, underscores or hyphens, starting with a letter.")}
+          </span>
+        ) : error ? (
+          <span role="alert" className="text-xs text-destructive">
+            {error}
+          </span>
+        ) : undefined
+      }
+      control={
+        editing ? (
+          <form
+            className="flex flex-wrap items-center justify-end gap-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!invalid && dirty) void save(parsedMis);
+            }}
+          >
+            <Input
+              aria-label={t("MIS ID")}
+              size="compact"
+              font="mono"
+              className="w-40"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              maxLength={64}
+              placeholder={oidcMis ?? t("Enter your MIS ID")}
+              value={draft}
+              disabled={busy}
+              aria-invalid={invalid}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            {manualMis ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost-muted"
+                disabled={busy}
+                onClick={() => void save("")}
+              >
+                {t(oidcMis ? "Use OIDC" : "Clear")}
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setEditing(false);
+                setError(null);
+              }}
+            >
+              {t("Cancel")}
+            </Button>
+            <Button type="submit" size="xs" disabled={busy || invalid || !dirty}>
+              {t("Save")}
+            </Button>
+          </form>
+        ) : (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {effectiveMis ? (
+              <span className="font-mono text-xs font-medium text-foreground">{effectiveMis}</span>
+            ) : (
+              <span className="text-xs text-muted-foreground">{t("Not set")}</span>
+            )}
+            {manualMis ? (
+              <Badge size="sm" variant="info">
+                {t("Manual override")}
+              </Badge>
+            ) : oidcMis ? (
+              <Badge size="sm" variant="outline">
+                {t("From OIDC")}
+              </Badge>
+            ) : null}
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              disabled={!enabled || !canSave}
+              onClick={() => {
+                setDraft(manualMis);
+                setError(null);
+                setEditing(true);
+              }}
+            >
+              {t(effectiveMis ? "Edit" : "Set")}
+            </Button>
+          </div>
+        )
+      }
+    />
+  );
+}
+
 export function MeituanSettings({
   section,
   onSectionChange,
@@ -604,11 +771,22 @@ function EnvironmentMeituanSettings({
             />
           ) : null}
         </div>
-      ) : capabilities.meituanOidcAuth === true ? (
+      ) : (
         <SettingsSection title={t("Meituan integration")} hideTitle>
-          <MeituanOidcAuthRow key={environmentId} environmentId={environmentId} enabled={enabled} />
+          {capabilities.meituanOidcAuth === true ? (
+            <MeituanOidcAuthRow
+              key={environmentId}
+              environmentId={environmentId}
+              enabled={enabled}
+            />
+          ) : null}
+          <MeituanMisRow
+            environmentId={environmentId}
+            enabled={enabled}
+            oidcSupported={capabilities.meituanOidcAuth === true}
+          />
         </SettingsSection>
-      ) : null}
+      )}
       {!activeEnabled ? (
         <p role="status" className="flex items-start gap-2 text-sm text-muted-foreground">
           <PauseIcon className="mt-0.5 size-4 shrink-0" />
@@ -640,13 +818,7 @@ function EnvironmentMeituanSettings({
           <ServiceRow
             icon={GitBranchIcon}
             title={t("Source control")}
-            subtitle={
-              settings.sourceControlHosts.meituan?.mis
-                ? t("Meituan Code · {account}", {
-                    account: String(settings.sourceControlHosts.meituan.mis),
-                  })
-                : t("Meituan Code")
-            }
+            subtitle={t("Meituan Code")}
             status={t(
               !enabled
                 ? "Paused"
@@ -718,20 +890,22 @@ function EnvironmentMeituanSettings({
             />
           ) : null}
         </SettingsSection>
+      ) : active === "code" ? (
+        <div className="min-w-0">
+          <MeituanCodeSettings
+            environmentId={environmentId}
+            enabled={activeEnabled}
+            reviewersSupported={capabilities.pullRequestDefaultReviewers === true}
+            {...(item ? { item } : {})}
+            onChanged={discovery.refresh}
+          />
+        </div>
       ) : (
         <fieldset
           disabled={!activeEnabled || (active === "skills" ? !skillsAllowed : !allowed)}
           className="min-w-0"
         >
-          {active === "code" ? (
-            <div className="grid gap-6">
-              <MeituanCodeSettings
-                environmentId={environmentId}
-                {...(item ? { item } : {})}
-                onChanged={discovery.refresh}
-              />
-            </div>
-          ) : active === "issues" ? (
+          {active === "issues" ? (
             <Button
               variant="outline"
               size="sm"

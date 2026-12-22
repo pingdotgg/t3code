@@ -18,7 +18,7 @@ import {
   parseBranchIssueUrl,
   type WorkItemMutationResult,
 } from "@t3tools/contracts";
-import { readMis } from "@t3tools/source-control-meituan/shared/definition";
+import { resolveMis } from "@t3tools/source-control-meituan/shared/definition";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,6 +32,7 @@ import * as WorkItems from "./WorkItemService.ts";
 import * as Providers from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
+import { MeituanOidcService } from "../meituan/MeituanOidcService.ts";
 import { resolveBotModelSelection } from "../assistant/BotService.ts";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { executionIsActive } from "./decide.ts";
@@ -93,12 +94,17 @@ export const layer = Layer.effect(
     const providers = yield* Providers.ProviderInstanceRegistry;
     const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
     const settings = yield* Settings.ServerSettingsService;
+    const meituanOidc = yield* MeituanOidcService;
     const mcmSerial = yield* Semaphore.make(1);
     const mepGuidanceFor = Effect.fnUntraced(function* (source: IssueSource) {
       if (source.provider !== "meituan") return "";
+      const oidcMis = yield* meituanOidc.readStatus.pipe(
+        Effect.map((snapshot) => snapshot.mis),
+        Effect.orElseSucceed(() => null),
+      );
       const mis = yield* settings.getSettings.pipe(
-        Effect.map((saved) => readMis(saved.sourceControlHosts.meituan)),
-        Effect.orElseSucceed(() => ""),
+        Effect.map((saved) => resolveMis(saved.sourceControlHosts.meituan, oidcMis)),
+        Effect.orElseSucceed(() => resolveMis(undefined, oidcMis)),
       );
       const today = DateTime.setZone(yield* DateTime.now, mepTimeZone);
       const weekday = DateTime.toParts(today).weekDay || 7;

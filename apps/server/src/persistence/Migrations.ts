@@ -197,6 +197,7 @@ import Migration0177 from "./Migrations/177_TaskFolderBaseBranch.ts";
 import Migration0178 from "./Migrations/178_DeletedThreadWorktreeIndex.ts";
 import Migration0179 from "./Migrations/179_PullRequestWatchCandidateIndex.ts";
 import Migration0180 from "./Migrations/180_RemoteResultIndex.ts";
+import Migration0181 from "./Migrations/181_SourceControlRepositoryReviewers.ts";
 
 const outboxPruneMigration = [140, "EffectOutboxPruneIndex", Migration0140] as const;
 
@@ -382,6 +383,7 @@ const migrationEntries = [
   [178, "DeletedThreadWorktreeIndex", Migration0178],
   [179, "PullRequestWatchCandidateIndex", Migration0179],
   [180, "RemoteResultIndex", Migration0180],
+  [181, "SourceControlRepositoryReviewers", Migration0181],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

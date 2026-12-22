@@ -2061,6 +2061,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "meituan-default-reviewers",
+    title: msg("Default reviewers"),
+    to: "/settings/meituan",
+    meituanIntegrationOnly: true,
+    environmentOnly: true,
+    scope: "environment-defaults",
+    searchTerms: [
+      "default reviewers cache auto sync auto assign checks pass ignored checks meituan mcode 默认评审人 评审人 缓存 自动添加 流水线 忽略检查",
+    ],
+  },
+  {
     id: "wechat",
     title: "WeChat",
     to: "/settings/access",

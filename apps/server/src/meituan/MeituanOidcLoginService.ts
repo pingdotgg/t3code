@@ -39,6 +39,7 @@ export class MeituanOidcLoginService extends Context.Reference<MeituanOidcLoginS
       subscribe: Stream.succeed({
         status: "unauthenticated" as const,
         modifiedAt: null,
+        mis: null,
         error: null,
       }),
       mutate: () =>
@@ -64,6 +65,7 @@ const make = Effect.gen(function* () {
       Effect.map((snapshot): MeituanOidcStatus => ({
         status: snapshot.authenticated ? "authenticated" : "unauthenticated",
         modifiedAt: snapshot.modifiedAt,
+        mis: snapshot.mis,
         error,
       })),
     );
@@ -171,6 +173,7 @@ const make = Effect.gen(function* () {
       yield* SubscriptionRef.set(statusRef, {
         status: "signing_in",
         modifiedAt: before.modifiedAt,
+        mis: before.mis,
         error: null,
       });
 

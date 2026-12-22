@@ -691,6 +691,80 @@ export const PullRequestMergeQueueRemoval = Schema.Struct({
 });
 export type PullRequestMergeQueueRemoval = typeof PullRequestMergeQueueRemoval.Type;
 
+export const RepositoryReviewerSourceKind = Schema.Literals(["repo_default", "recent_pr"]);
+export type RepositoryReviewerSourceKind = typeof RepositoryReviewerSourceKind.Type;
+
+export const RepositoryReviewersEntry = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  imported: Schema.Boolean,
+  autoReviewers: Schema.Array(TrimmedNonEmptyString),
+  sourceKind: Schema.NullOr(RepositoryReviewerSourceKind),
+  syncedAt: Schema.NullOr(IsoDateTime),
+  lastError: Schema.NullOr(Schema.String),
+  manualReviewers: Schema.NullOr(Schema.Array(TrimmedNonEmptyString)),
+  ignoredChecks: Schema.Array(TrimmedNonEmptyString),
+  effectiveReviewers: Schema.Array(TrimmedNonEmptyString),
+  updatedAt: Schema.NullOr(IsoDateTime),
+});
+export type RepositoryReviewersEntry = typeof RepositoryReviewersEntry.Type;
+
+export const RepositoryReviewersListInput = Schema.Struct({
+  provider: Schema.optional(SourceControlProviderKind),
+});
+export type RepositoryReviewersListInput = typeof RepositoryReviewersListInput.Type;
+
+export const RepositoryReviewersListResult = Schema.Struct({
+  entries: Schema.Array(RepositoryReviewersEntry),
+});
+export type RepositoryReviewersListResult = typeof RepositoryReviewersListResult.Type;
+
+export const RepositoryReviewersSyncInput = Schema.Struct({
+  provider: Schema.optional(SourceControlProviderKind),
+  host: Schema.optional(TrimmedNonEmptyString),
+  repository: Schema.optional(TrimmedNonEmptyString),
+});
+export type RepositoryReviewersSyncInput = typeof RepositoryReviewersSyncInput.Type;
+
+export const RepositoryReviewersSyncResult = Schema.Struct({
+  entries: Schema.Array(RepositoryReviewersEntry),
+  syncedCount: NonNegativeInt,
+  failedCount: NonNegativeInt,
+});
+export type RepositoryReviewersSyncResult = typeof RepositoryReviewersSyncResult.Type;
+
+export const RepositoryReviewersUpdateInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+  manualReviewers: Schema.optional(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
+  ignoredChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type RepositoryReviewersUpdateInput = typeof RepositoryReviewersUpdateInput.Type;
+
+export const RepositoryReviewersDeleteInput = Schema.Struct({
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+});
+export type RepositoryReviewersDeleteInput = typeof RepositoryReviewersDeleteInput.Type;
+
+export const PullRequestDefaultReviewersHint = Schema.Struct({
+  reviewers: Schema.Array(TrimmedNonEmptyString),
+  ignoredChecks: Schema.Array(TrimmedNonEmptyString),
+  checksPassing: Schema.Boolean,
+  autoAssignPending: Schema.Boolean,
+});
+export type PullRequestDefaultReviewersHint = typeof PullRequestDefaultReviewersHint.Type;
+
+export const PullRequestAssignDefaultReviewersResult = Schema.Struct({
+  assigned: Schema.Array(TrimmedNonEmptyString),
+  skippedReason: Schema.optional(Schema.Literals(["already-assigned", "no-default-reviewers"])),
+});
+export type PullRequestAssignDefaultReviewersResult =
+  typeof PullRequestAssignDefaultReviewersResult.Type;
+
 export const PullRequestDetail = Schema.Struct({
   provider: SourceControlProviderKind,
   capabilities: PullRequestCapabilities,
@@ -742,6 +816,8 @@ export const PullRequestDetail = Schema.Struct({
   maintainerCanModify: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */
   visibility: Schema.optional(PullRequestVisibility),
+  /** Present on open pull requests with no assigned reviewers yet when default reviewer rules apply. */
+  defaultReviewers: Schema.optional(PullRequestDefaultReviewersHint),
 });
 export type PullRequestDetail = typeof PullRequestDetail.Type;
 

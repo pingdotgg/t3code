@@ -215,7 +215,13 @@ export const make = Effect.gen(function* () {
         continues: rows.length > offset + input.limit,
       };
     }),
-    getChangeRequestSummary: (input) => getPr(input).pipe(Effect.map(Json.providerChangeRequest)),
+    getChangeRequestSummary: (input) =>
+      getPr(input).pipe(
+        Effect.map((pr) => ({
+          ...Json.providerChangeRequest(pr),
+          hasReviewers: pr.reviewers.length > 0,
+        })),
+      ),
     getChangeRequestChecks: Effect.fn("MCodePullRequestProvider.getChangeRequestChecks")(
       function* (input) {
         const [pr, results] = yield* Effect.all([getPr(input), checks(input)], { concurrency: 2 });
@@ -350,6 +356,73 @@ export const make = Effect.gen(function* () {
       }
       if (input.body.trim())
         yield* run(input, "reviewComment", ["comment", String(input.number), "--body", input.body]);
+    }),
+    listRepositoryDefaultReviewers: Effect.fn(
+      "MCodePullRequestProvider.listRepositoryDefaultReviewers",
+    )(function* (input) {
+      const dedupeLogins = (
+        users: ReadonlyArray<{ readonly mis: string }>,
+        excludeLogin?: string,
+      ) => {
+        const excluded = excludeLogin?.trim().toLowerCase();
+        const seen = new Set<string>();
+        const logins: Array<string> = [];
+        for (const user of users) {
+          const mis = user.mis.trim();
+          if (!mis) continue;
+          const lowered = mis.toLowerCase();
+          if (lowered === excluded || seen.has(lowered)) continue;
+          seen.add(lowered);
+          logins.push(mis);
+        }
+        return logins;
+      };
+
+      const repoResult = yield* read(
+        input,
+        "listRepositoryDefaultReviewers",
+        ["reviewers"],
+        Json.Reviewers,
+        "repo",
+      ).pipe(
+        Effect.catchIf(
+          (error) => error.reason === "not-found",
+          () => Effect.succeed([] as const),
+        ),
+      );
+      const repoUsers = "candidates" in repoResult ? repoResult.candidates : repoResult;
+      const repoDefaults = dedupeLogins(repoUsers);
+      if (repoDefaults.length > 0) {
+        return { reviewers: repoDefaults, sourceKind: "repo_default" as const };
+      }
+
+      const viewer = yield* getViewer(input);
+      const recent = yield* read(
+        input,
+        "listPreviousReviewerCandidates",
+        [
+          "list",
+          "--author",
+          viewer,
+          "--state",
+          "all",
+          "--order",
+          "DESC",
+          "--order-by",
+          "id",
+          "--limit",
+          "5",
+        ],
+        Schema.Array(Json.PullRequest),
+      );
+      for (const entry of recent) {
+        if (entry.author.mis.toLowerCase() !== viewer.toLowerCase()) continue;
+        const logins = dedupeLogins(entry.reviewers, entry.author.mis);
+        if (logins.length > 0) {
+          return { reviewers: logins, sourceKind: "recent_pr" as const };
+        }
+      }
+      return { reviewers: [], sourceKind: null };
     }),
     listReviewerCandidates: Effect.fn("MCodePullRequestProvider.listReviewerCandidates")(
       function* (input) {
