@@ -177,6 +177,28 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("reads linked issues together without their discussions or the viewer", () =>
+    Effect.gen(function* () {
+      const keys = ["ENG-1", "ENG-2", "ENG-3"];
+      const { tracker, requests } = fakeLinear({
+        T3Issues: () => ({
+          issues: {
+            nodes: keys.map((key) => issue(key)),
+            pageInfo: { hasNextPage: false, endCursor: null },
+          },
+        }),
+      });
+      const api = yield* tracker;
+      expect(api.getIssueSummaries).toBeTypeOf("function");
+      const summaries = yield* api.getIssueSummaries({ ...target, keys });
+      expect(summaries.map(({ key, state }) => [key, state.category])).toEqual(
+        keys.map((key) => [key, "open"]),
+      );
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.query).not.toMatch(/\b(?:history|reactions|viewer)\b/);
+    }),
+  );
+
   it.effect("lists a team's issues as summaries keyed by identifier", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeLinear({
