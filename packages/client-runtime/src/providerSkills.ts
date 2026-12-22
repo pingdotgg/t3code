@@ -13,6 +13,7 @@ import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { foldSearchText } from "@t3tools/shared/path";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
@@ -35,13 +36,14 @@ function normalizePathSeparators(pathValue: string): string {
   return pathValue.replaceAll("\\", "/");
 }
 
-/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+/** Folds accents for matching only: `cafe` and `café` are separate skills, see `skillNameKey`. */
 export function providerSkillSearchText(value: string | undefined): string {
-  return value?.toLowerCase().normalize("NFC") ?? "";
+  return foldSearchText(value ?? "");
 }
 
+/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
 function skillNameKey({ name }: { readonly name: string }) {
-  return providerSkillSearchText(name.trim());
+  return name.trim().toLowerCase().normalize("NFC");
 }
 
 export function dedupeProviderSkillsByName(
