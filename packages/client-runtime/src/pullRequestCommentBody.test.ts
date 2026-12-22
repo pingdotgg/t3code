@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   commentPreviewMarkdown,
+  commentPreviewText,
   isLongCommentBody,
   visibleCommentMarkdown,
 } from "./pullRequestCommentBody.ts";
@@ -49,10 +50,31 @@ describe("commentPreviewMarkdown", () => {
     expect(commentPreviewMarkdown(visibleCommentMarkdown(body)).startsWith("word word")).toBe(true);
   });
 
-  it("does not cut inside an HTML tag or a surrogate pair", () => {
-    const link = '<a href="https://example.com/a/long/path">link</a>';
-    expect(commentPreviewMarkdown(`${"x".repeat(1190)}${link} tail`)).toBe("x".repeat(1190));
+  it("keeps the code of a fenced example whose line has an unfinished tag", () => {
+    const body = `\`\`\`xml\n<configuration name="production" value="${"abc".repeat(500)}"/>\n\`\`\``;
+    expect(commentPreviewMarkdown(body)).toBe(body.slice(0, 1200));
+  });
+
+  it("does not cut inside a surrogate pair", () => {
     expect(commentPreviewMarkdown(`${"x".repeat(1199)}😀 tail`)).toBe("x".repeat(1199));
-    expect(commentPreviewMarkdown(`${"x".repeat(1190)} a < b and more text`)).toHaveLength(1200);
+  });
+});
+
+describe("commentPreviewText", () => {
+  it("shows what the card shows instead of hidden metadata and tags", () => {
+    expect(
+      commentPreviewText("<!-- bot -->\n<details><summary>Checks</summary>Failed</details>"),
+    ).toBe("**Checks**\n\nFailed");
+    expect(commentPreviewText("Limit 10<sup>6</sup> requests")).toBe("Limit 10⁶ requests");
+  });
+
+  it("keeps deletion marks and code as written", () => {
+    expect(commentPreviewText("~~Merge now~~ <del>ship</del>")).toBe("~~Merge now~~ ~~ship~~");
+    const code = "Use `<details>`:\n\n```html\n<!-- kept -->\n\n\n<b>bold</b>\n```";
+    expect(commentPreviewText(code)).toBe(code);
+  });
+
+  it("returns a comment without HTML unchanged", () => {
+    expect(commentPreviewText("Plain **text**\n\n- item")).toBe("Plain **text**\n\n- item");
   });
 });

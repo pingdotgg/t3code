@@ -1,3 +1,4 @@
+import { commentPreviewText } from "@t3tools/client-runtime/pull-request-comment-body";
 import type {
   PullRequestDiffSide,
   PullRequestReviewPosition,
@@ -128,7 +129,7 @@ export function annotatePullRequestDiff(
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
         thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
-      }\n${first?.body ?? ""}\n${resolve(
+      }\n${commentPreviewText(first?.body ?? "")}\n${resolve(
         msg`${plural(
           { count: thread.commentCount ?? thread.comments.length },
           {
