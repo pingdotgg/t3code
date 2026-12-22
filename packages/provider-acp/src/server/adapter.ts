@@ -7829,17 +7829,17 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             });
           });
 
-        const offerContinuation = Effect.fnUntraced(function* (
+        const offerContinuationRun = Effect.fnUntraced(function* (
           sessionId: string,
           source: "worker" | "provider" = "provider",
         ) {
           if (continuationRequests === undefined) {
-            return { offered: false, waitingTurn: null } as const;
+            return false;
           }
           const pending = yield* continuationPermit.withPermit(
             Effect.gen(function* () {
-              if (yield* Ref.get(continuationClosed)) return { kind: "none" as const };
-              if (yield* Ref.get(stoppedRunQuarantine)) return { kind: "none" as const };
+              if (yield* Ref.get(continuationClosed)) return Option.none();
+              if (yield* Ref.get(stoppedRunQuarantine)) return Option.none();
               if (yield* Ref.get(continuationRequested)) {
                 // This completion piggybacks on the already-offered wake, so attach its ids to it.
                 const unassigned = yield* Ref.getAndSet(
@@ -7852,10 +7852,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     (current) => new Set([...current, ...unassigned]),
                   );
                 }
-                return { kind: "piggyback" as const, waitingTurn: turnAttached };
+                return Option.none();
               }
               const route = yield* Ref.get(lastTurnRoute);
-              if (route === null) return { kind: "none" as const };
+              if (route === null) return Option.none();
               const claimed = yield* Ref.getAndSet(unassignedEndedDetachedAwaitedIds, new Set());
               yield* Ref.set(activeContinuationEndedAwaitedIds, claimed);
               yield* Ref.set(continuationRequested, source);
@@ -7867,20 +7867,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 reports,
                 { reports, offered: new Set(reports.keys()) },
               ]);
-              return {
-                kind: "offer" as const,
-                route,
-                generation,
-                reports,
-                waitingTurn: turnAttached,
-              };
+              return Option.some({ route, generation, reports });
             }),
           );
-          if (pending.kind === "none") return { offered: false, waitingTurn: null } as const;
-          if (pending.kind === "piggyback") {
-            return { offered: false, waitingTurn: pending.waitingTurn } as const;
-          }
-          const { route, generation, reports, waitingTurn } = pending;
+          if (Option.isNone(pending)) return false;
+          const { route, generation, reports } = pending.value;
           const notification = backgroundWorkNotification([...reports.values()]);
           yield* Effect.logInfo("orchestration-v2.acp-wake-turn-detected", {
             driver,
@@ -7937,13 +7928,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 }),
               ),
           });
-          return { offered: true, waitingTurn } as const;
+          return true;
         });
-
-        const offerContinuationRun = (
-          sessionId: string,
-          source: "worker" | "provider" = "provider",
-        ) => Effect.map(offerContinuation(sessionId, source), ({ offered }) => offered);
 
         const applyLateBackgroundMutation = Effect.fnUntraced(function* (
           sessionId: string,
@@ -8372,9 +8358,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId === null) return false;
-                const { waitingTurn } = yield* offerContinuation(sessionId);
-                return waitingTurn ?? false;
+                // Clearing the offered wake replaces turnAttached, so take the waiter first.
+                const attached = turnAttached;
+                if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                return attached;
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;

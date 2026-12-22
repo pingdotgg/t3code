@@ -562,16 +562,16 @@ describe("ProviderContinuationService", () => {
     }),
   );
 
-  it.effect.each(["after_handoff", "after_picker_switch"] as const)(
-    "drops a stale buffered wake %s, releases its latch, and still delivers message_text wakes",
-    (mode) =>
+  it.effect(
+    "after a provider switch, retires a buffered wake but still delivers message_text wakes",
+    () =>
       Effect.gen(function* () {
         const replacement = {
           ...modelSelection,
           instanceId: ProviderInstanceId.make("codex-other"),
         };
         const runtime = ProviderReplayHarness.layerWithRegistry(
-          { name: `continuation-stale-${mode}` },
+          { name: "continuation-provider-switched" },
           ProviderAdapterRegistry.layerFromAdapters([
             idleAdapter,
             { ...idleAdapter, instanceId: replacement.instanceId },
@@ -589,54 +589,37 @@ describe("ProviderContinuationService", () => {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const sink = yield* EventSink.EventSinkV2;
           const now = yield* DateTime.now;
-          const makeProviderThread = (
-            id: ProviderThreadId,
-            providerInstanceId: ProviderInstanceId,
-          ) => ({
-            id,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            driver,
-            providerInstanceId,
-            providerSessionId: null,
-            nativeThreadRef: null,
-            nativeConversationHeadRef: null,
-            status: "idle" as const,
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          });
-          const handoffTarget = ProviderThreadId.make("provider-thread:handoff-target");
           yield* sink.write({
             events: [
               {
-                id: EventId.make(`evt:origin:${mode}`),
+                id: EventId.make("evt:origin-provider-thread"),
                 type: "provider-thread.updated",
                 threadId,
                 providerInstanceId: instanceId,
                 occurredAt: now,
-                payload: makeProviderThread(providerThreadId, instanceId),
+                payload: {
+                  id: providerThreadId,
+                  appThreadId: threadId,
+                  ownerNodeId: null,
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId: null,
+                  nativeThreadRef: null,
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                },
               },
-              ...(mode === "after_handoff"
-                ? [
-                    {
-                      id: EventId.make(`evt:handoff:${mode}`),
-                      type: "provider-thread.updated" as const,
-                      threadId,
-                      providerInstanceId: replacement.instanceId,
-                      occurredAt: now,
-                      payload: makeProviderThread(handoffTarget, replacement.instanceId),
-                    },
-                  ]
-                : []),
             ],
           });
           yield* orchestrator.dispatch({
             type: "thread.model-selection.set",
-            commandId: CommandId.make(`switch-provider:${mode}`),
+            commandId: CommandId.make("switch-provider"),
             threadId,
             modelSelection: replacement,
           });

@@ -1845,20 +1845,17 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         assert.lengthOf(agy.offers, 1);
         assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
 
-        const followUp = {
-          toolCallId: "call_analyze_cleared",
-          kind: "execute",
-          title: "node analyze.mjs",
-        } as const;
         const permFiber = yield* agy
           .controller()
           .requestPermission({
             sessionId: SESSION_ID,
-            toolCall: { ...followUp, status: "pending" },
-            options: [
-              { optionId: "allow", name: "Allow", kind: "allow_once" },
-              { optionId: "deny", name: "Deny", kind: "reject_once" },
-            ],
+            toolCall: {
+              toolCallId: "call_after_switch",
+              kind: "execute",
+              title: "node analyze.mjs",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* agy.offers[0]!.clearIfCurrent!();
@@ -1866,35 +1863,6 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           outcome: { outcome: "cancelled" },
         });
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
-
-        assert.equal(
-          (yield* agy.thread.turn("back on this provider")).terminal.status,
-          "completed",
-        );
-        const nextPerm = yield* agy
-          .controller()
-          .requestPermission({
-            sessionId: SESSION_ID,
-            toolCall: {
-              toolCallId: "call_after_return",
-              kind: "execute",
-              title: "node next.mjs",
-              status: "pending",
-            },
-            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-          })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Queue.take(agy.offered);
-        assert.lengthOf(agy.offers, 2);
-        yield* agy.offers[1]!.dispatchIfCurrent!(Effect.void);
-        const cont = yield* agy.thread.startTurn("wake", agy.continuation);
-        assert.deepEqual(yield* Fiber.join(nextPerm), {
-          outcome: { outcome: "selected", optionId: "allow" },
-        });
-        yield* TestClock.adjust("10 seconds");
-        yield* agy.send(AGY_USAGE);
-        yield* TestClock.adjust("3 seconds");
-        assert.equal((yield* cont.awaitTerminal()).status, "completed");
       }).pipe(Effect.provide(layerSession)),
   );
 

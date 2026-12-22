@@ -2,6 +2,7 @@ import {
   CommandId,
   type MessageId,
   type OrchestrationV2ThreadProjection,
+  type ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -77,11 +78,13 @@ export const layer = Layer.effectDiscard(
         return [Math.min(100 * 2 ** Math.min(attempt, 6), 5_000), updated] as const;
       });
 
-    // Cancelling or stopping a queued continuation ends it unstarted; only the request can release the adapter's wake latch.
-    const releaseIfNeverStarted = Effect.fn("ProviderContinuationService.releaseIfNeverStarted")(
+    // A continuation cancelled while queued, or run by another provider after a switch, never reaches
+    // the adapter that buffered the wake; only the request can release that adapter's wake latch.
+    const releaseIfNeverReached = Effect.fn("ProviderContinuationService.releaseIfNeverReached")(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
         messageId: MessageId,
+        bufferedOnInstanceId: ProviderInstanceId | undefined,
         dispatched: Orchestrator.OrchestratorV2DispatchResult,
       ) {
         const onRunEndedWithoutStarting = request.onRunEndedWithoutStarting;
@@ -91,10 +94,7 @@ export const layer = Layer.effectDiscard(
             ? [event.payload.id]
             : [],
         )[0];
-        if (runId === undefined) {
-          yield* onRunEndedWithoutStarting();
-          return;
-        }
+        if (runId === undefined) return;
         yield* threads
           .streamStoredEventsFrom({
             threadId: request.threadId,
@@ -113,9 +113,8 @@ export const layer = Layer.effectDiscard(
               Option.isSome(ended) &&
               ended.value.event.type === "run.updated" &&
               (ended.value.event.payload.startedAt === null ||
-                (request.delivery !== "message_text" &&
-                  ended.value.event.payload.providerThreadId !== null &&
-                  ended.value.event.payload.providerThreadId !== request.providerThreadId))
+                (bufferedOnInstanceId !== undefined &&
+                  ended.value.event.payload.providerInstanceId !== bufferedOnInstanceId))
                 ? onRunEndedWithoutStarting()
                 : Effect.void,
             ),
@@ -266,33 +265,28 @@ export const layer = Layer.effectDiscard(
                         { discard: true },
                       ),
                     ),
-                    Effect.andThen(
-                      request.clearIfCurrent !== undefined
-                        ? request.clearIfCurrent()
-                        : request.dispatchIfCurrent !== undefined
-                          ? request.dispatchIfCurrent(Effect.void)
-                          : Effect.void,
-                    ),
+                    Effect.andThen(retireWake(request)),
                   ),
               }),
             );
           yield* clearRetryAttempt(retryKey);
           return;
         }
-        const originProviderThread = projection.providerThreads.find(
-          (candidate) => candidate.id === request.providerThreadId,
-        );
-        const staleBufferedWake =
-          request.delivery !== "message_text" &&
-          ((projection.thread.activeProviderThreadId !== null &&
-            projection.thread.activeProviderThreadId !== request.providerThreadId) ||
-            (originProviderThread !== undefined &&
-              originProviderThread.providerInstanceId !== projection.thread.providerInstanceId));
-        if (staleBufferedWake) {
+        // Buffered output lives in the session that offered the wake; another provider would run it empty.
+        // activeProviderThreadId can't tell: any late update from the old provider moves it back.
+        const bufferedOnInstanceId =
+          request.delivery === "message_text"
+            ? undefined
+            : projection.providerThreads.find(
+                (candidate) => candidate.id === request.providerThreadId,
+              )?.providerInstanceId;
+        if (
+          bufferedOnInstanceId !== undefined &&
+          bufferedOnInstanceId !== projection.thread.providerInstanceId
+        ) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.provider-switched", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
-            activeProviderThreadId: projection.thread.activeProviderThreadId,
             providerInstanceId: projection.thread.providerInstanceId,
           });
           yield* retireWake(request);
@@ -323,7 +317,11 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));
+          .pipe(
+            Effect.tap((dispatched) =>
+              releaseIfNeverReached(request, messageId, bufferedOnInstanceId, dispatched),
+            ),
+          );
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
