@@ -10153,6 +10153,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: true,
+          turnRuntimeMode: (providerTurnId) =>
+            Ref.get(activeTurns).pipe(
+              Effect.map(
+                (turns) =>
+                  Array.from(turns.values()).find((turn) => turn.providerTurnId === providerTurnId)
+                    ?.input.runtimePolicy.runtimeMode,
+              ),
+            ),
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
           startTurn: (turnInput) => {

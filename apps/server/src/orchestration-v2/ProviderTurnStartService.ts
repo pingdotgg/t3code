@@ -1865,7 +1865,12 @@ export const layer: Layer.Layer<
         !projection.attempts.some(
           (candidate) => candidate.runId === followUp.id && candidate.reason === "steering_restart",
         );
-      const promptMessage = withMessageReferences(providerMessage, session, opensConversation);
+      const promptMessage = withMessageReferences(
+        providerMessage,
+        session,
+        opensConversation,
+        resolvedRuntimePolicy.runtimeMode,
+      );
       // Keep the item ID in the handoff so the next turn knows the retry delivered it.
       const historyWithPromptReference = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
         promptMessage.text === providerMessage.text
@@ -1881,6 +1886,7 @@ export const layer: Layer.Layer<
         providerMessage: promptMessage,
         manualResume,
         session,
+        runtimeMode: resolvedRuntimePolicy.runtimeMode,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =

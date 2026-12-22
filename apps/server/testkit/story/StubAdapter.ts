@@ -9,6 +9,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -147,6 +148,7 @@ export const make = (input: {
         updatedAt: at,
       });
 
+      const turnRuntimeModes = new Map<ProviderTurnId, RuntimeMode>();
       const rememberTurn = (
         turn:
           | ProviderAdapter.ProviderAdapterTurnInput
@@ -154,6 +156,10 @@ export const make = (input: {
         startedAt: DateTime.Utc,
       ) => {
         const replaced = turns.get(turn.threadId);
+        turnRuntimeModes.set(
+          ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+          turn.runtimePolicy.runtimeMode,
+        );
         turns.set(turn.threadId, {
           threadId: turn.threadId,
           instanceId,
@@ -191,6 +197,7 @@ export const make = (input: {
           lastError: null,
         },
         prefersMessageReferences: input.config.prefersMessageReferences === true,
+        turnRuntimeMode: (turnId) => Effect.sync(() => turnRuntimeModes.get(turnId)),
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
         ...(input.config.backgroundTasksEndWithProcess === true

@@ -988,6 +988,10 @@ export interface ProviderAdapterSessionRuntime {
    * scheduled prompts arrive as references the agent reads with a tool.
    */
   readonly prefersMessageReferences?: boolean;
+  /** The mode an open turn started in, which a later change to the thread's mode leaves alone. */
+  readonly turnRuntimeMode?: (
+    providerTurnId: ProviderTurnId,
+  ) => Effect.Effect<RuntimeMode | undefined>;
   /** Whether the running provider can confirm which restart prompt it recorded. */
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
