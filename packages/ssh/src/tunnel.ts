@@ -2335,23 +2335,21 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       target: input.resolvedTarget,
       operation: (authOptions) => startTunnelAttempt(null, authOptions),
     });
-    // Reuse an already-live ControlMaster before attempting a fresh direct login, which avoids
-    // redundant second-factor prompts and hardware-key stalls. Fall back to a direct tunnel if
-    // the mux client fails to establish the forward.
+    // The user's signed-in ControlMaster has already answered any second factor or hardware key, so
+    // it goes before a fresh login. It can still refuse the forward, or accept it and carry no
+    // traffic, where a fresh login works.
     const liveControlPath = yield* findLiveControlPath(input.resolvedTarget);
+    const fallBackToDirectTunnel = (cause: SshCommandError | SshReadinessError) =>
+      Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
+        ...sshTargetLogFields(input.resolvedTarget),
+        cause,
+      }).pipe(Effect.andThen(startDirectTunnel));
     const tunnelEntry = yield* liveControlPath === null
       ? startDirectTunnel
-      : startTunnelAttempt(liveControlPath, {
-          batchMode: "yes",
-          interactiveAuth: false,
-        }).pipe(
+      : startTunnelAttempt(liveControlPath, { batchMode: "yes", interactiveAuth: false }).pipe(
           Effect.catchTags({
-            SshCommandError: (cause) =>
-              Effect.logWarning("ssh.tunnel.controlMaster.fallback", {
-                ...sshTargetLogFields(input.resolvedTarget),
-                controlPath: liveControlPath,
-                cause,
-              }).pipe(Effect.andThen(startDirectTunnel)),
+            SshCommandError: fallBackToDirectTunnel,
+            SshReadinessError: fallBackToDirectTunnel,
           }),
         );
     tunnels.set(input.key, tunnelEntry);
