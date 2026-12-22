@@ -145,6 +145,13 @@ export function useUnloadedAssetUrl(url: string | null) {
   };
 }
 
+/**
+ * The URL for a page's nth try. Android's web views share one download per URL, so a new try of the
+ * same URL would hang on a download that is stuck. The server ignores the query.
+ */
+export const pageAttemptUrl = (url: string, attempt: number) =>
+  attempt === 0 ? url : `${url}?attempt=${attempt}`;
+
 /** Runs `onSession` each time the environment has connected again. */
 export function useNewSession(environmentId: EnvironmentId, onSession: () => void) {
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);

@@ -1,9 +1,10 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useUnloadedAssetUrl } from "../../state/assets.ts";
+import { pageAttemptUrl, useNewSession, useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -11,12 +12,23 @@ import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's WorkspaceFileWebPreview: an HTML file rendered from its signed URL. */
-export function HtmlFilePreview(props: { readonly url: string | null }) {
+export function HtmlFilePreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly url: string | null;
+}) {
   const file = useUnloadedAssetUrl(props.url);
-  return <HtmlPage key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+  return (
+    <HtmlPage
+      key={file.url}
+      environmentId={props.environmentId}
+      url={file.url}
+      onLoaded={file.setLoaded}
+    />
+  );
 }
 
 function HtmlPage(props: {
+  readonly environmentId: EnvironmentId;
   readonly url: string | null;
   readonly onLoaded: (loaded: boolean) => void;
 }) {
@@ -43,6 +55,13 @@ function HtmlPage(props: {
     reload();
   };
 
+  // An attachment keeps its URL for a while, so a new one does not always follow a reconnect.
+  useNewSession(props.environmentId, () => {
+    if (!loading && !failed) return;
+    retried.current = false;
+    reload();
+  });
+
   if (failed) {
     return (
       <View layout={{ alignItems: "center", gap: 16 }}>
@@ -68,7 +87,7 @@ function HtmlPage(props: {
       {url === null ? null : (
         <WebView
           key={generation}
-          source={{ url }}
+          source={{ url: pageAttemptUrl(url, generation) }}
           opensLinksExternally
           onLoadEnd={() => {
             // Android ends a load that failed as well.

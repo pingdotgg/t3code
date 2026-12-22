@@ -15,7 +15,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { refreshAssetUrl, useAssetUrlState, useNewSession } from "../../state/assets.ts";
+import {
+  pageAttemptUrl,
+  refreshAssetUrl,
+  useAssetUrlState,
+  useNewSession,
+} from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -33,6 +38,11 @@ const OVERFLOW_MESSAGE_TYPE = "t3-html-render-overflow";
 // apps/mobile's HtmlRenderWebView: an inline frame reports whether its page overflows, and only
 // then takes scroll gestures from the timeline.
 const OVERFLOW_SCRIPT = `(function(){var last;function report(){var d=document.documentElement,b=document.body;var x=Math.max(d.scrollWidth,b?b.scrollWidth:0)>window.innerWidth+1,y=Math.max(d.scrollHeight,b?b.scrollHeight:0)>window.innerHeight+1,o=x+","+y;if(o===last)return;last=o;window.ReactNativeWebView.postMessage(JSON.stringify({type:${JSON.stringify(OVERFLOW_MESSAGE_TYPE)},x:x,y:y}));}report();if(window.ResizeObserver){var r=new ResizeObserver(report);r.observe(document.documentElement);if(document.body)r.observe(document.body);}window.addEventListener("resize",report);})();true;`;
+
+// Android also ends a load when the page changes its own address, which every render does at its
+// start. Only the page's own load event tells that all of it is there.
+const LOADED_MESSAGE = "t3-html-render-loaded";
+const LOADED_SCRIPT = `(function(){function done(){window.ReactNativeWebView.postMessage(${JSON.stringify(LOADED_MESSAGE)});}if(document.readyState==="complete")done();else window.addEventListener("load",done,{once:true});})();`;
 
 type Overflow = { readonly x: boolean; readonly y: boolean };
 
@@ -117,7 +127,7 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        injectedScript={props.nested ? LOADED_SCRIPT + OVERFLOW_SCRIPT : LOADED_SCRIPT}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -126,13 +136,13 @@ function HtmlRenderFrame(props: {
         }}
         onLoadEnd={() => {
           setLoaded(true);
-          props.onLoad();
           shownTheme.current = theme;
           if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
         }}
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
+          if (data === LOADED_MESSAGE) return props.onLoad();
           const next = props.nested ? readOverflowMessage(data) : null;
           if (next !== null) setOverflow(next);
         }}
@@ -188,7 +198,7 @@ function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource
     }
   };
   return {
-    uri: failed ? null : uri,
+    uri: failed || uri === null ? null : pageAttemptUrl(uri, attempt),
     key: `${uri}:${attempt}`,
     failed: failed || (uri === null && asset._tag === "Failure"),
     handleLoad: () => {
