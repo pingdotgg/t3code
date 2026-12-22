@@ -146,6 +146,14 @@ export function assistantCitationsToPlainText(prompt: string): string {
   });
 }
 
+// agy runs a slash command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND =
+  /(?<=^|[\s(`"'[{])\/(?=[A-Za-z][A-Za-z0-9_-]*(?:$|[\s)`"'\]},;:!?]|\.(?![A-Za-z0-9_])))/gu;
+
+function quoteSlashCommands(text: string): string {
+  return text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+}
+
 export function expandAssistantCitationsForProvider(prompt: string): string {
   const matches = collectAssistantCitations(prompt);
   if (matches.length === 0) return prompt;
@@ -158,7 +166,15 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     if (!id) {
       id = `assistant-quote-${citations.length + 1}`;
       idsBySource.set(match.source, id);
-      citations.push({ id, citation: match.citation });
+      citations.push({
+        id,
+        citation: {
+          ...match.citation,
+          text: quoteSlashCommands(match.citation.text),
+          prefix: quoteSlashCommands(match.citation.prefix),
+          suffix: quoteSlashCommands(match.citation.suffix),
+        },
+      });
     }
     text += `${prompt.slice(cursor, match.start)}[${id}]`;
     cursor = match.end;
