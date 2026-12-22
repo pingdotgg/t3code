@@ -1,4 +1,5 @@
 import {
+  VOICE_INPUT_TAIL_MS,
   VoiceTranscriptionError,
   type PreparedVoiceTranscription,
   type VoiceRecorder,
@@ -136,7 +137,10 @@ export function createBrowserPcmCapture(
         audioContext = context;
         await context.audioWorklet.addModule(workletUrl);
         captureSignal.throwIfAborted();
-        const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
+        const node = new AudioWorkletNode(context, "t3-pcm-capture", {
+          channelCount: 1,
+          processorOptions: { tailSeconds: VOICE_INPUT_TAIL_MS / 1_000 },
+        });
         worklet = node;
         node.port.onmessage = ({
           data,

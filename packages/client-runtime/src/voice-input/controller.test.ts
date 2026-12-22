@@ -150,6 +150,34 @@ describe("environment voice input", () => {
     await next.controller.stop();
   });
 
+  it("shows the recording until the microphone's late sound is in, and cancels without waiting", async () => {
+    vi.useFakeTimers();
+    try {
+      const stopping = deferred<undefined>();
+      const harness = createHarness({ inputTailMillis: 400 });
+      harness.recorder.stop.mockReturnValueOnce(stopping.promise);
+      await harness.controller.start();
+      const stopped = harness.controller.stop();
+      await vi.advanceTimersByTimeAsync(399);
+      expect(harness.recorder.stop).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(harness.recorder.stop).toHaveBeenCalledOnce();
+      expect(harness.controller.currentState.phase).toBe("recording");
+      stopping.resolve(undefined);
+      await stopped;
+      expect(harness.commits).toHaveLength(1);
+
+      await harness.controller.start();
+      const cancelled = harness.controller.stop();
+      harness.controller.cancel();
+      await cancelled;
+      expect(harness.controller.currentState.phase).toBe("idle");
+      expect(harness.commits).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retries failed batch audio without recording again, then deletes it", async () => {
     const transcribe = vi
       .fn<PreparedVoiceTranscription["transcribe"]>()

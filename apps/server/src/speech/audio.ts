@@ -27,6 +27,7 @@ export function createSpeechAudio(config: {
   let streamAt = 0;
   let inSpeech = false;
   let onsetCount = 0;
+  let unconfirmed = -Infinity;
   let hangover = 0;
 
   const emptyPcm = new Float32Array(0);
@@ -128,6 +129,7 @@ export function createSpeechAudio(config: {
         keep.push(false);
         const voiced = probability > 0.3;
         if (!inSpeech && voiced) {
+          unconfirmed = i;
           if (++onsetCount >= onset) {
             inSpeech = true;
             hangover = tail;
@@ -150,8 +152,9 @@ export function createSpeechAudio(config: {
     samples: () => length,
     take(final = false): Float32Array[] {
       const samples = Math.min(length, probs.length * frame);
-      // Preserve a very short utterance or syllable stopped before onset confirms.
-      if (final && onsetCount > 0)
+      // Preserve a very short utterance or syllable stopped before onset confirms. The last frame
+      // is padded with silence, so a quiet one does not refute the voiced frame before it.
+      if (final && unconfirmed >= probs.length - 2)
         for (let i = Math.max(0, probs.length - 1 - prefill); i < probs.length; i++) keep[i] = true;
       if (config.nativeStreaming) {
         const output = read(streamAt, samples);

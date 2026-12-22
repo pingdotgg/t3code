@@ -35,6 +35,12 @@ function isMicrophoneNotFoundError(error: unknown): boolean {
   );
 }
 
+/**
+ * How long a recording keeps listening after Stop. A microphone delivers sound late, by a delay
+ * no client can read (wireless inputs reach a few hundred ms), so stopping at once drops the last word.
+ */
+export const VOICE_INPUT_TAIL_MS = 400;
+
 export type VoiceInputPhase =
   | "idle"
   | "preparing"
@@ -115,6 +121,8 @@ export type VoiceRecordingHandler = (
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  /** Waited before `recorder.stop`, for a recorder that stops at once. Cancelling does not wait. */
+  readonly inputTailMillis?: number;
   readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
@@ -402,6 +410,7 @@ export class VoiceInputController {
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
   private finishing = false;
+  private endInputTail: (() => void) | null = null;
   private retryRecording: {
     uri: string;
     ownerKey: string;
@@ -595,7 +604,7 @@ export class VoiceInputController {
       this.setFailure(failure, "retry");
       return;
     }
-    if (this.state.phase !== "recording") return;
+    if (this.state.phase !== "recording" || this.finishing) return;
     this.rememberRecordingUri(completedUri);
     this.recordingUri = completedUri ?? this.recordingUri;
     return this.discardRecording(failure);
@@ -610,7 +619,7 @@ export class VoiceInputController {
   }
 
   handleRecorderStatus(status: VoiceRecorderStatus): Promise<void> | void {
-    if (this.state.phase !== "recording") return;
+    if (this.state.phase !== "recording" || this.finishing) return;
     if (status.url && this.recordingUri && status.url !== this.recordingUri) return;
     if (status.hasError) {
       return this.interruptRecording(
@@ -655,18 +664,33 @@ export class VoiceInputController {
       return;
     this.finishing = true;
     const operationToken = this.operationToken;
-    this.setState({ phase: "transcribing", error: null, errorAction: null });
 
     let pendingRelease: Promise<void> | undefined;
     try {
       let durationMillis: number | undefined;
-      if (this.recordingHandler && !alreadyStopped) {
-        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
-        try {
-          durationMillis = this.dependencies.recordingDurationMillis?.();
-        } catch {}
+      if (!alreadyStopped) {
+        const inputTailMillis = this.dependencies.inputTailMillis;
+        if (inputTailMillis) {
+          const tail = Promise.withResolvers<void>();
+          this.endInputTail = tail.resolve;
+          // oxlint-disable-next-line effecttsgo/global-timers -- Clients call the controller outside an Effect runtime.
+          const timer = setTimeout(tail.resolve, inputTailMillis);
+          await tail.promise;
+          clearTimeout(timer);
+          this.endInputTail = null;
+          if (!this.isCurrent(operationToken)) return;
+        }
+        if (this.recordingHandler) {
+          // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+          try {
+            durationMillis = this.dependencies.recordingDurationMillis?.();
+          } catch {}
+        }
+        await this.dependencies.recorder.stop();
       }
-      if (!alreadyStopped) await this.dependencies.recorder.stop();
+      // The recorder listens until `stop` settles, so the recording state stays visible until then.
+      if (this.isCurrent(operationToken))
+        this.setState({ phase: "transcribing", error: null, errorAction: null });
       if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
       else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
@@ -871,6 +895,7 @@ export class VoiceInputController {
 
   private invalidateOperation(): void {
     this.operationToken += 1;
+    this.endInputTail?.();
     if (this.sessionToken) this.sessionToken.abandoned = true;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();

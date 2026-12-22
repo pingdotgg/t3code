@@ -1,6 +1,7 @@
 import { PcmResampler } from "./pcmResampler";
 
 declare const sampleRate: number;
+declare const currentTime: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
 }
@@ -14,6 +15,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private length = 0;
   private recording = false;
   private flushed = false;
+  private stopAt: number | undefined;
   private levelSamples = 0;
   private levelEnergy = 0;
   private level = 0;
@@ -23,23 +25,32 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     this.append(pcm, count);
   };
 
-  constructor(options?: { readonly processorOptions?: { readonly meterOnly?: boolean } }) {
+  constructor(options?: {
+    readonly processorOptions?: { readonly meterOnly?: boolean; readonly tailSeconds?: number };
+  }) {
     super();
     this.meterOnly = options?.processorOptions?.meterOnly === true;
+    const tailSeconds = options?.processorOptions?.tailSeconds ?? 0;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
-      if (data === "stop") {
-        this.recording = false;
-        if (!this.meterOnly && !this.flushed) {
-          const tail = this.resampler.flush();
-          if (tail.length > 0) this.append(tail, tail.length);
-        }
-        this.flushed = true;
-        if (this.length) this.publish();
-        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
-        this.port.postMessage("stopped");
-      }
+      if (data !== "stop") return;
+      // Sound spoken before Stop is still on its way from the microphone, so keep listening.
+      if (this.recording && tailSeconds > 0) this.stopAt = currentTime + tailSeconds;
+      else this.stop();
     };
+  }
+
+  private stop() {
+    this.stopAt = undefined;
+    this.recording = false;
+    if (!this.meterOnly && !this.flushed) {
+      const tail = this.resampler.flush();
+      if (tail.length > 0) this.append(tail, tail.length);
+    }
+    this.flushed = true;
+    if (this.length) this.publish();
+    // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
+    this.port.postMessage("stopped");
   }
 
   private publish() {
@@ -61,6 +72,7 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   }
 
   process(inputs: Float32Array[][]): boolean {
+    if (this.stopAt !== undefined && currentTime >= this.stopAt) this.stop();
     if (!this.recording) return true;
     const channels = inputs[0];
     const firstChannel = channels?.[0];

@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  VOICE_INPUT_TAIL_MS,
   VoiceInputController,
   resolveVoiceInputState,
   VoiceTranscriptionError,
@@ -305,6 +306,7 @@ class GlobalVoiceSession {
     });
     this.controller = new VoiceInputController({
       recorder: this.recorder,
+      inputTailMillis: VOICE_INPUT_TAIL_MS,
       recordingDurationMillis: () => getNativeVoice().sampleRecording()?.durationMillis,
       canStart: () => canStartVoice(this.snapshot.rawAudio),
       getRecordingHandler: () => this.target?.recordingHandler ?? null,
