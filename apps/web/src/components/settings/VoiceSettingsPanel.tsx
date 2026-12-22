@@ -2002,6 +2002,7 @@ export function VoiceSettingsPanel() {
               <SettingsRow
                 {...setting("speech-streaming")}
                 title={gt`Streaming transcription`}
+                devicePreference
                 description={gt`Stream audio while recording for lower latency. Turn off to transcribe after stopping for highest accuracy.`}
                 control={
                   <Switch
