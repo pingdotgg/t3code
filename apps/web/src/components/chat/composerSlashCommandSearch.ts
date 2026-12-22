@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import {
   insertRankedSearchResult,
   normalizeSearchQuery,
@@ -41,11 +42,9 @@ function scoreSlashCommandItem(item: SlashSearchItem, query: string): number | n
   }
 
   const primaryValue =
-    item.type === "slash-command"
-      ? item.command.toLowerCase()
-      : item.command.name.normalize("NFC").toLowerCase();
-  const description = item.description.normalize("NFC").toLowerCase();
-  const commandQuery = query.normalize("NFC");
+    item.type === "slash-command" ? item.command.toLowerCase() : foldSearchText(item.command.name);
+  const description = foldSearchText(item.description);
+  const commandQuery = foldSearchText(query);
 
   const scores = [
     scoreQueryMatch({
