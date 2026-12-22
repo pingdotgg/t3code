@@ -825,12 +825,18 @@ function AgentMcpServerSection(props: {
           <ToolRow
             title={gt`Couldn't read your agents' configs`}
             detail={query.error}
-            actions={<RowAction label={gt`Try again`} onPress={() => query.refresh()} />}
+            trailing={<RowAction label={gt`Try again`} onPress={() => query.refresh()} />}
           />
         )}
         {/* Turning one back on needs only settings, not the configs being read. */}
         {unlisted.map((name) => (
-          <ToolRow key={`off:${name}`} title={name} dimmed separated actions={turnOnAction(name)} />
+          <ToolRow
+            key={`off:${name}`}
+            title={name}
+            dimmed
+            separated
+            trailing={turnOnAction(name)}
+          />
         ))}
       </SettingsSection>
     );
@@ -899,7 +905,7 @@ function AgentMcpServerSection(props: {
                     : undefined
             }
             separated={index > 0}
-            actions={
+            trailing={
               off ? (
                 turnOnAction(server.name)
               ) : added || server.transport === undefined ? undefined : (
@@ -920,7 +926,7 @@ function AgentMcpServerSection(props: {
           title={name}
           dimmed
           separated={servers.length + index > 0}
-          actions={turnOnAction(name)}
+          trailing={turnOnAction(name)}
         />
       ))}
     </SettingsSection>
@@ -962,6 +968,8 @@ function ToolRow(props: {
   readonly locked?: string | undefined;
   readonly dimmed?: boolean;
   readonly separated?: boolean;
+  /** A row's only action, beside its title; `actions` holds several, under the text. */
+  readonly trailing?: ReactNode;
   readonly actions?: ReactNode;
 }) {
   return (
@@ -981,6 +989,7 @@ function ToolRow(props: {
             {props.status}
           </Text>
         )}
+        {props.trailing == null ? null : <View className="-my-3 -mr-3">{props.trailing}</View>}
       </View>
       {props.detail === undefined ? null : (
         <Text

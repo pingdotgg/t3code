@@ -808,14 +808,14 @@ function AgentMcpServerSection(props: {
           <ToolRow
             title={m(msg("Couldn't read your agents' configs"))}
             detail={query.error}
-            actions={[
+            trailing={[
               <RowAction key="retry" label={m(msg("Try again"))} onPress={query.refresh} />,
             ]}
           />
         )}
         {/* Turning one back on needs only settings, not the configs being read. */}
         {unlisted.map((name) => (
-          <ToolRow key={`off:${name}`} title={name} dimmed actions={turnOnAction(name)} />
+          <ToolRow key={`off:${name}`} title={name} dimmed trailing={turnOnAction(name)} />
         ))}
       </GroupedSection>
     );
@@ -867,7 +867,7 @@ function AgentMcpServerSection(props: {
                         )
                       : undefined
               }
-              actions={
+              trailing={
                 off
                   ? turnOnAction(server.name)
                   : added || server.transport === undefined
@@ -889,7 +889,7 @@ function AgentMcpServerSection(props: {
           );
         }),
         ...unlisted.map((name) => (
-          <ToolRow key={`off:${name}`} title={name} dimmed actions={turnOnAction(name)} />
+          <ToolRow key={`off:${name}`} title={name} dimmed trailing={turnOnAction(name)} />
         )),
       ]}
     </GroupedSection>
@@ -922,6 +922,8 @@ function ToolRow(props: {
   readonly notes?: ReadonlyArray<string | undefined>;
   readonly status?: string | undefined;
   readonly dimmed?: boolean;
+  /** A row's only action, beside its title; `actions` holds several, under the text. */
+  readonly trailing?: ReactNode;
   readonly actions?: ReadonlyArray<ReactNode>;
 }) {
   const theme = useTheme();
@@ -941,6 +943,11 @@ function ToolRow(props: {
           <Text fontSize={14} color={theme.muted}>
             {props.status}
           </Text>
+        )}
+        {props.trailing == null ? null : (
+          <View layout={{ marginTop: -12, marginBottom: -12, marginRight: -12 }}>
+            {props.trailing}
+          </View>
         )}
       </View>
       {props.detail === undefined ? null : (
