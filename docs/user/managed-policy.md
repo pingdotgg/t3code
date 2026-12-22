@@ -66,6 +66,8 @@ Deploy a pointer once, then change the policy by replacing one file on a web ser
 
 T3 Code downloads the policy every time it starts. If it cannot download or use it, it applies the last copy that worked. With no such copy, it starts **without restrictions** and logs a warning. To refuse to start instead, add `"required": true` to `remote`.
 
+Set `required` when the policy is a security control: the saved copy is in the user's home folder, so without it a user who deletes the copy and blocks the URL starts unrestricted. T3 Code also accepts any earlier policy you signed for the same URL. To retire one, sign with a new key and remove the old key from the pointer.
+
 To change the signing key, deploy both public keys in `publicKeys`, publish a policy signed with the new key, then remove the old one. Versions without remote policy support refuse to start with a pointer, so update T3 Code first.
 
 ## Check what the server loaded
