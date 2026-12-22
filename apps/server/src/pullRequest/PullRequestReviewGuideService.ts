@@ -45,6 +45,20 @@ import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestRevie
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
 
+/** Follows first parents from `baseTip` past every commit in `revList`, the ones containing the head. */
+const commitBeforeLanding = (revList: string, baseTip: string) => {
+  const firstParents = new Map<string, string | undefined>();
+  for (const line of revList.split("\n")) {
+    const [commit, firstParent] = line.split(" ");
+    if (commit) firstParents.set(commit, firstParent);
+  }
+  let commit = baseTip;
+  for (let parent = firstParents.get(commit); parent; parent = firstParents.get(commit)) {
+    commit = parent;
+  }
+  return commit;
+};
+
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
   {
@@ -364,19 +378,10 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.map((result) => result.stdout.trim()));
     const mergeBase = yield* mergeBaseWith(baseTip.commitSha);
-    const mergeCommit = detail.mergeCommitSha?.toLowerCase() ?? "";
-    const isAncestor = (ancestor: string, descendant: string) =>
-      git.execute({
-        operation: "PullRequestReviewGuideService.isAncestor",
-        cwd: path,
-        args: ["merge-base", "--is-ancestor", ancestor, descendant],
-      });
-    // A PR landed with a merge commit is an ancestor of the base branch, so its merge base is HEAD.
+    // A head landed by a merge commit is in the base branch, so its merge base is itself. Measure
+    // from the base branch's last commit without it; a shallow clone may not have that history.
     const baseCommit =
-      mergeBase === resolvedHead.commitSha &&
-      detail.state === "merged" &&
-      COMMIT_HASH_PATTERN.test(mergeCommit) &&
-      !mergeBase.startsWith(mergeCommit)
+      detail.state === "merged" && mergeBase === resolvedHead.commitSha
         ? yield* git
             .execute({
               operation: "PullRequestReviewGuideService.isShallowRepository",
@@ -385,13 +390,16 @@ const make = Effect.gen(function* () {
             })
             .pipe(
               Effect.filterOrFail((result) => result.stdout.trim() === "false"),
-              Effect.andThen(git.resolveCommit({ cwd: path, revision: mergeCommit })),
-              Effect.filterOrFail(({ commitSha }) => commitSha.startsWith(mergeCommit)),
-              Effect.flatMap(({ commitSha }) =>
-                isAncestor("HEAD", commitSha).pipe(
-                  Effect.andThen(isAncestor(commitSha, baseTip.commitSha)),
-                  Effect.andThen(mergeBaseWith(`${commitSha}^1`)),
-                ),
+              Effect.andThen(
+                git.execute({
+                  operation: "PullRequestReviewGuideService.commitsSinceHead",
+                  cwd: path,
+                  args: ["rev-list", "--parents", "--ancestry-path", `HEAD..${baseTip.commitSha}`],
+                  maxOutputBytes: 64 * 1024 * 1024,
+                }),
+              ),
+              Effect.flatMap(({ stdout }) =>
+                mergeBaseWith(commitBeforeLanding(stdout, baseTip.commitSha)),
               ),
               Effect.orElseSucceed(() => mergeBase),
             )

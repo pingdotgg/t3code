@@ -579,25 +579,26 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect("measures a pull request landed with a merge commit from before the merge", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const { remote } = repositories;
-      yield* git(remote, ["checkout", "--quiet", "stack-base"]);
-      yield* git(remote, ["merge", "--quiet", "--no-ff", "-m", "Merge feature", "feature"]);
-      const mergeCommitSha = yield* git(remote, ["rev-parse", "HEAD"]);
-      const stored = yield* Deferred.make<void>();
-      const service = yield* makeService({
-        ...repositories,
-        stored,
-        detail: { state: "merged", mergedAt: "2026-07-03T00:00:00Z", mergeCommitSha },
-        generate: () => Effect.succeed({ stops: [] }),
-      });
-      const runs = yield* watchRuns;
-      yield* runs.generate(service, reference);
-      const result = yield* runs.settled(service, reference);
-      assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
-      assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
-    }),
+  it.effect.each(["feature", "upper"] as const)(
+    "measures a pull request landed by merging %s from before the merge",
+    (branch) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const { remote } = repositories;
+        yield* git(remote, ["checkout", "--quiet", "stack-base"]);
+        yield* git(remote, ["merge", "--quiet", "--no-ff", "-m", "Land it", branch]);
+        const stored = yield* Deferred.make<void>();
+        const service = yield* makeService({
+          ...repositories,
+          stored,
+          detail: { state: "merged", mergedAt: "2026-07-03T00:00:00Z" },
+          generate: () => Effect.succeed({ stops: [] }),
+        });
+        const runs = yield* watchRuns;
+        yield* runs.generate(service, reference);
+        const result = yield* runs.settled(service, reference);
+        assert.notStrictEqual(result.run?._tag, "Failed", JSON.stringify(result.run));
+        assert.deepStrictEqual(result.guide?.stops[0]?.files, [{ path: "feature.txt" }]);
+      }),
   );
 });
