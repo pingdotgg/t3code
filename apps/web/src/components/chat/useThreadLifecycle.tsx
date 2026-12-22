@@ -1,4 +1,5 @@
 import { type M, msg, useGT, useMessages } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -63,6 +64,9 @@ import { popOutThread, useReturnToMainWindow } from "../../threadPopoutActions";
 import { threadPopoutsSupported } from "../../threadPopoutStore";
 import { composerDraftHasUserContent, useComposerDraftStore } from "../../composerDraftStore";
 import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
+import { readLinkedThreadOpen } from "../../state/linkedThreadView";
+import { threadTitlesRead } from "../../state/orchestration";
+import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { useChildThreadInputs, readThreadShell, waitForThreadShell } from "../../state/entities";
@@ -206,6 +210,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   } = input;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const router = useRouter();
@@ -497,8 +502,10 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   };
   const handleStopBackgroundWorkStable = useStableCallback(handleStopBackgroundWork);
   const openRelatedThreadGenerationRef = useRef(0);
+  const readThreadTitles = useAtomCommand(threadTitlesRead, { reportFailure: false });
   // A task delegated to a linked environment opens there; the default is this thread's own.
-  // `intent` comes from the rows that open a subagent, and says the thread is one.
+  // `intent` comes from the rows that open a subagent, and says the thread is one. Without it the
+  // link leads to any thread, such as where a message came from, which may be out of reach or gone.
   const onOpenRelatedThread = async (
     threadId: ThreadId,
     threadEnvironmentId: EnvironmentId = environmentId,
@@ -506,21 +513,32 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
   ) => {
     const generation = ++openRelatedThreadGenerationRef.current;
     const threadRef = scopeThreadRef(threadEnvironmentId, threadId);
+    const location = router.latestLocation;
+    const superseded = () =>
+      generation !== openRelatedThreadGenerationRef.current ||
+      currentRouteThreadKeyRef.current !== routeThreadKey ||
+      router.latestLocation !== location;
+    if (intent === undefined) {
+      const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
+      if (superseded()) return;
+      if (open === "linked") {
+        void navigate({
+          to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+          params: linkedThreadRouteParams({ viaEnvironmentId: environmentId, ...threadRef }),
+        });
+        return;
+      }
+    }
     const isEnvironmentLive = () =>
       appAtomRegistry.get(environmentShell.stateValueAtom(threadEnvironmentId)).status === "live";
     // The shell can leave idle subagent children out, so absence is not deletion there: the
     // route decides from the thread's own detail.
     const config = appAtomRegistry.get(serverEnvironment.configValueAtom(threadEnvironmentId));
     const shellOmitsChildren = config?.shellThreadFamilies === true;
-    const location = router.latestLocation;
-    const navigationChanged = () =>
-      generation !== openRelatedThreadGenerationRef.current ||
-      currentRouteThreadKeyRef.current !== routeThreadKey ||
-      router.latestLocation !== location;
     // A just-launched child can reach this timeline before its shell syncs.
     if (!shellOmitsChildren && isEnvironmentLive() && readThreadShell(threadRef) === null) {
       await waitForThreadShell(threadRef, RELATED_THREAD_SHELL_WAIT_MS);
-      if (navigationChanged()) return;
+      if (superseded()) return;
     }
     const shell = readThreadShell(threadRef);
     const workerMetadata =
@@ -540,12 +558,22 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             signal: AbortSignal.timeout(RELATED_THREAD_SHELL_WAIT_MS),
           })
         : undefined;
-    if (navigationChanged()) return;
-    if (
+    if (superseded()) return;
+    let missing =
       shell === null
         ? !workerMetadata && !shellOmitsChildren && isEnvironmentLive()
-        : shell.deletedAt != null
-    ) {
+        : shell.deletedAt != null;
+    // Shells leave archived threads out too, so any thread they lack is asked for.
+    if (shell === null && !workerMetadata && intent === undefined && isEnvironmentLive()) {
+      const titles = await readThreadTitles({
+        environmentId: threadEnvironmentId,
+        input: { threadIds: [threadId] },
+      });
+      if (superseded()) return;
+      // Deleted and unknown threads are absent from the titles; a failed read says nothing.
+      missing = titles._tag === "Success" && titles.value[threadId] === undefined;
+    }
+    if (missing) {
       toastManager.add({
         type: "info",
         title: messages(msg("This thread is no longer available")),
@@ -664,6 +692,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             driver: threadDriver,
             isWorking,
             onSendCommand: sendStandaloneCommandStable,
+            locale,
           },
           messages,
         )
@@ -679,6 +708,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     activeThread && runStop !== null
       ? runStopNowItem({
           resolve: messages,
+          locale,
           threadId: activeThread.id,
           stop: runStop,
           canForceStop: forceStop.canForceStop,
@@ -694,6 +724,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
           tasks: activeBackgroundTasks,
           turnItems,
           subagents,
+          locale,
           // Interrupt stops the active run first, not this work; the composer owns that Stop.
           stopDisabled: runIsLive || !canOperateThread || isStoppingBackgroundWork,
           stopping: isStoppingBackgroundWork,

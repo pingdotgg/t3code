@@ -1,4 +1,5 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
@@ -61,7 +62,7 @@ import {
   useWorkspacePaneState,
 } from "../layout/AdaptiveWorkspaceLayout";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { fileReturnToThreadAction } from "../threads/thread-inspector-navigation";
+import { fileReturnToThread } from "../threads/thread-inspector-navigation";
 import { ThreadRouteScreen } from "../threads/ThreadRouteScreen";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
@@ -539,7 +540,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     const params = {
       environmentId: String(environmentId),
       ...(threadId === null ? { cwd, projectName } : { threadId: String(threadId) }),
-      path: path.split("/").filter((segment) => segment.length > 0),
+      path: fileRoutePathSegments(projectPanelPath(path)),
     };
     if (threadId === null) {
       navigation.navigate("NewTaskFile", params);
@@ -570,7 +571,7 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       cwd,
       environmentId,
       threadId,
-      relativePath,
+      relativePath: projectPanelPath(relativePath),
       theme: highlightTheme,
     });
   };
@@ -914,10 +915,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
 
   const handleSelectFile = (path: string) => {
-    const targetPath =
-      directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
+    const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
+    // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
     const segments = fileRoutePathSegments(
-      resolveWorkspaceRelativeFilePath(cwd, targetPath) ?? targetPath,
+      projectPanelPath(
+        hostPath === null ? path : (resolveWorkspaceRelativeFilePath(cwd, hostPath) ?? hostPath),
+      ),
     );
     // A draft has no thread. `ThreadFile` would stringify null and then wait forever for a
     // thread to resolve, so a draft stays on its own route and carries its workspace along.
@@ -947,7 +950,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         environmentId={environmentId}
         threadId={threadId}
         projectName={directoryPath ?? projectName}
-        selectedPath={directoryPath === null ? relativePath : null}
+        selectedPath={
+          directoryPath === null && relativePath !== null ? projectEntryPath(relativePath) : null
+        }
         onSelectFile={(path) => {
           if (directoryPath !== null) entriesQuery.selectPath(path);
           handleSelectFile(path);
@@ -1103,13 +1108,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const handleReturnToThread = () => {
     if (environmentId !== null && threadId !== null) {
-      const action = fileReturnToThreadAction(navigation.getState(), {
+      const { action, revealInspector } = fileReturnToThread(navigation.getState(), {
         environmentId: String(environmentId),
         threadId: String(threadId),
       });
       navigation.dispatch(action);
       // The split keeps its inspector params, so its reveal effect won't undo "Hide file navigator".
-      if (action.type === "POP_TO") showInspector();
+      if (revealInspector) showInspector();
     }
   };
   const handleBack = () => {
@@ -1197,7 +1202,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     );
   }
 
-  const headerSubtitle = fileHeaderSubtitle(projectName, relativePath);
+  const headerSubtitle = fileHeaderSubtitle(projectName, projectEntryPath(relativePath));
 
   return withInspector(
     <View className="flex-1 bg-sheet">

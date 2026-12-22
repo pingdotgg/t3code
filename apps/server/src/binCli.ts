@@ -44,7 +44,11 @@ import type { usageCommand } from "./cli/usage.ts";
 import type { workflowCommand } from "./cli/workflow.ts";
 import { isServerRunning } from "./cli/serverStop.ts";
 import { hasCloudPublicConfig } from "./cloud/hasCloudPublicConfig.ts";
-import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
+import {
+  extendConnectionAttemptTimeout,
+  keepOutboundFetchOnHttp1,
+  trustSystemCertificates,
+} from "./outboundHttp.ts";
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
@@ -440,7 +444,10 @@ export function runCli() {
   process.on("SIGTERM", onSigterm);
 
   HostProcess.Platform.pipe(
-    Effect.map(keepOutboundFetchOnHttp1),
+    Effect.map((platform) => {
+      const lookup = keepOutboundFetchOnHttp1(platform);
+      trustSystemCertificates(undefined, lookup);
+    }),
     Effect.andThen(maybeOfferInstall),
     // The offer handles its own errors; even an unexpected defect must not stop the command.
     Effect.catchDefect(() => Effect.succeed(true)),

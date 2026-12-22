@@ -18,8 +18,10 @@ import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { projectEnvironment } from "~/state/projects";
+import type { OptimisticProjectFile } from "@t3tools/client-runtime/state/projects";
 import { useProjectPathSearch } from "~/state/queries";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 
 const EMPTY_PROJECT_FILE_PATH = "";
 const EMPTY_PROJECT_ENTRIES_QUERY_ATOM = Atom.make(
@@ -57,6 +59,10 @@ interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult>
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
+  /** A save was refused, because the file has another text on disk. */
+  readonly changedOnDisk: boolean;
+  /** The person decided to save over that text, and the save has no answer yet. */
+  readonly isOverwriting: boolean;
 }
 
 function getProjectEntriesQueryAtom(
@@ -92,19 +98,24 @@ export function getProjectFileQueryAtom(
   });
 }
 
+/** `shown` is the text that the edit was made in, which is what its save may replace on disk. */
 export function setProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
   contents: string,
+  shown: string,
   threadId?: ThreadId,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath, threadId);
+  const previous = appAtomRegistry.get(atom);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   appAtomRegistry.set(atom, {
-    saved: false,
+    ...(previous?.saved === false
+      ? previous
+      : { saved: false, replaces: [fileContentRevision(shown)], changedOnDisk: false }),
     data: {
       relativePath,
       contents,
@@ -141,17 +152,41 @@ export function getProjectFileContents(
   return data?.exists === false ? undefined : data?.contents;
 }
 
-export function getUnsavedProjectFileQueryData(
+type UnsavedProjectFile = OptimisticProjectFile & { readonly saved: false };
+
+export function getUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
   threadId?: ThreadId,
-): ProjectReadFileResult | null {
+): UnsavedProjectFile | null {
   const optimistic = appAtomRegistry.get(
     optimisticFileAtom(environmentId, cwd, relativePath, threadId),
   );
-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
+  return optimistic?.saved === false ? optimistic : null;
 }
+
+export function updateUnsavedProjectFile(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+  update: Partial<Pick<UnsavedProjectFile, "replaces" | "changedOnDisk">>,
+  threadId?: ThreadId,
+): void {
+  const unsaved = getUnsavedProjectFile(environmentId, cwd, relativePath, threadId);
+  if (unsaved === null) return;
+  appAtomRegistry.set(optimisticFileAtom(environmentId, cwd, relativePath, threadId), {
+    ...unsaved,
+    ...update,
+  });
+}
+
+/** Whether a draft waits until the person chooses between it and the file on disk. */
+export const isAnyFileChangedOnDisk = (): boolean =>
+  [...unsavedFileMounts.keys()].some((atom) => {
+    const file = appAtomRegistry.get(atom);
+    return file?.saved === false && file.changedOnDisk;
+  });
 
 export function confirmProjectFileQueryData(
   environmentId: EnvironmentId,
@@ -162,11 +197,21 @@ export function confirmProjectFileQueryData(
 ): boolean {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath, threadId);
   const optimisticFile = appAtomRegistry.get(atom);
-  if (optimisticFile?.data.contents !== contents) return false;
+  if (optimisticFile?.data.contents !== contents) {
+    // A newer draft now replaces what this save left on disk.
+    if (optimisticFile?.saved === false) {
+      appAtomRegistry.set(atom, {
+        ...optimisticFile,
+        replaces: [fileContentRevision(contents)],
+        changedOnDisk: false,
+      });
+    }
+    return false;
+  }
 
   const queryAtom = getProjectFileQueryAtom(environmentId, cwd, relativePath, threadId);
   appAtomRegistry.set(atom, {
-    ...optimisticFile,
+    data: optimisticFile.data,
     saved: true,
     confirmingQuery: queryAtom,
   });
@@ -190,8 +235,9 @@ export function clearProjectFileQueryData(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
+  threadId?: ThreadId,
 ): void {
-  const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const atom = optimisticFileAtom(environmentId, cwd, relativePath, threadId);
   appAtomRegistry.set(atom, null);
   releaseUnsavedFile(atom);
 }
@@ -301,7 +347,7 @@ export function useProjectFileQuery(
     optimisticFileAtom(environmentId, cwd, relativePath ?? EMPTY_PROJECT_FILE_PATH, threadId),
   );
   const optimisticFile =
-    relativePath === null || (readError !== null && optimisticResult?.saved)
+    !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
       ? null
       : optimisticResult;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
@@ -321,6 +367,8 @@ export function useProjectFileQuery(
     readError,
     isNotFile,
     isFile: !isNotFile && (data !== null || readError?.failure === "binary_file"),
+    changedOnDisk: optimisticFile?.saved === false && optimisticFile.changedOnDisk,
+    isOverwriting: optimisticFile?.saved === false && optimisticFile.replaces === null,
     refresh,
   };
 }

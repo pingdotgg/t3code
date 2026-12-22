@@ -79,6 +79,9 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as Sink from "effect/Sink";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpErrors from "effect-acp/errors";
@@ -337,6 +340,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterOptions["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
@@ -404,6 +408,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -562,7 +567,7 @@ describe("AcpAdapter", () => {
       ];
       const acp = yield* openAcpHarness({
         continuation: true,
-        flavor: { reportsPerTurnPromptUsage: true, enablePostSettleContinuation: true },
+        flavor: { enablePostSettleContinuation: true },
         runtime: {
           onPrompt: () => {
             const usage = usages[promptOrdinal++];
@@ -606,6 +611,61 @@ describe("AcpAdapter", () => {
       });
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "marks steered turn usage partial when only some prompts in the turn report usage",
+    () =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerSent = yield* Deferred.make<void>();
+        const releaseSteer = yield* Deferred.make<void>();
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          flavor: { steersWithPrompt: () => true, steerPromptMeta: { agent: { steer: true } } },
+          runtime: {
+            onPrompt: Effect.fn("steerUsage.onPrompt")(function* (payload) {
+              promptOrdinal += 1;
+              if (promptOrdinal === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                return yield* Deferred.await(firstGate);
+              }
+              if (payload._meta !== undefined) {
+                yield* Deferred.succeed(steerSent, undefined);
+                yield* Deferred.await(releaseSteer);
+                yield* Deferred.succeed(firstGate, {
+                  stopReason: "cancelled",
+                  usage: { inputTokens: 400, outputTokens: 25, totalTokens: 425 },
+                });
+                return END_TURN;
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(firstStarted);
+        yield* turn.steer("Finish");
+        yield* Deferred.await(steerSent);
+        yield* Deferred.succeed(releaseSteer, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const id = yield* turn.providerTurnId;
+        assert.deepEqual(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null,
+          {
+            usageScope: "main_agent",
+            usageStatus: "partial",
+            hasSubagents: false,
+            inputTokens: 400,
+            outputTokens: 25,
+          },
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
@@ -2312,7 +2372,17 @@ describe("AcpAdapter", () => {
   it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const automated = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: false,
+      });
+      assert.isUndefined(
+        automated.runtimeInputs[0]?.clientCapabilities?.session?.promptSuggestions,
+      );
+      const acp = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: true,
+      });
       const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
         acp.controller().emitSessionUpdate({
           sessionUpdate: "prompt_suggestions_update",
@@ -2334,6 +2404,9 @@ describe("AcpAdapter", () => {
         text: "add tests for subtract",
       });
       yield* suggest([]);
+      yield* acp.thread.turn("Check the logs.", { createdBy: "agent", creationSource: "mcp" });
+      yield* suggest([{ type: "text", text: "show the logs" }]);
+      yield* acp.thread.turn("What's next?");
       yield* Ref.set(enabled, false);
       yield* suggest([{ type: "text", text: "run the tests" }]);
       // The next turn's terminal drains the suggestions queued before it.
@@ -5081,6 +5154,67 @@ describe("AcpAdapter", () => {
         assert.isAbove(acp.spawnCount(), 1);
         assert.include(postRestart.prompt, tag("Updated Jira issue PROJ-43"));
       }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("converts M4A into a PCM16 WAV before sending an ACP audio block", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const host = yield* ProviderHost.ProviderHost;
+      const acp = yield* openAcpHarness({
+        runtime: {
+          initializeResult: acpInit({ agentCapabilities: { promptCapabilities: { audio: true } } }),
+        },
+      });
+      const bytes = Buffer.alloc(64);
+      bytes.write("ftypM4A ", 4);
+      const file = {
+        type: "file",
+        id: "aac",
+        name: "voice.m4a",
+        mimeType: "audio/mp4",
+        sizeBytes: bytes.length,
+      } as const;
+      const path = host.resolveAttachmentPath(file);
+      if (path === null) return assert.fail("expected a recording path");
+      yield* fs.writeFile(path, bytes);
+      yield* acp.thread.turn("Listen", { attachments: [file] });
+      const block = acp
+        .controller()
+        .prompts()[0]
+        ?.prompt.find((item) => item.type === "audio");
+      assert.equal(block?.mimeType, "audio/wav");
+      const wav = Buffer.from(block!.data, "base64");
+      assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+      assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+      assert.equal(wav.readUInt32LE(24), 16000);
+      assert.deepEqual([...wav.subarray(44)], [42, 0]);
+    }).pipe(
+      Effect.provideService(SpawnExecutableResolution, (command) =>
+        command === "ffmpeg" ? "/ffmpeg" : undefined,
+      ),
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.make(Uint8Array.of(42, 0)),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        ),
+      ),
+      Effect.provide(layerTest),
+    ),
   );
 
   it.effect.each([false, true])("negotiates WAV audio separately from images (%s)", (audio) =>
