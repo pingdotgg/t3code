@@ -249,8 +249,8 @@ export const make = Effect.gen(function* () {
         dialog.once("closed", () => answer("cancel"));
         dialog.once("ready-to-show", () => {
           if (dialog.isDestroyed()) return;
-          // A held quit may have concealed the window before an agent started.
-          if (Option.isSome(owner) && !owner.value.isDestroyed()) owner.value.setOpacity(1);
+          // A held quit may have concealed the windows before an agent started.
+          for (const window of Electron.BrowserWindow.getAllWindows()) window.setOpacity(1);
           runFork(electronWindow.reveal(dialog));
         });
         void dialog
