@@ -63,7 +63,7 @@ function missingImageCount(entry: PromptStashEntry): number {
 
 /**
  * The row shows a prompt on one line, but its direction is read before the line breaks go:
- * a tilde fence is only a fence at the start of a line.
+ * a code fence is only a fence at the start of a line.
  */
 export function stashEntrySnippet(
   entry: PromptStashEntry,

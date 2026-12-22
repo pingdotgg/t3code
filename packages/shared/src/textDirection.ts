@@ -82,9 +82,9 @@ export function withTextDirectionMark(text: string): string {
 }
 
 // A fence opens a line, after any quote and list markers, and closes on a line of its own.
-// Elsewhere tildes are prose, and backticks, or ones closed on the line they open, are inline code.
+// Elsewhere tildes are prose, and backticks open inline code, as they do when their line holds more.
 const CODE_FENCE =
-  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<fence>(?<mark>[`~])\k<mark>{2,})(?!(?<=`)[^\n\r]*`)[\s\S]*?(?:[\n\r][ \t>]*\k<fence>\k<mark>*[ \t]*(?=[\n\r]|$)|$)/
+  /(?<![^\n\r])[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])[ \t])[ \t]*)*(?<fence>(?<mark>[`~])\k<mark>{2,})(?!(?<=`)[^\n\r`]*`)[\s\S]*?(?:[\n\r][ \t>]*\k<fence>\k<mark>*[ \t]*(?=[\n\r]|$)|$)/
     .source;
 const MARKDOWN_CODE_OR_URL = new RegExp(
   `${CODE_FENCE}|${/(?<run>`{3,})[\s\S]*?(?:\k<run>|$)|(?<span>`{1,2})(?!`)[\s\S]*?(?<!`)\k<span>(?!`)|<https?:\/\/[^\s<>]+>|https?:\/\/\S+/.source}`,
