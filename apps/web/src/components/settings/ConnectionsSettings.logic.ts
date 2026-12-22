@@ -4,7 +4,6 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
@@ -432,47 +431,6 @@ export function isServerNetworkAccessible(input: {
   return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
 }
 
-const SERVER_DIRECT_ENDPOINT_PROVIDER = {
-  id: "server-direct",
-  label: "T3 Code",
-  kind: "core",
-  isAddon: false,
-} as const;
-
-const isHostedAppCompatible = (endpoint: AdvertisedEndpoint) =>
-  endpoint.compatibility.hostedHttpsApp === "compatible";
-
-/** Pairing endpoints for an environment this app did not spawn, from the addresses its server reports. */
-export function directPairingEndpoints(
-  directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined,
-): ReadonlyArray<AdvertisedEndpoint> {
-  const endpoints = (directEndpoints ?? []).flatMap((endpoint) => {
-    try {
-      const url = new URL(endpoint.httpBaseUrl);
-      return [
-        createAdvertisedEndpoint({
-          id: `server-direct:${endpoint.httpBaseUrl}`,
-          label: url.host,
-          provider: SERVER_DIRECT_ENDPOINT_PROVIDER,
-          httpBaseUrl: endpoint.httpBaseUrl,
-          reachability: endpoint.kind === "tailnet" ? "private-network" : "lan",
-          hostedHttpsCompatibility:
-            url.protocol === "https:" ? "compatible" : "mixed-content-blocked",
-          source: "server",
-          status: "unknown",
-        }),
-      ];
-    } catch {
-      return [];
-    }
-  });
-  // The server reports an HTTPS address only once its Tailscale Serve URL answers as itself, so
-  // list it first: the link and QR default to it over private IPs the other device may not reach.
-  return endpoints.toSorted(
-    (left, right) => Number(isHostedAppCompatible(right)) - Number(isHostedAppCompatible(left)),
-  );
-}
-
 export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {
   return endpoint.id.startsWith("tailscale-magicdns:");
 }
@@ -515,24 +473,29 @@ export function resolveAdvertisedEndpointPairingUrl(
   return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
 }
 
-export function resolveCurrentOriginPairingUrl(
-  credential: string,
-  currentHref: string = window.location.href,
-): string | null {
-  const url = new URL("/pair", currentHref);
+/** Whether another device could open this page's own address. */
+export function isShareableOrigin(currentHref: string = window.location.href): boolean {
+  const url = new URL(currentHref);
   // The packaged desktop window loads from t3code://app, which no other device can open.
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     isLocalLoopbackHost(url.hostname) ||
     isWildcardHost(url.hostname)
   ) {
-    return null;
+    return false;
   }
   // Every `.localhost` name resolves to loopback (RFC 6761), so it names the scanning device.
-  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return null;
+  if (/(?:^|\.)localhost\.?$/u.test(url.hostname)) return false;
   // WHATWG URL serializes IPv4-mapped IPv6 loopback (127.0.0.0/8) and wildcard (0.0.0.0) in hex.
-  if (/^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname)) return null;
-  return setPairingTokenOnUrl(url, credential).toString();
+  return !/^\[::ffff:(?:7f[\da-f]{2}:|0:0\]$)/u.test(url.hostname);
+}
+
+export function resolveCurrentOriginPairingUrl(
+  credential: string,
+  currentHref: string = window.location.href,
+): string | null {
+  if (!isShareableOrigin(currentHref)) return null;
+  return setPairingTokenOnUrl(new URL("/pair", currentHref), credential).toString();
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {

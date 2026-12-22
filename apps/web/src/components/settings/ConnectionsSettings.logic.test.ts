@@ -1,8 +1,8 @@
+import { directPairingEndpoints } from "@t3tools/client-runtime/environment";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import type { ServerClientSessionRecord } from "~/environments/primary";
 import {
-  directPairingEndpoints,
   endpointDefaultPreferenceKey,
   isQrShareableEndpoint,
   isServerNetworkAccessible,
