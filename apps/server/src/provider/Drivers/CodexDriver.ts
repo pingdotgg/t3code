@@ -53,7 +53,7 @@ import {
   makeManagedServerProvider,
   unpackUsageLimitsProbe,
 } from "@t3tools/provider-core/server/managedProvider";
-import { attributeFailedCheck } from "@t3tools/provider-core/server/usageLimits";
+import { attributeFailedCheck, isUsageRead } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -363,8 +363,7 @@ export const CodexDriver: ProviderDriver<
         codexSettings: effectiveConfig,
         environment: processEnv,
       });
-      const { usageLimits } = unpackUsageLimitsProbe(result);
-      if (usageLimits && !usageLimits.unavailable && checked === login) {
+      if (isUsageRead(unpackUsageLimitsProbe(result).usageLimits) && checked === login) {
         checkedLogin = checked;
       }
       return result;
@@ -390,13 +389,11 @@ export const CodexDriver: ProviderDriver<
         if (checked === login && email && workspaceId) {
           login.account = `${email}\0${workspaceId}`;
         }
-        if (
-          provider.status === "ready" &&
-          provider.usageLimits?.unavailable?.reason !== "probeFailed"
-        ) {
-          checkedLogin = checked;
-        }
-        return attributeFailedCheck(provider, yield* readCurrentSnapshot, checkedLogin === login);
+        const current = yield* readCurrentSnapshot;
+        // A usage read already confirmed a newer login, whose own check is queued behind this one.
+        if (checked !== login && checkedLogin === login && current) return current;
+        if (isUsageRead(provider.usageLimits)) checkedLogin = checked;
+        return attributeFailedCheck(provider, current, checkedLogin === login);
       }),
       checkUsageLimits,
       awaitEnrichmentOnRefresh: true,

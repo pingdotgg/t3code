@@ -142,7 +142,9 @@ const makeFakeCodexSpawner = (
   let spawned = 0;
   return ChildProcessSpawner.make((command) =>
     Effect.gen(function* () {
-      if (ChildProcess.isStandardCommand(command) && command.args.includes("--version")) {
+      // Maintenance and process-group probes also spawn here; only an app-server keeps running.
+      if (ChildProcess.isStandardCommand(command) && !command.args.includes("app-server")) {
+        const version = command.args.includes("--version") ? "codex-cli 0.156.1\n" : "";
         const code = ChildProcessSpawner.ExitCode(0);
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
@@ -152,7 +154,7 @@ const makeFakeCodexSpawner = (
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
           stdin: Sink.drain,
-          stdout: Stream.make(new TextEncoder().encode("codex-cli 0.156.1\n")),
+          stdout: Stream.make(new TextEncoder().encode(version)),
           stderr: Stream.empty,
           all: Stream.empty,
           getInputFd: () => Sink.drain,
@@ -1019,6 +1021,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
       let customEndpoint = false;
       let accountEmail = "a@example.com";
       let failRateLimits = false;
+      let hangModels = false;
+      let usedPercent = 40;
       const spawner = makeFakeCodexSpawner(({ method }) => {
         if (hang) {
           Queue.offerUnsafe(hungRequests, undefined);
@@ -1048,7 +1052,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
             }
             return {
               accountId: "workspace-a",
-              rateLimits: { primary: { usedPercent: 40, windowDurationMins: 300 } },
+              rateLimits: { primary: { usedPercent, windowDurationMins: 300 } },
             };
           case "config/read":
             return customEndpoint
@@ -1061,6 +1065,11 @@ it.layer(layerTest)("CodexDriver", (it) => {
                 }
               : { config: {}, origins: {} };
           case "model/list":
+            if (hangModels) {
+              Queue.offerUnsafe(hungRequests, undefined);
+              return undefined;
+            }
+            return { data: [] };
           case "skills/list":
             return { data: [] };
           default:
@@ -1088,6 +1097,8 @@ it.layer(layerTest)("CodexDriver", (it) => {
         return yield* Fiber.join(fiber);
       });
 
+      // The startup check can queue behind the first refresh; let it finish before requests hang.
+      yield* instance.snapshot.refresh;
       const ready = yield* instance.snapshot.refresh;
       expect(ready.status).toBe("ready");
       expect(ready.usageLimits?.windows).toHaveLength(1);
@@ -1163,11 +1174,43 @@ it.layer(layerTest)("CodexDriver", (it) => {
       });
 
       hang = false;
+      customEndpoint = true;
+      yield* instance.snapshot.refreshUsage!();
+      hang = true;
+      expect((yield* timedOutRefresh).usageLimits?.unavailable?.reason).toBe("unsupported");
+
+      hang = false;
+      customEndpoint = false;
       yield* instance.snapshot.refreshUsage!();
       const refreshedUsage = yield* instance.snapshot.getSnapshot;
       expect(refreshedUsage.usageLimits?.windows).toHaveLength(1);
       hang = true;
       expect((yield* timedOutRefresh).usageLimits).toEqual(refreshedUsage.usageLimits);
+
+      // A check that started as account A finishes after a usage read confirmed account B.
+      hang = false;
+      hangModels = true;
+      const staleCheck = yield* Effect.forkChild(instance.snapshot.refresh);
+      yield* Queue.take(hungRequests);
+      yield* fromTimer(Queue.offer(homeEvents, { _tag: "Update", path: "auth.json" }));
+      yield* TestClock.adjust("251 millis");
+      accountEmail = "b@example.com";
+      usedPercent = 70;
+      yield* instance.snapshot.refreshUsage!();
+      const confirmed = yield* instance.snapshot.getSnapshot;
+      expect(confirmed.auth.email).toBe("b@example.com");
+      hang = true;
+      yield* TestClock.adjust("30 seconds");
+      yield* Fiber.join(staleCheck);
+      // The check queued by the auth.json change runs before this refresh.
+      const nextCheck = yield* Effect.forkChild(instance.snapshot.refresh);
+      for (let check = 0; check < 2; check++) {
+        yield* Queue.take(hungRequests);
+        yield* TestClock.adjust("30 seconds");
+      }
+      const afterStaleCheck = yield* Fiber.join(nextCheck);
+      expect(afterStaleCheck.auth.email).toBe("b@example.com");
+      expect(afterStaleCheck.usageLimits).toEqual(confirmed.usageLimits);
     }),
   );
 

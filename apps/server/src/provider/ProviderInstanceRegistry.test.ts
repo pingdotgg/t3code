@@ -578,7 +578,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
+  it.effect("scopes Claude's one-probe fallback to the logged-in account", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;
 
@@ -591,7 +591,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const fakeClaudePath = path.join(fixtures.claudeHomePath, "claude-probe-recovery.mjs");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-a" } }),
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-a", accountUuid: "user-a" } }),
       );
       yield* fs.writeFileString(
         fakeClaudePath,
@@ -677,7 +677,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* TestClock.adjust("1 second");
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-b" } }),
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-a", accountUuid: "user-b" } }),
       );
       yield* claude!.invalidateCaches ?? Effect.void;
       yield* setProbeState({
@@ -708,7 +708,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const recovered = yield* claude!.snapshot.refresh;
       expect(recovered).toMatchObject({
         status: "ready",
-        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-b" },
+        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-a" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       });
       expect(recovered.usageLimits?.unavailable).toBeUndefined();
@@ -725,7 +725,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const sameAccountFailure = yield* claude!.snapshot.refresh;
       expect(sameAccountFailure).toMatchObject({
         status: "ready",
-        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-b" },
+        auth: { status: "authenticated", email: "account-b@example.com", workspaceId: "org-a" },
         slashCommands: expect.arrayContaining([expect.objectContaining({ name: "recovered" })]),
       });
       expect(sameAccountFailure.usageLimits?.checkedAt).toBe(recovered.usageLimits?.checkedAt);
@@ -746,12 +746,12 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(repeatedFailure.usageLimits).toEqual(recovered.usageLimits);
       expect(repeatedFailure.auth).toMatchObject({
         email: "account-b@example.com",
-        workspaceId: "org-b",
+        workspaceId: "org-a",
       });
 
       yield* fs.writeFileString(
         accountConfigPath,
-        JSON.stringify({ oauthAccount: { organizationUuid: "org-c" } }),
+        JSON.stringify({ oauthAccount: { organizationUuid: "org-c", accountUuid: "user-b" } }),
       );
       const switchedWhileFailing = yield* claude!.snapshot.refresh;
       expect(switchedWhileFailing.usageLimits).toBeUndefined();

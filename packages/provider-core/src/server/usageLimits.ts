@@ -205,6 +205,10 @@ export function resolveUsageLimitsAfterProbe(input: {
   return probed;
 }
 
+/** Whether a probe learned the account's usage, including that it has none to report. */
+export const isUsageRead = (limits: ServerProviderUsageLimits | undefined): boolean =>
+  limits !== undefined && limits.unavailable?.reason !== "probeFailed";
+
 /**
  * A failed check cannot say which account it ran as. `undefined` limits clear the published ones;
  * `probeFailed` retains them.
