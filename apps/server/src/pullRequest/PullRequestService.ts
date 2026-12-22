@@ -3824,11 +3824,7 @@ const make = Effect.gen(function* () {
       input.allowStale !== false &&
       (options?.recoverTransientFailure !== false || held.state === "merged")
       ? Effect.succeed(held)
-      : read.pipe(
-          Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
-          ),
-        );
+      : read.pipe(Effect.tap((value) => recordSummary(key, value)));
   };
 
   const batchesReads: PullRequestService["Service"]["batchesReads"] = Effect.fn(
@@ -4120,8 +4116,17 @@ const make = Effect.gen(function* () {
     updatedAt: detail.updatedAt,
     observedAt: detail.observedAt,
   });
-  const shouldReplaceHeldSummary = (key: string, next: PullRequestSummary) =>
-    supersedesReading(lastGoodSummary.peek(key), next);
+  const recordSummary = Effect.fnUntraced(function* (key: string, next: PullRequestSummary) {
+    const held = lastGoodSummary.peek(key);
+    if (!supersedesReading(held, next)) return;
+    yield* lastGoodSummary.record(key, next);
+    // Clients re-read comments once per `updatedAt`, so that read must not get the comments
+    // cached before it moved.
+    if (held !== undefined && held.updatedAt !== next.updatedAt) {
+      yield* Cache.invalidate(activityCache, key);
+      yield* Cache.invalidate(conversationCache, key);
+    }
+  });
   // Keep newest detail states across epochs/credentials; summary reads would mask subsequent detail changes.
   const detailStates = new Map<string, PullRequestReading>();
   const noteDetailReading = (ref: PullRequestRef, next: PullRequestSummary) =>
@@ -4197,13 +4202,7 @@ const make = Effect.gen(function* () {
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
-        return noteDetailReading(input, summary).pipe(
-          Effect.andThen(
-            shouldReplaceHeldSummary(key, summary)
-              ? lastGoodSummary.record(key, summary)
-              : Effect.void,
-          ),
-        );
+        return noteDetailReading(input, summary).pipe(Effect.andThen(recordSummary(key, summary)));
       }),
     );
     return input.allowStale === false
