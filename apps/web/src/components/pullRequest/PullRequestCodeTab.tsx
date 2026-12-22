@@ -72,6 +72,7 @@ import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useWordWrap } from "~/hooks/useWordWrap";
 import { areAllDiffFilesCollapsed } from "~/lib/diffCollapse";
 import {
   pullRequestFindingKey,
@@ -491,13 +492,11 @@ function PullRequestCodeTab({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
     diffLayout: settings.diffLayout,
-    wordWrap: settings.wordWrap,
   }));
   const [lastViewedFileKey, setLastViewedFileKey] = useState<string | null>(null);
   const [visibleCommitCount, setVisibleCommitCount] = useState(COMMIT_PAGE_SIZE);
   const diffLayout = settings.diffLayout;
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? settings.wordWrap;
+  const [wordWrap, setWordWrap] = useWordWrap("pull-request");
   const [ignoreWhitespaceOverride, setIgnoreWhitespaceOverride] = useState<boolean | null>(null);
   const ignoreWhitespace = ignoreWhitespaceOverride ?? settings.diffIgnoreWhitespace;
   const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
@@ -1765,7 +1764,7 @@ function PullRequestCodeTab({
             </DropdownMenuCheckboxItem>
             <DropdownMenuCheckboxItem
               checked={wordWrap}
-              onCheckedChange={(checked) => setWordWrapOverride(checked)}
+              onCheckedChange={(checked) => setWordWrap(checked)}
             >
               <T>Wrap lines</T>
             </DropdownMenuCheckboxItem>
@@ -1833,7 +1832,7 @@ function PullRequestCodeTab({
                 size="sm"
                 pressed={wordWrap}
                 onPressedChange={(pressed) => {
-                  setWordWrapOverride(Boolean(pressed));
+                  setWordWrap(Boolean(pressed));
                 }}
               />
             }

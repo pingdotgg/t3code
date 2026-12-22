@@ -92,6 +92,7 @@ import {
   useQuietThreadProjection,
 } from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
+import { useWordWrap } from "../hooks/useWordWrap";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { formatShortTimestamp } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
@@ -299,11 +300,9 @@ export default function DiffPanel({
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
     diffLayout: settings.diffLayout,
     timestampFormat: settings.timestampFormat,
-    wordWrap: settings.wordWrap,
   }));
   const diffLayout = settings.diffLayout;
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? settings.wordWrap;
+  const [wordWrap, setWordWrap] = useWordWrap("diff");
   const diffIgnoreWhitespace =
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? settings.diffIgnoreWhitespace;
   const [fileTreeOpen, setFileTreeOpen] = useLocalStorage(
@@ -1877,7 +1876,7 @@ export default function DiffPanel({
               size="sm"
               pressed={wordWrap}
               onPressedChange={(pressed) => {
-                setWordWrapOverride(Boolean(pressed));
+                setWordWrap(Boolean(pressed));
               }}
             />
           }

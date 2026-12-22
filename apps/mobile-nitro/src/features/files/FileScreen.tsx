@@ -45,7 +45,7 @@ import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { useWordWrap } from "../../state/wordWrap.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -300,11 +300,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
   const actionBarBottom = useFloatingBottom(16);
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(props.line === undefined);
-  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
-  const setWordWrap = (update: (current: boolean) => boolean) =>
-    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
+  const [wordWrap, setWordWrap] = useWordWrap("file");
   const fileAtom = projectEnvironment.readFile({
     environmentId: threadRef.environmentId,
     input: { cwd, relativePath: path },
@@ -455,7 +451,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
             id: "word-wrap",
             title: wordWrap ? m(msg("Disable word wrap")) : m(msg("Enable word wrap")),
             icon: "text.alignleft",
-            onPress: () => setWordWrap((wrap) => !wrap),
+            onPress: () => setWordWrap(!wordWrap),
           },
         ]
       : []),

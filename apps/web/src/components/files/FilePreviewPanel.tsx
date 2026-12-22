@@ -86,6 +86,7 @@ import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useWordWrap } from "~/hooks/useWordWrap";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
@@ -1582,9 +1583,7 @@ function FilePreviewPanelContent({
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
-  const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const [wordWrap, setWordWrap] = useWordWrap("file");
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
@@ -2000,7 +1999,7 @@ function FilePreviewPanelContent({
             <FileSurfaceAction
               label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
               pressed={wordWrap}
-              onPress={() => setWordWrapOverride(!wordWrap)}
+              onPress={() => setWordWrap(!wordWrap)}
             >
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>

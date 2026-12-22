@@ -45,6 +45,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { useWordWrap } from "../../state/wordWrap.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -244,11 +245,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [parsed, comments, locale, m],
   );
 
-  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
-  const setWordWrap = (update: (current: boolean) => boolean) =>
-    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
+  const [wordWrap, setWordWrap] = useWordWrap("diff");
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [collapsedComments, setCollapsedComments] = useState<ReadonlySet<string>>(new Set());
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.
@@ -496,7 +493,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             },
           ],
           onSelect: (id) => {
-            if (id === "word-wrap") return setWordWrap((wrap) => !wrap);
+            if (id === "word-wrap") return setWordWrap(!wordWrap);
             if (baseSections.some((option) => option.id === id)) {
               clearSelection();
               setStoredSectionId(id);

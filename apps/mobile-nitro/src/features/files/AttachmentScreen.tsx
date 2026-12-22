@@ -27,7 +27,7 @@ import { environmentThreadDetails } from "../../state/threads.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { useWordWrap } from "../../state/wordWrap.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -278,11 +278,7 @@ function AttachmentText(props: {
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const [rendered, setRendered] = useState(true);
-  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
-  const setWordWrap = (update: (current: boolean) => boolean) =>
-    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
+  const [wordWrap, setWordWrap] = useWordWrap("file");
   const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
   const readError = Option.getOrNull(AsyncResult.error(result))?.cause;
@@ -319,7 +315,7 @@ function AttachmentText(props: {
             id: "word-wrap",
             title: wordWrap ? m(msg("Disable word wrap")) : m(msg("Enable word wrap")),
             icon: "text.alignleft",
-            onPress: () => setWordWrap((wrap) => !wrap),
+            onPress: () => setWordWrap(!wordWrap),
           },
         ]
       : []),
