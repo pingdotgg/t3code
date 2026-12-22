@@ -142,8 +142,8 @@ export const optionLacksProject = (option: ThreadHandoffOption): boolean =>
 
 /**
  * Linked machines a thread can move to: the source machine's handoff options that can take
- * it without a project choice, or once its repository is cloned there, minus machines that are offline, set to Manual only, or lack
- * the thread's provider.
+ * it without a project choice, or once its repository is cloned there, minus machines that are
+ * offline, set to Manual only, or lack the thread's provider.
  */
 export function eligibleMigrationTargets(
   options: ReadonlyArray<ThreadHandoffOption>,

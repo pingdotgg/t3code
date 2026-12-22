@@ -232,7 +232,8 @@ export function createAutoPlacementMigration<Thread extends MigrationThreadShell
     if (optionLacksProject(target)) {
       // Much can change during a clone, so the next attempt lists and picks the machine anew.
       await deps.cloneProject(latest.thread, target);
-      return { kind: "deferred", cloned: true };
+      const afterClone = stillLeaving(ref);
+      return "kind" in afterClone ? afterClone : { kind: "deferred", cloned: true };
     }
     const result = await deps.startMove(ref, target);
     if (result.ok) return { kind: "moving", target };

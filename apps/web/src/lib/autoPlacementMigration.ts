@@ -174,8 +174,8 @@ async function reportSummary(sourceEnvironmentId: EnvironmentId, summary: Migrat
   );
 }
 
-async function listMoveTargets(ref: ScopedThreadRef) {
-  const listed = await executeAtomQuery(
+const readHandoffOptions = (ref: ScopedThreadRef) =>
+  executeAtomQuery(
     appAtomRegistry,
     threadHandoffEnvironment.options({
       environmentId: ref.environmentId,
@@ -183,6 +183,9 @@ async function listMoveTargets(ref: ScopedThreadRef) {
     }),
     { refresh: true, reportFailure: false, signal: AbortSignal.timeout(20_000) },
   );
+
+async function listMoveTargets(ref: ScopedThreadRef) {
+  const listed = await readHandoffOptions(ref);
   if (listed._tag !== "Success") {
     return { ok: false as const, message: failureMessage(squashAtomCommandFailure(listed)) };
   }
@@ -206,7 +209,7 @@ async function listMoveTargets(ref: ScopedThreadRef) {
 
 /** The moved thread keeps its model selection, so the target needs that provider instance. */
 function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHandoffOption) {
-  if (cloneFailedLately(thread, option.environmentId)) return false;
+  if (hasUnfinishedClone(thread, option.environmentId)) return false;
   const instanceId = thread.modelSelection.instanceId;
   const driver =
     readEnvironmentProviders(thread.environmentId)?.find(
@@ -231,12 +234,12 @@ function machineCanTakeThread(thread: EnvironmentThreadShell, option: ThreadHand
 const CLONE_RETRY_AFTER_MS = 60 * 60_000;
 /** The server never gives up on a clone, but a stuck one must not hold up every later move. */
 const CLONE_WAIT_MS = 15 * 60_000;
-const FAILED_CLONES_STORAGE_KEY = "t3code:auto-placement-failed-clones:v1";
-const FailedClonesSchema = Schema.Record(Schema.String, Schema.Number);
-/** When each clone failed; kept across reloads, as the moves waiting on them are. */
-const failedClones = new Map(
-  Object.entries(readLocalStorageValue(FAILED_CLONES_STORAGE_KEY, {}, FailedClonesSchema)),
-);
+/**
+ * When each clone that has not fully arrived began or failed. Kept in storage, so a reload that
+ * cuts off the env files, or another tab, does not take the project there for complete.
+ */
+const UNFINISHED_CLONES_STORAGE_KEY = "t3code:auto-placement-unfinished-clones:v1";
+const UnfinishedClonesSchema = Schema.Record(Schema.String, Schema.Number);
 const runningClones = new Map<string, Promise<void>>();
 
 /** The thread's project with the key its clones share, or null when it has no remote to clone. */
@@ -248,26 +251,36 @@ function cloneableProject(thread: EnvironmentThreadShell) {
     : null;
 }
 
-function recordClone(key: string, failed: boolean) {
-  if (failed) failedClones.set(key, Date.now());
-  else if (!failedClones.delete(key)) return;
+function markClone(key: string, state: "unfinished" | "complete") {
   writeLocalStorageValue(
-    FAILED_CLONES_STORAGE_KEY,
-    Object.fromEntries(failedClones),
+    UNFINISHED_CLONES_STORAGE_KEY,
+    (clones: Readonly<Record<string, number>>) => {
+      const { [key]: _previous, ...others } = clones;
+      return state === "complete" ? others : { ...others, [key]: Date.now() };
+    },
     {},
-    FailedClonesSchema,
+    UnfinishedClonesSchema,
+    { keepRejected: true },
   );
 }
 
 const cloneKey = (environmentId: EnvironmentId, projectKey: string) =>
   `${environmentId}\n${projectKey}`;
 
-/** Also when the project is there by now: a failed clone can leave one without its env files. */
-function cloneFailedLately(thread: EnvironmentThreadShell, environmentId: EnvironmentId) {
+/** Clones running here do not count: a move joins those. */
+function hasUnfinishedClone(thread: EnvironmentThreadShell, environmentId: EnvironmentId) {
   const source = cloneableProject(thread);
-  const failedAt =
-    source === null ? undefined : failedClones.get(cloneKey(environmentId, source.key));
-  return failedAt !== undefined && Date.now() - failedAt < CLONE_RETRY_AFTER_MS;
+  // Until the project's repository is known, any unfinished clone there could be its own.
+  const wanted = cloneKey(environmentId, source?.key ?? "");
+  const clones = readLocalStorageValue(UNFINISHED_CLONES_STORAGE_KEY, {}, UnfinishedClonesSchema);
+  return Object.entries(clones).some(([key, at]) => {
+    const age = Date.now() - at;
+    return (
+      (source === null ? key.startsWith(wanted) : key === wanted && !runningClones.has(key)) &&
+      age >= 0 &&
+      age < CLONE_RETRY_AFTER_MS
+    );
+  });
 }
 
 async function cloneWithinWait(project: EnvironmentProject, option: ThreadHandoffOption) {
@@ -299,14 +312,28 @@ async function cloneThreadProject(
   // Threads of one project that leave together share its clone.
   let clone = runningClones.get(key);
   if (clone === undefined) {
-    clone = cloneWithinWait(source.project, option).finally(() => runningClones.delete(key));
+    clone = (async () => {
+      // An earlier clone may have finished since this machine was picked.
+      const listed = await readHandoffOptions(scopeThreadRef(thread.environmentId, thread.id));
+      const current =
+        listed._tag === "Success"
+          ? listed.value.options.find((other) => other.environmentId === option.environmentId)
+          : undefined;
+      if (current !== undefined && !optionLacksProject(current)) return;
+      markClone(key, "unfinished");
+      try {
+        await cloneWithinWait(source.project, option);
+        markClone(key, "complete");
+      } catch (error) {
+        markClone(key, "unfinished");
+        throw error;
+      }
+    })().finally(() => runningClones.delete(key));
     runningClones.set(key, clone);
   }
   try {
     await clone;
-    recordClone(key, false);
   } catch (error) {
-    recordClone(key, true);
     const m = await getMessages().catch(() => mSource);
     throw new Error(
       m(
