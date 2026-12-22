@@ -1864,7 +1864,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       });
       const turn = yield* agy.thread.startTurn("continue");
       const { failure } = yield* turn.awaitTerminal();
-      assert.equal(failure?.code, full ? "provider_storage_full" : null, failure?.message);
+      // An exit with no other cause keeps the plain process code, which the crash count reads.
+      assert.equal(
+        failure?.code,
+        full ? "provider_storage_full" : "process_exited",
+        failure?.message,
+      );
       assert.notInclude(failure!.message, "/private/sess");
       if (full) {
         assert.equal(failure?.retryable, false);

@@ -286,6 +286,127 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
   );
 
   it.effect(
+    "applies each publish proof once whatever the host clock does, still delivers retried states, and keeps guarding through window changes, removal, and pruning",
+    () => {
+      const alice = Story.User.ref("user_replay");
+      const box = Story.Host.ref("env-replay-1");
+      const pad = Story.Device.ios("ios-replay", {
+        label: "Push-only iPad",
+        pushToken: "push-replay-1",
+        preferences: { liveActivitiesEnabled: false },
+      });
+      const updatedAt = DateTime.formatIso(DateTime.makeUnsafe(Story.DEFAULT_START_TIME + 605_000));
+      const completed = { phase: "completed", headline: "All green", updatedAt } as const;
+      const expectRows = (label: string, expected: ReadonlyArray<string>) =>
+        Story.expect(label, ({ ctx }) =>
+          Effect.promise(() => ctx.db.select().from(RelaySchema.relayAgentActivityRows)).pipe(
+            Effect.map((rows) => {
+              expect(
+                rows
+                  .map((row) => `${row.threadId}:${row.stateJson?.phase ?? "removed"}`)
+                  .toSorted(),
+              ).toEqual(expected);
+            }),
+          ),
+        );
+
+      // Leaves the row as the only guard, as it will be once publishes stop writing nonces.
+      const forgetNonces = Story.do("forget nonces", ({ ctx }) =>
+        Effect.promise(() => ctx.db.delete(RelaySchema.relayDpopProofs)),
+      );
+
+      return story(
+        Story.User.link(alice, box, { managedTunnelsEnabled: false }),
+        Story.User.registerDevice(alice, pad),
+        Story.ok(),
+        Story.drainApns(),
+
+        // A proof stays remembered after the row moves on to a new window.
+        Story.Host.publishActivity(box, "windowed"),
+        Story.ok(),
+        Story.advance("590 seconds"),
+        Story.Host.publishActivity(box, "windowed", { captureAs: "end of window" }),
+        Story.ok(),
+        Story.advance("15 seconds"),
+        Story.Host.publishActivity(box, "windowed", { removed: true }),
+        Story.ok(),
+        forgetNonces,
+        Story.Host.replayActivity("end of window"),
+        Story.status(401, { reason: "replayed_nonce" }),
+
+        // Two states signed in the same second both apply; replays apply neither again.
+        Story.Host.publishActivity(box, "t", { captureAs: "first" }),
+        Story.ok(),
+        Story.Host.publishActivity(box, "t", {
+          phase: "waiting_for_approval",
+          captureAs: "second",
+        }),
+        Story.ok(),
+        forgetNonces,
+        Story.Host.replayActivity("first"),
+        Story.status(401, { reason: "replayed_nonce" }),
+        Story.Host.replayActivity("second"),
+        Story.status(401, { reason: "replayed_nonce" }),
+        expectRows("the later state stands", ["t:waiting_for_approval", "windowed:removed"]),
+
+        // A host clock that steps back 45 seconds loses nothing: the completion still alerts.
+        Story.Host.publishActivity(box, "clock", { clockOffsetSeconds: 45 }),
+        Story.ok(),
+        Story.do("forget queued pushes", (state) => {
+          state.ctx.queues.apnsJobs.length = 0;
+        }),
+        Story.Host.publishActivity(box, "clock", { phase: "completed", headline: "Done" }),
+        Story.ok(),
+        Story.expect("the completion push is queued", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+        }),
+
+        // A host retries an unchanged state after a failed delivery, so a fresh proof delivers again.
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "t", { ...completed, captureAs: "completed" }),
+        Story.ok(),
+        Story.do("drop the first delivery", (state) => {
+          expect(state.ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+          state.ctx.queues.apnsJobs.length = 0;
+        }),
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "t", completed),
+        Story.ok(),
+        Story.expect("the retry queues the push again", ({ ctx }) => {
+          expect(ctx.queues.apnsJobs.length).toBeGreaterThan(0);
+        }),
+
+        // A removal and an already-old state both survive pruning while their proofs are valid.
+        Story.advance("1 second"),
+        Story.Host.publishActivity(box, "t", { removed: true }),
+        Story.ok(),
+        Story.Host.publishActivity(box, "old", {
+          phase: "completed",
+          updatedAt: "2020-01-01T00:00:00.000Z",
+          captureAs: "old",
+        }),
+        Story.ok(),
+        Story.cron(),
+        forgetNonces,
+        Story.Host.replayActivity("completed"),
+        Story.status(401, { reason: "replayed_nonce" }),
+        Story.Host.replayActivity("old"),
+        Story.status(401, { reason: "replayed_nonce" }),
+        expectRows("the replays changed nothing", [
+          "clock:completed",
+          "old:completed",
+          "t:removed",
+          "windowed:removed",
+        ]),
+
+        Story.advance("31 minutes"),
+        Story.cron(),
+        expectRows("expired guards are pruned", []),
+      );
+    },
+  );
+
+  it.effect(
     "routes Android activity through FCM with user_hash, silent registration replays, batch coalescing, and rotated-token drops",
     () => {
       const alice = Story.User.ref("user_fcm");
