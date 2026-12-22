@@ -1026,6 +1026,51 @@ describe("model selections across environments", () => {
   const mixed = (...targets: ReturnType<typeof modelTarget>[]) =>
     defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, targets);
 
+  it("uses project enablement to disambiguate aliases without changing a lone saved choice", () => {
+    const alias = { ...remote, instanceId: ProviderInstanceId.make("alias") };
+    const both = ProjectId.make("both");
+    const target = modelTarget([remote, alias], onServer);
+    const settings = {
+      ...target.settings,
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [alias.instanceId]: { enabled: false } } },
+        [both]: { providerInstances: { [alias.instanceId]: { enabled: true } } },
+      },
+    };
+    const onlyRemote = { ...target, settings, projectId };
+    const bothEnabled = { ...onlyRemote, projectId: both };
+    const onlyDisabled = {
+      ...onlyRemote,
+      providers: [alias],
+      settings: {
+        ...settings,
+        defaultModelSelection: { ...selection, instanceId: alias.instanceId },
+      },
+    };
+    for (const key of ["defaultModelSelection", "textGenerationModelSelection"] as const) {
+      const writes = (to: typeof onlyRemote) =>
+        planScopedSettingsPatch(
+          { ...project, members: [{ ...member, id: to.projectId }, laptopMember] },
+          [configured[0]!, environment("Server", to)],
+          { [key]: selection },
+          options(to.providers),
+        ).serverWrites;
+
+      expect(writes(onlyRemote).map(({ patch }) => patch.projectSettingsOverrides)).toEqual([
+        { [projectId]: { ...settings.projectSettingsOverrides[projectId], [key]: onServer } },
+        { [laptopProjectId]: { [key]: selection } },
+      ]);
+      expect(writes(bothEnabled)).toEqual([]);
+      expect(writes(onlyDisabled)).toEqual([]);
+    }
+
+    const isMixed = (to: typeof onlyRemote) =>
+      defaultModelSelectionsAreMixed(DEFAULT_CLIENT_SETTINGS, [laptopChoice, to]);
+    expect(isMixed(onlyRemote)).toBe(false);
+    expect(isMixed(bothEnabled)).toBe(true);
+    expect(isMixed(onlyDisabled)).toBe(false);
+  });
+
   it("compares workspaces and model options consistently from either environment", () => {
     const server = (choice: typeof selection) => modelTarget([otherWorkspace, remote], choice);
     expect(mixed(laptopChoice, server(onServer))).toBe(false);

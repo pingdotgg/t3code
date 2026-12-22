@@ -1,4 +1,5 @@
 import {
+  defaultInstanceIdForDriver,
   isProviderCheckoutInvestigationCapable,
   resolveReportedProviderEnabled,
   textGeneratorForSelection,
@@ -111,7 +112,21 @@ function matchingProviderInstance(
   const candidates = to.providers.filter(matches);
   // Without a verified alternative, keep the same-ID slot unless it is a different verified account.
   if (candidates.length === 0) return exact && !subscriptionEmail(exact) ? exact : undefined;
-  const match = candidates.length === 1 ? candidates[0] : undefined;
+  // A single disabled match can still be the same saved choice.
+  const eligible =
+    candidates.length === 1
+      ? candidates
+      : candidates.filter((provider) => {
+          if (provider.availability === "unavailable") return false;
+          // Missing settings for a named instance do not prove that it is disabled.
+          if (
+            !to.settings.providerInstances[provider.instanceId] &&
+            provider.instanceId !== defaultInstanceIdForDriver(provider.driver)
+          )
+            return true;
+          return resolveReportedProviderEnabled(to.settings, to.projectId, provider);
+        });
+  const match = eligible.length === 1 ? eligible[0] : undefined;
   return match && currentDriver(match, to) ? match : undefined;
 }
 
