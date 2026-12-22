@@ -152,9 +152,9 @@ export function createSpeechAudio(config: {
     samples: () => length,
     take(final = false): Float32Array[] {
       const samples = Math.min(length, probs.length * frame);
-      // Preserve a very short utterance or syllable stopped before onset confirms. The last frame
-      // is padded with silence, so a quiet one does not refute the voiced frame before it.
-      if (final && unconfirmed >= probs.length - 2)
+      // Preserve a very short utterance or syllable stopped before onset confirms. Clients keep
+      // listening briefly after Stop, so the quiet frames that follow do not refute it.
+      if (final && unconfirmed >= probs.length - prefill)
         for (let i = Math.max(0, probs.length - 1 - prefill); i < probs.length; i++) keep[i] = true;
       if (config.nativeStreaming) {
         const output = read(streamAt, samples);

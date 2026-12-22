@@ -611,6 +611,8 @@ export class VoiceInputController {
   }
 
   appMovedToBackground(): Promise<void> | void {
+    // A suspended app runs no timers, so the recorder stops now instead of after the tail.
+    this.endInputTail?.();
     return this.interruptRecording(
       this.state.phase === "preparing"
         ? translatableMessage(msg("Voice input stopped when the app moved to the background."))
@@ -838,7 +840,8 @@ export class VoiceInputController {
     this.invalidateOperation();
     if (failure?.message) this.setFailure(failure, "retry");
     else this.setState(IDLE_STATE);
-    await this.releaseResources();
+    // A recording that is finishing releases once, when `finishRecording` unwinds.
+    if (!this.finishing) await this.releaseResources();
   }
 
   private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {

@@ -201,6 +201,8 @@ export function createBrowserPcmCapture(
       );
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet.port.postMessage("stop");
+      // Cancelling turns the microphone off without waiting for the worklet's tail.
+      signal?.addEventListener("abort", cleanupCapture, { once: true });
       try {
         await pending;
         if (!feed && chunks.length) {
@@ -209,6 +211,7 @@ export function createBrowserPcmCapture(
         }
       } finally {
         clearTimeout(timeout);
+        signal?.removeEventListener("abort", cleanupCapture);
         cleanupCapture();
       }
     },

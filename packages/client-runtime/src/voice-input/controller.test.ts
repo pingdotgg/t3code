@@ -73,6 +73,7 @@ function createHarness(
   };
   return {
     controller: new VoiceInputController(dependencies),
+    dependencies,
     recorder,
     commits,
     deleted,
@@ -154,7 +155,10 @@ describe("environment voice input", () => {
     vi.useFakeTimers();
     try {
       const stopping = deferred<undefined>();
-      const harness = createHarness({ inputTailMillis: 400 });
+      const harness = createHarness({
+        inputTailMillis: 400,
+        releaseRecording: vi.fn(async () => undefined),
+      });
       harness.recorder.stop.mockReturnValueOnce(stopping.promise);
       await harness.controller.start();
       const stopped = harness.controller.stop();
@@ -167,12 +171,27 @@ describe("environment voice input", () => {
       await stopped;
       expect(harness.commits).toHaveLength(1);
 
+      // Cancelling mid-tail releases once, so a late cleanup cannot tear down the next recording.
+      const releaseRecording = vi.mocked(harness.dependencies.releaseRecording);
       await harness.controller.start();
+      harness.recorder.stop.mockClear();
+      releaseRecording.mockClear();
       const cancelled = harness.controller.stop();
       harness.controller.cancel();
       await cancelled;
       expect(harness.controller.currentState.phase).toBe("idle");
+      expect(harness.recorder.stop).toHaveBeenCalledOnce();
+      expect(releaseRecording).toHaveBeenCalledOnce();
       expect(harness.commits).toHaveLength(1);
+
+      // A backgrounded app runs no timers, so the recorder stops at once and the transcript lands.
+      await harness.controller.start();
+      harness.recorder.stop.mockClear();
+      const backgrounded = harness.controller.stop();
+      void harness.controller.appMovedToBackground();
+      await backgrounded;
+      expect(harness.recorder.stop).toHaveBeenCalledOnce();
+      expect(harness.commits).toHaveLength(2);
     } finally {
       vi.useRealTimers();
     }

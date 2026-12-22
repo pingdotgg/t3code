@@ -58,15 +58,20 @@ it("plans at pauses while recording and preserves ordered audio and final tails"
 });
 
 it("keeps a last syllable whose onset is still unconfirmed when the padded final frame is quiet", () => {
-  for (const nativeStreaming of [false, true]) {
-    const audio = make({ nativeStreaming });
-    const pcm = frames(100);
-    audio.append(pcm);
-    audio.score(
-      0,
-      Array.from({ length: 100 }, (_, i) => (i === 98 ? 0.9 : 0)),
-    );
-    const retained = audio.take(true).flatMap((chunk) => [...chunk]);
-    expect(retained).toEqual(expect.arrayContaining([pcm[98 * frame]]));
+  // One quiet frame is the padding; fourteen cover what a client captures after Stop.
+  for (const quiet of [1, 14]) {
+    for (const nativeStreaming of [false, true]) {
+      const audio = make({ nativeStreaming });
+      const pcm = frames(99 + quiet);
+      const chunks: Float32Array[] = [];
+      for (let i = 0; i < 99 + quiet; i++) {
+        audio.append(pcm.subarray(i * frame, (i + 1) * frame));
+        audio.score(i, [i === 98 ? 0.9 : 0]);
+        if (i < 98 + quiet) chunks.push(...audio.take());
+      }
+      chunks.push(...audio.take(true));
+      const retained = chunks.flatMap((chunk) => [...chunk]);
+      expect(retained).toEqual(expect.arrayContaining([pcm[98 * frame]]));
+    }
   }
 });
