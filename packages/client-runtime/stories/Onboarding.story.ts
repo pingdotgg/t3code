@@ -97,6 +97,17 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
         subjectToken: "linked-code-env-linked-full",
       }),
 
+      // The same if the paired one becomes Connect-only while a pairing is under way.
+      Story.do("save a pairing from a Connect-only environment", (state) =>
+        state.onboarding().registerPairing({
+          host: behindConnect.options.httpBaseUrl,
+          pairingCode: "late-code",
+          expectedEnvironmentId: behindConnect.environmentId,
+          linkedFrom: connectOnly.environmentId,
+        }),
+      ),
+      Connection.expectEntry(behindConnect, { present: false }),
+
       // Neither a sign-out nor a restart brings a removed one back; a new link still works.
       Story.Client.remove(fullAccess),
       Story.Relay.signOut(),

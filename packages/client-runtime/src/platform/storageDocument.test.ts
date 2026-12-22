@@ -225,12 +225,11 @@ describe("ConnectionCatalogDocument", () => {
     });
     expect(registerConnectionInCatalog(removed, registration).removedEnvironmentIds).toEqual([]);
     // A T3 Connect sign-out forgets what it removed itself, never what the user did.
-    expect(knownEnvironmentIds(forgetRemovedConnectionsInCatalog(removed, []))).toEqual([
-      ENVIRONMENT_ID,
-    ]);
-    expect(
-      knownEnvironmentIds(forgetRemovedConnectionsInCatalog(removed, [ENVIRONMENT_ID])),
-    ).toEqual([]);
+    const dismissed = forgetRemovedConnectionsInCatalog(removed);
+    expect(knownEnvironmentIds(dismissed)).toEqual([ENVIRONMENT_ID]);
+    expect(registerConnectionInCatalog(dismissed, registration, undefined, true)).toBe(dismissed);
+    const signedOut = removeConnectionFromCatalog(registered, ENVIRONMENT_ID, { signedOut: true });
+    expect(knownEnvironmentIds(forgetRemovedConnectionsInCatalog(signedOut))).toEqual([]);
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

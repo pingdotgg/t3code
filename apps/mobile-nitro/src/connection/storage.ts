@@ -163,11 +163,13 @@ export const layer = Layer.effectContext(
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
-        (registration, routes) =>
-          catalog
+        (registration, routes, _sshTunnelClaim, unlessKnown) => {
+          let saved = true;
+          return catalog
             .update((document) => {
               const { environmentId } = registration.target;
-              const next = registerConnectionInCatalog(document, registration, routes);
+              const next = registerConnectionInCatalog(document, registration, routes, unlessKnown);
+              saved = next !== document;
               if (document.targets.some((target) => target.environmentId === environmentId))
                 return next;
               return {
@@ -178,7 +180,11 @@ export const layer = Layer.effectContext(
                 ],
               };
             })
-            .pipe(Effect.mapError(targetError("register-connection"))),
+            .pipe(
+              Effect.map(() => saved),
+              Effect.mapError(targetError("register-connection")),
+            );
+        },
       ),
       setRoutes: Effect.fn("Persistence.ConnectionRegistrationStore.setRoutes")(
         (environmentId, routes) =>
@@ -203,12 +209,9 @@ export const layer = Layer.effectContext(
             .update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled))
             .pipe(Effect.mapError(targetError("set-connection-enabled"))),
       ),
-      forgetRemoved: Effect.fn("Persistence.ConnectionRegistrationStore.forgetRemoved")(
-        (signedOut) =>
-          catalog
-            .update((document) => forgetRemovedConnectionsInCatalog(document, signedOut))
-            .pipe(Effect.mapError(targetError("remove-connection"))),
-      ),
+      forgetRemoved: catalog
+        .update(forgetRemovedConnectionsInCatalog)
+        .pipe(Effect.mapError(targetError("remove-connection"))),
       setPinned: Effect.fn("Persistence.ConnectionRegistrationStore.setPinned")(
         (environmentId, pinned) =>
           catalog

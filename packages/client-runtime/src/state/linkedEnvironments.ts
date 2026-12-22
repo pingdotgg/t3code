@@ -8,7 +8,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ConnectionOnboarding from "../connection/onboarding.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
-import { connectionRoutes, routesAfterSignOut } from "../connection/routes.ts";
+import { survivesSignOut } from "../connection/routes.ts";
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import { runEnvironmentRpcCommand } from "./runtime.ts";
@@ -34,6 +34,7 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
   const unknownHere = Effect.fnUntraced(function* <
     Link extends { readonly environmentId: EnvironmentId },
   >(links: ReadonlyArray<Link>) {
+    if (links.length === 0) return [];
     const saved = yield* SubscriptionRef.get(registry.entries);
     const known = new Set(yield* storage.listKnown);
     return links.filter(
@@ -60,7 +61,7 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
       host,
       pairingCode: pairing.credential,
       expectedEnvironmentId: environmentId,
-      adopt: true,
+      linkedFrom: via,
     });
   });
 
@@ -99,8 +100,9 @@ const adoptLinkedEnvironments = Effect.fn("LinkedEnvironments.adopt")(function* 
       Stream.runHead,
     );
     yield* Effect.sleep(CHECK_INTERVAL);
-    for (const [environmentId, entry] of yield* SubscriptionRef.get(registry.entries)) {
-      if (routesAfterSignOut(connectionRoutes(entry)).length === 0) continue;
+    for (const environmentId of (yield* SubscriptionRef.get(registry.entries)).keys()) {
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+      if (entry === undefined || !survivesSignOut(entry)) continue;
       const { phase, generation } = yield* registry.state(environmentId);
       const now = yield* Clock.currentTimeMillis;
       const last = checked.get(environmentId);

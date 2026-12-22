@@ -57,6 +57,7 @@ import {
   mergeLearnedRoutes,
   routesAfterRemoving,
   routesAfterSignOut,
+  survivesSignOut,
   routesWithLabel,
   upsertRoute,
   type ReportedEndpoint,
@@ -100,7 +101,9 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
 interface RegistrationOptions {
   readonly knownAddressOnly?: boolean;
   readonly sshTunnelClaim?: string;
-  readonly adopt?: number | "linked";
+  readonly adopt?: number;
+  /** Skips one in `listKnown`, and any whose source here a T3 Connect sign-out would remove. */
+  readonly linkedFrom?: EnvironmentId;
   readonly directPairing?: { readonly generation: number; readonly routeId: string };
 }
 
@@ -115,8 +118,8 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
      * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `"linked"` skips what `listKnown` has. `knownAddressOnly`
-     * fails like `assertKnownAddress`. Every route takes the label its server reported.
+     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
+     * route takes the registration's label, the name its server reported.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -698,18 +701,18 @@ export const make = Effect.gen(function* () {
         }
         const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
         if (
-          options?.adopt === "linked" &&
-          (previous !== undefined || (yield* storage.listKnown).includes(environmentId))
-        ) {
-          return false;
-        }
-        if (
-          typeof options?.adopt === "number" &&
+          options?.adopt !== undefined &&
           (options.adopt !== (yield* Ref.get(relayGeneration)) ||
             previous !== undefined ||
             (yield* storage.listRemoved).includes(environmentId))
         ) {
           return false;
+        }
+        if (options?.linkedFrom !== undefined) {
+          const source = (yield* SubscriptionRef.get(entries)).get(options.linkedFrom);
+          if (previous !== undefined || source === undefined || !survivesSignOut(source)) {
+            return false;
+          }
         }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
@@ -741,11 +744,13 @@ export const make = Effect.gen(function* () {
           }
           entry = entryWithLabel(next.entry, reported);
         }
-        yield* registrations.register(
+        const saved = yield* registrations.register(
           registration,
           persistedRoutes(entry),
           options?.sshTunnelClaim,
+          options?.linkedFrom !== undefined,
         );
+        if (!saved) return false;
         yield* Ref.update(persistedEnvironmentIds, (current) =>
           new Set(current).add(environmentId),
         );
@@ -1026,6 +1031,7 @@ export const make = Effect.gen(function* () {
   /** Callers hold its lease lock. */
   const removeLocked = Effect.fn("EnvironmentRegistry.removeLocked")(function* (
     environmentId: EnvironmentId,
+    options?: { readonly signedOut?: boolean },
   ) {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new PlatformEnvironmentRemovalError({
@@ -1035,7 +1041,7 @@ export const make = Effect.gen(function* () {
     const entry = yield* getEntry(environmentId);
 
     yield* pullRequestRoutingPermissions.forget(environmentId);
-    yield* registrations.remove(environmentId);
+    yield* registrations.remove(environmentId, options);
     yield* Ref.update(persistedEnvironmentIds, (current) => {
       const next = new Set(current);
       next.delete(environmentId);
@@ -1266,7 +1272,9 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const entry = yield* userEntry(environmentId);
               const remaining = routesAfterSignOut(connectionRoutes(entry));
-              if (remaining.length === 0) return yield* removeLocked(environmentId);
+              if (remaining.length === 0) {
+                return yield* removeLocked(environmentId, { signedOut: true });
+              }
               yield* replaceRoutesLocked(entry, remaining);
             }),
           ).pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void })),
@@ -1276,9 +1284,7 @@ export const make = Effect.gen(function* () {
         },
       );
       // The next sign-in adds every account environment again, removed ones included.
-      if ((yield* storage.listRemoved).length > 0) {
-        yield* registrations.forgetRemoved(relayEnvironmentIds);
-      }
+      if ((yield* storage.listRemoved).length > 0) yield* registrations.forgetRemoved;
     },
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );

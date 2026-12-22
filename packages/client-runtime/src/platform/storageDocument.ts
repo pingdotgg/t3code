@@ -160,12 +160,15 @@ export const knownEnvironmentIds = (
   ...dismissedEnvironmentIds(document),
 ];
 
+/** Returns `document` itself when `unlessKnown` keeps the registration out. */
 export function registerConnectionInCatalog(
   document: ConnectionCatalogDocument,
   registration: ConnectionRegistration,
   routes: ReadonlyArray<PersistedConnectionTarget> = [registration.target],
+  unlessKnown = false,
 ): ConnectionCatalogDocument {
   const environmentId = registration.target.environmentId;
+  if (unlessKnown && knownEnvironmentIds(document).includes(environmentId)) return document;
   const routed = setRoutesInCatalog(document, environmentId, routes);
   const without = (ids: ReadonlyArray<EnvironmentId>) => ids.filter((id) => id !== environmentId);
   const next =
@@ -202,7 +205,7 @@ export function registerConnectionInCatalog(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean },
+  options?: { readonly preservePin?: boolean; readonly signedOut?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
   return {
@@ -211,10 +214,10 @@ export function removeConnectionFromCatalog(
       ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
       environmentId,
     ],
-    dismissedEnvironmentIds: [
-      ...dismissedEnvironmentIds(next).filter((id) => id !== environmentId),
-      environmentId,
-    ],
+    dismissedEnvironmentIds:
+      options?.signedOut === true
+        ? dismissedEnvironmentIds(next)
+        : [...dismissedEnvironmentIds(next).filter((id) => id !== environmentId), environmentId],
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,
@@ -255,18 +258,14 @@ export function setConnectionEnabledInCatalog(
   };
 }
 
-/** `signedOut` are the environments the sign-out itself removed, which nobody dismissed. */
 export function forgetRemovedConnectionsInCatalog(
   document: ConnectionCatalogDocument,
-  signedOut: ReadonlyArray<EnvironmentId>,
 ): ConnectionCatalogDocument {
   if ((document.removedEnvironmentIds ?? []).length === 0) return document;
   return {
     ...document,
     removedEnvironmentIds: [],
-    dismissedEnvironmentIds: dismissedEnvironmentIds(document).filter(
-      (id) => !signedOut.includes(id),
-    ),
+    dismissedEnvironmentIds: dismissedEnvironmentIds(document),
   };
 }
 
