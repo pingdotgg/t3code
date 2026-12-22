@@ -1581,8 +1581,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   // The held reader keeps the query built for its idle TTL, so the query's own check on mount
   // does not run when a view returns. Nothing polls activity: without this layer a returning
   // view shows the comments it left with until a refresh event arrives.
-  const activityReaders = Atom.family((held: ReturnType<typeof heldActivity>) =>
-    held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)),
+  const activityReaders = Atom.family(
+    (held: ReturnType<typeof heldActivity>) =>
+      // `Atom.transform` forwards writes to a writable source; the layer's signature drops that.
+      held.pipe(revalidateOnMount(PULL_REQUEST_ACTIVITY_STALE_TIME_MS)) as typeof held,
   );
   const activity = (target: Parameters<typeof heldActivity>[0]) =>
     activityReaders(heldActivity(target));
@@ -2263,7 +2265,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           }
           updateCached(
             registry,
-            heldActivity(target),
+            activity(target),
             (value) => ({
               ...value,
               reviewers:
