@@ -73,6 +73,7 @@ import {
   readPhysicalSourceId,
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
+import { applySnapshotChanges } from "./snapshotChanges.ts";
 import {
   decodeScanCache,
   dedupeWithinFile,
@@ -167,14 +168,19 @@ const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
 function decodeSnapshot(document: unknown) {
   const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
+  const saved = document as {
+    readonly baseId?: unknown;
+    readonly files?: unknown;
+    readonly order?: unknown;
+  } | null;
+  const paths =
+    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
   return {
     files,
+    paths: paths ?? [],
+    order: saved?.order,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete:
-      typeof saved?.files === "object" &&
-      saved.files !== null &&
-      Object.keys(saved.files).length === files.size,
+    complete: paths?.length === files.size,
   };
 }
 
@@ -986,7 +992,7 @@ export const make = Effect.gen(function* () {
         return;
       }
       const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
+      let decoded = snapshot.files;
       let complete = snapshot.complete;
       if (current && snapshot.id !== undefined) {
         if (complete) base = scanCacheBase(snapshot.id, decoded);
@@ -995,7 +1001,7 @@ export const make = Effect.gen(function* () {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
             complete = complete && patch.complete;
-            for (const [path, entry] of patch.files) decoded.set(path, entry);
+            decoded = applySnapshotChanges(snapshot, patch);
             document = changes;
           }
         }
@@ -1245,8 +1251,9 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes ?? fileCache, {
+        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
           baseId: snapshot.id,
+          order: changes?.order,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });

@@ -1,3 +1,6 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous random id for the saved snapshot, as in UsageService.
+import * as NodeCrypto from "node:crypto";
+
 import { type AntigravitySettings, ProviderInstanceId, UsageReadError } from "@t3tools/contracts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -21,10 +24,12 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { applySnapshotChanges, snapshotBase } from "../../usage/snapshotChanges.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
+  type AntigravityUsageCache,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -36,6 +41,23 @@ const PERSIST_DEBOUNCE_MS = 2_000;
 const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
+
+const cacheBase = (id: string, databases: AntigravityUsageCache["databases"]) =>
+  snapshotBase(id, databases, (entry) => 1 + (entry.data?.candidates.length ?? 0));
+
+const decodeSnapshot = (document: unknown) => {
+  const saved = document as {
+    readonly baseId?: unknown;
+    readonly databases?: unknown;
+    readonly order?: unknown;
+  } | null;
+  return {
+    files: decodeAntigravityUsageCache(document),
+    paths: Object.keys(saved?.databases ?? {}),
+    order: saved?.order,
+    id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
+  };
+};
 
 export class AntigravityUsage extends Context.Service<
   AntigravityUsage,
@@ -63,23 +85,46 @@ const make = Effect.gen(function* () {
   const scanLock = yield* Semaphore.make(1);
   const persistLock = yield* Semaphore.make(1);
 
-  const ensureLoaded = yield* Effect.cached(
-    fileSystem.readFileString(cachePath).pipe(
+  const changesPath = `${cachePath}.changes`;
+  let base: ReturnType<typeof cacheBase> | undefined;
+
+  const readSnapshot = (filePath: string) =>
+    fileSystem.readFileString(filePath).pipe(
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
-      Effect.map((document) => {
-        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
-          cache.databases.set(canonical, entry);
-        }
-      }),
-    ),
+      Effect.map(decodeSnapshot),
+    );
+  const ensureLoaded = yield* Effect.cached(
+    Effect.gen(function* () {
+      const snapshot = yield* readSnapshot(cachePath);
+      let databases = snapshot.files;
+      if (snapshot.id !== undefined) {
+        if (snapshot.paths.length === databases.size) base = cacheBase(snapshot.id, databases);
+        const changes = yield* readSnapshot(changesPath);
+        if (changes.id === snapshot.id) databases = applySnapshotChanges(snapshot, changes);
+      }
+      for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
+    }),
   );
 
   const persistNow = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
-    yield* Effect.sync(() => encodeAntigravityUsageCache(cache)).pipe(
-      Effect.flatMap((contents) => writeFileStringAtomically({ filePath: cachePath, contents })),
+    yield* Effect.gen(function* () {
+      const changes = base?.changes(cache.databases);
+      const snapshot =
+        changes === undefined ? cacheBase(NodeCrypto.randomUUID(), cache.databases) : base!;
+      const contents = encodeAntigravityUsageCache(
+        { databases: changes?.files ?? cache.databases },
+        { baseId: snapshot.id, order: changes?.order },
+      );
+      yield* writeFileStringAtomically({
+        filePath: changes === undefined ? cachePath : changesPath,
+        contents,
+      });
+      base = snapshot;
+      if (changes === undefined) yield* fileSystem.remove(changesPath).pipe(Effect.ignore);
+    }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
       Effect.catchCause(() =>

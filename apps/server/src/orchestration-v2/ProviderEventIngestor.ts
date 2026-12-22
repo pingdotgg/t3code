@@ -231,6 +231,8 @@ export interface ProviderEventIngestorV2Shape {
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, ProviderEventIngestorV2Error>;
   readonly ingestNormalized: (
     input: ProviderEventIngestInput & {
+      /** The tool call node reported with this turn item; both commit in one transaction. */
+      readonly toolNode?: ProviderAdapter.ProviderAdapterEvent;
       readonly writeIfRunCurrent?: {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
@@ -941,12 +943,17 @@ export const layer: Layer.Layer<
         Effect.fnUntraced(
           function* (input) {
             const compareAtCommit =
-              input.event.type === "node.updated" &&
-              input.event.node.kind === "tool_call" &&
-              input.commandId === undefined &&
-              input.writeIfRunCurrent === undefined &&
-              input.writeIfProviderThreadOwner === undefined;
-            const events = yield* normalize(input, compareAtCommit);
+              input.toolNode !== undefined ||
+              (input.event.type === "node.updated" &&
+                input.event.node.kind === "tool_call" &&
+                input.commandId === undefined &&
+                input.writeIfRunCurrent === undefined &&
+                input.writeIfProviderThreadOwner === undefined);
+            const nodeEvents =
+              input.toolNode === undefined
+                ? []
+                : yield* normalize({ ...input, event: input.toolNode }, compareAtCommit);
+            const events = [...nodeEvents, ...(yield* normalize(input, compareAtCommit))];
             if (events.length === 0) {
               return [];
             }

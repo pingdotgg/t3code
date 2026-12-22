@@ -24,6 +24,7 @@ import {
   type ProviderThreadId,
   type ProviderTurnId,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -46,6 +47,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as Take from "effect/Take";
 
 import { normalizeModelMetricLabel } from "../observability/Attributes.ts";
 import {
@@ -411,6 +413,25 @@ type ProviderSessionEventSignal =
       readonly type: "failure";
       readonly cause: Cause.Cause<ProviderAdapter.ProviderAdapterError>;
     };
+
+type ProviderSessionEventTake = Take.Take<
+  ProviderAdapter.ProviderAdapterEvent,
+  ProviderAdapter.ProviderAdapterError
+>;
+
+const toTakes = (
+  signals: Arr.NonEmptyReadonlyArray<ProviderSessionEventSignal>,
+): Arr.NonEmptyReadonlyArray<ProviderSessionEventTake> => {
+  const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+  for (const signal of signals) {
+    if (signal.type === "failure") {
+      const failure = Exit.failCause(signal.cause);
+      return Arr.isArrayNonEmpty(events) ? [events, failure] : [failure];
+    }
+    events.push(signal.event);
+  }
+  return Arr.isArrayNonEmpty(events) ? [events] : [Exit.void];
+};
 
 export interface ProviderSessionManagerV2LayerOptions {
   readonly idleTimeoutMs?: number;
@@ -2896,11 +2917,9 @@ export const layerWithOptions = (
             ),
           );
           const events = Stream.fromQueue(queue).pipe(
-            Stream.mapEffect((signal) =>
-              signal.type === "event"
-                ? Effect.succeed(signal.event)
-                : Effect.failCause(signal.cause),
-            ),
+            // Events queued together stay one chunk, so a run can commit a tool call's pair at once.
+            Stream.mapArray(toTakes),
+            Stream.flattenTake,
             Stream.ensuring(close),
           );
           return { events, close } satisfies ProviderAdapter.ProviderAdapterEventSubscription;

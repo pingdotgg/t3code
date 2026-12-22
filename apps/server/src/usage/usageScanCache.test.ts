@@ -3,9 +3,11 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   decodeScanCache,
   makeScanCacheWriter,
+  scanCacheBase,
   type CachedFile,
   type ScanCache,
 } from "./usageScanCache.ts";
+import { applySnapshotChanges } from "./snapshotChanges.ts";
 import type { UsageRecord } from "@t3tools/provider-core/server/usage";
 
 import { TEST_FORMAT_MAP } from "./usageTestFormats.ts";
@@ -367,6 +369,36 @@ describe("scan cache round trip", () => {
     const document = parse(write(cache, { sources }));
     expect(decodeScanCache(document, TEST_FORMAT_MAP)).toEqual(cache);
     expect(document.sources).toEqual(sources);
+  });
+
+  it("saves files added, removed and moved between unchanged ones, in order", () => {
+    const names = Array.from({ length: 20 }, (_, i) => `/${i}.jsonl`);
+    const saved = cacheWith(names.map((name, i) => [name, i, [record()]]));
+    const base = scanCacheBase("base", saved);
+    const [added, moved, ...rest] = [...names.slice(0, 4), ...names.slice(5)].toReversed();
+    const fresh = cacheWith([["/new.jsonl", 99, [record({ sessionId: "new" })]]]);
+    const current: ScanCache = new Map(
+      ["/new.jsonl", moved!, ...rest.toReversed(), added!].map((name) => [
+        name,
+        (fresh.get(name) ?? saved.get(name))!,
+      ]),
+    );
+
+    const changes = base.changes(current)!;
+    expect([...changes.files.keys()]).toEqual(["/new.jsonl"]);
+    const document = parse(makeScanCacheWriter()(changes.files, { order: changes.order }));
+    const restored = applySnapshotChanges(
+      { files: saved, paths: names },
+      {
+        files: decodeScanCache(document, TEST_FORMAT_MAP),
+        paths: Object.keys(document.files),
+        order: document.order,
+      },
+    );
+    expect([...restored]).toEqual([...current]);
+
+    // Little of the base is still current, so it is rewritten instead.
+    expect(base.changes(new Map([...saved].slice(0, 15)))).toBeUndefined();
   });
 
   it("treats a corrupt or foreign document as an empty cache", () => {

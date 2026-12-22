@@ -212,8 +212,12 @@ describe("ProviderEventIngestor progress writes", () => {
           notification: { source: { kind: "subagent" }, outcome: "completed", summary: "Done" },
         };
         const extraNode = { ...node, extra: "dropped" };
-        const ingest = (event: ProviderEventIngestor.ProviderEventIngestInput["event"]) =>
+        const ingest = (
+          event: ProviderEventIngestor.ProviderEventIngestInput["event"],
+          toolNode?: ProviderEventIngestor.ProviderEventIngestInput["event"],
+        ) =>
           ingestor.ingestNormalized({
+            ...(toolNode && { toolNode }),
             providerSessionId: ProviderSessionId.make("provider-session:ingest-tool"),
             providerInstanceId: instanceId,
             threadId,
@@ -226,7 +230,24 @@ describe("ProviderEventIngestor progress writes", () => {
           ...(yield* ingest({ type: "message.updated", driver, message: notice })),
         ];
         assert.deepEqual(yield* ingest({ type: "node.updated", driver, node: extraNode }), []);
-        assert.equal(stored.length, 4);
+        const done = {
+          type: "node.updated",
+          driver,
+          node: { ...node, status: "completed" },
+        } as const;
+        const itemEvent = { type: "turn_item.updated", driver, turnItem: item } as const;
+        const pair = yield* ingest(itemEvent, done);
+        assert.deepEqual(
+          pair.map(({ event }) => event.type),
+          ["node.updated", "turn-item.updated"],
+        );
+        const repeated = yield* ingest(itemEvent, done);
+        assert.deepEqual(
+          repeated.map(({ event }) => event.type),
+          ["turn-item.updated"],
+        );
+        stored.push(...pair, ...repeated);
+        assert.equal(stored.length, 7);
         const encode = Schema.encodeEffect(OrchestrationV2DomainEventJson);
         for (const { event, sequence } of stored) {
           const [row] = yield* sql<{

@@ -714,13 +714,7 @@ describe("UsageService", () => {
           0,
         );
         yield* restarted.awaitPersisted;
-        yield* Effect.promise(async () => {
-          const document = decodeUnknownJsonString(await NodeFSP.readFile(cachePath, "utf8")) as {
-            files: Record<string, unknown>;
-          };
-          assert.strictEqual(document.files[originalPath], undefined);
-          await NodeFSP.rm(compressedPath);
-        });
+        yield* Effect.promise(() => NodeFSP.rm(compressedPath));
         const removed = yield* UsageService.make;
         const retained = yield* removed.readSummary(WINDOW);
         assert.deepStrictEqual(retained.buckets, rewritten.buckets);
@@ -2943,7 +2937,15 @@ describe("UsageService", () => {
         yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
         const restored = yield* UsageService.make;
         assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
+        // A new session is walked first, so it lands before the deleted ones the cache keeps.
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(30, 5)));
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 25);
         yield* restored.awaitPersisted;
+        const kept = yield* Effect.promise(() => NodeFSP.stat(cachePath));
+        assert.strictEqual(kept.ino, base.ino);
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 25);
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),

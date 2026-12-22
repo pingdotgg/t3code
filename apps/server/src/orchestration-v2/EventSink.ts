@@ -303,6 +303,15 @@ const reactorEventStreamIncludes = (
   stored.event.type !== "node.updated" &&
   (reactor === "withTurnItems" || stored.event.type !== "turn-item.updated");
 
+/** A tool call's node and turn item, reported together for one change of its state. */
+const isToolTransition = ([node, item, ...rest]: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+  rest.length === 0 &&
+  node?.type === "node.updated" &&
+  item?.type === "turn-item.updated" &&
+  (item.payload.type === "dynamic_tool" || item.payload.type === "command_execution") &&
+  item.payload.nodeId === node.payload.id &&
+  item.threadId === node.threadId;
+
 // Reuses the batch when nothing is skipped, the common case outside streaming.
 const reactorBatch = (
   reactor: ReactorEventStream,
@@ -733,22 +742,28 @@ const layerBase: Layer.Layer<
 
     // Only join writes already waiting for SQLite. A large group wakes every
     // producer in the same event loop turn, delaying interactive commands.
-    const writeProgress = Effect.fnUntraced(function* (write: ProgressWrite) {
+    const writeProgress = Effect.fnUntraced(function* (writes: ReadonlyArray<ProgressWrite>) {
+      const payloadLength = writes.reduce((length, write) => length + write.payloadLength, 0);
       let group = waiting;
-      if (!group || group.writes.length >= 16 || group.length + write.payloadLength > 256 * 1024) {
+      if (!group || group.writes.length >= 16 || group.length + payloadLength > 256 * 1024) {
         group = { writes: [], length: 0, done: Deferred.makeUnsafe() };
         waiting = group;
       }
-      const index = group.writes.push(write) - 1;
-      group.length += write.payloadLength;
+      const index = group.writes.length;
+      group.writes.push(...writes);
+      group.length += payloadLength;
       if (index === 0) {
         const exit = yield* Effect.exit(commitProgress(group));
         if (waiting === group) waiting = undefined;
         Deferred.doneUnsafe(group.done, exit);
       }
-      const result = (yield* Deferred.await(group.done))[index];
-      if (SqlError.isSqlError(result)) return yield* result;
-      return result === undefined ? [] : [result];
+      const results = yield* Deferred.await(group.done);
+      const stored: OrchestrationV2StoredEvent[] = [];
+      for (const result of results.slice(index, index + writes.length)) {
+        if (SqlError.isSqlError(result)) return yield* result;
+        if (result !== undefined) stored.push(result);
+      }
+      return stored;
     }, Effect.uninterruptible);
 
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
@@ -768,59 +783,63 @@ const layerBase: Layer.Layer<
       if (batch !== undefined) batch.eventCount += input.events.length;
       const event = input.events[0];
       const prepareInsert = eventStore.prepareProgressInsert;
+      const prepareProgress = projectionStore.prepareProgress;
       if (
         batch === undefined &&
         event !== undefined &&
-        input.events.length === 1 &&
+        (input.events.length === 1 ||
+          (input.skipUnchangedNode === true && isToolTransition(input.events))) &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
         input.commandId === undefined &&
         input.unlessNativeThreadOwned === undefined &&
         prepareInsert &&
-        projectionStore.prepareProgress &&
+        prepareProgress &&
         Option.isNone(yield* Effect.serviceOption(sql.transactionService))
       ) {
-        const position =
-          event.type === "turn-item.updated" &&
-          (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
-          input.moveTurnItemToEnd === undefined
-            ? TurnItemPositionStore.preparePosition(sql, {
-                threadId: event.payload.threadId,
-                turnItemId: event.payload.id,
-                runId: event.payload.runId,
-                keepExisting: event.payload.status === "pending",
-              })
-            : undefined;
-        // A complete snapshot has no dependent reads, answer merge or outbox work.
-        if (
-          position ||
-          event.type === "node.updated" ||
-          event.type === "message.updated" ||
-          event.type === "plan.updated" ||
-          (event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
-        ) {
+        const prepareWrite = Effect.fnUntraced(function* (event: OrchestrationV2DomainEvent) {
+          const position =
+            event.type === "turn-item.updated" &&
+            (event.payload.type === "dynamic_tool" || event.payload.type === "command_execution") &&
+            input.moveTurnItemToEnd === undefined
+              ? TurnItemPositionStore.preparePosition(sql, {
+                  threadId: event.payload.threadId,
+                  turnItemId: event.payload.id,
+                  runId: event.payload.runId,
+                  keepExisting: event.payload.status === "pending",
+                })
+              : undefined;
+          // A complete snapshot has no dependent reads, answer merge or outbox work.
+          if (
+            !position &&
+            event.type !== "node.updated" &&
+            event.type !== "message.updated" &&
+            event.type !== "plan.updated" &&
+            !(event.type === "provider-turn.updated" && event.payload.tokenUsage !== undefined)
+          )
+            return undefined;
           const insert = yield* prepareInsert(
             event,
             position?.ordinal,
             input.skipUnchangedNode,
             input.decoded,
           );
-          const projections = yield* projectionStore.prepareProgress(
+          const projections = yield* prepareProgress(event, insert.payloadJson, position?.ordinal);
+          return {
             event,
-            insert.payloadJson,
-            position?.ordinal,
-          );
-          return yield* coordinator.barrier(
-            writeProgress({
-              event,
-              prefix: position?.writes ?? [],
-              insert: insert.statement,
-              payloadLength: insert.payloadJson.length,
-              projections,
-            }),
-            [event.threadId],
-          );
+            prefix: position?.writes ?? [],
+            insert: insert.statement,
+            payloadLength: insert.payloadJson.length,
+            projections,
+          } satisfies ProgressWrite;
+        });
+        const writes: ProgressWrite[] = [];
+        for (const event of input.events) {
+          const write = yield* prepareWrite(event);
+          if (write !== undefined) writes.push(write);
         }
+        if (writes.length === input.events.length)
+          return yield* coordinator.barrier(writeProgress(writes), [event.threadId]);
       }
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),

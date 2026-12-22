@@ -27,6 +27,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -174,6 +175,35 @@ const processBoundToolCallTypes: ReadonlySet<OrchestrationV2TurnItem["type"]> = 
   "command_execution",
   "dynamic_tool",
 ]);
+
+/** A tool call's node and turn item, reported back to back for one change of its state. */
+interface ToolTransition {
+  readonly type: "tool_transition";
+  readonly node: ProviderAdapter.ProviderAdapterEvent;
+  readonly item: ProviderAdapter.ProviderAdapterEvent;
+}
+
+/** Pairs only events that already arrived together, so a lone node never waits for its item. */
+const pairToolTransitions = (
+  events: Arr.NonEmptyReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+): Arr.NonEmptyReadonlyArray<ProviderAdapter.ProviderAdapterEvent | ToolTransition> => {
+  const paired: Array<ProviderAdapter.ProviderAdapterEvent | ToolTransition> = [];
+  for (let index = 0; index < events.length; index++) {
+    const node = events[index]!;
+    const item = events[index + 1];
+    if (
+      node.type === "node.updated" &&
+      node.node.kind === "tool_call" &&
+      item?.type === "turn_item.updated" &&
+      item.turnItem.nodeId === node.node.id &&
+      processBoundToolCallTypes.has(item.turnItem.type)
+    ) {
+      paired.push({ type: "tool_transition", node, item });
+      index++;
+    } else paired.push(node);
+  }
+  return Arr.isArrayNonEmpty(paired) ? paired : events;
+};
 
 type OpenRunOwnedSubagentProjection = {
   readonly subagents: ReadonlyMap<NodeId, OrchestrationV2Subagent>;
@@ -1995,6 +2025,7 @@ export const layer: Layer.Layer<
         const ingestDelivered = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
+          toolNode?: ProviderAdapter.ProviderAdapterEvent,
         ) {
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
           const isRootProviderThreadUpdate =
@@ -2032,6 +2063,7 @@ export const layer: Layer.Layer<
             runId: input.run.id,
             nodeId: input.rootNode.id,
             event: deliveredEvent,
+            ...(toolNode === undefined ? {} : { toolNode }),
             ...(isRootProviderThreadUpdate
               ? rootTerminalAlreadySeen
                 ? {
@@ -2183,9 +2215,11 @@ export const layer: Layer.Layer<
         const ingestEvent = Effect.fnUntraced(function* ({
           event,
           accepted,
+          toolNode,
         }: {
           event: ProviderAdapter.ProviderAdapterEvent;
           accepted: boolean;
+          toolNode?: ProviderAdapter.ProviderAdapterEvent;
         }) {
           if (!accepted) return;
           const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -2280,7 +2314,7 @@ export const layer: Layer.Layer<
               });
             }
           } else if (deliveredEvent) {
-            storedEventCount = yield* ingestDelivered(event, deliveredEvent);
+            storedEventCount = yield* ingestDelivered(event, deliveredEvent, toolNode);
           } else if (
             event.type === "turn_item.updated" &&
             (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
@@ -2328,22 +2362,40 @@ export const layer: Layer.Layer<
               pendingBackgroundProviderTurns.delete(event.providerTurnId);
             }
           }
+          if (toolNode !== undefined) yield* trackChildLifecycle(toolNode, true);
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
+        });
+        const ingestToolTransition = Effect.fnUntraced(function* (transition: ToolTransition) {
+          const node = yield* routeEvent(transition.node);
+          const item = yield* routeEvent(transition.item);
+          if (node.accepted && item.accepted) {
+            return yield* ingestEvent({ ...item, toolNode: node.event });
+          }
+          yield* ingestEvent(node);
+          yield* ingestEvent(item);
         });
         const consumeEvents = eventSink
           .consumeProviderEvents(
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
-              Stream.mapEffect(withMessageMediaSizes),
+              Stream.mapArray(pairToolTransitions),
+              Stream.mapEffect(
+                (event): Effect.Effect<ProviderAdapter.ProviderAdapterEvent | ToolTransition> =>
+                  event.type === "tool_transition"
+                    ? Effect.map(withMessageMediaSizes(event.item), (item) => ({ ...event, item }))
+                    : withMessageMediaSizes(event),
+              ),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
               event.type === "idle_flush"
                 ? flushIdleSnapshots(event.at)
-                : Effect.gen(function* () {
-                    yield* ingestEvent(yield* routeEvent(event));
-                  }),
+                : event.type === "tool_transition"
+                  ? ingestToolTransition(event)
+                  : Effect.gen(function* () {
+                      yield* ingestEvent(yield* routeEvent(event));
+                    }),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
@@ -2352,9 +2404,17 @@ export const layer: Layer.Layer<
             // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
             // Untraced: it runs for every snapshot.
             Effect.fnUntraced(function* (
-              event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
+              event:
+                | ProviderAdapter.ProviderAdapterEvent
+                | ToolTransition
+                | { readonly type: "idle_flush" },
             ) {
-              if (event.type === "idle_flush" || (yield* Ref.get(rootTerminalSeen))) return false;
+              if (
+                event.type === "idle_flush" ||
+                event.type === "tool_transition" ||
+                (yield* Ref.get(rootTerminalSeen))
+              )
+                return false;
               // Tool lifecycles commit as worker mutations. Waiting on the stream's
               // earlier items here also keeps starts and completions in order.
               if (event.type === "node.updated" && event.node.kind === "tool_call") return false;

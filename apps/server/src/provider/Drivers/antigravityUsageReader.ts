@@ -593,7 +593,10 @@ interface SerializedDatabaseEntry {
   readonly c?: readonly SerializedCandidate[];
 }
 
-export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): string {
+export function encodeAntigravityUsageCache(
+  cache: { readonly databases: ReadonlyMap<string, CachedDatabase> },
+  extra: Readonly<Record<string, unknown>> = {},
+): string {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
   const intern = (value: string) => {
@@ -635,7 +638,7 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
       ]),
     };
   }
-  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
+  return JSON.stringify({ ...extra, version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
