@@ -4149,27 +4149,28 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
-      const hasExtensionCommand = Effect.fnUntraced(function* (name: string) {
+      const extensionCommandState = Effect.fnUntraced(function* (name: string) {
         const data = yield* request({ type: "get_commands" }).pipe(
           Effect.orElseSucceed(() => undefined),
         );
         const commands = recordField(data, "commands");
-        return (
-          Array.isArray(commands) &&
-          commands.some(
-            (command) =>
-              recordString(command, "name") === name &&
-              recordString(command, "source") === "extension",
-          )
-        );
+        if (!Array.isArray(commands)) return "unknown" as const;
+        return commands.some(
+          (command) =>
+            recordString(command, "name") === name &&
+            recordString(command, "source") === "extension",
+        )
+          ? ("present" as const)
+          : ("absent" as const);
       });
 
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
         if (yield* backgroundCompactionEnabled) {
           if (continuation) return;
-          if (!(yield* hasExtensionCommand(PI_T3_COMPACTION_POINT_COMMAND))) {
-            compactionPointReporting = false;
+          const commandState = yield* extensionCommandState(PI_T3_COMPACTION_POINT_COMMAND);
+          if (commandState !== "present") {
+            if (commandState === "absent") compactionPointReporting = false;
             compactionPoint = null;
             return;
           }
@@ -4190,8 +4191,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         // Turned off since: nothing T3 handed over may outlive the setting.
         yield* clearPreparedCompaction;
         if (!compactionPointReporting) return;
-        if (!(yield* hasExtensionCommand(PI_T3_COMPACTION_POINT_COMMAND))) {
-          compactionPointReporting = false;
+        const commandState = yield* extensionCommandState(PI_T3_COMPACTION_POINT_COMMAND);
+        if (commandState !== "present") {
+          if (commandState === "absent") compactionPointReporting = false;
           compactionPoint = null;
           return;
         }
