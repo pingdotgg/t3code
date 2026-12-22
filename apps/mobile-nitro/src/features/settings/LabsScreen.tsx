@@ -38,8 +38,10 @@ interface LabsEnvironment {
 
 type MachineBetaSetting =
   | "fastWorktreeCheckout"
+  | "deleteOldToolCalls"
   | "threadGroupsEnabled"
-  | "backgroundCompactionEnabled";
+  | "backgroundCompactionEnabled"
+  | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -161,6 +163,9 @@ function LabsSettings() {
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
+  const oldToolCalls = environments.filter(
+    (entry) => entry.config.environment.capabilities.deleteOldToolCalls === true,
+  );
   return (
     <SettingsPage>
       <GroupedSection
@@ -225,6 +230,25 @@ function LabsSettings() {
           ))}
         </GroupedSection>
       )}
+      {oldToolCalls.length === 0 ? null : (
+        <GroupedSection
+          key="old-tool-calls"
+          title={m(msg`Beta: ${{ feature: m(msg("Delete old tool calls")) }}`)}
+          footer={m(
+            msg(
+              "Permanently delete tool calls and reasoning after a subagent is idle for 2 days or another thread for 30 days, and long tool input and output from before a compaction after 2 days. Messages and answers stay. Runs only when the database is over 1 GiB.",
+            ),
+          )}
+        >
+          {oldToolCalls.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="deleteOldToolCalls"
+            />
+          ))}
+        </GroupedSection>
+      )}
       {environments.length === 0 ? null : (
         <GroupedSection
           key="compaction"
@@ -236,6 +260,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="backgroundCompactionEnabled"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="mcp-gateway"
+          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
+          footer={m(
+            msg(
+              "T3 Code handles HTTP MCP sign-in. Sign in again here if you signed in elsewhere. Once T3 Code knows the tools, Claude starts command servers on first use. To start a server every session, use Settings → Tools. Changes apply when the agent restarts.",
+            ),
+          )}
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="mcpGatewayEnabled"
             />
           ))}
         </GroupedSection>
