@@ -862,17 +862,23 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
-      const anchors = this.transcriptAnchors;
-      // A rewrite that adds or removes words invalidates the live split
-      // points. Prefer the original speech over moving words between lines
-      // or putting deleted words back into an edited range.
-      if (
-        anchors.length > 1 &&
-        transcript !== rawTranscript &&
-        Array.from(transcript.matchAll(TRANSCRIPT_WORD_PATTERN)).length !==
-          Array.from(rawTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length
-      ) {
-        transcript = rawTranscript;
+      let anchors = this.transcriptAnchors;
+      if (anchors.length > 1 && transcript !== rawTranscript) {
+        const wordCount = Array.from(rawTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length;
+        const first = anchors[0]!;
+        // A pending caret or an undone edit can leave all the speech at one insertion point.
+        const singleInsertion = anchors.every(
+          (anchor) =>
+            !anchor.edited &&
+            (anchor.firstWord >= wordCount ||
+              (anchor.text === first.text && anchor.selection.end === first.selection.end)),
+        );
+        if (singleInsertion) {
+          anchors = [first];
+        } else if (Array.from(transcript.matchAll(TRANSCRIPT_WORD_PATTERN)).length !== wordCount) {
+          // A different word count could move words across a split or restore a deleted word.
+          transcript = rawTranscript;
+        }
       }
       const result = commitTranscriptParts(
         anchors,

@@ -1371,7 +1371,7 @@ type VoiceRange = {
   readonly from: number;
   readonly to: number;
   readonly replaced: Slice;
-  readonly typedAfterPreview: boolean;
+  readonly insertedTo: number | null;
   readonly edited: boolean;
   readonly words: ReturnType<typeof voicePreviewText>["words"];
 };
@@ -1420,16 +1420,15 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
                   from: right,
                   to: right,
                   replaced: Slice.empty,
+                  insertedTo: null,
                   edited: true,
                   words: [],
                 };
               }
-              return {
-                ...range,
-                from,
-                to,
-                typedAfterPreview: range.typedAfterPreview || right > to,
-              };
+              // An IME can place the caret inside the text it is still converting.
+              const insertedTo =
+                range.insertedTo === null ? right : tr.mapping.map(range.insertedTo);
+              return { ...range, from, to, insertedTo: insertedTo > to ? insertedTo : null };
             });
           },
         },
@@ -1491,6 +1490,7 @@ function attachVoiceLivePreview(
     const draft = voiceDraft(editor.state);
     if (draft) editor.view.dispatch(draft);
   };
+  let renderedTranscript = "";
 
   const sync = (animate: boolean) => {
     if (editor.isDestroyed || editor.view.composing) return;
@@ -1514,30 +1514,40 @@ function attachVoiceLivePreview(
       const pos = flatToPm(map, markdownToFlat(map, offset));
       return clampInlinePos(state.doc, positions?.map(pos) ?? pos);
     };
-    const occupied = new Set<number>();
-    const ranges = transcriptRanges(text, anchors).map(({ anchor, start, end }, i) => {
+    // Undo can reunite speech ranges. Keep their edit history but space the group as one insertion.
+    const groups = new Map<number, { first: number; last: number; replaces: boolean }>();
+    const parts = transcriptRanges(text, anchors).map((part, i) => {
+      const { start: left, end: offset } = resolveTranscriptRange(part.anchor, map.value);
+      if (!part.anchor.edited && part.start !== part.end) {
+        const group = groups.get(offset);
+        if (group) group.last = i;
+        else groups.set(offset, { first: i, last: i, replaces: left !== offset });
+      }
+      return { ...part, left, offset };
+    });
+    const ranges = parts.map(({ anchor, start, end, left, offset }, i) => {
       const old = previous?.[i];
-      const { start: left, end: offset } = resolveTranscriptRange(anchor, map.value);
       const existing = old && (old.from !== old.to || old.replaced.size) ? old : null;
       const from = tr.mapping.map(existing?.from ?? editorPos(left));
       const to = tr.mapping.map(existing?.to ?? editorPos(offset));
       const replaced = existing?.replaced ?? tr.doc.slice(from, to);
-      const shared = occupied.has(offset);
-      if (!anchor.edited && start !== end) occupied.add(offset);
+      const group = groups.get(offset);
+      const shared = group && group.first !== i;
       const split = Math.max(start, Math.min(end, preview.committed.length));
       const next = voicePreviewText(
         anchor.edited
           ? null
           : { committed: text.slice(start, split), tentative: text.slice(split, end) },
         {
-          before: replaced.size || shared ? "" : map.value.slice(Math.max(0, offset - 16), offset),
-          after: replaced.size || shared ? "" : map.value.slice(offset, offset + 16),
-          separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
-          typedAfterPreview: !!anchor.typedAfterPreview,
+          before: group?.replaces ? "" : map.value.slice(Math.max(0, offset - 16), offset),
+          after: group?.replaces ? "" : map.value.slice(offset, offset + 16),
+          separator: shared && start !== end ? text.slice(0, start).match(/\s*$/u)?.[0] : undefined,
+          typedAfterPreview: !!anchors[group?.first ?? i]?.typedAfterPreview,
           locale,
         },
         animate ? (old?.words.length ?? 0) : Infinity,
       );
+      if (group && group.last !== i) next.text = next.text.trimEnd();
       // Keep the unmodified prefix in place. ProseMirror maps the real caret
       // and any selection through just the updated suffix.
       const current = tr.doc.textBetween(from, to);
@@ -1555,7 +1565,7 @@ function attachVoiceLivePreview(
         to: from + next.text.length,
         replaced,
         words: next.words,
-        typedAfterPreview: !!anchor.typedAfterPreview,
+        insertedTo: null,
         edited: !!anchor.edited,
         step: tr.steps.length,
       };
@@ -1566,6 +1576,7 @@ function attachVoiceLivePreview(
       const from = tail.map(range.from);
       return { ...range, from, to: from + range.to - range.from };
     });
+    renderedTranscript = text;
     if (container) container.dataset.voiceLivePreview = "true";
     editor.view.dispatch(tr.setMeta(voiceLivePreviewPluginKey, mapped));
     const active = mapped.at(-1);
@@ -1594,21 +1605,22 @@ function attachVoiceLivePreview(
     const { doc, selection } = editor.state;
     const ranges = voiceLivePreviewPluginKey.getState(editor.state);
     const last = ranges?.at(-1);
-    const newLine =
+    const { anchors, recording, setAnchors } = readVoicePreview(ownerKey);
+    const inserted = last?.insertedTo;
+    const continuedTyping =
       transaction.docChanged &&
-      selection.$head.parentOffset === 0 &&
       last &&
-      !selection.$head.sameParent(doc.resolve(last.to)) &&
+      ((selection.$head.parentOffset === 0 && !selection.$head.sameParent(doc.resolve(last.to))) ||
+        (recording && inserted != null)) &&
       !isPasteTransaction(transaction) &&
       !isHistoryTransaction(transaction);
     const moved =
-      selection.empty &&
-      selection.head !== last?.to &&
-      (newLine || (!transaction.docChanged && transaction.selectionSet)) &&
-      editor.view.hasFocus() &&
-      !editor.view.composing;
+      ((selection.empty && selection.head !== last?.to) ||
+        (editor.view.composing && inserted != null)) &&
+      (continuedTyping ||
+        (!transaction.docChanged && transaction.selectionSet && !editor.view.composing)) &&
+      editor.view.hasFocus();
     if (!moved && (!transaction.docChanged || !ranges)) return;
-    const { anchors, preview, setAnchors } = readVoicePreview(ownerKey);
     if (!anchors.length || !setAnchors) return;
     const draft = voiceDraft(editor.state);
     const map = serializeEditorDoc(draft?.doc ?? doc);
@@ -1622,15 +1634,16 @@ function attachVoiceLivePreview(
         ...anchor,
         text: map.value,
         selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
-        typedAfterPreview: range.typedAfterPreview,
+        typedAfterPreview: anchor.typedAfterPreview || range.insertedTo !== null,
         edited: range.edited,
       };
     });
+    // Until composition ends, all preedit updates share a single unrendered split.
+    if (ranges && next.length > ranges.length) next.pop();
     if (moved || last?.edited) {
-      const offset = offsetAt(selection.head);
-      const words = preview
-        ? Array.from((preview.committed + preview.tentative).matchAll(TRANSCRIPT_WORD_PATTERN))
-            .length
+      const offset = offsetAt(inserted ?? selection.head);
+      const words = ranges
+        ? Array.from(renderedTranscript.matchAll(TRANSCRIPT_WORD_PATTERN)).length
         : 0;
       const active = next.at(-1)!;
       if (words <= active.firstWord && !active.edited) next.pop();
@@ -1647,8 +1660,20 @@ function attachVoiceLivePreview(
 
   const unsubscribe = subscribeVoicePreview(ownerKey, () => sync(true));
   editor.on("transaction", handleTransaction);
+  const composition = new AbortController();
+  editor.view.dom.addEventListener(
+    "compositionend",
+    () => {
+      // Let ProseMirror flush the committed input before applying speech received during composition.
+      queueMicrotask(() => {
+        if (!composition.signal.aborted) sync(true);
+      });
+    },
+    { signal: composition.signal },
+  );
   sync(false);
   return () => {
+    composition.abort();
     unsubscribe();
     editor.off("transaction", handleTransaction);
     clear();
