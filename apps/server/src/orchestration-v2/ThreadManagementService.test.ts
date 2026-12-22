@@ -47,6 +47,7 @@ import {
   makeProviderThread,
   makeRun,
   makeThread,
+  makeTurnItem,
   messageUpdatedEvent,
   providerThreadUpdatedEvent,
   runEvent,
@@ -789,6 +790,50 @@ it.effect(
         },
       });
       expect((yield* wait).resultRun?.id).toBe(continuation.id);
+
+      // Claude reports the stopped shell after resuming. Its wake has no report of its own.
+      const wake = makeRun(thread.id, RunId.make("wake"), now, { ordinal: 4, providerThreadId });
+      const reply = (run: typeof wake, text: string) =>
+        turnItemUpdatedEvent(
+          `reply:${run.id}`,
+          makeTurnItem(thread.id, TurnItemId.make(`reply:${run.id}`), now, {
+            type: "assistant_message",
+            messageId: MessageId.make(`answer:${run.id}`),
+            runId: run.id,
+            text,
+            streaming: false,
+          }),
+        );
+      yield* sink.write({
+        events: [
+          reply(continuation, "FINAL"),
+          runEvent("run:wake", "run.created", wake),
+          messageUpdatedEvent(
+            "wake",
+            makeMessage(thread.id, wake.userMessageId, now, {
+              role: "user",
+              runId: wake.id,
+              notification: {
+                source: { kind: "background_task" },
+                outcome: "updated",
+                summary: "Background activity updated",
+              },
+            }),
+          ),
+        ],
+      });
+      const named = yield* wait;
+      yield* sink.write({ events: [reply(wake, "  ")] });
+      const unscoped = yield* threads.waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1000,
+      });
+      expect([named.resultRun?.id, unscoped.resultRun?.id]).toEqual([
+        continuation.id,
+        continuation.id,
+      ]);
     }).pipe(Effect.provide(makeLayer())),
 );
 

@@ -49,7 +49,10 @@ import {
   ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
-import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import {
+  delegatedTaskProgress,
+  delegatedTaskReportRuns,
+} from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -1473,7 +1476,38 @@ const make = Effect.gen(function* () {
         return { resultRun: undefined, runs: records.runs };
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
-      const resultRun = progress.resultRun;
+      let resultRun = progress.resultRun;
+      // Claude may queue a silent notification for the stopped shell during recovery.
+      // Linked callers read only the named run, so keep the continuation's report.
+      if (
+        resultRun.output === undefined &&
+        records.runs.some((candidate) => candidate.restartContinuationOfRunId !== undefined)
+      ) {
+        const previous = delegatedTaskReportRuns(records, resultRun)[0];
+        if (previous?.restartContinuationOfRunId !== undefined) {
+          // Unscoped waits have no laterMessages. Read just the wake and both runs' replies.
+          const { messages, turnItems } = yield* getProjectThreadRecords(
+            input,
+            ["messages", "turnItems"],
+            {
+              messageIds: [resultRun.userMessageId],
+              turnItemTypes: ["assistant_message"],
+              turnItemRunIds: [previous.id, resultRun.id],
+            },
+          );
+          const notice = messages[0]?.notification;
+          const replies = turnItems.filter(
+            (item) => item.type === "assistant_message" && item.text.trim().length > 0,
+          );
+          if (
+            notice?.source.kind === "background_task" &&
+            notice.sourceRunId === undefined &&
+            replies.length > 0 &&
+            replies.every((item) => item.runId === previous.id)
+          )
+            resultRun = previous;
+        }
+      }
       if (dropped.size === 0) {
         const pending = yield* orchestrator
           .delegatedTaskResultPending(input.threadId, undefined, watchContinuation)
