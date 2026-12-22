@@ -660,6 +660,30 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  // Undo restores an earlier wake time with a second snooze instead of cancelling the first.
+  it.effect("undoing a queued snooze sends only the earlier wake time it restores", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, snoozedUntil: FUTURE, snoozedAt: NOW }],
+      });
+      yield* h.commands.snooze.run(h.registry, {
+        environmentId: ENVIRONMENT_ID,
+        input: { threadId: THREAD_ID, snoozedUntil: "2098-01-01T00:00:00.000Z" },
+      });
+      yield* h.commands.snooze.run(h.registry, snooze);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({ snoozedUntil: FUTURE });
+
+      yield* h.reconnect();
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({ type: "thread.snooze", ...snooze.input });
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(h);
+      yield* expectNothingSent(h);
+    }),
+  );
+
   it.effect("sends a settle queued before a restart", () =>
     Effect.gen(function* () {
       const storage = { value: null as string | null };

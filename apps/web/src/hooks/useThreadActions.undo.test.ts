@@ -1,4 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
@@ -290,4 +292,83 @@ describe("settle and snooze Undo", () => {
       input: { threadId: target.threadId, reason: "user" },
     });
   });
+});
+
+describe("Undo with an earlier wake time", () => {
+  const earlierWake = "2100-01-08T00:00:00.000Z";
+  const newWake = "2100-01-01T00:00:00.000Z";
+  // On this device the earlier wake time is still ahead, so only the server knows it has passed.
+  const hasPassed = `Thread ${target.threadId} snooze wake time ${earlierWake} is not in the future.`;
+  const refuseNext = (command: "snooze" | "unsnooze", reason: string) =>
+    commands[command].mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(reason))));
+
+  it("restores it, and wakes the selected thread that had none", async () => {
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    const awake = { ...target, threadId: ThreadId.make("awake") };
+    const { snoozeThread } = useThreadActions();
+    threadShell.snoozedUntil = earlierWake;
+    await snoozeThread(target, newWake);
+    threadShell.snoozedUntil = null;
+    await snoozeThread(awake, newWake);
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Snoozed", count: 2 });
+
+    // The row shows the new wake time by the time Undo runs.
+    threadShell.snoozedUntil = newWake;
+    commands.snooze.mockClear();
+    await currentUndo()();
+    expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, snoozedUntil: earlierWake },
+    });
+    expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: awake.threadId, reason: "user" },
+    });
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("wakes the thread when the server says it has passed", async () => {
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    threadShell.snoozedUntil = earlierWake;
+    await useThreadActions().snoozeThread(target, newWake);
+    refuseNext("snooze", hasPassed);
+    await currentUndo()();
+    expect(commands.unsnooze).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, reason: "user" },
+    });
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it.each(["settleThread", "unpinThread"] as const)(
+    "undoes %s without an error when the server says it has passed",
+    async (action) => {
+      const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+      threadShell.snoozedUntil = earlierWake;
+      await useThreadActions()[action](target);
+      refuseNext("snooze", hasPassed);
+      await currentUndo()();
+      expect(commands.pin).toHaveBeenCalledOnce();
+      expect(commands.snooze).toHaveBeenCalledOnce();
+      expect(add).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    { refused: "snooze", snoozedUntil: earlierWake, title: "Failed to snooze thread" },
+    { refused: "unsnooze", snoozedUntil: null, title: "Failed to wake thread" },
+  ] as const)(
+    "shows $title when the server refuses the $refused for another reason",
+    async ({ refused, snoozedUntil, title }) => {
+      const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      threadShell.snoozedUntil = snoozedUntil;
+      await useThreadActions().snoozeThread(target, newWake);
+      refuseNext(refused, "The connection was lost.");
+      await currentUndo()();
+      expect(add).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: "error", title, description: "The connection was lost." }),
+      );
+    },
+  );
 });
