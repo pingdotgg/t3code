@@ -135,6 +135,7 @@ const snapshot = (
   backends: ReadonlyArray<FxBackendProbe> = [],
   // Until fx is probed, a run resumed at startup must keep its thread's Full access:
   // Supervised would leave it waiting for an approval nobody is there to give.
+  // A session of an fx without that mode still runs Supervised (`withFxSessionMode`).
   fullAccess = true,
 ): ServerProviderDraft => ({
   ...buildServerProvider({

@@ -37,26 +37,37 @@ describe("fx permission prompts", () => {
           cwd: "/work",
         }),
         editRequest,
+        ["auto", "ask", "full-access"],
       ),
       "ask",
     );
   });
 
-  it("answers Full access prompts itself unless an explicit policy confines them", () => {
+  it("answers Full access prompts itself unless a policy or the session's modes confine them", () => {
+    const modes = ["auto", "ask", "full-access"];
     const fullAccess = {
       runtimeMode: "full-access",
       interactionMode: "default",
       cwd: "/work",
     } as const;
     assert.equal(
-      fxPermissionDisposition(ProviderAdapterRuntimePolicy.make(fullAccess), editRequest),
+      fxPermissionDisposition(ProviderAdapterRuntimePolicy.make(fullAccess), editRequest, modes),
       "allow",
+    );
+    // fx 0.0.13 has no Full access and runs `ask` instead.
+    assert.equal(
+      fxPermissionDisposition(ProviderAdapterRuntimePolicy.make(fullAccess), editRequest, [
+        "code",
+        "ask",
+      ]),
+      "ask",
     );
     // Runs fx's `ask`, so the policy decides what fx asks about.
     assert.equal(
       fxPermissionDisposition(
         ProviderAdapterRuntimePolicy.make({ ...fullAccess, approvalPolicy: "on-request" }),
         editRequest,
+        modes,
       ),
       "ask",
     );

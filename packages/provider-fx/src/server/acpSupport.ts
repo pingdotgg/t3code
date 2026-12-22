@@ -117,18 +117,21 @@ export function fxSessionModeForPolicy(
 
 /**
  * In automatic review fx asks only about what it refused itself, so every
- * prompt reaches the user. Full access answers by the shared ACP policy.
+ * prompt reaches the user. Full access answers by the shared ACP policy, unless
+ * the session has no such mode and `withFxSessionMode` runs it in `ask`.
  */
 export function fxPermissionDisposition(
   policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
+  advertisedModes: ReadonlyArray<string>,
 ): AcpPermissionDisposition {
-  switch (fxSessionModeForPolicy(policy)) {
+  const mode = fxSessionModeForPolicy(policy);
+  switch (mode === FX_FULL_ACCESS_MODE_ID ? fxModeId(mode, advertisedModes) : mode) {
     case "auto":
       return "ask";
     case FX_FULL_ACCESS_MODE_ID:
       return acpPermissionDisposition(policy, request);
-    case "ask":
+    default:
       return acpPermissionDisposition({ ...policy, runtimeMode: "approval-required" }, request);
   }
 }
@@ -141,11 +144,14 @@ export function fxPermissionDisposition(
  */
 function fxModeId(requested: string, advertised: ReadonlyArray<string>): string | undefined {
   const candidates =
-    requested === "ask" || requested === FX_FULL_ACCESS_MODE_ID
-      ? [requested]
-      : requested === "auto" || requested === "code"
-        ? ["auto", "code"]
-        : [];
+    requested === "ask"
+      ? ["ask"]
+      : requested === FX_FULL_ACCESS_MODE_ID
+        ? // Requested before the installed fx is known to offer it.
+          [FX_FULL_ACCESS_MODE_ID, "ask"]
+        : requested === "auto" || requested === "code"
+          ? ["auto", "code"]
+          : [];
   return candidates.find((id) => advertised.includes(id));
 }
 
@@ -153,7 +159,7 @@ function fxModeId(requested: string, advertised: ReadonlyArray<string>): string 
  * fx 0.0.13 reports `ask` on a new or loaded session but enforces its saved
  * default until a client writes the mode, and the runtime skips writes that
  * match the reported mode. So the first write after start or load always goes
- * out. A mode fx does not advertise fails before anything is sent.
+ * out. A mode with no advertised match fails before anything is sent.
  */
 export function withFxSessionMode(
   runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
