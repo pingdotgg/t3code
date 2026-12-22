@@ -8,6 +8,9 @@ import {
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
+
+import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 
 export function delegatedCompletionText(taskIds: ReadonlyArray<string>): string {
   return taskIds.length === 1
@@ -32,16 +35,24 @@ function threadMessageReference(message: PromptMessage): string {
 }
 
 /**
- * Another thread's message, unless it opens this thread: that one is the thread's task. Commands
- * and skill mentions get no sender note and must reach the provider as sent.
+ * Another thread's message or a scheduled prompt, unless it opens the conversation: that one is the
+ * conversation's task. Commands and skill mentions get no sender note and must reach the provider as
+ * sent.
  */
-function isThreadMessage(message: PromptMessage, opensThread: boolean) {
+function isReferenceable(message: PromptMessage, opensConversation: boolean) {
+  const fromThread =
+    message.createdBy === "agent" &&
+    (message.senderThreadId !== undefined || message.linkedSender !== undefined);
+  // Codex loads a skill only when user input names it, and t3_thread_read withholds webhook tokens.
+  const scheduled =
+    message.scheduledTaskId !== undefined &&
+    message.text.search(SKILL_MENTION_PATTERN) === -1 &&
+    withoutWebhookUrlToken(message.text) === message.text;
   return (
-    !opensThread &&
+    !opensConversation &&
     // t3_thread_read returns the stored text without attached composer records.
     !message.context?.records.length &&
-    message.createdBy === "agent" &&
-    (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
+    (fromThread || scheduled) &&
     withMessageSenderNote(message, message.text) !== message.text
   );
 }
@@ -49,13 +60,13 @@ function isThreadMessage(message: PromptMessage, opensThread: boolean) {
 export function withMessageReferences<Message extends PromptMessage>(
   message: Message,
   session: ProviderAdapterSessionRuntime,
-  opensThread: boolean,
+  opensConversation: boolean,
 ): Message {
   if (session.prefersMessageReferences !== true) return message;
   if ("delegatedCompletion" in message && message.delegatedCompletion !== undefined) {
     return { ...message, text: delegatedCompletionText(message.delegatedCompletion.taskIds) };
   }
-  if (!isThreadMessage(message, opensThread)) return message;
+  if (!isReferenceable(message, opensConversation)) return message;
   const text = threadMessageReference(message);
   return text.length < message.text.length ? { ...message, text } : message;
 }

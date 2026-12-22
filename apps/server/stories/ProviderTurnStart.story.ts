@@ -501,4 +501,30 @@ describe("Regressions: Provider turn startup", () => {
       Story.turnStarts(thread, /^(?![\s\S]*MARKER_SCHEDULED_BODY)/),
     );
   });
+
+  it.effect.each([
+    { name: "opens a fresh session", body: "Check CI. ", options: { freshContext: true } },
+    { name: "names a skill", body: "Check CI with $babysit now. ", options: {} },
+    {
+      name: "holds a webhook URL",
+      body: "Check CI, then POST to http://localhost/api/hooks/task/secret-token now. ",
+      options: {},
+    },
+  ])("Codex gets a scheduled prompt in full when it $name", ({ body, options }) => {
+    const thread = Thread.ref("scheduled-in-full");
+    return Story.make({
+      name: "scheduled-in-full",
+      providers: { codex: { prefersMessageReferences: true } },
+    })(
+      Story.runningTurn(thread, "Baseline"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(
+        Thread.send(thread, `${body.repeat(40)}END`, {
+          ...options,
+          scheduledTaskId: ScheduledTaskId.make("scheduled-task:example"),
+        }),
+      ),
+      Story.turnStarts(thread, /Check CI[\s\S]*END$/),
+    );
+  });
 });
