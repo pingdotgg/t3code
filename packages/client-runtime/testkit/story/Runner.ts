@@ -774,8 +774,13 @@ export const recordRpcStream = <Item = unknown>(
     };
   });
 
-export const useFakePollingTimers = (): Effect.Effect<void, never, Scope.Scope> =>
+/** `withDate` also moves `Date.now`, which decides when a cached query answer is stale. */
+export const useFakePollingTimers = (withDate = false): Effect.Effect<void, never, Scope.Scope> =>
   Effect.acquireRelease(
-    Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+    Effect.sync(() =>
+      vi.useFakeTimers({
+        toFake: withDate ? ["setTimeout", "clearTimeout", "Date"] : ["setTimeout", "clearTimeout"],
+      }),
+    ),
     () => Effect.sync(() => vi.useRealTimers()),
   ).pipe(Effect.asVoid);

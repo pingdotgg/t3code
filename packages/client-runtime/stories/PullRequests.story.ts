@@ -1390,6 +1390,75 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
     );
   });
 
+  describe("comments are read again when a view returns", () => {
+    const simpleRef: PullRequestRef = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+    };
+    const comment = (id: string) => ({
+      id,
+      kind: "issue-comment" as const,
+      author: null,
+      body: id,
+      createdAt: "2026-10-27T09:00:00Z",
+      url: null,
+      path: null,
+      reviewState: null,
+    });
+    const hasComments = (count: number) => (value: unknown) =>
+      (value as { readonly comments: ReadonlyArray<unknown> }).comments.length === count;
+
+    it.effect("after a hover already loaded the newer detail, and not inside the stale time", () =>
+      Story.make({
+        name: "pr-activity-revalidates-on-return",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", comments: [comment("first")] }),
+        PullRequests.useFakeTimers({ withDate: true }),
+        PullRequests.openClient(),
+        PullRequests.mount(
+          ORIGIN_HOST,
+          [
+            { kind: "detail", as: "detail", input: simpleRef },
+            { kind: "activity", as: "activity", input: simpleRef },
+          ],
+          { load: "getResult" },
+        ),
+        PullRequests.unmount("detail"),
+        PullRequests.unmount("activity"),
+        PullRequests.advanceFakeTimers(30_000),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "activity", as: "soon", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.advanceFakeTimers(0),
+        PullRequests.unmount("soon"),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+        PullRequests.configureHost(ORIGIN_HOST, {
+          detail: makeDetail({ updatedAt: "2026-10-27T10:00:00Z" }),
+          comments: [comment("first"), comment("second")],
+        }),
+        PullRequests.advanceFakeTimers(41_000),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "hover", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.awaitAtom(
+          "hover",
+          (value) =>
+            (value as { readonly updatedAt?: string }).updatedAt === "2026-10-27T10:00:00Z",
+        ),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "activity", as: "reopened", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.expectAtom("reopened", { comments: [{ id: "first" }] }),
+        PullRequests.advanceFakeTimers(0),
+        PullRequests.awaitAtom("reopened", hasComments(2)),
+        PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+      ),
+    );
+  });
+
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {
     const p1 = ProjectId.make("project-1");
     const p2 = ProjectId.make("project-2");

@@ -320,6 +320,7 @@ const defaultHostConfig = (traceLabel: string) => {
     listRow: makeListEntry(),
     stack: null as PullRequestStack | null,
     labelCandidates: { candidates: [], truncated: false } as PullRequestLabelCandidateList,
+    comments: [] as PullRequestActivity["comments"],
     unsupportedRouting: false,
     providerUnsupportedRouting: false,
     failSummary: null as PullRequestOperationError | null,
@@ -778,8 +779,8 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
   onSync(WS_METHODS.pullRequestsActivity, () => {
     sim.counts.activity += 1;
     return enc.activity({
-      comments: [],
-      commentCount: 0,
+      comments: cfg.comments,
+      commentCount: cfg.comments.length,
       commentsTruncated: false,
       reviewThreads: [],
       commits: [],
@@ -1527,8 +1528,8 @@ export const PullRequests = {
     );
   },
 
-  useFakeTimers(): StoryStep {
-    return doStep("enable fake polling timers", () => useFakePollingTimers());
+  useFakeTimers(options: { readonly withDate?: boolean } = {}): StoryStep {
+    return doStep("enable fake polling timers", () => useFakePollingTimers(options.withDate));
   },
 
   advanceFakeTimers(ms: number): StoryStep {
