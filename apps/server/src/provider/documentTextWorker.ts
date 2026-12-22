@@ -2961,6 +2961,16 @@ function hasVisibleText(node: XmlNode): boolean {
 }
 
 const OTHER_LIST_MARKER = /(?:^|;)\s*list-style(?:-type)?\s*:(?![^;]*\bdecimal\b(?!-))/iu;
+// Books that hide the markers in their stylesheet type the numbers into the text.
+function startsWithNumber(item: XmlNode, number: number): boolean {
+  let start = "";
+  for (const part of text(item)) {
+    if (typeof part === "string") start += part;
+    if (start.trimStart().length > 16) break;
+  }
+  return new RegExp(`^\\s*[([]?${number}[.)\\]](?:\\s|$)`, "u").test(start);
+}
+
 // A reader draws the numbers that steps and cross-references name; the file only has their items.
 // Contents lists in a <nav> show no numbers.
 function numberListItems(root: XmlNode) {
@@ -2975,7 +2985,11 @@ function numberListItems(root: XmlNode) {
     for (const item of items) {
       const value = Number.parseInt(item.attrs.value ?? "", 10);
       if (!Number.isNaN(value)) next = value;
-      if (item.hasText) {
+      if (
+        item.hasText &&
+        !OTHER_LIST_MARKER.test(item.attrs.style ?? "") &&
+        !startsWithNumber(item, next)
+      ) {
         // The number shares the line of the item's first paragraph.
         let line = item;
         for (;;) {
