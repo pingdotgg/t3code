@@ -541,8 +541,8 @@ const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platfo
 };
 
 const HOST_TYPING_MS = 1_000;
-// Outlasts the activation an agent's input leaves, which the guest's preload uses up after a second.
-const AGENT_ACTIVATION_MS = 2_000;
+// NVDA can focus an element twice on one entry, tens of milliseconds apart.
+const ASSISTIVE_REFOCUS_MS = 300;
 
 // The app menu's Settings accelerator ("CmdOrCtrl+,") stays live from a focused page on every layout.
 const isPreviewSettingsShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
@@ -1767,14 +1767,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           hostTypedAt.set(host, performance.now());
       });
     };
+    let handedOverAt = Number.NEGATIVE_INFINITY;
     const assistiveFocus = (_event: Electron.IpcMainEvent, certain: unknown): void => {
       const host = wc.hostWebContents;
       if (!host || host.isDestroyed() || !host.isFocused() || holdsKeyboardFocus(wc)) return;
-      if (certain !== true && browserHost.agentLedPage(wc, AGENT_ACTIVATION_MS)) return;
+      if (certain !== true && browserHost.agentJustRan(wc)) return;
       // A screen reader keeps browse mode letters to itself, so one that reached the host means
       // the person is typing in the app.
       const typedAt = hostTypedAt.get(host) ?? Number.NEGATIVE_INFINITY;
-      if (performance.now() - typedAt < HOST_TYPING_MS) return;
+      const now = performance.now();
+      if (now - typedAt < HOST_TYPING_MS || now - handedOverAt < ASSISTIVE_REFOCUS_MS) return;
+      handedOverAt = now;
       // Electron reports this guest as focused already, so wc.focus() would do nothing.
       host
         .executeJavaScript(focusGuestScript.replace("__guestId__", String(wc.id)))

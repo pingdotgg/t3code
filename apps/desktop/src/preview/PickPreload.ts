@@ -284,6 +284,8 @@ ipcRenderer.on(ASSISTIVE_FOCUS_WATCH_CHANNEL, (_event, enabled: unknown) => {
     const now = performance.now();
     const hadInput = lastInputAt >= checkedAt;
     const moved = focused !== lastFocused || !wasActivated;
+    // Input inside a frame activates this document too, but its events stay in the frame.
+    if (activated && !wasActivated && focused instanceof HTMLIFrameElement) lastInputAt = now;
     lastFocused = focused;
     wasActivated = activated;
     checkedAt = now;
