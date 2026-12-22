@@ -1029,7 +1029,8 @@ function extractFootnoteRefs(
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
-        const end = i === imageBracket ? imageEnd(j + 1) : -1;
+        const isImage = i === imageBracket;
+        const end = isImage ? imageEnd(j + 1) : -1;
         if (end !== -1) {
           i = end;
           continue;
@@ -1037,6 +1038,12 @@ function extractFootnoteRefs(
         const label = text.slice(i + 2, j);
         if (definedKeys.has(footnoteLabelKey(label))) {
           refs.push(label);
+        } else if (!isImage) {
+          const destEnd = linkEnd(j + 1);
+          if (destEnd !== -1) {
+            i = destEnd;
+            continue;
+          }
         }
         i = j;
       } else {

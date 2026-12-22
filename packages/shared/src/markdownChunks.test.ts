@@ -717,6 +717,7 @@ describe("chunked Markdown footnotes", () => {
       ["\\![not image [^1]](img.png)", ["1"]],
       ["![a [^1] ![b [^2]](x.png)", ["1"]],
       ["[![alt [^1]](a.png) [^2]](https://example.com)", ["2"]],
+      ["![alt [^1] [^missing](u](img))", ["1"]],
     ];
     for (const [body, expected] of cases) {
       const text = `${filler}${body}\n\n${filler}${notes}`;
