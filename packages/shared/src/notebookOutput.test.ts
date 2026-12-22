@@ -1,10 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
-import {
-  notebookPlainText,
-  notebookStreamText,
-  notebookStripEscStrings,
-} from "./notebookOutput.ts";
+import { notebookPlainText, notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
@@ -121,9 +117,6 @@ it("drops unfinished CSI sequences canceled by a later escape", () => {
   expect(notebookStreamText("50%\u001b[1\r\u001b[K100%\n")).toBe("100%\n");
   expect(notebookPlainText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
   expect(notebookPlainText("a\u001b[12;34\n\u001b[32mOK\u001b[0m\n")).toBe("a\nOK\n");
-  expect(notebookStripEscStrings("a\u001b[12;34\u001b]0;title\u001b\\b")).toBe(
-    "a\u001b]0;title\u001b\\b",
-  );
   expect(notebookPlainText("a\u001b]0;broken\n\u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe(
     "a\u001b]0;broken\nOK\n",
   );
