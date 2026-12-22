@@ -3517,6 +3517,33 @@ const make = Effect.gen(function* () {
               : { repositories };
           },
         );
+        // A review only reads, so a copy of the checkout does unless the agent asks for this one.
+        const reviewsCopy = input.isolation === undefined && input.role === "review";
+        if (
+          (input.isolation === "worktree" || reviewsCopy) &&
+          !isRetryOfAcceptedDelegation &&
+          input.target?.environmentId === undefined &&
+          (yield* threadLaunch.isSingleRepository(parent.thread.projectId))
+        ) {
+          const cwd = reviewsCopy ? yield* parentWorkspaceCwd(parent) : undefined;
+          const placedTask =
+            reviewsCopy && cwd === undefined
+              ? null
+              : yield* remoteDelegation.delegateToLeastBusy(
+                  scope,
+                  { ...input, ...(title === undefined ? {} : { title }) },
+                  {
+                    runs:
+                      childProfile === null
+                        ? { modelSelection: target.modelSelection }
+                        : { placementProfile: childProfile },
+                    runtimeMode,
+                    interactionMode,
+                    ...(cwd === undefined ? {} : { copyOf: { cwd, branch: parent.thread.branch } }),
+                  },
+                );
+          if (placedTask !== null) return yield* startedThere(placedTask.taskId);
+        }
         if (
           input.isolation === "worktree" &&
           !isRetryOfAcceptedDelegation &&
@@ -3531,23 +3558,6 @@ const make = Effect.gen(function* () {
             ...repositories,
           };
         } else if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
-          const placedTask =
-            input.target?.environmentId === undefined &&
-            (yield* threadLaunch.isSingleRepository(parent.thread.projectId))
-              ? yield* remoteDelegation.delegateToLeastBusy(
-                  scope,
-                  { ...input, ...(title === undefined ? {} : { title }) },
-                  {
-                    runs:
-                      childProfile === null
-                        ? { modelSelection: target.modelSelection }
-                        : { placementProfile: childProfile },
-                    runtimeMode,
-                    interactionMode,
-                  },
-                )
-              : null;
-          if (placedTask !== null) return yield* startedThere(placedTask.taskId);
           const project = yield* requireProject(parent.thread.projectId);
           const base = yield* gitDriver
             .resolveCommit({

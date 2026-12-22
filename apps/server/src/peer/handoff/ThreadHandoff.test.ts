@@ -3126,3 +3126,92 @@ it.effect(
       }),
     ).pipe(Effect.provide(layerTestHost)),
 );
+
+it.effect("Auto sends a review to the idle box in a copy of its parent's checkout", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns, undefined, {
+        ...box,
+        capabilities: { ...box.capabilities, delegatedWork: true },
+      });
+      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      // Others pushed since the box last fetched.
+      const seed = path.join(root, "seed");
+      yield* git(seed, ["commit", "--quiet", "--allow-empty", "-m", "others: pushed"]);
+      yield* git(seed, ["push", "--quiet", "origin", "main"]);
+      yield* git(laptopRepo, ["switch", "--quiet", "-c", "t3/other"]);
+      yield* git(laptopRepo, ["commit", "--quiet", "--allow-empty", "-m", "other: unpushed"]);
+      const other = (yield* git(laptopRepo, ["rev-parse", "--short", "HEAD"])).trim();
+      yield* git(laptopRepo, ["switch", "--quiet", "-c", "t3/feature", "main"]);
+      yield* fileSystem.writeFileString(path.join(laptopRepo, ".gitignore"), "notes/\n");
+      yield* fileSystem.makeDirectory(path.join(laptopRepo, "notes"));
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "notes/plan.md"), "plan\n");
+      yield* git(laptopRepo, ["add", "."]);
+      yield* git(laptopRepo, ["commit", "--quiet", "-m", "parent: unpushed"]);
+      const parentTip = (yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim();
+      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+      yield* a.settings.updateSettings({
+        autoPlacement: { enabled: true, weights: {}, changedAt: 1 },
+      });
+      const review = (task: string) =>
+        a.delegation.delegateToLeastBusy(
+          {
+            environmentId: laptop.environmentId,
+            requestNamespace: "test",
+            thread: {
+              threadId,
+              providerSessionId: "session:laptop",
+              providerInstanceId: modelSelection.instanceId,
+            },
+            client: undefined,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+          },
+          { task, role: "review" },
+          {
+            runs: { modelSelection },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            copyOf: { cwd: laptopRepo, branch: "t3/feature" },
+          },
+        );
+
+      // A copy would lack each of these.
+      expect(yield* review("Review origin/main...t3/other.")).toBeNull();
+      expect(yield* review("Review origin/main...refs/heads/t3/other.")).toBeNull();
+      expect(yield* review(`Review commit ${other}.`)).toBeNull();
+      expect(yield* review(`Check it against ${laptopRepo}/notes/plan.md.`)).toBeNull();
+      const draft = path.join(laptopRepo, "draft.ts");
+      yield* git(laptopRepo, ["config", "status.showUntrackedFiles", "no"]);
+      yield* fileSystem.writeFileString(draft, "export {};\n");
+      expect(yield* review("Review the change.")).toBeNull();
+      yield* fileSystem.remove(draft);
+      expect((yield* b.orchestrator.getShellSnapshot()).threads).toEqual([]);
+
+      const task = `Review origin/main...t3/feature (${parentTip}) in ${laptopRepo}, see ${laptopRepo}/app.ts:1.`;
+      const { taskId } = (yield* review(task))!;
+      const { subagents } = yield* a.orchestrator.getThreadProjection(threadId);
+      const placed = subagents.find(({ id }) => id === taskId)!;
+      expect(placed.prompt).toContain(laptopRepo);
+      const there = yield* b.orchestrator.getThreadProjection(placed.remoteChild!.threadId);
+      const checkout = there.thread.worktreePath!;
+      const asked = there.messages[0]!.text;
+      expect(asked).toContain(`in ${checkout}, see ${checkout}/app.ts:1.`);
+      expect(asked).toContain("HEAD is its branch t3/feature");
+      expect(asked).not.toContain(laptopRepo);
+      expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+      expect(yield* git(checkout, ["log", "-1", "--format=%s", "origin/main"])).toBe(
+        "others: pushed\n",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);

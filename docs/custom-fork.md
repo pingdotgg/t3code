@@ -36,6 +36,8 @@ workflow changes that name an environment before they merge.
   `fork-v<version>`, where `<version>` is the newest upstream nightly merged into
   it. The fleet's `bump-t3-nightly.sh` moves to a release once its three assets
   are up.
+  When GitHub had no macOS runner for it, `fork-nightly-retry.yml` runs the
+  missing jobs again within half an hour.
 - **Android:** `prism-android-nightly.yml` builds `main` daily as the Prism app
   (`at.quickme.t3chat`), signs it in `prism-android-signing` and publishes
   `prism-android-<run>` as the latest release. The run number is the version
