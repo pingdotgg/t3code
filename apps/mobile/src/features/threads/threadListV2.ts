@@ -1,7 +1,6 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg } from "gt-react-native";
 import {
-  canSnooze,
   effectiveSnoozed,
   hasQueuedTurnStart,
   pickSnoozePreset,
@@ -28,12 +27,13 @@ import {
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
-  sortActiveThreadsByOrderKey,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
-  sortPinnedThreadsByOrderKey,
 } from "@t3tools/client-runtime/state/thread-sort";
-import { createMemoizedSettledThreadSorter } from "@t3tools/client-runtime/state/thread-list";
+import {
+  createMemoizedSectionThreadSorters,
+  createMemoizedSettledThreadSorter,
+} from "@t3tools/client-runtime/state/thread-list";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
@@ -417,17 +417,13 @@ function parseTimestampMs(isoDate: string): number {
   return Number.isNaN(parsed) ? 0 : parsed;
 }
 
-function sortThreadsForListV2<
-  T extends {
-    readonly id: string;
-    readonly createdAt: string;
-    readonly unsettledAt?: string | null | undefined;
-    readonly activeOrderKey?: string | null | undefined;
-    readonly environmentId?: string | undefined;
-  },
->(threads: readonly T[]): T[] {
-  return sortActiveThreadsByOrderKey(threads);
+/** The minute snooze menus resolve their times against. */
+export function threadListMinute(now: string) {
+  return `${now.slice(0, 16)}:00.000Z`;
 }
+
+// Shared by getThreadListV2OrderedSection and the layout so a shell update sorts each section once.
+const sortSectionsReusingLast = createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
 
 export function getThreadListV2OrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -452,8 +448,8 @@ export function getThreadListV2OrderedSection(input: {
   });
   const ordered =
     input.section === "pinned"
-      ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads);
+      ? sortSectionsReusingLast.pinned(threads)
+      : sortSectionsReusingLast.active(threads);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
@@ -493,7 +489,6 @@ export interface ThreadListV2ThreadListItem {
   readonly item: ThreadListV2Item;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string | undefined;
   readonly showTrailingDivider: boolean;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
@@ -559,7 +554,6 @@ export function threadListV2ListItemsAreEqual(
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
-        previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.reorderSupported === item.reorderSupported &&
@@ -633,7 +627,6 @@ export function buildThreadListV2ListItems(input: {
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly workingShelfEnabled?: boolean;
@@ -648,14 +641,6 @@ export function buildThreadListV2ListItems(input: {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
-        : undefined;
-    // Put the clock on items so recycler equality limits ticks to rows displaying snooze preset times.
-    const snoozePresetMinute =
-      !item.snoozed &&
-      input.snoozeLabelNow !== undefined &&
-      (input.snoozeEnvironmentIds?.has(item.thread.environmentId) ?? true) &&
-      canSnooze(item.thread, { now: input.snoozeLabelNow })
-        ? input.snoozeLabelNow
         : undefined;
     const move =
       item.variant === "card"
@@ -673,7 +658,6 @@ export function buildThreadListV2ListItems(input: {
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
-      snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
         queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,
@@ -891,7 +875,7 @@ export function buildThreadListV2Items(input: {
 
   const orderedActive = workingShelfEnabled
     ? sortInboxThreadsByReturn(active, input.inboxReturnAt)
-    : applyPendingThreadOrder(sortThreadsForListV2(active), "active", pending);
+    : applyPendingThreadOrder(sortSectionsReusingLast.active(active), "active", pending);
   const orderedWorking = sortWorkingThreadsBySend(working);
   const orderedSnoozed = [...snoozed].sort(
     (left, right) =>
@@ -937,7 +921,7 @@ export function buildThreadListV2Items(input: {
 
   const items: ThreadListV2Item[] = [];
   for (const thread of applyPendingThreadOrder(
-    sortPinnedThreadsByOrderKey(pinned),
+    sortSectionsReusingLast.pinned(pinned),
     "pinned",
     pending,
   )) {

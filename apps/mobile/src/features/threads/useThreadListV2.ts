@@ -13,6 +13,7 @@ import {
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
   threadListInboxReturns,
+  threadListMinute,
   threadListV2LayoutTime,
   type ThreadListV2Item,
 } from "./threadListV2";
@@ -144,7 +145,6 @@ export function useThreadListV2(input: {
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
   readonly searchMatches: ReadonlyMap<string, unknown>;
   readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
-  readonly snoozeEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
@@ -349,8 +349,7 @@ export function useThreadListV2(input: {
       settledCount: layout.settledCount,
       settledShelfExpanded: input.settledShelfExpanded,
       settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
-      snoozeLabelNow: `${input.now.slice(0, 16)}:00.000Z`,
-      snoozeEnvironmentIds: input.snoozeEnvironmentIds,
+      snoozeLabelNow: threadListMinute(input.now),
       pinReorderEnvironmentIds: visibleReorderEnvironmentIds.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled,
@@ -366,7 +365,6 @@ export function useThreadListV2(input: {
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,
     input.now,
-    input.snoozeEnvironmentIds,
     visibleReorderMask,
     workingShelfEnabled,
     input.queuedThreadKeys,

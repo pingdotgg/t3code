@@ -80,6 +80,7 @@ import {
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
+  threadListMinute,
   threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
@@ -775,6 +776,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
+  /** The list's minute when this row last rendered; the row resolves later minutes itself. */
   readonly snoozePresetMinute: string;
   readonly project: EnvironmentProject | null;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
@@ -1018,14 +1020,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
   });
-  const snoozePresets = resolveThreadListV2SnoozePresets(
-    {
-      secondary: swipeActions.secondary,
-      now: props.snoozePresetMinute || snoozeGateNow,
-      presets: props.snoozePresets,
-    },
-    m,
+  // List minute ticks skip unchanged rows, so a touch or swipe brings the snooze times up to date.
+  const [touchedSnoozeMinute, setTouchedSnoozeMinute] = useState("");
+  const snoozeMinute =
+    touchedSnoozeMinute > props.snoozePresetMinute ? touchedSnoozeMinute : props.snoozePresetMinute;
+  const snoozeSecondary = swipeActions.secondary;
+  const snoozePresetSettings = props.snoozePresets;
+  const snoozePresets = useMemo(
+    () =>
+      resolveThreadListV2SnoozePresets(
+        { secondary: snoozeSecondary, now: snoozeMinute, presets: snoozePresetSettings },
+        m,
+      ),
+    [m, snoozeMinute, snoozePresetSettings, snoozeSecondary],
   );
+  const refreshSnoozeMinute = () => {
+    if (snoozeSecondary !== "snooze") return;
+    const minute = threadListMinute(new Date().toISOString());
+    if (minute > snoozeMinute) setTouchedSnoozeMinute(minute);
+  };
   const snoozePresetActions = useMemo<MenuAction[]>(
     () => [
       ...snoozePresets.map((preset) => ({
@@ -1801,7 +1814,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
 
   return (
-    <View collapsable={false}>
+    <View collapsable={false} onTouchStart={refreshSnoozeMinute}>
       {customSnoozeOpen && (
         <CustomSnoozeSheet onClose={() => setCustomSnoozeOpen(false)} onSnooze={handleSnooze} />
       )}
@@ -1817,7 +1830,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         listAnimatesLayout
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}
-        onSwipeableWillOpen={props.onSwipeableWillOpen}
+        onSwipeableWillOpen={(methods) => {
+          refreshSnoozeMinute();
+          props.onSwipeableWillOpen(methods);
+        }}
         primaryAction={primaryAction}
         secondaryAction={secondaryAction}
         resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}

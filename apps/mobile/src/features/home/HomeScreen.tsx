@@ -87,6 +87,7 @@ import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import {
   THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
+  threadListMinute,
 } from "../threads/threadListV2";
 import { threadListTreeItemsAreEqual } from "../threads/threadListTree";
 import { useThreadListEnvironmentLabel } from "../threads/useThreadListTree";
@@ -455,7 +456,6 @@ export function HomeScreen(props: HomeScreenProps) {
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds,
-    snoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,
@@ -580,7 +580,7 @@ export function HomeScreen(props: HomeScreenProps) {
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
         wokeAt={item.item.wokeAt}
-        snoozePresetMinute={item.snoozePresetMinute ?? ""}
+        snoozePresetMinute={threadListMinute(now)}
         snoozeWakeLabelText={item.snoozeWakeLabelText}
         timeLabel={item.timeLabel}
         showTrailingDivider={item.showTrailingDivider}
@@ -634,7 +634,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
   const v2KeyExtractor = (item: { readonly key: string }) => item.key;
 
-  // extraData changes invalidate every visible row; put reorder support and the minute clock on items to limit updates.
+  // extraData changes invalidate every visible row; keep reorder support on items and the snooze minute in rows to limit updates.
   const v2ExtraData = {
     activeNewTask,
     projectByKey,

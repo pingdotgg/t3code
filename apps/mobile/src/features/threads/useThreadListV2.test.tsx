@@ -12,8 +12,8 @@ import { createThreadListEnvironmentsAtom } from "../../state/thread-list-enviro
 import { olderSettledThreads } from "../../state/threads";
 import { makeRawThreadShell } from "../../test-fixtures";
 import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance";
-import { buildThreadListV2ListItems } from "./threadListV2";
 import { threadListTreeItemsAreEqual } from "./threadListTree";
+import { buildThreadListV2ListItems } from "./threadListV2";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
 import { useThreadListV2 } from "./useThreadListV2";
 
@@ -56,7 +56,6 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
     searchQuery: "",
     searchMatches: new Map(),
     settlementEnvironmentIds: environmentIds,
-    snoozeEnvironmentIds: environmentIds,
     pinReorderEnvironmentIds: environmentIds,
     activeReorderEnvironmentIds: environmentIds,
     queuedThreadKeys: new Set(),
@@ -107,9 +106,12 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   await act(async () => root.render(<Probe input={nextMinute} tab="chats" />));
   expect(seen.at(-1)!.layout).toBe(initial.layout);
   expect(seen.at(-1)!.items).not.toBe(initial.items);
-  expect(seen.at(-1)!.items.find((item) => item.type === "v2-thread")).toMatchObject({
-    snoozePresetMinute: nextMinute.now,
-  });
+  // Rows whose labels hold still compare equal, so the recycler leaves them alone.
+  expect(
+    seen
+      .at(-1)!
+      .items.filter((item, index) => !threadListTreeItemsAreEqual(initial.items[index]!, item)),
+  ).toEqual([]);
 
   await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
   expect(seen.at(-1)!.layout.items).toHaveLength(85);
@@ -334,7 +336,6 @@ it("keeps list layout, resolvers, and unaffected rows stable across 12 hosts bec
       searchQuery: "",
       searchMatches,
       settlementEnvironmentIds: envs.settlementEnvironmentIds,
-      snoozeEnvironmentIds: envs.snoozeEnvironmentIds,
       pinReorderEnvironmentIds: envs.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: envs.activeReorderEnvironmentIds,
       queuedThreadKeys,
@@ -540,7 +541,6 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       searchQuery: props.searchQuery,
       searchMatches,
       settlementEnvironmentIds: allEnvIds,
-      snoozeEnvironmentIds: allEnvIds,
       pinReorderEnvironmentIds: props.pinReorderEnvironmentIds,
       activeReorderEnvironmentIds: props.activeReorderEnvironmentIds,
       queuedThreadKeys,

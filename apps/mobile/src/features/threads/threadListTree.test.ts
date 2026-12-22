@@ -77,7 +77,6 @@ function row(
     },
     snoozeWakeLabelText: undefined,
     timeLabel: "1m",
-    snoozePresetMinute: undefined,
     showTrailingDivider: true,
     hasQueuedMessages: false,
     reorderSupported: false,

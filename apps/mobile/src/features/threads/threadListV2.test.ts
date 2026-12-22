@@ -1521,7 +1521,6 @@ function buildTickList(
   clockMs: number,
   pendingTasks: ReadonlyArray<PendingNewTask>,
   options?: {
-    readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
     readonly queuedThreadKeys?: ReadonlySet<string>;
     readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
     readonly shelfPreferencesLoading?: boolean;
@@ -1544,9 +1543,6 @@ function buildTickList(
     settledCount: layout.settledCount,
     settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
     snoozeLabelNow: now,
-    ...(options?.snoozeEnvironmentIds
-      ? { snoozeEnvironmentIds: options.snoozeEnvironmentIds }
-      : {}),
     ...(options?.queuedThreadKeys ? { queuedThreadKeys: options.queuedThreadKeys } : {}),
     ...(options?.moveAvailability ? { moveAvailability: options.moveAvailability } : {}),
     ...(options?.shelfPreferencesLoading !== undefined
@@ -1773,6 +1769,82 @@ describe("thread list Woke marker", () => {
   });
 });
 
+describe("thread list minute ticks", () => {
+  const settledRows = Array.from({ length: 3 }, (_, index) =>
+    makeThread({
+      id: ThreadId.make(`quiet-settled-${index}`),
+      title: "quiet settled",
+      settledOverride: "settled",
+      settledAt: isoAt(BASE_MS - (3 + index) * 60 * MINUTE_MS),
+    }),
+  );
+  const activeRow = (id: string, ageMs: number) =>
+    makeThread({
+      id: ThreadId.make(id),
+      title: id,
+      updatedAt: isoAt(BASE_MS - ageMs),
+      latestUserMessageAt: isoAt(BASE_MS - ageMs),
+    });
+  const tick = (threads: ReadonlyArray<EnvironmentThreadShell>, minute: number) => {
+    vi.setSystemTime(BASE_MS + minute * MINUTE_MS);
+    return buildTickList(threads, BASE_MS + minute * MINUTE_MS, []);
+  };
+  const invalidated = (before: ThreadListV2ListItem[], after: ThreadListV2ListItem[]) =>
+    after.filter((item, index) => !threadListV2ListItemsAreEqual(before[index]!, item)).length;
+
+  it("keeps snoozable rows with unchanged labels equal", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: BASE_MS });
+    const threads = [activeRow("quiet-active", 2 * 60 * MINUTE_MS), ...settledRows];
+    let previous = tick(threads, 0);
+    for (let minute = 1; minute <= 10; minute += 1) {
+      const next = tick(threads, minute);
+      expect(invalidated(previous, next)).toBe(0);
+      previous = next;
+    }
+  });
+
+  it("still invalidates a row whose time label changes", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: BASE_MS });
+    const threads = [activeRow("recent", 5 * MINUTE_MS), ...settledRows];
+    expect(invalidated(tick(threads, 0), tick(threads, 1))).toBe(1);
+  });
+});
+
+it("sorts pinned and active threads once per shell update for move order and layout", () => {
+  // Only the section sorts read order keys here, so key reads count sort passes.
+  const keyReads = { pinned: 0, active: 0 };
+  const threads = Array.from({ length: 10 }, (_, index) =>
+    Object.defineProperties(
+      makeThread({
+        id: ThreadId.make(`sorted-${index}`),
+        title: "sorted",
+        createdAt: isoAt(BASE_MS - index * MINUTE_MS),
+        pinnedAt: index < 4 ? NOW : null,
+      }),
+      {
+        pinOrderKey: { get: () => (keyReads.pinned++, null) },
+        activeOrderKey: { get: () => (keyReads.active++, null) },
+      },
+    ),
+  );
+  const order = (["pinned", "active"] as const).flatMap((section) =>
+    getThreadListV2OrderedSection({ threads, section, now: NOW }),
+  );
+  const afterOrder = { ...keyReads };
+  expect(afterOrder.pinned).toBeGreaterThan(0);
+  expect(afterOrder.active).toBeGreaterThan(0);
+  const layout = buildThreadListV2Items({
+    threads,
+    environmentId: null,
+    searchQuery: "",
+    now: NOW,
+  });
+  expect(keyReads).toEqual(afterOrder);
+  expect(layout.items.map((item) => item.thread)).toEqual(order);
+});
+
 describe("buildThreadListV2ListItems row-state stamps", () => {
   const readyThread = makeThread({
     id: ThreadId.make("stamp-ready"),
@@ -1785,7 +1857,6 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
     settledOverride: "settled",
     settledAt: isoAt(BASE_MS - 3 * 24 * 60 * MINUTE_MS),
   });
-  const allEnvironments = new Set<EnvironmentId>([environmentId]);
 
   it("ages a read row from its latest reply", () => {
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
@@ -1814,11 +1885,9 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
   it("stamps queued outbox messages onto the matching row and notices removal", () => {
     const queued = buildTickList([readyThread, settledThread], BASE_MS, [], {
       queuedThreadKeys: new Set([`${environmentId}:stamp-ready`]),
-      snoozeEnvironmentIds: allEnvironments,
     });
     const plain = buildTickList([readyThread, settledThread], BASE_MS, [], {
       queuedThreadKeys: new Set<string>(),
-      snoozeEnvironmentIds: allEnvironments,
     });
     const byKey = (items: ThreadListV2ListItem[]) => itemsByThreadKey(items);
     const readyQueued = byKey(queued).get(`v2-thread:${environmentId}:stamp-ready`)!;
@@ -1841,11 +1910,9 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
     ]);
     const open = buildTickList([readyThread, settledThread], BASE_MS, [], {
       moveAvailability: permissive,
-      snoozeEnvironmentIds: allEnvironments,
     });
     const closed = buildTickList([readyThread, settledThread], BASE_MS, [], {
       moveAvailability: blocked,
-      snoozeEnvironmentIds: allEnvironments,
     });
     const readyOpen = itemsByThreadKey(open).get(`v2-thread:${environmentId}:stamp-ready`)!;
     const readyClosed = itemsByThreadKey(closed).get(`v2-thread:${environmentId}:stamp-ready`)!;
