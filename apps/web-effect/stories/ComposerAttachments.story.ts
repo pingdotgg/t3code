@@ -463,7 +463,7 @@ it.effect("a failed send comes back after what was typed since, its files too, a
     yield* play.drop(surface, {
       files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
     });
-    yield* play.mounted(MountPromptEditor, edited("Ship it [notes.txt]"));
+    yield* play.mounted(MountPromptEditor, edited(`Ship it ${yield* editorValue}`));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     // The send is in flight while more is typed.
     yield* play.mounted(MountPromptEditor, edited("And the tests"));
@@ -896,7 +896,7 @@ it.effect("a side chat's generated title starts from its message, or names its p
 );
 
 it.effect(
-  "a send with files but no text goes as apps/web sends it: a prompt, its files, and the picture's record",
+  "a send with a picture but no text goes as apps/web sends it: a prompt, the picture, and its record",
   () =>
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
@@ -904,27 +904,17 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
       yield* TestFiles.choose([pngFile("Screenshot.png")]);
       yield* TestClock.adjust("1 second");
-      yield* play.mounted(MountPromptEditor, {
-        _tag: "PastedLongText",
-        text: "x".repeat(40_000),
-        selection: { start: 0, end: 0 },
-      });
-      yield* TestClock.adjust("1 second");
-      // The folded paste's chip is deleted from the text; its file stays attached.
+      // An image outlives its deleted chip, as apps/web's draft images do.
       yield* play.mounted(MountPromptEditor, edited(""));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       const [sent] = server.commands.messages();
       assert.strictEqual(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
-      const [image, pasted] = sent?.attachments ?? [];
+      const [image, ...rest] = sent?.attachments ?? [];
       assert.isDefined(image);
       assert.deepInclude(image, { type: "image", name: "Screenshot.png" });
-      assert.deepInclude(pasted, {
-        type: "file",
-        name: "pasted-text.txt",
-        source: { _tag: "pasted-text" },
-      });
+      assert.deepStrictEqual(rest, []);
       // The picture has no chip in the text, yet its record goes and names its attachment, as
-      // apps/web's buildMessageContext; the pasted text has no record.
+      // apps/web's buildMessageContext.
       assert.deepStrictEqual(
         sent?.context?.records.map((record) => [
           record.kind,
@@ -976,4 +966,34 @@ it.effect("a reloaded draft still holds the terminal excerpt and thread its chip
       ),
     );
   }),
+);
+
+it.effect(
+  "a folded paste whose chip text is deleted leaves the draft and the send, and undo brings it back, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      yield* play.mounted(MountPromptEditor, longPaste());
+      yield* play.expect(Locator.text("[pasted-text.txt](t3-context:", { exact: false })).toExist();
+      const withChip = `Review this ${yield* editorValue}`;
+      yield* play.mounted(MountPromptEditor, edited(withChip));
+      // Deleting the chip's text takes the file out of the draft: no tile is left behind.
+      yield* play.mounted(MountPromptEditor, edited("Review this "));
+      const tile = Locator.inside(
+        Locator.attr("data-chat-composer-surface", "true"),
+        Locator.text("pasted-text.txt"),
+      );
+      yield* play.expect(tile).toBeAbsent();
+      // Undo puts the chip's text back, and its file with it.
+      yield* play.mounted(MountPromptEditor, edited(withChip));
+      yield* play.mounted(MountPromptEditor, edited("Review this "));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.mounted(MountPromptEditor, edited(withChip));
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      assert.deepStrictEqual(
+        server.commands.messages().map((message) => message.attachments.map((file) => file.name)),
+        [[], ["pasted-text.txt"]],
+      );
+    }).pipe(Effect.provide(playComposer())),
 );
