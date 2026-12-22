@@ -85,6 +85,18 @@ describe("createReviewPrompt", () => {
     expect(requestReview).toHaveBeenCalledTimes(2);
   });
 
+  it("counts every run that finishes while its thread stays open", () => {
+    const { prompt, history } = setup({ finishedRuns: 0 });
+    for (const status of ["completed", "running", "completed", "completed"]) {
+      vi.advanceTimersByTime(1_000);
+      prompt.threadShown({
+        status,
+        completedAt: status === "running" ? null : vi.getMockedSystemTime()!.toISOString(),
+      });
+    }
+    expect(history().finishedRuns).toBe(3);
+  });
+
   it("does not ask a new user, after a failed run, or once the list is covered", () => {
     const fresh = setup({ startedAt: NOW - DAY });
     fresh.readRun();

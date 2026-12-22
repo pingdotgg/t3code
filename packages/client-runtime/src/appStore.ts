@@ -128,40 +128,38 @@ export function createReviewPrompt(options: {
   readonly save: (history: ReviewPromptHistory) => void;
   readonly requestReview: () => Promise<void>;
 }) {
-  let readRunAt: number | null = null;
+  let endedWell = false;
   return {
-    /** The thread on screen, by when its latest run completed; null while it runs or if it failed. */
+    /** The thread on screen; called again as its latest run changes. */
     threadShown: (
       latestRun: { readonly status: string; readonly completedAt: string | null } | null,
     ): void => {
-      readRunAt =
-        latestRun?.status === "completed" && latestRun.completedAt !== null
-          ? Date.parse(latestRun.completedAt)
-          : null;
-    },
-    /** Returns a cancel for when the list is covered again before the ask. */
-    threadListShown: (): (() => void) | undefined => {
-      const runAt = readRunAt;
+      const completedAt = latestRun?.status === "completed" ? latestRun.completedAt : null;
+      endedWell = completedAt !== null;
       const saved = options.load();
-      if (runAt === null || saved === undefined) return;
-      readRunAt = null;
-      const now = Date.now();
+      if (completedAt === null || saved === undefined) return;
+      const runAt = Date.parse(completedAt);
       const history = saved ?? {
-        startedAt: now,
+        startedAt: Date.now(),
         finishedRuns: 0,
         countedThrough: 0,
         askedAt: null,
       };
       if (!(runAt > history.countedThrough)) return;
-      const next = {
+      options.save({
         ...history,
         finishedRuns: history.finishedRuns + 1,
         countedThrough: runAt,
-      };
-      options.save(next);
-      if (!isReviewDue(next, now)) return;
+      });
+    },
+    /** Returns a cancel for when the list is covered again before the ask. */
+    threadListShown: (): (() => void) | undefined => {
+      const history = options.load();
+      if (!endedWell || !history) return;
+      endedWell = false;
+      if (!isReviewDue(history, Date.now())) return;
       const timer = setTimeout(() => {
-        options.save({ ...next, askedAt: Date.now() });
+        options.save({ ...history, askedAt: Date.now() });
         options.requestReview().catch(() => undefined);
       }, REVIEW_DELAY_MS);
       return () => clearTimeout(timer);

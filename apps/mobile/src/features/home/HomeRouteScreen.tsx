@@ -67,8 +67,10 @@ export function HomeRouteScreen() {
   const projects = useProjects();
   // Stop rebuilding the streaming thread list while Thread covers Home.
   const visible = useHomeRouteVisible();
+  // Split views keep the thread open beside the list, so nothing marks the end of reading it.
+  const listAlone = visible && !layout.usesSplitView;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks the store for its rating sheet when a finished thread closes, and drops the ask if the list is covered first
-  useEffect(() => (visible ? reviewPrompt.threadListShown() : undefined), [visible]);
+  useEffect(() => (listAlone ? reviewPrompt.threadListShown() : undefined), [listAlone]);
   const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const [androidSearchActive, setAndroidSearchActive] = useState(false);

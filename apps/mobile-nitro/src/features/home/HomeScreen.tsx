@@ -633,8 +633,6 @@ function ChatsContent() {
   // Chats stays mounted under a thread and behind other tabs. What changes often is read only
   // while it is focused, which is also when its keyboard commands are registered.
   const focused = useIsFocused();
-  // Asks the store for its rating sheet when a finished thread closes; drops the ask if covered.
-  useEffect(() => (focused ? reviewPrompt.threadListShown() : undefined), [focused]);
   const theme = useTheme();
   const m = useMessages();
   const horizontalInsets = useSafeArea("left", "right");
@@ -643,6 +641,10 @@ function ChatsContent() {
   const splitRole = useSplitRole();
   const splitExpanded = useIsSplitExpanded();
   const inSidebar = splitRole === "sidebar" && splitExpanded;
+  // Split views keep the thread open beside the list, so nothing marks the end of reading it.
+  const listAlone = focused && !inSidebar;
+  // Asks the store for its rating sheet when a finished thread closes; drops the ask if covered.
+  useEffect(() => (listAlone ? reviewPrompt.threadListShown() : undefined), [listAlone]);
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
   const openSplitThreadKey =
     splitRole === "sidebar" &&
