@@ -562,7 +562,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
-    let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
+    // A downgraded host may wait for the first Ack before sending any updates.
+    let effectiveAckWindow = headerUpgrade
+      ? 1
+      : resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
     const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({

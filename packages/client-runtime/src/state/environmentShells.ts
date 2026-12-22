@@ -207,6 +207,9 @@ function shellIdentity(
 }
 
 function sameConnection(left: PreparedConnection, right: PreparedConnection): boolean {
+  // A signed upgrade replaces its cached descriptor with the live one. The proof
+  // identifies the same attempt, and loadOverHttp checks the live shell flags.
+  if (left.socketHeaders?.dpop) return left.socketHeaders === right.socketHeaders;
   const keys = Object.keys({ ...left, ...right }) as Array<keyof PreparedConnection>;
   return keys.every((key) => key === "httpAuthorization" || left[key] === right[key]);
 }

@@ -449,12 +449,17 @@ export const make = Effect.gen(function* () {
             prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
               ? prepared.httpAuthorization.token
               : undefined;
-          const session = yield* Effect.gen(function* () {
+          return yield* Effect.gen(function* () {
             yield* reportProgress({ stage: "opening", prepared });
-            const opened = yield* sessions.connect(prepared);
-            yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-            yield* opened.ready;
-            return opened;
+            const session = yield* sessions.connect(prepared);
+            yield* reportProgress({ stage: "synchronizing", prepared, session });
+            const { environment } = yield* session.initialConfig;
+            return {
+              prepared: prepared.socketHeaders?.dpop
+                ? { ...prepared, descriptor: environment }
+                : prepared,
+              session,
+            };
           }).pipe(
             Effect.catchIf(
               (error) =>
@@ -465,7 +470,6 @@ export const make = Effect.gen(function* () {
                 probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
             ),
           );
-          return { prepared, session };
         });
         const candidate = yield* resolver.prepare(catalog, !options?.silentRouteOffset);
         const connectSocket = Effect.gen(function* () {

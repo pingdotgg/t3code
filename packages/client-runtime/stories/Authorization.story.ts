@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { WS_METHODS, serverConfigSnapshotUnchangedEvent } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -10,6 +11,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     label: "Tunnel",
     httpBaseUrl: "https://tunnel.example.test",
     dpopEnabled: true,
+    capabilities: { repositoryIdentity: true, wsAckWindow: 4, voiceM4a: "decode" },
   });
   const tunnelStory = Story.make({
     name: "saved-tunnel",
@@ -56,6 +58,38 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       }),
     );
   });
+
+  it.effect("publishes and saves the live capabilities after a signed tunnel upgrade", () =>
+    tunnelStory(
+      ...connectAndCacheTunnel,
+      Story.Host.configure(tunnel, "downgrade the server while the phone is away", (host) => {
+        host.descriptor = {
+          ...host.descriptor,
+          capabilities: {
+            repositoryIdentity: true,
+            accessTokenRenewal: true,
+            voiceM4a: "passthrough",
+          },
+        };
+      }),
+      Story.Server.restart(tunnel),
+      Auth.expectCounts(tunnel, { socketsDelta: 1, wsTicketFetchesDelta: 0 }),
+      Story.do("check the connected session uses the new audio mode", (state) =>
+        Effect.gen(function* () {
+          const prepared = yield* state.currentPrepared(tunnel.environmentId);
+          expect(prepared?.descriptor?.capabilities.voiceM4a).toBe("passthrough");
+        }),
+      ),
+      Story.Rpc.expectSocket(tunnel, "acknowledge the first config on older servers", (socket) => {
+        const request = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
+        expect(socket.sentAcks(request.id)).toHaveLength(1);
+      }),
+      Story.advance("1 second"),
+      Story.Server.expectConfigCache(tunnel, {
+        check: (saved) => expect(saved?.environment.capabilities.voiceM4a).toBe("passthrough"),
+      }),
+    ),
+  );
 
   it.effect("falls back to one ticket when a proxy refuses the signed upgrade", () =>
     tunnelStory(
