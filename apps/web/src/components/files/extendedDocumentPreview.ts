@@ -501,6 +501,19 @@ async function odfHtml(
   );
   if (tag === "li" && orderedLevel && (prefix || (suffix ?? ".") !== "."))
     attributes += ` data-odf-prefix="${escape(prefix)}" data-odf-suffix="${escape(suffix ?? "")}" data-odf-format="${escape(orderedLevel.attrs["style:num-format"] ?? "")}"`;
+  // A task list uses ☐, ☑ or ☒ as its bullets; an item can override the style of its list.
+  const bulletChar =
+    tag === "li" && !orderedLevel
+      ? listStyles
+          .get(node.attrs["text:style-override"] || list[0])
+          ?.children.find(
+            (entry) =>
+              entry.name === "text:list-level-style-bullet" &&
+              entry.attrs["text:level"] === String(list[1]),
+          )?.attrs["text:bullet-char"]
+      : undefined;
+  if (bulletChar && /^[\u2610-\u2612]$/.test(bulletChar))
+    attributes += ` data-odf-bullet="${bulletChar}"`;
   // Spans on repeated cells or rows would multiply past the preview's table limits.
   if (tag === "td" && count === 1)
     for (const [name, attr, max] of [
@@ -723,7 +736,7 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
+  // Named styles live in styles.xml; it only decides list markers, marks and hidden text, so a bad part loses them.
   let named: XmlNode[] = [];
   let fontFaces: XmlNode[] = [];
   odfHiddenLayers = new Set();
@@ -935,6 +948,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     paragraph: { inTable: false } as RtfParagraph,
+    lineStart: 0,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -976,7 +990,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const lineBreak = () => (state.paragraph.inTable ? " " : "<br>");
   // \pard and \intbl can follow the text they format, so the text before each \line or encoded
   // line break waits here until its paragraph ends.
-  let heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
+  const heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
   const holdLine = (end = "<br>") => {
     heldLines.push({ html, end, paragraph: state.paragraph });
     // Count each break as a space until its paragraph ends.
@@ -988,17 +1002,23 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const resolveLines = () => {
-    if (!heldLines.length) return;
+    if (heldLines.length <= state.lineStart) return;
     let resolved = "";
-    for (const line of heldLines) {
+    for (let i = state.lineStart; i < heldLines.length; i++) {
+      const line = heldLines[i]!;
       resolved += line.html + (isRtfTableParagraph(line.paragraph) ? " " : line.end);
       completedLength -= line.html.length + 1;
     }
     html = resolved + html;
-    heldLines = [];
+    heldLines.length = state.lineStart;
     checkLength();
   };
   const finishPage = () => {
+    // A page break consumes pending lines from every enclosing text box.
+    if (state.lineStart) {
+      for (const group of stack) group.lineStart = 0;
+      state.lineStart = 0;
+    }
     resolveLines();
     if (pages.length >= 500) throw new PreviewError({ code: "rtf-too-many-pages" });
     pages.push({
@@ -1134,6 +1154,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       const parent = stack.pop();
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
+      if (state.paragraph.textBox) resolveLines();
       closeRtfParagraph(state.paragraph, parent.paragraph);
       state = parent;
     } else if (char === "\\") {
@@ -1298,6 +1319,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "shptxt") {
+        // nestedRowEnd points into the outer lines, which stay held while the box is open.
+        if (heldLines.length > state.lineStart) nestedRowEnd = -1;
+        // Paragraph breaks inside the box must leave the outer paragraph pending.
+        state.lineStart = heldLines.length;
         state.paragraph.textBox = true;
         state.storyInTable = state.paragraph.inTable;
       } else if (word === "plain") {
