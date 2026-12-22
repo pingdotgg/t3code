@@ -101,6 +101,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -110,6 +111,7 @@ import { useAtomValue } from "@effect/atom-react";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { isTauri } from "../env";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useActiveCopyReferenceTarget } from "../hooks/useActiveCopyReferenceTarget";
@@ -354,9 +356,27 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
+// In WebKit toggling inert restyles every background row. Base UI guards Tab, pointer
+// events and screen readers. A terminal or editor can still call focus() as it starts.
+function keepPaletteFocus(event: FocusEvent<HTMLDivElement>) {
+  if (!event.currentTarget.contains(event.target)) return;
+  const popup =
+    event.currentTarget.ownerDocument.querySelector<HTMLElement>("[data-command-palette]");
+  if (!popup) return;
+  event.stopPropagation();
+  const previous = event.relatedTarget;
+  const target =
+    previous instanceof HTMLElement && popup.contains(previous)
+      ? previous
+      : (popup.querySelector<HTMLInputElement>('input:not(:disabled):not([aria-hidden="true"])') ??
+        popup);
+  target.focus({ preventScroll: true });
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
+  const guardFocus = isTauri && isMacPlatform(navigator.platform);
   const setOpen = (open: boolean) => dispatchCommandPalette({ _tag: "SetOpen", open });
   const openChildSearch = (mode: "files" | "content", context: CommandPaletteReturnContext) =>
     dispatchCommandPalette({ _tag: "OpenChildSearch", mode, context });
@@ -391,7 +411,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen(open);
         }}
       >
-        <div className="contents" inert={state.open}>
+        <div
+          className="contents"
+          inert={state.open && !guardFocus}
+          onFocusCapture={state.open && guardFocus ? keepPaletteFocus : undefined}
+        >
           {children}
         </div>
         <CommandPaletteDialog
