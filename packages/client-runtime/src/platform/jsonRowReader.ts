@@ -33,11 +33,21 @@ const readUtc: Read = (value) =>
     ? Option.getOrUndefined(DateTime.make(Date.parse(value)))
     : undefined;
 
+// Rows of a thread mostly repeat one driver, so only a change of driver needs the schema's check.
+let lastDriver: unknown;
+const readDriver: Read = (value) => {
+  if (value !== lastDriver) {
+    if (!isProviderDriverKind(value)) return undefined;
+    lastDriver = value;
+  }
+  return value;
+};
+
 // Starts with the leaves whose check or transformation the AST alone does not describe.
 const readers = new Map<SchemaAST.AST, Read | undefined>([
   // A brand keeps its schema's AST, so this also reads every entity id.
   [TrimmedNonEmptyString.ast, readTrimmed],
-  [ProviderDriverKind.ast, (value) => (isProviderDriverKind(value) ? value : undefined)],
+  [ProviderDriverKind.ast, readDriver],
   [
     Schema.NonEmptyString.ast,
     (value) => (typeof value === "string" && value !== "" ? value : undefined),
