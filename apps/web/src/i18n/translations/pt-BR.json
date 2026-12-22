@@ -23846,7 +23846,7 @@
   "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
   "0d45b865b4bf0261": ["Auto · ", ["machine"]],
   "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
-  "a0c7af8a419328b4": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
+  "371d0d8dee69802d": "Novas threads em projetos compartilhados são distribuídas entre as máquinas pelo tamanho, CPU e memória livres e pelas threads que cada uma já executa, ponderado pela preferência de cada máquina. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
   "b34bb790e2673ed6": "Perfil",
   "9da6536d88c81f79": "Adicionar perfil",
   "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
