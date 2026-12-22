@@ -421,6 +421,9 @@ describe("bounded binary previews", () => {
         await act(() => trigger.focus());
         await userEvent.keyboard("{Enter}");
         await expect
+          .element(page.getByRole("option", { name: "sqliteData (1 row)" }))
+          .toBeVisible();
+        await expect
           .element(page.getByRole("option", { name: "zzInventory (1 row)" }))
           .toBeVisible();
         await userEvent.keyboard("{ArrowDown}{Enter}");

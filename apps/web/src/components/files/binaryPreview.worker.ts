@@ -343,6 +343,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       try {
         return database!.exec(`SELECT count(*) FROM ${table}`);
       } catch (cause) {
+        // Only the app that wrote the file has its custom collations, so skip the indexes that need one.
         if (cause instanceof Error && /no such collation sequence/i.test(cause.message)) {
           return database!.exec(`SELECT count(*) FROM ${table} NOT INDEXED`);
         }
