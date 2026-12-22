@@ -27,6 +27,8 @@ import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
@@ -148,7 +150,17 @@ function McpServerForm(props: SheetTarget & { readonly session: number }) {
           { environmentId, input: { patch } },
           quiet,
         ),
+      hasServer: (server) =>
+        Object.hasOwn(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          server,
+        ),
     });
+    if (result === null) {
+      setSaving(false);
+      setRemoved(true);
+      return;
+    }
     if (result._tag === "Success") {
       if (mode.kind !== "edit") props.onAdded(name, config);
       if (isOpen(props.session)) uikit().dismissSheet();
@@ -189,9 +201,8 @@ function McpServerForm(props: SheetTarget & { readonly session: number }) {
             { value: "http", label: m(msg("URL")) },
           ]}
           selected={draft.kind}
-          onSelect={(kind) => {
-            if (!saving) update({ kind });
-          }}
+          disabled={saving}
+          onSelect={(kind) => update({ kind })}
         />
       ) : null}
       {http ? (
@@ -259,9 +270,8 @@ function McpServerForm(props: SheetTarget & { readonly session: number }) {
               { value: "manual", label: m(msg("Manual")) },
             ]}
             selected={draft.oauth.manual ? "manual" : "automatic"}
-            onSelect={(choice) => {
-              if (!saving) updateOauth({ manual: choice === "manual" });
-            }}
+            disabled={saving}
+            onSelect={(choice) => updateOauth({ manual: choice === "manual" })}
           />
           <Hint>
             {draft.oauth.manual
@@ -449,7 +459,8 @@ const HIDDEN_VALUE = "••••••••";
 
 /**
  * The native masked field starts empty, so a value typed before it was mounted (marked Secret
- * afterwards, or scrolled away) shows as dots in the placeholder and stays until it's replaced.
+ * afterwards, or its section was hidden) shows as dots in the placeholder. It stays until it's
+ * replaced, or cleared with the button only such a value has.
  */
 function SecretField(props: {
   readonly placeholder: string;
@@ -458,11 +469,13 @@ function SecretField(props: {
   readonly onChange: (value: string) => void;
 }) {
   const theme = useTheme();
+  const [typed, setTyped] = useState(false);
   return (
     <View
       layout={{
         height: FIELD_HEIGHT,
-        justifyContent: "center",
+        flexDirection: "row",
+        alignItems: "center",
         paddingLeft: 14,
         paddingRight: 8,
         borderWidth: 1,
@@ -473,11 +486,25 @@ function SecretField(props: {
         borderColor: theme.inputBorder,
       }}
     >
-      <SecureTextField
-        placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
-        editable={props.editable}
-        onChangeText={props.onChange}
-      />
+      <View layout={{ flex: 1 }}>
+        <SecureTextField
+          placeholder={props.value === "" ? props.placeholder : HIDDEN_VALUE}
+          editable={props.editable}
+          onChangeText={(value) => {
+            setTyped(true);
+            props.onChange(value);
+          }}
+        />
+      </View>
+      {props.value === "" || typed ? null : (
+        <Pressable
+          disabled={!props.editable}
+          onPress={() => props.onChange("")}
+          layout={{ width: 32, height: 44, justifyContent: "center", alignItems: "center" }}
+        >
+          <Icon name="xmark" size={15} color={theme.muted} />
+        </Pressable>
+      )}
     </View>
   );
 }

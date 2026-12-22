@@ -35,6 +35,7 @@ import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Sheet } from "../../components/ui/Sheet";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -88,7 +89,17 @@ export function McpServerSheet(props: {
     const { name, config, result } = await saveServerDraft(mode, draft, {
       signOut: (input) => signOut({ environmentId, input }),
       save: (patch) => updateSettings({ environmentId, input: { patch } }),
+      hasServer: (server) =>
+        Object.hasOwn(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          server,
+        ),
     });
+    if (result === null) {
+      setSaving(false);
+      setRemoved(true);
+      return;
+    }
     if (result._tag === "Success") {
       props.onClose();
       if (mode.kind !== "edit") props.onAdded(name, config);
@@ -139,16 +150,16 @@ export function McpServerSheet(props: {
           onChangeText={(name) => update({ name })}
         />
         {mode.kind === "add" ? (
-          <SegmentedControl
-            options={[
-              { value: "stdio", label: gt`Command` },
-              { value: "http", label: gt`URL` },
-            ]}
-            selected={draft.kind}
-            onSelect={(kind) => {
-              if (!saving) update({ kind });
-            }}
-          />
+          <LockedWhile saving={saving}>
+            <SegmentedControl
+              options={[
+                { value: "stdio", label: gt`Command` },
+                { value: "http", label: gt`URL` },
+              ]}
+              selected={draft.kind}
+              onSelect={(kind) => update({ kind })}
+            />
+          </LockedWhile>
         ) : null}
         {http ? (
           <Field
@@ -214,16 +225,16 @@ export function McpServerSheet(props: {
             <Text accessibilityRole="header" className="text-sm font-t3-medium text-foreground">
               {gt`Client registration`}
             </Text>
-            <SegmentedControl
-              options={[
-                { value: "automatic", label: gt`Automatic` },
-                { value: "manual", label: gt`Manual` },
-              ]}
-              selected={draft.oauth.manual ? "manual" : "automatic"}
-              onSelect={(choice) => {
-                if (!saving) updateOauth({ manual: choice === "manual" });
-              }}
-            />
+            <LockedWhile saving={saving}>
+              <SegmentedControl
+                options={[
+                  { value: "automatic", label: gt`Automatic` },
+                  { value: "manual", label: gt`Manual` },
+                ]}
+                selected={draft.oauth.manual ? "manual" : "automatic"}
+                onSelect={(choice) => updateOauth({ manual: choice === "manual" })}
+              />
+            </LockedWhile>
             <Text className="font-sans text-xs text-foreground-muted">
               {draft.oauth.manual
                 ? gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`
@@ -299,6 +310,18 @@ export function McpServerSheet(props: {
         />
       </ScrollView>
     </Sheet>
+  );
+}
+
+/** The native segmented control moves its own highlight, so a tap must not reach it. */
+function LockedWhile(props: { readonly saving: boolean; readonly children: ReactNode }) {
+  return (
+    <View
+      pointerEvents={props.saving ? "none" : "auto"}
+      className={props.saving ? "opacity-50" : undefined}
+    >
+      {props.children}
+    </View>
   );
 }
 

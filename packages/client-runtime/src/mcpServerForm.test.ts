@@ -109,7 +109,7 @@ describe("MCP server form", () => {
     }
   });
 
-  it("signs out of the old address before moving a server, and keeps the server if that fails", async () => {
+  it("signs out before moving a server, and saves nothing if that fails or the server is gone", async () => {
     const mode = { kind: "edit", name: "tracker", config: saved } as const;
     const moved = { ...draftOf("tracker", saved.transport), url: "https://new.example/mcp" };
     const steps: Array<string> = [];
@@ -123,6 +123,7 @@ describe("MCP server form", () => {
         return AsyncResult.success(undefined);
       },
       save,
+      hasServer: () => true,
     });
     expect(steps).toEqual(["sign out tracker", "save"]);
 
@@ -130,8 +131,21 @@ describe("MCP server form", () => {
     const { result } = await saveServerDraft(mode, moved, {
       signOut: async () => AsyncResult.failure(Cause.fail("offline")),
       save,
+      hasServer: () => true,
     });
-    expect(result._tag).toBe("Failure");
+    expect(result?._tag).toBe("Failure");
+    expect(steps).toEqual([]);
+
+    let exists = true;
+    const removed = await saveServerDraft(mode, moved, {
+      signOut: async () => {
+        exists = false;
+        return AsyncResult.success(undefined);
+      },
+      save,
+      hasServer: () => exists,
+    });
+    expect(removed.result).toBeNull();
     expect(steps).toEqual([]);
   });
 });

@@ -203,6 +203,7 @@ export async function removeMcpServer(
   source: McpServerSource,
   { signOut, save }: McpServerCommands,
 ): Promise<AtomCommandResult<unknown, unknown>> {
+  // Only servers that accept this patch report the failures an agent's server is removed from.
   if (source === "agent") return save({ setAgentMcpServerOff: { name, off: true } });
   if (source.transport.type === "http") {
     const result = await signOut({ server: name, removingFrom: source.projectId ?? null });

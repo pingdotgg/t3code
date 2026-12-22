@@ -289,16 +289,24 @@ export function draftConfig(
 /**
  * Saves a draft that `draftProblem` accepts. T3's sign-in belongs to the server's address: a new one
  * would strand the old grant, out of reach of Sign out and Remove, and moving back would revive it.
- * So it goes first.
+ * So it goes first. The result is null, with nothing saved, when the server is removed meanwhile:
+ * saving would add it back.
  */
 export async function saveServerDraft(
   mode: McpServerFormMode,
   draft: McpServerDraft,
-  { signOut, save }: McpServerCommands,
+  {
+    signOut,
+    save,
+    hasServer,
+  }: McpServerCommands & {
+    /** Whether the environment has the server now, not when the form last rendered. */
+    readonly hasServer: (name: string) => boolean;
+  },
 ): Promise<{
   readonly name: string;
   readonly config: McpServerConfig;
-  readonly result: AtomCommandResult<unknown, unknown>;
+  readonly result: AtomCommandResult<unknown, unknown> | null;
 }> {
   const name = draft.name.trim();
   // An import is off only when every agent that names it has it switched off.
@@ -317,16 +325,17 @@ export async function saveServerDraft(
   ) {
     const result = await signOut({ server: name });
     if (result._tag === "Failure") return { name, config, result };
+    if (!hasServer(name)) return { name, config, result: null };
   }
   return { name, config, result: await save({ mcpServers: { [name]: config } }) };
 }
 
-const SMART_QUOTES: Readonly<Record<string, string>> = {
-  "\u2018": "'",
-  "\u2019": "'",
-  "\u201c": '"',
-  "\u201d": '"',
-};
+const SMART_QUOTES: ReadonlyMap<string, string> = new Map([
+  ["\u2018", "'"],
+  ["\u2019", "'"],
+  ["\u201c", '"'],
+  ["\u201d", '"'],
+]);
 
 /**
  * `next` with the phone keyboard's smart punctuation undone, so `--port` typed into an argument
@@ -349,7 +358,7 @@ export function plainTypedText(previous: string, next: string): string {
     removed === "-" && /^[\u2013\u2014]$/.test(inserted)
       ? "--"
       : removed === ""
-        ? SMART_QUOTES[inserted]
+        ? SMART_QUOTES.get(inserted)
         : undefined;
   return plain === undefined ? next : next.slice(0, start) + plain + next.slice(next.length - end);
 }

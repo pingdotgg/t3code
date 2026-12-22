@@ -16,6 +16,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -127,8 +128,17 @@ function McpServerForm({
     const { name, config, result } = await saveServerDraft(mode, draft, {
       signOut: (input) => signOut({ environmentId, input }),
       save: (patch) => save({ environmentId, input: { patch } }),
+      hasServer: (server) =>
+        Object.hasOwn(
+          appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))?.mcpServers ?? {},
+          server,
+        ),
     });
     setSaving(false);
+    if (result === null) {
+      setRemoved(true);
+      return;
+    }
     if (result._tag === "Failure") {
       setFailure(formatEnvironmentQueryError(result.cause, m));
       return;
