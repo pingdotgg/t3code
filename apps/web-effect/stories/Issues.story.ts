@@ -7,6 +7,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
+import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
@@ -264,3 +267,71 @@ it.effect("a machine that connects after the issues list opened is listed withou
     ),
   );
 });
+
+it.effect(
+  "a machine that is not connected lists the issues it last read, saved per machine [#62392]",
+  () => {
+    const buildBox = EnvironmentId.make("build-box");
+    const primaryIssue = initialMemoryIssues()[0]!;
+    const boxIssue = {
+      detail: {
+        ...primaryIssue.detail,
+        projectId: ProjectId.make("proj-box"),
+        projectTitle: "infra",
+        scope: "pingdotgg/infra",
+        key: "7",
+        displayKey: "#7",
+        title: "Pin the runner image",
+        url: "https://github.com/pingdotgg/infra/issues/7",
+      },
+    };
+    // apps/web's per-query cache, as this browser keeps it.
+    const records = new Map<string, string>();
+    const store = {
+      load: (environmentId: EnvironmentId, key: string) =>
+        Effect.sync(() => Option.fromUndefinedOr(records.get(`${environmentId} ${key}`))),
+      save: (environmentId: EnvironmentId, key: string, payload: string) =>
+        Effect.sync(() => void records.set(`${environmentId} ${key}`, payload)),
+    };
+    const boxRow = HtmlLocator.role("button", { name: /^#7 / });
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(boxRow).toExist();
+      const box = (yield* PlayServers).get(buildBox);
+      box.host.endpointBehavior().failSocketOpen = true;
+      box.host.dropSockets();
+      yield* TestClock.adjust("20 seconds");
+      yield* play.click(HtmlLocator.role("button", { name: "Refresh issues" }));
+      yield* play.expect(issue98).toExist();
+      yield* play.expect(boxRow).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/issues",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              issues: { hosted: [primaryIssue] },
+            },
+            saved: [
+              {
+                environmentId: buildBox,
+                label: "Build box",
+                shell: {
+                  projects: [
+                    project({ id: "proj-box", title: "infra", workspaceRoot: "/srv/infra" }),
+                  ],
+                  threads: [],
+                },
+                issues: { hosted: [boxIssue] },
+              },
+            ],
+          }).pipe(Layer.provide(Layer.succeed(EnvironmentQueryStore, store))),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    );
+  },
+);
