@@ -300,11 +300,8 @@ const switchBranch = (node: XmlNode) =>
     );
   }) ?? node.children.find((child) => child.name === "epub:default");
 
-const mathGroup = (part: XmlNode[], includeHidden: boolean) => {
-  const value = part
-    .map((node) => navLabelText(node, includeHidden))
-    .join("")
-    .trim();
+const mathGroup = (part: XmlNode[]) => {
+  const value = part.map(navLabelText).join("").trim();
   return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
 };
 
@@ -316,28 +313,25 @@ const plainMath = (node: XmlNode): boolean =>
 const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
 
 // MathML drops XML whitespace around each token; an authored no-break space still parts digits.
-const plainMathText = (node: XmlNode, includeHidden: boolean): string => {
+const plainMathText = (node: XmlNode): string => {
   if (node.name === "#text")
     return node.text
       .split(/[ \t\r\n]+/)
       .filter(Boolean)
       .join(" ");
-  return isAriaHidden(node) && !includeHidden
-    ? ""
-    : node.children.map((child) => plainMathText(child, includeHidden)).join("");
+  return isAriaHidden(node) ? "" : node.children.map(plainMathText).join("");
 };
 
-function navLabelText(node: XmlNode, includeHidden = false): string {
-  return isAriaHidden(node) && !includeHidden ? "" : labelText(node, includeHidden);
+function navLabelText(node: XmlNode): string {
+  return isAriaHidden(node) ? "" : labelText(node);
 }
 
-// An element that aria-labelledby references directly names the link even when it is hidden, and
-// then so do the hidden parts inside it.
-function labelText(node: XmlNode, includeHidden: boolean): string {
-  const partText = (part: XmlNode) => navLabelText(part, includeHidden);
+// An element that aria-labelledby references directly names the link even when it is aria-hidden.
+function labelText(node: XmlNode): string {
   if (node.name === "br") return " ";
-  if (node.name === "epub:switch") return switchBranch(node)?.children.map(partText).join("") ?? "";
-  if (node.name === "ruby") return rubyText(node, partText);
+  if (node.name === "epub:switch")
+    return switchBranch(node)?.children.map(navLabelText).join("") ?? "";
+  if (node.name === "ruby") return rubyText(node, navLabelText);
   // Leave out what the page never shows, such as a MathML annotation (the formula's TeX source), a
   // script, or an SVG's metadata and description.
   const tag = tagName(node);
@@ -368,29 +362,28 @@ function labelText(node: XmlNode, includeHidden: boolean): string {
     const numbers = scripts.map((script, index) => {
       const kind = kinds[index];
       return kind && plainMath(script)
-        ? scriptNumber(kind, plainMathText(script, includeHidden).trim())
+        ? scriptNumber(kind, plainMathText(script).trim())
         : undefined;
     });
     if (base && scripts.length === kinds.length && numbers.every(Boolean))
-      return partText(base) + numbers.join("");
+      return navLabelText(base) + numbers.join("");
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
-  if (tag === "msqrt") return `√${mathGroup(node.children, includeHidden)}`;
+  if (tag === "msqrt") return `√${mathGroup(node.children)}`;
   // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
   if (tag === "mroot") {
     const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
-    const value =
-      index && !extra && plainMath(index) ? plainMathText(index, includeHidden).trim() : "";
+    const value = index && !extra && plainMath(index) ? plainMathText(index).trim() : "";
     const number = value ? scriptNumber("sup", value) : undefined;
-    if (base && number) return `${number}√${mathGroup([base], includeHidden)}`;
+    if (base && number) return `${number}√${mathGroup([base])}`;
   }
   if (tag === "mfrac") {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) {
       // Without a bar it is no division: Pandoc's $\binom{6}{3}$ reads (6 3).
       if (parseFloat(node.attrs.linethickness ?? "1") === 0)
-        return `${partText(top)} ${partText(bottom)}`.trim();
-      return `${mathGroup([top], includeHidden)}/${mathGroup([bottom], includeHidden)}`;
+        return `${navLabelText(top)} ${navLabelText(bottom)}`.trim();
+      return `${mathGroup([top])}/${mathGroup([bottom])}`;
     }
   }
   // Pandoc's $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ reads (1 23; 4 5), not (12345).
@@ -407,7 +400,7 @@ function labelText(node: XmlNode, includeHidden: boolean): string {
     return text;
   }
   if (node.name === "#text") return node.text;
-  const parts = node.children.map(partText);
+  const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
   const after: string[] = [];
@@ -430,6 +423,13 @@ function labelText(node: XmlNode, includeHidden: boolean): string {
   return parts.join("");
 }
 
+// A hidden element that names a link is read whole, so the hidden parts inside it count too.
+const withoutAriaHidden = (node: XmlNode): XmlNode => ({
+  ...node,
+  attrs: { ...node.attrs, "aria-hidden": "false" },
+  children: node.children.map(withoutAriaHidden),
+});
+
 // Resolve references once per navigation document, including labels after the table of contents.
 function navLinkTitles(root: XmlNode, links: XmlNode[]) {
   const requested = new Set(
@@ -445,7 +445,7 @@ function navLinkTitles(root: XmlNode, links: XmlNode[]) {
       // A referenced element names itself by its own aria-label before its contents.
       const title =
         normalizeTitleSpace(node.attrs["aria-label"] ?? "") ||
-        normalizeTitleSpace(labelText(node, hidden));
+        normalizeTitleSpace(labelText(hidden ? withoutAriaHidden(node) : node));
       if (title) titles.set(id, title.slice(0, 122));
     }
     if (requested.size) for (const child of node.children) visit(child, hidden);
