@@ -7295,19 +7295,25 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : { beforeTokenCount: context.contextUsage.usedTokens }),
             };
             if (status === "completed") {
-              context.contextUsage = null;
-              yield* Ref.update(contextUsageBySessionId, (current) => {
-                const updated = new Map(current);
-                updated.delete(context.nativeThreadId);
-                return updated;
-              });
-              // The next report describes the compacted context, even when its numbers repeat.
-              yield* Ref.update(providerThreadByNativeSessionId, (current) => {
-                const known = current.get(context.nativeThreadId);
-                return known === undefined
-                  ? current
-                  : new Map(current).set(context.nativeThreadId, { ...known, contextUsage: null });
-              });
+              // A late summary patches a compaction whose next usage may already be known.
+              if (previousStatus !== "completed") {
+                context.contextUsage = null;
+                yield* Ref.update(contextUsageBySessionId, (current) => {
+                  const updated = new Map(current);
+                  updated.delete(context.nativeThreadId);
+                  return updated;
+                });
+                // The next report describes the compacted context, even when its numbers repeat.
+                yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                  const known = current.get(context.nativeThreadId);
+                  return known === undefined
+                    ? current
+                    : new Map(current).set(context.nativeThreadId, {
+                        ...known,
+                        contextUsage: null,
+                      });
+                });
+              }
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
                 context.nativeThreadId,

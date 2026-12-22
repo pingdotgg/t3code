@@ -2745,6 +2745,12 @@ describe("AcpRegistryAdapter", () => {
             { sessionUpdate: "compaction_update", compactionId: "compact-1", status: "completed" },
             u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
             u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+            {
+              sessionUpdate: "compaction_summary_chunk",
+              compactionId: "compact-1",
+              content: { type: "text", text: "Summary" },
+            },
+            u.info("Third title"),
           ),
         },
       });
@@ -2770,8 +2776,9 @@ describe("AcpRegistryAdapter", () => {
           ["active", 2400, "First title"],
           ["active", 2400, "Second title"],
           ["active", 2400, "Second title"],
-          ["active", 2400, "Second title"],
-          ["idle", 2400, "Second title"],
+          ["active", 2400, "Third title"],
+          ["active", 2400, "Third title"],
+          ["idle", 2400, "Third title"],
           ["idle", 2400, "done"],
         ],
       );
