@@ -205,6 +205,28 @@ describe("useProjectScriptSettings", () => {
     ]);
   });
 
+  it("removes every shortcut of a removed action, including conditional ones", async () => {
+    setup();
+    const shortcut = lintBinding[0]!.shortcut;
+    await using screen = await renderSettings([
+      ...lintBinding,
+      { command: "script.lint.run", shortcut: { ...shortcut, key: "l" } },
+      {
+        command: "script.lint.run",
+        shortcut: { ...shortcut, key: "j" },
+        whenAst: { type: "not", node: { type: "identifier", name: "terminalFocus" } },
+      },
+    ]);
+    await act(async () => {
+      expect((await screen.settings.persist(() => []))._tag).toBe("Success");
+    });
+    expect(commands.removeKeybinding.mock.calls.map(([request]) => request.input)).toEqual([
+      { command: "script.lint.run", key: "mod+shift+k" },
+      { command: "script.lint.run", key: "mod+shift+l" },
+      { command: "script.lint.run", key: "mod+shift+j", when: "!terminalFocus" },
+    ]);
+  });
+
   it.each(["project", "environment"] as const)(
     "preserves the shortcut for %s action name and command edits",
     async (scope) => {
@@ -297,7 +319,7 @@ describe("useProjectScriptSettings", () => {
       let hook: ProjectScriptSettings | undefined;
       await using _screen = await render(
         <Probe
-          targets={[{ environmentId, settings, keybindings: lintBinding }]}
+          targets={[{ environmentId, label: "Local checkout", settings, keybindings: lintBinding }]}
           onResult={(next) => (hook = next)}
         />,
       );

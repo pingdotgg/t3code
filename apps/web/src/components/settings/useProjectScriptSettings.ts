@@ -36,6 +36,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { NewProjectScriptInput } from "../projectScriptEditor";
 import { toastManager } from "../ui/toast";
+import { shortcutToKeybindingInput, whenAstToExpression } from "./KeybindingsSettings.logic";
 
 // A dialog can close after settings commit but before shortcut cleanup succeeds.
 // Retain that cleanup for the next hook instance in this client session.
@@ -211,16 +212,30 @@ export function useProjectScriptSettings(
                 other.id !== project?.id &&
                 resolveProjectScripts(settings, other).some((script) => script.id === id),
             ));
-        const bindingResult = next
-          ? await upsertKeybinding({
-              environmentId,
-              input: previous && previous.key !== next.key ? { ...next, replace: previous } : next,
-            })
-          : previous && !retainedElsewhere
-            ? await removeKeybinding({ environmentId, input: previous })
-            : null;
-        if (bindingResult?._tag === "Failure")
-          return reportScriptFailure(bindingResult, m, savedTargets);
+        if (next) {
+          const result = await upsertKeybinding({
+            environmentId,
+            input: previous && previous.key !== next.key ? { ...next, replace: previous } : next,
+          });
+          if (result._tag === "Failure") return reportScriptFailure(result, m, savedTargets);
+        } else if (!retainedElsewhere) {
+          // A removed action leaves none of its shortcuts behind, conditional ones included.
+          const stale = effectiveScripts.some((script) => script.id === id)
+            ? previous
+              ? [previous]
+              : []
+            : keybindings
+                .filter((binding) => binding.command === command)
+                .map((binding) => ({
+                  command: binding.command,
+                  key: shortcutToKeybindingInput(binding.shortcut),
+                  ...(binding.whenAst ? { when: whenAstToExpression(binding.whenAst) } : {}),
+                }));
+          for (const rule of stale) {
+            const result = await removeKeybinding({ environmentId, input: rule });
+            if (result._tag === "Failure") return reportScriptFailure(result, m, savedTargets);
+          }
+        }
         pendingRemovals.delete(id);
       }
       if (
