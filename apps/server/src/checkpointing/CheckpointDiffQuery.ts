@@ -201,6 +201,8 @@ export const make = Effect.gen(function* () {
     readonly nested: ReadonlyMap<string, ReadonlyArray<string>>;
     readonly maxBytes: number;
   }) {
+    const markerBytes = Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+    if (input.maxBytes <= markerBytes) return [];
     const changed = yield* Effect.forEach(
       input.projection.checkpointScopes.filter((scope) => typeof scope.repositoryPath === "string"),
       (scope) => {
@@ -233,6 +235,7 @@ export const make = Effect.gen(function* () {
     const repositories: Array<ThreadTurnRepositoryDiff> = [];
     let remainingBytes = input.maxBytes;
     for (const { scope, comparison } of changed.flat()) {
+      if (remainingBytes <= markerBytes) break;
       const diff = yield* patchBetween(comparison, remainingBytes).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("checkpoint repository diff unavailable", {

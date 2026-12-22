@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CHECKPOINT_DIFF_TRUNCATED_MARKER,
   CheckpointId,
   CheckpointRef,
   CheckpointScopeId,
@@ -43,6 +44,7 @@ import {
 } from "../../testkit/CheckpointFixtures.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as CheckpointDiffQuery from "./CheckpointDiffQuery.ts";
@@ -507,6 +509,98 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     assert.deepEqual(
       turnTwo.repositories?.map((entry) => entry.name),
       ["shared"],
+    );
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("stops querying tracked repositories once the byte budget cannot fit a marker", () => {
+  const seed = defaultSeed();
+  const repo = (name: string, cwd: string) => {
+    const id = CheckpointScopeId.make(`scope:checkpoint-diff-v2:${name}`);
+    return {
+      scope: makeCheckpointScope(threadId, id, NOW, {
+        runId: firstRunId,
+        kind: "manual",
+        advancesAppRunCount: false,
+        cwd,
+        label: name,
+        repositoryPath: cwd,
+      }),
+      checkpoints: [
+        makeCheckpoint(threadId, id, 0, NOW, {
+          runId: null,
+          ref: CheckpointRef.make(`refs/t3/test/${name}/0`),
+        }),
+        makeCheckpoint(threadId, id, 1, NOW, {
+          runId: firstRunId,
+          ref: CheckpointRef.make(`refs/t3/test/${name}/1`),
+        }),
+      ],
+    };
+  };
+  const first = repo("first", "/work/first");
+  const second = repo("second", "/work/second");
+  const calls: Array<CheckpointStore.DiffCheckpointsInput> = [];
+  let rootPatch = "x".repeat(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES + 1);
+  let firstPatch = "patch-first";
+  const layer = queryLayer({
+    diffCheckpoints: (input) =>
+      Effect.sync(() => {
+        calls.push(input);
+        if (input.format === "numstat") return "1\t0\tfile.ts\0";
+        if (input.cwd === "/work/app") return rootPatch;
+        if (input.cwd === "/work/first") return firstPatch;
+        return "patch-second";
+      }),
+  });
+
+  return Effect.gen(function* () {
+    yield* seedCheckpointThread({
+      runs: seed.runs,
+      scopes: [
+        ...seed.scopes.map((scope) => ({ ...scope, cwd: "/work/app" })),
+        first.scope,
+        second.scope,
+      ],
+      checkpoints: [...seed.checkpoints, ...first.checkpoints, ...second.checkpoints],
+    });
+    const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+
+    // 1. Main diff exhausts the byte budget exactly (remainingBytes === 0).
+    const fullRoot = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.isTrue(fullRoot.diff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER));
+    assert.deepEqual(fullRoot.repositories, []);
+    assert.deepEqual(
+      calls.filter((call) => call.cwd !== "/work/app"),
+      [],
+    );
+
+    // 2. Main diff truncates inside a multi-byte UTF-8 character, leaving 1 byte (<= markerBytes).
+    calls.length = 0;
+    const prefixBytes =
+      CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - Buffer.byteLength(CHECKPOINT_DIFF_TRUNCATED_MARKER) - 1;
+    rootPatch = `${"a".repeat(prefixBytes)}${"😀".repeat(5)}`;
+    const utf8Root = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.strictEqual(Buffer.byteLength(utf8Root.diff), CHECKPOINT_DIFF_MAX_OUTPUT_BYTES - 1);
+    assert.deepEqual(utf8Root.repositories, []);
+    assert.deepEqual(
+      calls.filter((call) => call.cwd !== "/work/app"),
+      [],
+    );
+
+    // 3. First repository consumes the remaining budget; second repository is omitted.
+    calls.length = 0;
+    rootPatch = "diff --git a/root.ts b/root.ts\n";
+    firstPatch = "x".repeat(CHECKPOINT_DIFF_MAX_OUTPUT_BYTES);
+    const repoExhausted = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    assert.deepEqual(
+      repoExhausted.repositories?.map((entry) => entry.name),
+      ["first"],
+    );
+    assert.isTrue(repoExhausted.repositories?.[0]?.diff.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER));
+    assert.deepEqual(
+      calls.filter((call) => call.cwd === "/work/second" && call.format !== "numstat"),
+      [],
     );
   }).pipe(Effect.provide(layer));
 });
