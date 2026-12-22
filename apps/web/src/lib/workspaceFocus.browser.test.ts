@@ -41,6 +41,15 @@ function conversationScroller(height: number) {
   return timeline;
 }
 
+/** After a garbage collection, a pop-out's event recreates the root as its own window's class. */
+function moveToPopoutRealm(root: ShadowRoot) {
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const view = frame.contentWindow as Window & typeof globalThis;
+  Object.setPrototypeOf(root, view.ShadowRoot.prototype);
+  return { [Symbol.dispose]: () => frame.remove() };
+}
+
 describe("workspace area focus", () => {
   it("cycles in workspace order in both directions, independent of DOM order", () => {
     using fixture = setup();
@@ -60,6 +69,26 @@ describe("workspace area focus", () => {
     expect(document.activeElement).toBe(sidebar.button);
     fixture.controller.move(-1);
     expect(document.activeElement).toBe(panel.button);
+  });
+
+  it("returns to an editor whose shadow root belongs to a pop-out's window", () => {
+    using fixture = setup();
+    const composer = fixture.area("composer", 2);
+    const panel = fixture.area("panel", 3);
+    const editor = document.createElement("div");
+    editor.contentEditable = "true";
+    editor.textContent = "const a = 1;";
+    const host = document.createElement("div");
+    panel.element.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.append(editor);
+    using _popout = moveToPopoutRealm(root);
+
+    editor.focus();
+    fixture.controller.move(-1);
+    expect(document.activeElement).toBe(composer.button);
+    fixture.controller.move(1);
+    expect(host.shadowRoot!.activeElement).toBe(editor);
   });
 
   it("skips hidden, inert, and maximized-away areas", () => {
