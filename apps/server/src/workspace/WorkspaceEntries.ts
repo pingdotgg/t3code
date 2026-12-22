@@ -619,12 +619,12 @@ export const make = Effect.gen(function* () {
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-        const checkIgnore = (paths: ReadonlyArray<string>) =>
+        const checkIgnore = (paths: ReadonlyArray<string>, options: ReadonlyArray<string> = []) =>
           vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
+              args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin", ...options],
               cwd: path.join(normalizedCwd, gitRoot),
               stdin: `${paths.map((entryPath) => `./${entryPath.slice(gitPrefix.length)}`).join("\0")}\0`,
               allowNonZeroExit: true,
@@ -662,7 +662,17 @@ export const make = Effect.gen(function* () {
             );
         // Git refuses paths inside a submodule (128) but still answers for nested clones.
         for (const nestedGitRoot of nestedGitRoots) {
-          if ((yield* checkIgnore([`${nestedGitRoot}/.git`]))?.exitCode !== 128) continue;
+          const probe = yield* checkIgnore([`${nestedGitRoot}/.git`, nestedGitRoot]);
+          if (probe?.exitCode !== 128) {
+            // An ignored clone is ignored as a whole, whatever the clone itself tracks.
+            if (probe?.stdout.split("\0").includes(`./${nestedGitRoot.slice(gitPrefix.length)}`)) {
+              return {
+                entries: entries.map((entry) => ({ ...entry, ignored: true })),
+                truncated: false,
+              };
+            }
+            continue;
+          }
           gitRoot = nestedGitRoot;
           gitPrefix = `${gitRoot}/`;
         }
@@ -684,22 +694,14 @@ export const make = Effect.gen(function* () {
         // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
         // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
-        // Outer status stops at a nested clone that isn't a submodule. There, check-ignore applies the
-        // outer rules and the clone's own status says what it tracks or excludes.
-        const innermostGitRoot = nestedGitRoots.at(-1) ?? "";
-        const cloneRoot = innermostGitRoot === gitRoot ? undefined : innermostGitRoot;
         const ignored = new Set<string>();
-        let checkIgnorePaths: string[] = [];
+        let plainPaths: string[] = [];
         let plainFileCount = 0;
-        let hasGlobPath = false;
         for (const entry of entries) {
-          const isGlob = isGlobPath(entry.path);
-          if (isGlob) hasGlobPath = true;
-          if (isGlob && cloneRoot === undefined) continue;
-          checkIgnorePaths.push(entry.path);
-          if (!isGlob && entry.kind === "file") plainFileCount++;
+          if (isGlobPath(entry.path)) continue;
+          plainPaths.push(entry.path);
+          if (entry.kind === "file") plainFileCount++;
         }
-        if (hasGlobPath && cloneRoot !== undefined) checkIgnorePaths.push(cloneRoot);
         // check-ignore scans the index per path. A single glob lists only direct tracked files,
         // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
         if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
@@ -707,57 +709,63 @@ export const make = Effect.gen(function* () {
           const tracked = yield* listTracked([pathspec]);
           if (tracked) {
             const trackedPaths = new Set(tracked);
-            checkIgnorePaths = checkIgnorePaths.filter(
-              (p) => !trackedPaths.has(p.slice(gitPrefix.length)),
-            );
+            plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
         }
-        for (let offset = 0; offset < checkIgnorePaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
           const result = yield* checkIgnore(
-            checkIgnorePaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
+            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
           );
           if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
           for (const ignoredPath of result.stdout.split("\0")) {
             ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
           }
         }
-        // An ignored clone keeps the outer label on everything in it, tracked there or not.
-        const needsStatus = hasGlobPath && (cloneRoot === undefined || !ignored.has(cloneRoot));
-        const statusRoot = cloneRoot ?? gitRoot;
-        const statusRootPrefix = statusRoot === "" ? "" : `${statusRoot}/`;
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
         const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
-        for (const entry of needsStatus ? entries : []) {
+        for (const entry of entries) {
           if (!isGlobPath(entry.path)) continue;
-          if (batchLength + entry.path.length > 16_000) {
+          const gitPath = entry.path.slice(gitPrefix.length);
+          if (batchLength + gitPath.length > 16_000) {
             globBatches.push([]);
             batchLength = 0;
           }
-          globBatches.at(-1)?.push(entry.path.slice(statusRootPrefix.length));
-          batchLength += entry.path.length + 1;
+          globBatches.at(-1)?.push(gitPath);
+          batchLength += gitPath.length + 1;
         }
         // status prints paths from the repository root, while pathspecs are read from cwd.
-        const statusPrefix =
-          globBatches.length === 0
-            ? undefined
-            : cloneRoot !== undefined
-              ? ""
-              : yield* vcsProcess
-                  .run({
-                    operation: "WorkspaceEntries.list",
-                    command: "git",
-                    args: ["rev-parse", "--show-prefix"],
-                    cwd: path.join(normalizedCwd, gitRoot),
-                    allowNonZeroExit: true,
-                    timeoutMs: 10_000,
-                  })
-                  .pipe(
-                    Effect.map((result) =>
-                      result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : undefined,
-                    ),
-                    Effect.orElseSucceed(() => undefined),
-                  );
+        const showPrefix = (root: string) =>
+          vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: ["rev-parse", "--show-prefix"],
+              cwd: path.join(normalizedCwd, root),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
+        // status stops at a nested clone, so ask the innermost one. A `.git` that git cannot open
+        // there is no clone: the outer repository still reads that folder.
+        let clonePrefix = "";
+        let statusPrefix: string | undefined;
+        if (globBatches.length > 0) {
+          for (const root of nestedGitRoots
+            .slice(nestedGitRoots.indexOf(gitRoot) + 1)
+            .toReversed()) {
+            if ((yield* showPrefix(root)) !== "") continue;
+            clonePrefix = `${root.slice(gitPrefix.length)}/`;
+            statusPrefix = "";
+            break;
+          }
+          statusPrefix ??= yield* showPrefix(gitRoot);
+        }
         for (const batch of globBatches) {
           if (statusPrefix === undefined) break;
           // `matching` reports a folder as `name/` only when a rule matches the folder itself.
@@ -778,27 +786,23 @@ export const make = Effect.gen(function* () {
                 // status.showUntrackedFiles=no would otherwise reject --ignored.
                 "--untracked-files=normal",
                 "--",
-                ...batch,
+                ...batch.map((gitPath) => gitPath.slice(clonePrefix.length)),
               ],
-              cwd: path.join(normalizedCwd, statusRoot),
+              cwd: path.join(normalizedCwd, gitPrefix + clonePrefix),
               allowNonZeroExit: true,
               timeoutMs: 10_000,
               maxOutputBytes: 16 * 1024 * 1024,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
           // A cut-off answer cannot say which paths are missing from it, so leave them unlabelled.
-          const records =
-            !result || result.exitCode !== 0 || result.stdoutTruncated
-              ? []
-              : result.stdout.split("\0");
+          if (!result || result.exitCode !== 0 || result.stdoutTruncated) continue;
+          const records = result.stdout.split("\0");
           const pathsWithStatus = (status: string) =>
             new Set(
               records
                 .filter((record) => record.startsWith(`${status} ${statusPrefix}`))
-                .map((record) => record.slice(3 + statusPrefix.length)),
+                .map((record) => clonePrefix + record.slice(3 + statusPrefix.length)),
             );
-          const ignoredPaths = pathsWithStatus("!!");
-          const untrackedPaths = pathsWithStatus("??");
           // A matching folder must be the entry itself or one of its parents.
           const isCovered = (paths: ReadonlySet<string>, gitPath: string) => {
             if (paths.has(gitPath) || paths.has(`${gitPath}/`)) return true;
@@ -811,28 +815,35 @@ export const make = Effect.gen(function* () {
             }
             return false;
           };
-          const cloneOnlyIgnored: string[] = [];
-          for (const gitPath of batch) {
-            const entryPath = statusRootPrefix + gitPath;
-            if (isCovered(ignoredPaths, gitPath)) {
-              if (cloneRoot === undefined) ignored.add(entryPath);
-              else if (!ignored.has(entryPath)) cloneOnlyIgnored.push(entryPath);
-            } else if (!isCovered(untrackedPaths, gitPath)) {
-              ignored.delete(entryPath);
+          const ignoredPaths = pathsWithStatus("!!");
+          let ignoredGitPaths = batch.filter((gitPath) => isCovered(ignoredPaths, gitPath));
+          if (clonePrefix !== "") {
+            // Outer rules also apply to what the clone leaves untracked. --no-index keeps the glob
+            // lookup out, so paths the outer repository tracks are dropped by a literal one.
+            const untrackedPaths = pathsWithStatus("??");
+            const untracked = batch.filter(
+              (gitPath) => !isCovered(ignoredPaths, gitPath) && isCovered(untrackedPaths, gitPath),
+            );
+            if (untracked.length > 0) {
+              const outer = yield* checkIgnore(
+                untracked.map((gitPath) => gitPrefix + gitPath),
+                ["--no-index"],
+              );
+              const outerIgnored = new Set(outer?.exitCode === 0 ? outer.stdout.split("\0") : []);
+              ignoredGitPaths.push(
+                ...untracked.filter((gitPath) => outerIgnored.has(`./${gitPath}`)),
+              );
             }
+            if (ignoredGitPaths.length === 0) continue;
+            const tracked = yield* listTracked(
+              ignoredGitPaths.map((gitPath) => `:(literal)${gitPath}`),
+            );
+            if (!tracked) continue;
+            ignoredGitPaths = ignoredGitPaths.filter(
+              (gitPath) => !tracked.some((p) => p === gitPath || p.startsWith(`${gitPath}/`)),
+            );
           }
-          if (cloneOnlyIgnored.length === 0) continue;
-          // The outer repository skips paths it tracks, so tell those from the clone's own excludes.
-          const tracked = yield* listTracked(
-            cloneOnlyIgnored.map((entryPath) => `:(literal)${entryPath.slice(gitPrefix.length)}`),
-          );
-          if (!tracked) continue;
-          for (const entryPath of cloneOnlyIgnored) {
-            const gitPath = entryPath.slice(gitPrefix.length);
-            if (!tracked.some((p) => p === gitPath || p.startsWith(`${gitPath}/`))) {
-              ignored.add(entryPath);
-            }
-          }
+          for (const gitPath of ignoredGitPaths) ignored.add(gitPrefix + gitPath);
         }
         return {
           entries: entries.map((entry) =>
