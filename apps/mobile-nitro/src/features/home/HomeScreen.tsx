@@ -1033,6 +1033,8 @@ function ChatsContent() {
     () => items.filter((entry) => entry.type === "list-thread" || entry.type === "list-pending"),
     [items],
   );
+  // A new hold can freeze a different order while scrolling delays the native row update.
+  const submittedJumpOrder = useRef<ReadonlyArray<string> | null>(null);
   const jumpHintsVisible = useSyncExternalStore(
     threadJumpHints.subscribe,
     threadJumpHints.getSnapshot,
@@ -1582,19 +1584,21 @@ function ChatsContent() {
       if (includesThread) markFirstThreadRowsSubmitted();
       return;
     }
+    const submit = () => {
+      rows.replaceData(next);
+      submittedJumpOrder.current = jumpHintByKey ? [...jumpHintByKey.keys()] : null;
+      if (includesThread) markFirstThreadRowsSubmitted();
+    };
     if (rows.itemCount > 0 && isListScrolling()) {
       let cancelled = false;
       void waitForScrollIdle().then(() => {
-        if (cancelled) return;
-        rows.replaceData(next);
-        if (includesThread) markFirstThreadRowsSubmitted();
+        if (!cancelled) submit();
       });
       return () => {
         cancelled = true;
       };
     }
-    rows.replaceData(next);
-    if (includesThread) markFirstThreadRowsSubmitted();
+    submit();
   }, [
     focused,
     hasAnyThreads,
@@ -1650,7 +1654,9 @@ function ChatsContent() {
     if (deletingSelection) return false;
     const index = threadJumpIndex(command);
     if (index < 0) return false;
-    const key = threadJumpHints.order(jumpRows.map((entry) => entry.key))[index];
+    const order =
+      submittedJumpOrder.current ?? threadJumpHints.order(jumpRows.map((row) => row.key));
+    const key = order[index];
     const entry = jumpRows.find((row) => row.key === key);
     if (entry === undefined) return false;
     if (selectionMode) cancelSelection();
