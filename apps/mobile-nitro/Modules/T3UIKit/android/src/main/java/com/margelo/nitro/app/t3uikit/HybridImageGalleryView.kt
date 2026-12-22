@@ -198,6 +198,8 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
 
   init {
     scaleType = ScaleType.FIT_CENTER
+    // Quick scale reads a small vertical slide of the second tap as a scale and loses the zoom target.
+    scaleDetector.isQuickScaleEnabled = false
   }
 
   fun resetZoom() {
