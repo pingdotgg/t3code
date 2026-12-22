@@ -1246,6 +1246,8 @@ it.effect("replays an attachment send after the client loses the reply", () => {
       message: expect.stringContaining("after expanding quotes"),
     });
     expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
+    expect((yield* call("t3_attachment_discard", { attachmentId: tooLongId })).isError).toBe(false);
+    expect(declaredFailure(yield* send(tooLong))).toEqual(rejected);
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(

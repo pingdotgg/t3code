@@ -2495,24 +2495,34 @@ export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
 
+// Dropping unknown rows validates every decoded row a second time. Lists of only known rows, nearly
+// all of them, pass the first member; the rest are retried through the compatible codec.
+const knownRowsFirst = <Row extends Schema.Top, Compatible extends Schema.Top>(
+  row: Row,
+  compatible: Compatible,
+) => Schema.Union([Schema.Array(row), compatible]);
+
 const turnItemArray = <Members extends ReadonlyArray<Schema.Top & { readonly fields: object }>>(
   union: Schema.Union<Members>,
-) => ForwardCompatibleUnionArray(union.members, "type");
+) => knownRowsFirst(union, ForwardCompatibleUnionArray(union.members, "type"));
 
 const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>(
   row: Row,
   rowWithUnknownItem: Item,
 ) =>
-  Schema.Array(rowWithUnknownItem).pipe(
-    Schema.decodeTo(
-      Schema.Array(Schema.toType(row)),
-      SchemaTransformation.transform<ReadonlyArray<Row["Type"]>, ReadonlyArray<Item["Type"]>>({
-        decode: (rows) =>
-          rows.filter(
-            (projected) => !isUnknownUnionMember((projected as { readonly item: unknown }).item),
-          ) as ReadonlyArray<Row["Type"]>,
-        encode: (rows) => rows,
-      }),
+  knownRowsFirst(
+    row,
+    Schema.Array(rowWithUnknownItem).pipe(
+      Schema.decodeTo(
+        Schema.Array(Schema.toType(row)),
+        SchemaTransformation.transform<ReadonlyArray<Row["Type"]>, ReadonlyArray<Item["Type"]>>({
+          decode: (rows) =>
+            rows.filter(
+              (projected) => !isUnknownUnionMember((projected as { readonly item: unknown }).item),
+            ) as ReadonlyArray<Row["Type"]>,
+          encode: (rows) => rows,
+        }),
+      ),
     ),
   );
 
