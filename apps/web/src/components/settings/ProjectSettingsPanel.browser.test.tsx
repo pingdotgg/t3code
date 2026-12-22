@@ -87,6 +87,15 @@ vi.mock(import("~/state/entities"), async (original) => ({
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
     )) as never,
+  useProjectOrganizationEnvironmentIds: (() =>
+    new Set(
+      environments
+        .filter(
+          (environment) =>
+            environment.serverConfig?.environment.capabilities.projectOrganization === true,
+        )
+        .map((environment) => environment.environmentId),
+    )) as never,
   waitForProjectRemoval: async () => true,
 }));
 vi.mock(import("~/state/projects"), async (original) => {

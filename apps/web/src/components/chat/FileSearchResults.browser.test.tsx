@@ -94,4 +94,19 @@ describe("FileSearchResults", () => {
     );
     expect(marks(screen.container)).toEqual(["🚀", "🎉"]);
   });
+  it("shows original paths only for files whose labels collide", async () => {
+    await using screen = await render(
+      <FileSearchResults
+        pattern={undefined}
+        workspaceRoot="/repo/demo"
+        results={[{ fileName: "config.py" }, { fileName: "demo/config.py" }, { fileName: "a.ts" }]}
+      />,
+      { router: false },
+    );
+    expect(Array.from(screen.container.querySelectorAll("li"), (li) => li.textContent)).toEqual([
+      "config.py",
+      "demo/config.py",
+      "demo/a.ts",
+    ]);
+  });
 });

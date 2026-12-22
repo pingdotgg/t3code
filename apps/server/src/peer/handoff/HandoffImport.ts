@@ -27,6 +27,8 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
+export const UPLOAD_OWNER_REFUSAL = "Only the caller that prepared a pending upload can import it.";
+
 /** A move spends its pending uploads once, only when creating the destination thread. */
 export class HandoffImport extends Context.Service<
   HandoffImport,
@@ -94,7 +96,7 @@ const make = Effect.gen(function* () {
     if (!uploadOwners.owns(attachmentId, uploadOwner)) {
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: "Only the caller that prepared a pending upload can import it.",
+        message: UPLOAD_OWNER_REFUSAL,
       });
     }
     const bundlePath = resolveAttachmentPathById({
@@ -188,8 +190,9 @@ const make = Effect.gen(function* () {
         worktreePath,
         branch: applied.branch,
         undo: applied.undo,
+        commit: cleanupPendingUpload(input.bundle.attachmentId),
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(cleanupPendingUpload(input.bundle.attachmentId)));
+    }).pipe(Effect.tapError(() => cleanupPendingUpload(input.bundle.attachmentId)));
   });
 
   const applyScratch = Effect.fn("HandoffImport.applyScratch")(function* (input: {
@@ -204,6 +207,7 @@ const make = Effect.gen(function* () {
       ...(folder.files === undefined ? [] : [folder.files.attachmentId]),
       ...folder.checkouts.map((checkout) => checkout.bundle.attachmentId),
     ];
+    const cleanupUploads = Effect.forEach(uploads, cleanupPendingUpload, { discard: true });
     return yield* Effect.gen(function* () {
       if (!isPlainSegment(folder.name) || !(folder.cwd?.split("/").every(isPlainSegment) ?? true)) {
         return yield* new OrchestratorMcpFailure({
@@ -255,8 +259,9 @@ const make = Effect.gen(function* () {
           folder.cwd === undefined ? target : path.join(target, ...folder.cwd.split("/")),
         branch: null,
         undo,
+        commit: cleanupUploads,
       } satisfies ThreadImportService.ImportedWorkspace;
-    }).pipe(Effect.ensuring(Effect.forEach(uploads, cleanupPendingUpload, { discard: true })));
+    }).pipe(Effect.tapError(() => cleanupUploads));
   });
 
   const destination: HandoffImport["Service"]["destination"] = Effect.fn(

@@ -60,6 +60,13 @@ export const layer = HttpApiBuilder.group(
           yield* noStore;
           const caller = yield* authenticateLink();
           return yield* issuer.issue(caller, args.payload).pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, () =>
+              Effect.fail(
+                new EnvironmentHttpUnauthorizedError({
+                  message: "Only a linked environment's session is accepted here.",
+                }),
+              ),
+            ),
             Effect.catchTags({
               PeerClientPairingRefused: (error) =>
                 Effect.fail(new EnvironmentHttpForbiddenError({ message: error.message })),
