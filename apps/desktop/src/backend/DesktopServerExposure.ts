@@ -2,6 +2,7 @@ import {
   createAdvertisedEndpoint,
   type CreateAdvertisedEndpointInput,
 } from "@t3tools/shared/advertisedEndpoint";
+import { isBenchmarkingAddressHost } from "@t3tools/shared/hostClassification";
 import {
   DesktopServerExposureModeSchema,
   type AdvertisedEndpoint,
@@ -70,6 +71,7 @@ const normalizeOptionalHost = (value: string | undefined): string | undefined =>
 const isUsableLanIpv4Address = (address: string): boolean =>
   !address.startsWith("127.") &&
   !address.startsWith("169.254.") &&
+  !isBenchmarkingAddressHost(address) &&
   !isTailscaleIpv4Address(address);
 
 // Private bridges and VM adapters are fallbacks; host bridges can carry the real LAN address.
@@ -378,7 +380,7 @@ function resolveRuntimeState(input: {
   readonly advertisedHostOverride: Option.Option<string>;
 }): ResolvedRuntimeState {
   const advertisedHostOverride = Option.getOrUndefined(input.advertisedHostOverride);
-  const requestedExposure = resolveDesktopServerExposure({
+  const exposure = resolveDesktopServerExposure({
     mode: input.requestedMode,
     port: input.port,
     networkInterfaces: input.networkInterfaces,
@@ -386,21 +388,13 @@ function resolveRuntimeState(input: {
   });
   const unavailable =
     input.requestedMode === "network-accessible" &&
-    requestedExposure.endpointUrl === null &&
+    exposure.endpointUrl === null &&
     !Object.values(input.networkInterfaces).some((addresses) =>
       addresses?.some(
         (address) =>
           !address.internal && address.family === "IPv4" && isTailscaleIpv4Address(address.address),
       ),
     );
-  const exposure = unavailable
-    ? resolveDesktopServerExposure({
-        mode: "local-only",
-        port: input.port,
-        networkInterfaces: input.networkInterfaces,
-        ...(advertisedHostOverride ? { advertisedHostOverride } : {}),
-      })
-    : requestedExposure;
 
   return {
     state: runtimeStateFromResolvedExposure({
@@ -516,6 +510,8 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ port });
       const settings = yield* desktopSettings.get;
       const currentNetworkInterfaces = yield* readNetworkInterfaces;
+      // Binds every interface even before an address exists, so a network that connects after
+      // launch works without a restart.
       const resolved = resolveRuntimeState({
         requestedMode: withinPolicy(settings).serverExposureMode,
         settings: withinPolicy(settings),

@@ -13,10 +13,10 @@ import {
   type UploadChatImageAttachment,
 } from "@t3tools/contracts";
 import type { AttachmentUploadStatus } from "@t3tools/client-runtime/state/attachment-uploads";
+import * as Schema from "effect/Schema";
 import type { ImagePickerResult } from "expo-image-picker";
 import type { DocumentPickerResult } from "expo-document-picker";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { getMessages, msg } from "gt-react-native";
 import { estimateBase64ByteSize } from "./base64";
 import {
   COMPOSER_ATTACHMENT_DIRECTORY,
@@ -48,6 +48,13 @@ export interface DraftComposerImageAttachment extends Omit<UploadChatImageAttach
   readonly uploadEnvironmentId?: EnvironmentId;
 }
 
+class ComposerFileValidationError extends Schema.TaggedError<ComposerFileValidationError>()(
+  "ComposerFileValidationError",
+  { message: Schema.String },
+) {}
+
+export const isComposerFileValidationError = Schema.is(ComposerFileValidationError);
+
 export interface DraftComposerFileAttachment {
   readonly id: string;
   readonly type: "file";
@@ -65,6 +72,7 @@ export async function createPastedTextComposerAttachment(input: {
   readonly name: string;
   readonly maxBytes: number;
 }): Promise<DraftComposerFileAttachment> {
+  const m = await getMessages();
   if (!input.text) {
     throw new Error(m(msg("Clipboard is empty.")));
   }
@@ -89,6 +97,7 @@ export async function createGeneratedComposerAttachment(input: {
       ? new TextEncoder().encode(input.contents).byteLength
       : input.contents.byteLength;
   if (sizeBytes > input.maxBytes) {
+    const m = await getMessages();
     throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
   }
 
@@ -175,6 +184,7 @@ export async function persistComposerAttachmentFile(
   name: string,
   maxBytes?: number,
 ): Promise<string> {
+  const m = await getMessages();
   const { Directory, File, FileMode, Paths } = await import("expo-file-system");
   const directory = new Directory(Paths.document, COMPOSER_ATTACHMENT_DIRECTORY);
   directory.create({ idempotent: true, intermediates: true });
@@ -207,7 +217,9 @@ export async function persistComposerAttachmentFile(
             }
             copiedBytes += chunk.byteLength;
             if (copiedBytes > maxBytes) {
-              throw new Error(fileAttachmentTooLargeMessage(name, maxBytes, m));
+              throw new ComposerFileValidationError({
+                message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+              });
             }
             await writer.writeBytes(chunk);
           }
@@ -227,7 +239,9 @@ export async function persistComposerAttachmentFile(
   }
 
   if (maxBytes !== undefined && sourceSize !== null && sourceSize > maxBytes) {
-    throw new Error(fileAttachmentTooLargeMessage(name, maxBytes, m));
+    throw new ComposerFileValidationError({
+      message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+    });
   }
   try {
     await source.copy(destination);
@@ -252,7 +266,9 @@ export async function persistComposerAttachmentFile(
     } catch (cleanupError) {
       console.warn("[composer-attachments] could not remove an oversized copy", cleanupError);
     }
-    throw new Error(fileAttachmentTooLargeMessage(name, maxBytes, m));
+    throw new ComposerFileValidationError({
+      message: fileAttachmentTooLargeMessage(name, maxBytes, m),
+    });
   }
   return destination.uri;
 }
@@ -263,6 +279,7 @@ async function ownedComposerImageAttachment(input: {
   readonly mimeType: string;
   readonly contentDigest?: string;
 }): Promise<DraftComposerImageAttachment> {
+  const m = await getMessages();
   try {
     const { File } = await import("expo-file-system");
     const sizeBytes = new File(input.fileUri).size;
@@ -310,18 +327,25 @@ export async function createComposerFileAttachment(input: {
   readonly sizeBytes: number | null;
   readonly maxBytes: number;
 }): Promise<DraftComposerFileAttachment> {
+  const m = await getMessages();
   if (input.sizeBytes !== null && input.sizeBytes > input.maxBytes) {
-    throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
+    throw new ComposerFileValidationError({
+      message: fileAttachmentTooLargeMessage(input.name, input.maxBytes, m),
+    });
   }
   const { File } = await import("expo-file-system");
   const fileUri = await persistComposerAttachmentFile(input.uri, input.name, input.maxBytes);
   try {
     const sizeBytes = new File(fileUri).size ?? input.sizeBytes ?? 0;
     if (sizeBytes <= 0) {
-      throw new Error(m(msg`'${{ name: input.name }}' is empty or could not be read.`));
+      throw new ComposerFileValidationError({
+        message: m(msg`'${{ name: input.name }}' is empty or could not be read.`),
+      });
     }
     if (sizeBytes > input.maxBytes) {
-      throw new Error(fileAttachmentTooLargeMessage(input.name, input.maxBytes, m));
+      throw new ComposerFileValidationError({
+        message: fileAttachmentTooLargeMessage(input.name, input.maxBytes, m),
+      });
     }
     return {
       id: uuidv4(),
@@ -367,6 +391,7 @@ export async function pickComposerFiles(input: {
   readonly files: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
+  const m = await getMessages();
   const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   if (remainingSlots <= 0) {
     return {
@@ -473,21 +498,23 @@ async function loadImagePicker() {
   try {
     return await import("expo-image-picker");
   } catch (error) {
-    throw new Error(m(msg("The photo library is unavailable right now.")), { cause: error });
+    throw new Error((await getMessages())(msg("The photo library is unavailable right now.")), {
+      cause: error,
+    });
   }
 }
 
 export type ComposerMediaSource =
   | "library"
-  | { readonly takePhoto: () => Promise<ImagePickerResult | null> };
+  | { readonly captureMedia: (maxVideoBytes: number) => Promise<ImagePickerResult | null> };
 
-export async function removeTemporaryPhoto(uri: string) {
+export async function removeTemporaryCapture(uri: string) {
   try {
     const { File } = await import("expo-file-system");
     const file = new File(uri);
     if (file.exists) file.delete();
   } catch (error) {
-    console.warn("[composer-attachments] could not remove temporary photo", error);
+    console.warn("[composer-attachments] could not remove temporary capture", error);
   }
 }
 
@@ -516,6 +543,7 @@ export async function pickComposerMedia(input: {
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly error: string | null;
 }> {
+  const m = await getMessages();
   const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   if (remainingSlots <= 0) {
     return {
@@ -532,7 +560,7 @@ export async function pickComposerMedia(input: {
   let result: ImagePickerResult | null;
   try {
     if (source !== "library") {
-      result = await source.takePhoto();
+      result = await source.captureMedia(clampFileAttachmentUploadBytes(input.maxVideoBytes ?? 0));
     } else {
       const imagePicker = await loadImagePicker();
       result = await imagePicker.launchImageLibraryAsync({
@@ -568,7 +596,7 @@ export async function pickComposerMedia(input: {
     );
   } finally {
     if (source !== "library") {
-      for (const asset of result.assets) await removeTemporaryPhoto(asset.uri);
+      for (const asset of result.assets) await removeTemporaryCapture(asset.uri);
     }
   }
 }
@@ -579,6 +607,7 @@ async function prepareComposerMedia(
   maxVideoBytes: number | undefined,
   resizeImages: boolean | undefined,
 ) {
+  const m = await getMessages();
   const attachments: DraftComposerAttachment[] = [];
   let error: string | null = null;
 
@@ -684,7 +713,7 @@ async function prepareComposerMedia(
     } catch (cause) {
       error = errorDisplayMessage(cause, m) ?? m(msg`Failed to read '${{ name }}'.`);
     } finally {
-      if (image.uri !== asset.uri) await removeTemporaryPhoto(image.uri);
+      if (image.uri !== asset.uri) await removeTemporaryCapture(image.uri);
     }
   }
 
@@ -736,6 +765,7 @@ export async function convertPastedImagesToAttachments(input: {
   readonly attachments: ReadonlyArray<DraftComposerImageAttachment>;
   readonly error: string | null;
 }> {
+  const m = await getMessages();
   const { File } = await import("expo-file-system");
   const remainingSlots =
     input.existingCount === undefined

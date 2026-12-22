@@ -7,23 +7,35 @@ import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { rem } from "../../ui/typography.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 export const NOT_AVAILABLE_YET = msg("Not available yet");
 
-/** A settings page body: grouped sections on the screen color, inset like the RN app. */
+/**
+ * A settings page body: grouped sections inset like the RN app's, on its page color: the sheet on
+ * iOS (beside the list in a split view, or pushed over it) and the screen color on Android.
+ */
+// apps/mobile's settings pages: gap-6 px-5 pt-4 at its 14 pt rem on iOS.
+export const SETTINGS_SECTION_GAP = Platform.OS === "ios" ? rem(1.5) : 28;
+
 export function SettingsPage(props: {
   readonly children: ReactNode;
   readonly refreshControl?: RefreshControl;
+  /** See ScrollPage. */
+  readonly lazy?: boolean;
+  /** Space between children; 0 when each child is one row of a section that spaces itself. */
+  readonly gap?: number;
 }) {
   const theme = useTheme();
   return (
     <ScrollPage
-      gap={28}
-      paddingTop={16}
+      gap={props.gap ?? SETTINGS_SECTION_GAP}
+      paddingTop={Platform.OS === "ios" ? rem(1) : 16}
       paddingBottom={24}
-      paddingHorizontal={16}
-      background={theme.screen}
+      paddingHorizontal={Platform.OS === "ios" ? rem(1.25) : 16}
+      background={Platform.OS === "ios" ? theme.sheetSolid : theme.screen}
+      lazy={props.lazy === true}
       {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
     >
       {props.children}
@@ -200,11 +212,14 @@ export function ConfirmRow(props: {
   readonly detail?: string;
   readonly disabled?: boolean;
   readonly destructive?: boolean;
+  /** Runs on the first tap, for an action that must confirm exactly what was shown then. */
+  readonly onArm?: () => void;
   readonly onConfirm: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const [armed, setArmed] = useState(false);
+  if (props.disabled === true && armed) setArmed(false);
   const iconTint =
     props.disabled === true ? theme.tertiary : props.destructive ? theme.danger : theme.icon;
   const textTint =
@@ -242,6 +257,7 @@ export function ConfirmRow(props: {
     <Pressable
       onPress={() => {
         if (!armed) {
+          props.onArm?.();
           setArmed(true);
           return;
         }
