@@ -208,7 +208,40 @@ describe("createThreadFamilyAtoms", () => {
       ["kept", "kept"],
       ["old", "old"],
     ]);
+    // A newer read updates an older copy in place, beats a same-seq duplicate by first-seen order,
+    // and is not blocked by a copy dropped by removedAt.
+    const newer = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
+      {
+        snapshotSequence: 10,
+        threads: [row("kept", "newer copy"), row("removed", "recreated"), row("old", "newer copy")],
+      },
+      { snapshotSequence: 10, threads: [row("old", "same-seq copy")] },
+    ]);
+    const releaseNewer = families.mountRows(registry, TARGET.environmentId, "family:newer", newer);
+    expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
+      ["kept", "kept"],
+      ["old", "newer copy"],
+      ["removed", "recreated"],
+    ]);
+    // With the newer read mounted first, a later-mounted older read still loses.
     release();
+    const releaseOlder = families.mountRows(
+      registry,
+      TARGET.environmentId,
+      "older-settled:page",
+      page,
+    );
+    expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
+      ["kept", "kept"],
+      ["removed", "recreated"],
+      ["old", "newer copy"],
+    ]);
+    releaseNewer();
+    expect(merged()?.map(({ id, title }) => [id, title])).toEqual([
+      ["kept", "kept"],
+      ["old", "old"],
+    ]);
+    releaseOlder();
     expect(merged()?.map(({ id }) => id)).toEqual(["kept"]);
     registry.dispose();
   });

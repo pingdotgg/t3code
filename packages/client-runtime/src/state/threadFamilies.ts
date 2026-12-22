@@ -47,23 +47,30 @@ export function threadFamilyRead(
 }
 
 /**
- * Family rows the shell does not have. A shell row is at least as new as any family copy, since
- * shell deltas carry every change; a family copy read before the shell removed that thread is
- * stale.
+ * Family rows the shell does not have, keeping the highest `snapshotSequence` copy (first-seen on
+ * ties). A shell row is at least as new as any family copy, since shell deltas carry every change;
+ * a family copy read before the shell removed that thread is stale.
  */
 function threadFamilyRowsMissingFromShell(input: {
   readonly shellThreads: ReadonlyArray<OrchestrationV2ThreadShell>;
   readonly families: ReadonlyArray<OrchestrationV2ThreadFamily>;
   readonly removedAt: ReadonlyMap<ThreadId, number>;
 }): ReadonlyArray<OrchestrationV2ThreadShell> {
-  const present = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
+  const inShell = new Set<ThreadId>(input.shellThreads.map((thread) => thread.id));
+  const missingById = new Map<ThreadId, { index: number; sequence: number }>();
   const missing: OrchestrationV2ThreadShell[] = [];
   for (const family of input.families) {
     for (const thread of family.threads) {
-      if (present.has(thread.id)) continue;
+      if (inShell.has(thread.id)) continue;
       if ((input.removedAt.get(thread.id) ?? -1) > family.snapshotSequence) continue;
-      present.add(thread.id);
-      missing.push(thread);
+      const existing = missingById.get(thread.id);
+      if (existing === undefined) {
+        missingById.set(thread.id, { index: missing.length, sequence: family.snapshotSequence });
+        missing.push(thread);
+      } else if (family.snapshotSequence > existing.sequence) {
+        missing[existing.index] = thread;
+        existing.sequence = family.snapshotSequence;
+      }
     }
   }
   return missing;
