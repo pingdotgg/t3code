@@ -201,9 +201,9 @@ export interface GitCreatePullRequestResult {
 }
 
 // Internal to the server, so it stays off the status clients receive.
-export const localStatusIndexRefreshes = new WeakMap<
+export const localStatusReads = new WeakMap<
   VcsStatusLocalResult,
-  GitVcsDriver.GitIndexRefresh
+  Pick<GitVcsDriver.GitStatusDetails, "indexRefresh" | "mergeBase">
 >();
 
 export class GitManager extends Context.Service<
@@ -1656,7 +1656,10 @@ export const make = Effect.gen(function* () {
       workingTree: details.workingTree,
       ...(details.branchChanges ? { branchChanges: details.branchChanges } : {}),
     };
-    if (details.indexRefresh) localStatusIndexRefreshes.set(local, details.indexRefresh);
+    localStatusReads.set(local, {
+      ...(details.indexRefresh ? { indexRefresh: details.indexRefresh } : {}),
+      ...(details.mergeBase ? { mergeBase: details.mergeBase } : {}),
+    });
     return local;
   });
   const makeLocalStatusResultCache = (includeBranchChanges: boolean) =>

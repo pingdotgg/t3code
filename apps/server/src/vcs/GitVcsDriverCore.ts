@@ -4390,7 +4390,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const encodeStatusInputs = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
   const readStatusInputs = Effect.fn("GitVcsDriver.readStatusInputs")(
-    function* (cwd: string, branch: string | null, includeStamp: boolean) {
+    function* (cwd: string, branch: string | null) {
       const operation = "GitVcsDriver.readStatusInputs";
       const env = yield* HostProcess.Environment;
       if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
@@ -4634,19 +4634,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return null;
       });
 
-      let localBase: readonly [ref: string, commit: string, label?: string] | null = null;
+      let localBase: readonly [ref: string, commit: string, label?: string] | null;
       let remoteBase: string | null;
       const explicitOid =
         explicitBase !== null && isBranchRef(explicitBase) ? yield* readRefOid(explicitBase) : null;
       if (explicitBase !== null && explicitOid !== null) {
         localBase = [explicitBase, explicitOid];
         remoteBase = needsRemoteBase ? explicitBase : null;
-      } else if (!includeStamp) {
-        remoteBase = !needsRemoteBase
-          ? null
-          : branch !== null && headOid !== null && explicitBase !== null
-            ? ((yield* resolveBaseBranchForNoUpstream(cwd, branch))?.comparisonRef ?? null)
-            : ((yield* baseFor(false))?.[0] ?? null);
       } else if (branch !== null && headOid !== null && explicitBase !== null) {
         // Short bases (including ones written by createWorktree) can resolve through
         // another branch's upstream before the default candidates are considered.
@@ -4670,21 +4664,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         localBase = yield* baseFor(true);
         remoteBase = needsRemoteBase ? ((yield* baseFor(false))?.[0] ?? null) : null;
       }
-      const stamp = includeStamp
-        ? yield* encodeStatusInputs([
-            gitDir,
-            root,
-            branch,
-            headOid,
-            shallow,
-            grafts,
-            remoteNames,
-            defaultBranch,
-            localBase,
-            explicitBaseAlias !== null && (yield* readRefOid(explicitBaseAlias)) !== null,
-            configRows.filter(([key]) => !key.startsWith("branch.") || isCurrentBranchKey(key)),
-          ]).pipe(Effect.flatMap(sha256Hex))
-        : null;
+      const stamp = yield* encodeStatusInputs([
+        gitDir,
+        root,
+        branch,
+        headOid,
+        shallow,
+        grafts,
+        remoteNames,
+        defaultBranch,
+        localBase,
+        explicitBaseAlias !== null && (yield* readRefOid(explicitBaseAlias)) !== null,
+        configRows.filter(([key]) => !key.startsWith("branch.") || isCurrentBranchKey(key)),
+      ]).pipe(Effect.flatMap(sha256Hex));
       return {
         stamp,
         remoteBase,
@@ -4707,42 +4699,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
-  const countAheadOfRemoteBase = Effect.fnUntraced(function* (
-    cwd: string,
-    {
-      details,
-      remoteBase,
-    }: {
-      readonly details: GitVcsDriver.GitRemoteStatusDetails;
-      readonly remoteBase: string | null;
-    },
-  ) {
-    const needsBaseCount =
-      remoteBase !== null && (!details.hasUpstream || !details.isDefaultBranch);
-    const baseAheadCount = needsBaseCount
-      ? yield* executeGit(
-          "GitVcsDriver.computeAheadCountAgainstBase",
-          cwd,
-          ["rev-list", "--count", "--end-of-options", `${remoteBase}..HEAD`],
-          { allowNonZeroExit: true },
-        ).pipe(Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)))
-      : 0;
-    return {
-      ...details,
-      aheadCount: details.hasUpstream ? details.aheadCount : baseAheadCount,
-      aheadOfDefaultCount: details.isDefaultBranch ? 0 : baseAheadCount,
-    };
-  });
-
-  const readStatusPollDetails: GitVcsDriver.GitVcsDriver["Service"]["readStatusPollDetails"] =
-    Effect.fn("GitVcsDriver.readStatusPollDetails")(
-      function* (cwd, branch) {
-        const inputs = yield* readStatusInputs(cwd, branch, false);
-        return inputs === null ? null : yield* countAheadOfRemoteBase(cwd, inputs);
-      },
-      Effect.orElseSucceed(() => null),
-    );
-
   const readStatusPoll: GitVcsDriver.GitVcsDriver["Service"]["readStatusPoll"] = Effect.fn(
     "GitVcsDriver.readStatusPoll",
   )(
@@ -4753,19 +4709,33 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           branch === null ? "" : `refs/heads/${branch}`,
         ).pipe(Effect.ignoreCause({ log: true }));
       }
-      const inputs = yield* readStatusInputs(cwd, branch, true);
-      if (inputs === null || inputs.stamp === null) return null;
-      const { stamp } = inputs;
+      const inputs = yield* readStatusInputs(cwd, branch);
+      if (inputs === null) return null;
+      const { details, remoteBase } = inputs;
+      const needsBaseCount =
+        remoteBase !== null && (!details.hasUpstream || !details.isDefaultBranch);
+      const baseAheadCount = needsBaseCount
+        ? yield* executeGit(
+            "GitVcsDriver.computeAheadCountAgainstBase",
+            cwd,
+            ["rev-list", "--count", "--end-of-options", `${remoteBase}..HEAD`],
+            { allowNonZeroExit: true },
+          ).pipe(Effect.map((result) => (result.exitCode === 0 ? Number(result.stdout.trim()) : 0)))
+        : 0;
       return {
-        inputStamp: stamp,
+        inputStamp: inputs.stamp,
         inputStampAfterLookup: Effect.gen(function* () {
           if (currentListRefsGeneration(inputs.gitCommonDir) === inputs.refsGeneration) {
-            return stamp;
+            return inputs.stamp;
           }
-          return (yield* readStatusInputs(cwd, branch, true))?.stamp ?? null;
+          return (yield* readStatusInputs(cwd, branch))?.stamp ?? null;
         }),
         refsGeneration: inputs.refsGeneration,
-        details: yield* countAheadOfRemoteBase(cwd, inputs),
+        details: {
+          ...details,
+          aheadCount: details.hasUpstream ? details.aheadCount : baseAheadCount,
+          aheadOfDefaultCount: details.isDefaultBranch ? 0 : baseAheadCount,
+        },
       };
     },
     Effect.orElseSucceed(() => null),
@@ -5504,7 +5474,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       currentFailedTotals !== undefined &&
       untrackedRootsKeyIncludes(untrackedRootsKey, currentFailedTotals.roots) &&
       (yield* Clock.currentTimeMillis) < currentFailedTotals.retryAt;
-    const [baseAheadCount, branchChanges] = yield* Effect.all(
+    const [baseAheadCount, branchTotals] = yield* Effect.all(
       [
         refName !== null && (needsFallbackAhead || needsAheadOfDefault)
           ? computeAheadCountAgainstBase(cwd, refName).pipe(Effect.orElseSucceed(() => 0))
@@ -5556,7 +5526,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         insertions,
         deletions,
       },
-      ...(branchChanges ? { branchChanges } : {}),
+      ...branchTotals,
       hasUpstream: upstreamRef !== null,
       aheadCount,
       behindCount,
@@ -7821,7 +7791,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       options.untrackedRoots.length === 0 &&
       (mergeBase === "HEAD" || mergeBase === options.headOid)
     ) {
-      return { baseRef, ...options.workingTreeTotals };
+      return { branchChanges: { baseRef, ...options.workingTreeTotals }, mergeBase };
     }
     // A moved HEAD or merge base skips the backoff and diffs again.
     const diffKey = options?.headOid ? `${options.headOid}\0${mergeBase}` : null;
@@ -7975,7 +7945,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       deletions += file.deletions;
     }
     if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
-    return { baseRef, insertions, deletions };
+    return { branchChanges: { baseRef, insertions, deletions }, mergeBase };
   }, Effect.scoped);
 
   const reviewCommitError = (cwd: string, detail: string) =>
@@ -12153,6 +12123,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       },
       Effect.orElseSucceed(() => null),
     ),
+    readMergeBase: Effect.fnUntraced(
+      function* (cwd, branch) {
+        return yield* resolveReviewMergeBase(cwd, branch);
+      },
+      Effect.orElseSucceed(() => null),
+    ),
     // Only a layout already in the cache: reading one would cost the process this saves.
     readCurrentBranchFromMetadata: Effect.fnUntraced(
       function* (cwd) {
@@ -12174,7 +12150,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetailsLocal,
     statusDetailsRemote,
     readStatusPoll,
-    readStatusPollDetails,
     readStatusRefreshRefs: Effect.fnUntraced(function* (cwd) {
       const refs = yield* readBranchPickerRefs(cwd);
       // A full refresh skips readRefSnapshot on failure, but the client still reloads the list.

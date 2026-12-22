@@ -93,7 +93,7 @@ function makeTestWorkflowService(
     invalidateRemoteStatus: () => Effect.void,
     readStatusRefreshRefs: () => Effect.succeed(null),
     readStatusPoll: () => Effect.succeed(null),
-    readStatusPollDetails: () => Effect.succeed(null),
+    readMergeBase: () => Effect.succeed(null),
     readIndexStamp: () => Effect.succeed(null),
     readRefSnapshot: () => Effect.succeed(null),
     invalidateStatus: () => Effect.void,
@@ -163,6 +163,7 @@ function layerTestFor(state: {
   remoteInvalidationCalls: number;
   remoteStatusRefreshUpstreamValues?: Array<boolean | undefined>;
   localStatusBranchChanges?: Array<boolean>;
+  mergeBase?: string;
   readIndexStamp?: Effect.Effect<string>;
   swapIndex?: () => GitVcsDriver.GitIndexRefresh | undefined;
   refSnapshot?: string | null;
@@ -221,7 +222,10 @@ function layerTestFor(state: {
               }
               const local = includeBranchChanges ? state.currentLocalStatus : withoutBranchChanges;
               const indexRefresh = state.swapIndex?.();
-              if (indexRefresh) GitManager.localStatusIndexRefreshes.set(local, indexRefresh);
+              GitManager.localStatusReads.set(local, {
+                mergeBase: state.mergeBase ?? "base",
+                ...(indexRefresh ? { indexRefresh } : {}),
+              });
               return (state.beforeLocalStatus ?? Effect.void).pipe(Effect.as(local));
             }),
           repositoryRoot: () =>
@@ -255,6 +259,8 @@ function layerTestFor(state: {
                     },
                   },
             ),
+          readMergeBase: () =>
+            Effect.sync(() => ({ baseRef: "main", mergeBase: state.mergeBase ?? "base" })),
           readIndexStamp: () => state.readIndexStamp ?? Effect.succeed(null),
           readRefSnapshot: (_cwd, refs) =>
             Effect.sync(() => {
@@ -1802,6 +1808,58 @@ describe("VcsStatusBroadcaster", () => {
         assert.deepStrictEqual(yield* next, [
           { _tag: "remoteUpdated", remote: remoteStatusWithPr },
         ]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.effect("totals published before the remote read are read again only if their base moved", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const withTotals = (insertions: number): VcsStatusLocalResult => ({
+        ...withInsertions(1, "feature"),
+        branchChanges: { baseRef: "main", insertions, deletions: 0 },
+      });
+      const state: Parameters<typeof layerTestFor>[0] = {
+        ...newState(),
+        currentLocalStatus: withTotals(1),
+        currentRemoteStatus: baseRemoteStatus,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: watchedByQueue(events),
+        automaticFetchInterval: Effect.succeed(Duration.zero),
+      };
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const next = yield* Stream.toPull(broadcaster.streamStatus({ cwd: "/repo" }));
+        yield* next;
+
+        const staged = withTotals(2);
+        const rebased = withTotals(1);
+        state.currentLocalStatus = staged;
+        // `git branch -f main feature` during the lookup wakes no watch.
+        state.beforeRemoteStatus = Effect.sync(() => {
+          state.mergeBase = "moved";
+          state.currentLocalStatus = rebased;
+          state.beforeRemoteStatus = Effect.void;
+        });
+        yield* Queue.offer(events, indexWritten);
+        const published = [...(yield* next)];
+        while (published.length < 2) published.push(...(yield* next));
+        assert.deepStrictEqual(published, [
+          { _tag: "localUpdated", local: staged },
+          { _tag: "localUpdated", local: rebased },
+        ]);
+
+        const reads = state.localStatusCalls;
+        state.currentLocalStatus = withTotals(3);
+        state.currentRemoteStatus = remoteStatusWithPr;
+        yield* Queue.offer(events, indexWritten);
+        const settled = [...(yield* next)];
+        while (settled.length < 2) settled.push(...(yield* next));
+        state.currentLocalStatus = withTotals(4);
+        yield* Queue.offer(events, indexWritten);
+        yield* next;
+        assert.strictEqual(state.localStatusCalls, reads + 2);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );

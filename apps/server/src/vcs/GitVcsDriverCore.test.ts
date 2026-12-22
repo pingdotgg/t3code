@@ -7375,10 +7375,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               behindCount: behind,
               aheadOfDefaultCount: aheadOfBase,
             });
-            assert.deepStrictEqual(
-              yield* driver.readStatusPollDetails(linked, branch),
-              poll.details,
-            );
             return poll.inputStamp;
           });
 
@@ -7451,16 +7447,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(local?.details.aheadCount, 1);
           yield* git(cwd, ["update-ref", "refs/t3/checkpoints/thread/unrelated", initial]);
           assert.equal((yield* pollLocal)?.inputStamp, local?.inputStamp);
+          const totals = yield* driver.statusDetailsLocal(localWorktree, {
+            includeBranchChanges: true,
+          });
+          const mergeBase = driver.readMergeBase(localWorktree, "local-feature");
+          assert.deepStrictEqual(yield* mergeBase, {
+            baseRef: totals.branchChanges?.baseRef,
+            mergeBase: totals.mergeBase,
+          });
           const featureHead = yield* git(localWorktree, ["rev-parse", "HEAD"]);
           yield* git(cwd, ["update-ref", "refs/heads/local-base", featureHead]);
+          assert.equal((yield* mergeBase)?.mergeBase, featureHead);
           const advanced = yield* pollLocal;
           assert.isNotNull(advanced);
           assert.notEqual(advanced?.inputStamp, local?.inputStamp);
           assert.equal(advanced?.details.aheadCount, 0);
-          assert.deepStrictEqual(
-            yield* driver.readStatusPollDetails(localWorktree, "local-feature"),
-            advanced?.details,
-          );
         }),
     );
 

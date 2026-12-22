@@ -77,7 +77,7 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateRemoteStatus: (cwd: string) => Effect.Effect<void, never>;
     readonly readStatusRefreshRefs: GitVcsDriver.GitVcsDriver["Service"]["readStatusRefreshRefs"];
     readonly readStatusPoll: GitVcsDriver.GitVcsDriver["Service"]["readStatusPoll"];
-    readonly readStatusPollDetails: GitVcsDriver.GitVcsDriver["Service"]["readStatusPollDetails"];
+    readonly readMergeBase: GitVcsDriver.GitVcsDriver["Service"]["readMergeBase"];
     readonly readIndexStamp: GitVcsDriver.GitVcsDriver["Service"]["readIndexStamp"];
     readonly readRefSnapshot: GitVcsDriver.GitVcsDriver["Service"]["readRefSnapshot"];
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
@@ -456,7 +456,7 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
     invalidateRemoteStatus: gitManager.invalidateRemoteStatus,
     readStatusRefreshRefs: git.readStatusRefreshRefs,
     readStatusPoll: git.readStatusPoll,
-    readStatusPollDetails: git.readStatusPollDetails,
+    readMergeBase: git.readMergeBase,
     readIndexStamp: git.readIndexStamp,
     readRefSnapshot: git.readRefSnapshot,
     invalidateStatus: gitManager.invalidateStatus,

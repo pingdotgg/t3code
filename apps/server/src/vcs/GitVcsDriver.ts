@@ -123,6 +123,8 @@ export interface GitStatusDetails {
   hasWorkingTreeChanges: boolean;
   workingTree: VcsStatusResult["workingTree"];
   branchChanges?: VcsStatusResult["branchChanges"];
+  /** The commit `branchChanges` was compared with. */
+  mergeBase?: string;
   hasUpstream: boolean;
   aheadCount: number;
   behindCount: number;
@@ -452,6 +454,11 @@ export class GitVcsDriver extends Context.Service<
     readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     /** The checked-out branch without starting Git, or undefined when only Git can tell. */
     readonly readCurrentBranchFromMetadata: (cwd: string) => Effect.Effect<string | undefined>;
+    /** What Changes totals compare with now; null when it cannot be read. */
+    readonly readMergeBase: (
+      cwd: string,
+      branch: string | null,
+    ) => Effect.Effect<{ readonly baseRef: string | null; readonly mergeBase: string } | null>;
     /** Changes whenever the index file is written or replaced; null when it cannot be read. */
     readonly readIndexStamp: (cwd: string, indexPath: string) => Effect.Effect<string | null>;
     readonly statusDetails: (
@@ -479,11 +486,6 @@ export class GitVcsDriver extends Context.Service<
       /** Changes whenever the repository's refs may have moved, including by a background fetch. */
       readonly refsGeneration: number;
     } | null>;
-    /** Only the details of `readStatusPoll`, without a fetch or the reads its stamp needs. */
-    readonly readStatusPollDetails: (
-      cwd: string,
-      branch: string | null,
-    ) => Effect.Effect<GitRemoteStatusDetails | null>;
     /** Branch-picker digest input, including worktree paths. */
     readonly readRefSnapshot: (cwd: string, refs?: string) => Effect.Effect<string | null>;
     readonly prepareCommitContext: (
