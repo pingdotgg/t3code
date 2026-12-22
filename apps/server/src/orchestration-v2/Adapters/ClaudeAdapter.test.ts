@@ -6182,7 +6182,25 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               const id = `toolu_01${row.toolName}Patch`;
               yield* h.startTurn("Change it.");
               yield* h.claude.emitAll([
-                F.assistantToolUse({ id, name: row.toolName, input: row.toolInput }),
+                // Streamed first, as the live SDK does: the row starts from the file path alone.
+                F.streamDelta({ type: "message_start", message: { id: `msg_${id}` } }),
+                F.streamDelta({
+                  type: "content_block_start",
+                  index: 0,
+                  content_block: { type: "tool_use", id, name: row.toolName, input: {} },
+                }),
+                F.streamDelta({
+                  type: "content_block_delta",
+                  index: 0,
+                  delta: {
+                    type: "input_json_delta",
+                    partial_json: `{"file_path": "${row.toolInput.file_path}", `,
+                  },
+                }),
+                F.assistantToolUse(
+                  { id, name: row.toolName, input: row.toolInput },
+                  { messageId: `msg_${id}` },
+                ),
                 F.toolResult(
                   { toolUseId: id, content: "Updated." },
                   { toolUseResult: row.toolUseResult },
@@ -6199,7 +6217,10 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
               // Before the result, the Diff panel shows the change proposed by the tool input.
               const pending = h.harness
                 .eventsOf("turn_item.updated")
-                .find((e) => e.turnItem.nativeItemRef?.nativeId === id)?.turnItem;
+                .findLast(
+                  (e) =>
+                    e.turnItem.nativeItemRef?.nativeId === id && e.turnItem.status !== "completed",
+                )?.turnItem;
               assert.equal(
                 pending?.type === "file_change" ? pending.diffStr : undefined,
                 row.pendingDiffStr,

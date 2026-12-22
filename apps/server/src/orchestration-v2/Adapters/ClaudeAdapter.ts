@@ -10513,8 +10513,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               streamed: input.streamed === true && existing.streamed === true,
             };
             toolCallsFor(input.context, presented).set(input.nativeItemId, presented);
+            // The complete input still updates the row: it carries the pending diff for the Diff panel.
             if (
               !addsPresentation &&
+              presented.streamed === true &&
               presented.classification.itemType === "file_change" &&
               fileNameFromClaudeTool(existing.toolName, existing.input, "running") ===
                 fileNameFromClaudeTool(presented.toolName, presented.input, "running")
