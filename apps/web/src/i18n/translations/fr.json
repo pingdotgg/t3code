@@ -345,6 +345,10 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Tickets",
   "883cb1fd1467ce6f": "Utilisation",
+  "66d9d64f86af6d49": "Utilisez des lettres, des chiffres et des tirets bas pour le nom, sans commencer par un chiffre.",
+  "39c008a0b477ef12": "Ce fournisseur a déjà une variable portant ce nom.",
+  "2686d440417a2cd8": "Cette variable a été supprimée sur un autre appareil.",
+  "cec3e9be0100d829": "Votre organisation gère cette variable.",
   "a4656c0da1840e7b": [
     ["names"],
     " nécessite ",
@@ -9336,6 +9340,12 @@
   "857a246a038cdef7": "Le projet n’est pas apparu dans l’app desktop.",
   "408c27891222a45e": [["organization"], " a désactivé les données d’utilisation du produit."],
   "004b2b37fbbf025e": ["Géré par ", ["organization"], "."],
+  "1fb72ef67210fc7b": "Saisissez un nom pour ce compte.",
+  "a51bc05af73b61af": [
+    "Saisissez le dossier de configuration ",
+    ["provider"],
+    " avec lequel ce compte est connecté."
+  ],
   "32fc030f2962f0cf": "Connectez-vous à ce serveur pour vérifier les versions.",
   "14cba9a2080ebbc9": "Ce serveur ne prend pas en charge les recherches dans le registre. Mettez-le à jour avant de changer de canal.",
   "5d381e48fec89417": "Impossible de vérifier le registre npm de cet environnement. Vérifiez la connexion et les paramètres du registre.",

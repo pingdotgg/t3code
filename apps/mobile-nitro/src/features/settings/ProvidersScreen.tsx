@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  CLAUDE_DRIVER,
+  deriveProviderInstanceRows,
+  describeProviderInstance,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
@@ -11,60 +17,74 @@ import {
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
   type EnvironmentId,
+  type ProjectId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 
-import { environmentPresentations } from "../../state/environments.ts";
+import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts.tsx";
-import { CLAUDE_DRIVER } from "./claudeAccounts.ts";
+import { AddClaudeAccount } from "./ClaudeAccounts.tsx";
 import { ActionRow, FieldRow, Note, SettingsPage, TextBlock } from "./controls.tsx";
 import {
   settingsConfigPendingAtom,
   type SettingsTarget,
-  settingsTargetsAtom,
+  useSettingsEnvironmentMenu,
+  useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
 
 export function ProvidersScreen() {
   const m = useMessages();
-  const targets = useAtomValue(settingsTargetsAtom);
+  const environmentMenu = useSettingsEnvironmentMenu();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
   const configPending = useAtomValue(settingsConfigPendingAtom);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const project = projectGroups.find((group) => group.key === selectedProjectKey);
   return (
-    <SettingsPage lazy>
-      {targets.length === 0 ? (
-        <Note>
-          {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
-        </Note>
-      ) : null}
-      {targets.map((target) => (
-        <EnvironmentProviders
-          key={target.environmentId}
-          target={target}
-          providers={(providersByEnvironment.get(target.environmentId) ?? []).filter((provider) =>
-            isManagedDriverAllowed(target.serverConfig.managedPolicy, provider.driver),
-          )}
-        />
-      ))}
-    </SettingsPage>
+    <>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("Providers")) }}
+        {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
+      />
+      <SettingsPage lazy>
+        {selectedTargets.length === 0 ? (
+          <Note>
+            {configPending ? m(msg("Loading…")) : m(msg("Select a connected environment."))}
+          </Note>
+        ) : null}
+        {selectedTargets.map((target) => (
+          <EnvironmentProviders
+            key={target.environmentId}
+            target={target}
+            projectId={
+              project?.members.find(
+                (member) => member.project.environmentId === target.environmentId,
+              )?.project.id ?? null
+            }
+          />
+        ))}
+      </SettingsPage>
+    </>
   );
 }
 
-function canManageProvider(provider: ServerProvider) {
+export function canManageProvider(provider: ServerProvider) {
   return Boolean(
     provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
   );
@@ -72,57 +92,104 @@ function canManageProvider(provider: ServerProvider) {
 
 function EnvironmentProviders(props: {
   readonly target: SettingsTarget;
-  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectId: ProjectId | null;
 }) {
+  const { target, projectId } = props;
+  const { environmentId, serverConfig } = target;
   const m = useMessages();
-  const canManage = useEnvironmentScope(props.target.environmentId, AuthProvidersManageScope);
-  const accounts = props.providers.filter(canManageProvider);
-  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = props.providers.filter(
-    (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
-  );
-  const canAddClaude = isManagedDriverAllowed(
-    props.target.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
-  if (!canManage) {
-    return (
-      <GroupedSection title={props.target.label}>
-        <TextBlock
-          title={m(msg("Limited permissions"))}
-          lines={[
-            m(
-              msg`This session can view ${{ environment: props.target.label }}'s providers but can't change their settings.`,
-            ),
-          ]}
-        />
-      </GroupedSection>
-    );
-  }
+  const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
+  const canAddClaude =
+    canManage && isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
-    <GroupedSection title={props.target.label}>
-      {accounts.map((provider) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environmentId={props.target.environmentId}
-          environmentLabel={props.target.label}
-          provider={provider}
-        />
-      ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
-        <TextBlock
-          lines={[m(msg("Configure a provider with in-app sign-in in web or desktop Settings."))]}
-        />
-      ) : null}
-      {claudeAccounts.map((provider) => (
-        <ClaudeAccount key={provider.instanceId} environment={props.target} provider={provider} />
-      ))}
-      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={props.target} /> : null}
+    <GroupedSection
+      title={target.label}
+      {...(canManage
+        ? {}
+        : {
+            footer: m(
+              msg`This session can view ${{ environment: target.label }}'s providers but can't change their settings.`,
+            ),
+          })}
+    >
+      {rows.map((row) => {
+        const { enablement, instance, name, provider, summary } = describeProviderInstance(
+          { config: serverConfig, providers, row, projectId },
+          m,
+        );
+        return (
+          <ProviderRow
+            key={row.instanceId}
+            driver={row.driver}
+            iconUrl={provider?.iconUrl}
+            accentColor={normalizeProviderAccentColor(instance.accentColor)}
+            name={name}
+            status={[
+              summary.headline,
+              enablement.override === undefined ? null : m(msg("Overridden for this project")),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onPress={() =>
+              navigation.push("Provider", { environmentId, instanceId: row.instanceId })
+            }
+          />
+        );
+      })}
+      {rows.length === 0 ? <TextBlock lines={[m(msg("No providers configured."))]} /> : null}
+      {canAddClaude ? <AddClaudeAccount key="add-claude" environment={target} /> : null}
     </GroupedSection>
   );
 }
 
-function ProviderAccount(props: {
+function ProviderRow(props: {
+  readonly driver: string;
+  readonly iconUrl: string | null | undefined;
+  readonly accentColor: string | undefined;
+  readonly name: string;
+  readonly status: string;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      onPress={props.onPress}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: 64,
+        paddingLeft: 18,
+        paddingRight: 18,
+        paddingTop: 12,
+        paddingBottom: 12,
+      }}
+    >
+      <View layout={{ width: 22, height: 22 }}>
+        <ProviderIcon driver={props.driver} iconUrl={props.iconUrl} size={22} />
+        {props.accentColor === undefined ? null : (
+          <View
+            layout={{ position: "absolute", right: -4, bottom: -4, width: 10, height: 10 }}
+            style={{ background: props.accentColor, cornerRadius: 5 }}
+          />
+        )}
+      </View>
+      <View layout={{ flex: 1, gap: 2 }}>
+        <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="core-text">
+          {props.name}
+        </Text>
+        <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
+          {props.status}
+        </Text>
+      </View>
+      <Icon name="chevron.right" size={16} color={theme.chevron} />
+    </Pressable>
+  );
+}
+
+export function ProviderAccount(props: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly provider: ServerProvider;

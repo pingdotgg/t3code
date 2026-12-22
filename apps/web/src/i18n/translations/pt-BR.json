@@ -337,6 +337,10 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Uso",
+  "66d9d64f86af6d49": "Use letras, números e sublinhados no nome e não comece com um número.",
+  "39c008a0b477ef12": "Este provedor já tem uma variável com esse nome.",
+  "2686d440417a2cd8": "Esta variável foi removida em outro dispositivo.",
+  "cec3e9be0100d829": "Sua organização gerencia esta variável.",
   "a4656c0da1840e7b": [
     "Usar ",
     ["names"],
@@ -9314,6 +9318,12 @@
   "857a246a038cdef7": "O projeto não apareceu no app para desktop.",
   "408c27891222a45e": [["organization"], " desativou os dados de uso do produto."],
   "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
+  "1fb72ef67210fc7b": "Informe um nome para esta conta.",
+  "a51bc05af73b61af": [
+    "Informe a pasta de configuração do ",
+    ["provider"],
+    " com a qual esta conta está conectada."
+  ],
   "32fc030f2962f0cf": "Conecte-se a este servidor para verificar as versões.",
   "14cba9a2080ebbc9": "Este servidor não permite consultas ao registro. Atualize-o antes de trocar de canal.",
   "5d381e48fec89417": "Não foi possível verificar o registro npm deste ambiente. Verifique a conexão e as configurações do registro.",

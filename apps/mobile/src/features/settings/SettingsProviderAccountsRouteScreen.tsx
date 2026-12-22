@@ -10,10 +10,18 @@ import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
   PROVIDER_DISPLAY_NAMES,
+  type ProjectId,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
+import {
+  CLAUDE_DRIVER,
+  deriveProviderInstanceRows,
+  describeProviderInstance,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -25,9 +33,9 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
+import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { environmentPresentations } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
@@ -36,16 +44,17 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
-import { CLAUDE_DRIVER } from "./claude-accounts";
+import { AddClaudeAccount } from "./ClaudeAccounts";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { pushSettingsPage } from "./settings-navigation";
 
 export function SettingsProviderAccountsRouteScreen() {
   const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, configPending } = useSettingsEnvironmentFilter();
+  const { selectedTargets, configPending, projectGroups, selectedProjectKey } =
+    useSettingsEnvironmentFilter();
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
-  const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
+  const project = projectGroups.find((group) => group.key === selectedProjectKey);
   const insets = useSafeAreaInsets();
   return (
     <SettingsScreen title={gt`Providers`} menus={[environmentMenu]}>
@@ -62,23 +71,16 @@ export function SettingsProviderAccountsRouteScreen() {
           </Text>
         ) : (
           selectedTargets.map((environment) => (
-            <SettingsSection key={environment.environmentId} title={environment.label}>
-              {!permittedEnvironments.has(environment.environmentId) ? (
-                <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">
-                    <T>Limited permissions</T>
-                  </Text>
-                  <Text className="text-sm text-foreground-muted">
-                    {gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`}
-                  </Text>
-                </View>
-              ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
-              )}
-            </SettingsSection>
+            <EnvironmentProviders
+              key={environment.environmentId}
+              environment={environment}
+              projectId={
+                project?.members.find(
+                  (member) => member.project.environmentId === environment.environmentId,
+                )?.project.id ?? null
+              }
+              readOnly={!permittedEnvironments.has(environment.environmentId)}
+            />
           ))
         )}
       </ScreenScrollView>
@@ -88,65 +90,81 @@ export function SettingsProviderAccountsRouteScreen() {
 
 function EnvironmentProviders({
   environment,
-  providers,
+  projectId,
+  readOnly,
 }: {
   readonly environment: SettingsTarget;
-  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly projectId: ProjectId | null;
+  readonly readOnly: boolean;
 }) {
-  const accounts = providers.filter(canManageProvider);
-  // Claude on an older server has no in-app sign-in; each account is its own instance on a signed-in config folder.
-  const claudeAccounts = providers.filter(
-    (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
-  );
-  const canAddClaude = isManagedDriverAllowed(
-    environment.serverConfig.managedPolicy,
-    CLAUDE_DRIVER,
-  );
+  const gt = useGT();
+  const m = useMessages();
+  const navigation = useNavigation();
+  const { environmentId, serverConfig } = environment;
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
+  const rows = deriveProviderInstanceRows(serverConfig.settings, providers);
+  const canAddClaude =
+    !readOnly && isManagedDriverAllowed(serverConfig.managedPolicy, CLAUDE_DRIVER);
   return (
-    <>
-      {accounts.map((provider, index) => (
-        <ProviderAccount
-          key={provider.instanceId}
-          environment={environment}
-          provider={provider}
-          divider={index > 0}
-        />
-      ))}
-      {accounts.length === 0 && claudeAccounts.length === 0 ? (
-        <Text className="p-4 text-foreground-muted">
-          <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
-        </Text>
+    <SettingsSection
+      title={environment.label}
+      footer={
+        readOnly
+          ? gt`This session can view ${{ environment: environment.label }}'s providers but can't change their settings.`
+          : undefined
+      }
+    >
+      {rows.map((row) => {
+        const { enablement, instance, name, provider, summary } = describeProviderInstance(
+          { config: serverConfig, providers, row, projectId },
+          m,
+        );
+        const accentColor = normalizeProviderAccentColor(instance.accentColor);
+        return (
+          <ListRow
+            key={row.instanceId}
+            leading={
+              <View>
+                <ProviderIcon provider={row.driver} iconUrl={provider?.iconUrl} size={22} />
+                {accentColor ? (
+                  <View
+                    className="absolute -right-1 -bottom-1 size-2.5 rounded-full"
+                    style={{ backgroundColor: accentColor }}
+                  />
+                ) : null}
+              </View>
+            }
+            label={name}
+            description={[
+              summary.headline,
+              enablement.override !== undefined ? gt`Overridden for this project` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+            onPress={() =>
+              pushSettingsPage(navigation, "SettingsProvider", {
+                environmentId,
+                instanceId: row.instanceId,
+              })
+            }
+          />
+        );
+      })}
+      {rows.length === 0 ? (
+        <Text className="p-4 text-foreground-muted">{gt`No providers configured.`}</Text>
       ) : null}
-      {claudeAccounts.map((provider, index) => (
-        <ClaudeAccount
-          key={provider.instanceId}
-          environment={environment}
-          provider={provider}
-          divider={accounts.length + index > 0}
-        />
-      ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
-    </>
+    </SettingsSection>
   );
 }
 
-/** Providers the environment's managed policy allows; the rest cannot run or sign in. */
-function managedProviders(
-  environment: SettingsTarget,
-  providersByEnvironment: ReadonlyMap<string, ReadonlyArray<ServerProvider>>,
-) {
-  return (providersByEnvironment.get(environment.environmentId) ?? []).filter((provider) =>
-    isManagedDriverAllowed(environment.serverConfig.managedPolicy, provider.driver),
-  );
-}
-
-function canManageProvider(provider: ServerProvider) {
+export function canManageProvider(provider: ServerProvider) {
   return Boolean(
     provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 
-function ProviderAccount({
+export function ProviderAccount({
   environment,
   provider,
   divider,

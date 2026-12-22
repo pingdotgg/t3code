@@ -345,6 +345,10 @@
   "b6bcd5a674924f68": "Pull Requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Nutzung",
+  "66d9d64f86af6d49": "Verwende für den Namen Buchstaben, Ziffern und Unterstriche und beginne nicht mit einer Ziffer.",
+  "39c008a0b477ef12": "Dieser Anbieter hat bereits eine Variable mit diesem Namen.",
+  "2686d440417a2cd8": "Diese Variable wurde auf einem anderen Gerät entfernt.",
+  "cec3e9be0100d829": "Deine Organisation verwaltet diese Variable.",
   "a4656c0da1840e7b": [
     ["names"],
     " erfordert ",
@@ -9368,6 +9372,12 @@
   "857a246a038cdef7": "Das Projekt ist nicht in der Desktop-App erschienen.",
   "408c27891222a45e": [["organization"], " hat Produktnutzungsdaten deaktiviert."],
   "004b2b37fbbf025e": ["Verwaltet von ", ["organization"], "."],
+  "1fb72ef67210fc7b": "Gib einen Namen für dieses Konto ein.",
+  "a51bc05af73b61af": [
+    "Gib den ",
+    ["provider"],
+    "-Konfigurationsordner ein, mit dem dieses Konto angemeldet ist."
+  ],
   "32fc030f2962f0cf": "Verbinde dich mit diesem Server, um nach Releases zu suchen.",
   "14cba9a2080ebbc9": "Dieser Server unterstützt keine Registry-Abfragen. Aktualisiere ihn, bevor du den Kanal wechselst.",
   "5d381e48fec89417": "Die npm-Registry dieser Umgebung konnte nicht geprüft werden. Prüfe die Verbindung und die Registry-Einstellungen.",

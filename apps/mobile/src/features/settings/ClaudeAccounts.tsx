@@ -1,33 +1,22 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, useGT } from "gt-react-native";
-import type { MenuAction } from "@react-native-menu/menu";
+import {
+  type ClaudeAccountDraft,
+  planClaudeAccount,
+} from "@t3tools/client-runtime/provider-instance-settings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  isManagedSettingPath,
-  type ProviderInstanceId,
-  type ProviderInstanceMutation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ProviderInstanceMutation } from "@t3tools/contracts";
 import { useRef, useState } from "react";
 import { TextInput, View } from "react-native";
 
-import * as Dialog from "../../components/ui/Dialog";
-import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { Menu } from "../../components/ui/Menu";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  claudeConfigDir,
-  DEFAULT_CLAUDE_INSTANCE_ID,
-  planClaudeAccountSave,
-  type ClaudeAccountDraft,
-} from "./claude-accounts";
 import type { SettingsTarget } from "./settings-environment-filter";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
@@ -65,128 +54,13 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
-export function ClaudeAccount({
-  environment,
-  provider,
-  divider,
-}: {
-  readonly environment: SettingsTarget;
-  readonly provider: ServerProvider;
-  readonly divider: boolean;
-}) {
-  const gt = useGT();
-  const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
-  const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
-  const configDir = claudeConfigDir(instance);
-  const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? gt`Turned off`
-    : provider.auth.status === "authenticated"
-      ? gt`Signed in`
-      : provider.auth.status === "unauthenticated"
-        ? gt`Not signed in`
-        : !provider.installed
-          ? gt`Not installed`
-          : null;
-  const removable =
-    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${provider.instanceId}`,
-    );
-  const actions: MenuAction[] = [
-    { id: "edit", title: gt`Edit`, image: "pencil" },
-    ...(removable
-      ? [
-          {
-            id: "remove",
-            title: gt`Remove`,
-            image: "trash",
-            attributes: { destructive: true },
-          } satisfies MenuAction,
-        ]
-      : []),
-  ];
-  function remove() {
-    Dialog.alert(
-      gt`Remove ${{ account: name }}?`,
-      gt`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
-      [
-        { text: gt`Cancel`, style: "cancel" },
-        {
-          text: gt`Remove`,
-          style: "destructive",
-          onPress: () => {
-            void run({ operation: "remove", instanceId: provider.instanceId });
-          },
-        },
-      ],
-    );
-  }
-  return (
-    <View className={divider ? "border-t border-border-subtle" : undefined}>
-      <View className="min-h-16 flex-row items-center gap-3 px-4 py-3">
-        <ProviderIcon provider={provider.driver} size={22} />
-        <View className="min-w-0 shrink grow gap-0.5">
-          <Text textRole="body" className="text-foreground" numberOfLines={1}>
-            {name}
-          </Text>
-          <Text textRole="footnote" className="text-foreground-muted" numberOfLines={2}>
-            {[name === "Claude" ? null : "Claude", status, configDir || gt`Default config folder`]
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
-        </View>
-        {editing ? null : (
-          <Menu
-            accessible
-            accessibilityRole="button"
-            accessibilityLabel={gt`${{ account: name }} options`}
-            title={name}
-            actions={actions}
-            onPressAction={({ nativeEvent }) => {
-              if (pending) return;
-              if (nativeEvent.event === "edit") setEditing(true);
-              else if (nativeEvent.event === "remove") remove();
-            }}
-          >
-            <ControlPill
-              icon="ellipsis"
-              accessibilityLabel={gt`${{ account: name }} options`}
-              disabled={pending}
-            />
-          </Menu>
-        )}
-      </View>
-      {editing ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={provider.instanceId}
-          initial={{ name: instance?.displayName ?? "", configDir }}
-          onDone={() => setEditing(false)}
-        />
-      ) : error ? (
-        <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
 export function AddClaudeAccount({ environment }: { readonly environment: SettingsTarget }) {
   const gt = useGT();
   const [adding, setAdding] = useState(false);
   return (
     <View className="border-t border-border-subtle">
       {adding ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={null}
-          initial={{ name: "", configDir: "" }}
-          onDone={() => setAdding(false)}
-        />
+        <ClaudeAccountForm environment={environment} onDone={() => setAdding(false)} />
       ) : (
         <ListActionRow
           icon="plus"
@@ -201,25 +75,20 @@ export function AddClaudeAccount({ environment }: { readonly environment: Settin
 
 function ClaudeAccountForm({
   environment,
-  instanceId,
-  initial,
   onDone,
 }: {
   readonly environment: SettingsTarget;
-  readonly instanceId: ProviderInstanceId | null;
-  readonly initial: ClaudeAccountDraft;
   readonly onDone: () => void;
 }) {
   const m = useMessages();
   const gt = useGT();
-  const [draft, setDraft] = useState(initial);
+  const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
   function save() {
-    const plan = planClaudeAccountSave(
+    const plan = planClaudeAccount(
       {
         providerInstances: environment.serverConfig.settings.providerInstances,
         policy: environment.serverConfig.managedPolicy,
-        instanceId,
         draft,
       },
       m,
@@ -265,12 +134,7 @@ function ClaudeAccountForm({
       ) : null}
       <View className="flex-row justify-end gap-2">
         <ControlPill variant="pill" label={gt`Cancel`} disabled={pending} onPress={onDone} />
-        <ControlPill
-          variant="primary"
-          label={instanceId === null ? gt`Add` : gt`Save`}
-          disabled={pending}
-          onPress={save}
-        />
+        <ControlPill variant="primary" label={gt`Add`} disabled={pending} onPress={save} />
       </View>
     </View>
   );

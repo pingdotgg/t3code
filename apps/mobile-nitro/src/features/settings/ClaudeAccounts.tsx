@@ -1,15 +1,14 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  type ClaudeAccountDraft,
+  planClaudeAccount,
+} from "@t3tools/client-runtime/provider-instance-settings";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  isManagedSettingPath,
-  type ProviderInstanceId,
-  type ProviderInstanceMutation,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import type { ProviderInstanceMutation } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -21,15 +20,6 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
-import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
-import { EllipsisMenu } from "./EllipsisMenu.tsx";
-import {
-  claudeConfigDir,
-  DEFAULT_CLAUDE_INSTANCE_ID,
-  planClaudeAccountSave,
-  type ClaudeAccountDraft,
-} from "./claudeAccounts.ts";
 import type { SettingsTarget } from "./EnvironmentPicker.tsx";
 
 function useProviderInstanceMutation(environment: SettingsTarget) {
@@ -64,135 +54,12 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
   return { run, pending, error, setError };
 }
 
-export function ClaudeAccount(props: {
-  readonly environment: SettingsTarget;
-  readonly provider: ServerProvider;
-}) {
-  const { environment, provider } = props;
-  const m = useMessages();
-  const theme = useTheme();
-  const [editing, setEditing] = useState(false);
-  const { run, pending, error } = useProviderInstanceMutation(environment);
-  const instance = environment.serverConfig.settings.providerInstances[provider.instanceId];
-  const configDir = claudeConfigDir(instance);
-  const name = provider.displayName ?? "Claude";
-  const status = !provider.enabled
-    ? m(msg("Turned off"))
-    : provider.auth.status === "authenticated"
-      ? m(msg("Signed in"))
-      : provider.auth.status === "unauthenticated"
-        ? m(msg("Not signed in"))
-        : !provider.installed
-          ? m(msg("Not installed"))
-          : null;
-  const removable =
-    provider.instanceId !== DEFAULT_CLAUDE_INSTANCE_ID &&
-    !isManagedSettingPath(
-      environment.serverConfig.managedPolicy,
-      `providerInstances.${provider.instanceId}`,
-    );
-  const remove = async () => {
-    const choice = await showAlert(
-      m(msg`Remove ${{ account: name }}?`),
-      m(
-        msg`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
-      ),
-      [
-        { title: m(msg("Cancel")), style: "cancel" },
-        { title: m(msg("Remove")), style: "destructive" },
-      ],
-    );
-    if (choice === 1) void run({ operation: "remove", instanceId: provider.instanceId });
-  };
-  return (
-    <View>
-      <View
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          minHeight: 64,
-          paddingLeft: 18,
-          paddingRight: 18,
-          paddingTop: 12,
-          paddingBottom: 12,
-        }}
-      >
-        <ProviderIcon driver={provider.driver} size={22} />
-        <View layout={{ flex: 1, gap: 2 }}>
-          <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-            {name}
-          </Text>
-          <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-            {[
-              name === "Claude" ? null : "Claude",
-              status,
-              configDir || m(msg("Default config folder")),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </Text>
-        </View>
-        {editing ? null : (
-          <EllipsisMenu
-            pill
-            accessibilityTitle={m(msg`${{ account: name }} options`)}
-            disabled={pending}
-            items={[
-              { id: "edit", title: m(msg("Edit")), systemImage: "pencil" },
-              ...(removable
-                ? [
-                    {
-                      id: "remove",
-                      title: m(msg("Remove")),
-                      systemImage: "trash",
-                      destructive: true,
-                    },
-                  ]
-                : []),
-            ]}
-            onSelect={(id) => {
-              if (pending) return;
-              if (id === "edit") setEditing(true);
-              else if (id === "remove") void remove();
-            }}
-          />
-        )}
-      </View>
-      {editing ? (
-        <ClaudeAccountForm
-          environment={environment}
-          instanceId={provider.instanceId}
-          initial={{ name: instance?.displayName ?? "", configDir }}
-          onDone={() => setEditing(false)}
-        />
-      ) : error !== null ? (
-        <Text
-          fontSize={15}
-          color={theme.danger}
-          numberOfLines={0}
-          layout={{ paddingLeft: 18, paddingRight: 18, paddingBottom: 12 }}
-        >
-          {error}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
-
 export function AddClaudeAccount(props: { readonly environment: SettingsTarget }) {
   const m = useMessages();
   const theme = useTheme();
   const [adding, setAdding] = useState(false);
   if (adding) {
-    return (
-      <ClaudeAccountForm
-        environment={props.environment}
-        instanceId={null}
-        initial={{ name: "", configDir: "" }}
-        onDone={() => setAdding(false)}
-      />
-    );
+    return <ClaudeAccountForm environment={props.environment} onDone={() => setAdding(false)} />;
   }
   // apps/mobile's ListActionRow: an icon and label with a description under it.
   return (
@@ -245,21 +112,18 @@ function AccountField(props: {
 
 function ClaudeAccountForm(props: {
   readonly environment: SettingsTarget;
-  readonly instanceId: ProviderInstanceId | null;
-  readonly initial: ClaudeAccountDraft;
   readonly onDone: () => void;
 }) {
-  const { environment, instanceId, onDone } = props;
+  const { environment, onDone } = props;
   const m = useMessages();
   const theme = useTheme();
-  const [draft, setDraft] = useState(props.initial);
+  const [draft, setDraft] = useState<ClaudeAccountDraft>({ name: "", configDir: "" });
   const { run, pending, error, setError } = useProviderInstanceMutation(environment);
   const save = () => {
-    const plan = planClaudeAccountSave(
+    const plan = planClaudeAccount(
       {
         providerInstances: environment.serverConfig.settings.providerInstances,
         policy: environment.serverConfig.managedPolicy,
-        instanceId,
         draft,
       },
       m,
@@ -298,13 +162,7 @@ function ClaudeAccountForm(props: {
       ) : null}
       <View layout={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
         <Button label={m(msg("Cancel"))} compact disabled={pending} onPress={onDone} />
-        <Button
-          label={instanceId === null ? m(msg("Add")) : m(msg("Save"))}
-          tone="primary"
-          compact
-          disabled={pending}
-          onPress={save}
-        />
+        <Button label={m(msg("Add"))} tone="primary" compact disabled={pending} onPress={save} />
       </View>
     </View>
   );

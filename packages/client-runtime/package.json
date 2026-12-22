@@ -180,6 +180,22 @@
       "types": "./src/promptLinks.ts",
       "default": "./src/promptLinks.ts"
     },
+    "./provider-environment-variables": {
+      "types": "./src/providerEnvironmentVariables.ts",
+      "default": "./src/providerEnvironmentVariables.ts"
+    },
+    "./provider-instance-settings": {
+      "types": "./src/providerInstanceSettings.ts",
+      "default": "./src/providerInstanceSettings.ts"
+    },
+    "./provider-settings-form": {
+      "types": "./src/providerSettingsForm.ts",
+      "default": "./src/providerSettingsForm.ts"
+    },
+    "./provider-status": {
+      "types": "./src/providerStatus.ts",
+      "default": "./src/providerStatus.ts"
+    },
     "./secret-request": {
       "types": "./src/secretRequest.ts",
       "default": "./src/secretRequest.ts"

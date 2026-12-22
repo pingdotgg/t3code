@@ -6,6 +6,7 @@ import type {
   EnvironmentId,
   MessageId,
   ProjectId,
+  ProviderInstanceId,
   PullRequestActor,
   PullRequestListEntry,
   PullRequestReviewPosition,
@@ -339,6 +340,7 @@ export type SettingsRoutes = {
   VoiceModels: { readonly environmentId: EnvironmentId };
   CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
+  Provider: { readonly environmentId: EnvironmentId; readonly instanceId: ProviderInstanceId };
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
     readonly environmentId: EnvironmentId;

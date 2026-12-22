@@ -317,6 +317,10 @@
   "b6bcd5a674924f68": "Pull requests",
   "b1b6544a2908aef6": "Issues",
   "883cb1fd1467ce6f": "Usage",
+  "66d9d64f86af6d49": "Use letters, numbers, and underscores for the name, and don't start with a number.",
+  "39c008a0b477ef12": "This provider already has a variable with that name.",
+  "2686d440417a2cd8": "This variable was removed on another device.",
+  "cec3e9be0100d829": "Your organization manages this variable.",
   "a4656c0da1840e7b": [
     "Using ",
     ["names"],
@@ -9131,6 +9135,12 @@
   "857a246a038cdef7": "The project did not appear in the desktop app.",
   "408c27891222a45e": [["organization"], " turned off product usage data."],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
+  "1fb72ef67210fc7b": "Enter a name for this account.",
+  "a51bc05af73b61af": [
+    "Enter the ",
+    ["provider"],
+    " config folder this account is signed in with."
+  ],
   "32fc030f2962f0cf": "Connect to this server to check releases.",
   "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
   "5d381e48fec89417": "Could not check this environment's npm registry. Check the connection and registry settings.",

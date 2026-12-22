@@ -350,6 +350,10 @@
   "b6bcd5a674924f68": "Pull requesty",
   "b1b6544a2908aef6": "Zgłoszenia",
   "883cb1fd1467ce6f": "Użycie",
+  "66d9d64f86af6d49": "Użyj w nazwie liter, cyfr i podkreśleń i nie zaczynaj jej od cyfry.",
+  "39c008a0b477ef12": "Ten dostawca ma już zmienną o tej nazwie.",
+  "2686d440417a2cd8": "Ta zmienna została usunięta na innym urządzeniu.",
+  "cec3e9be0100d829": "Twoja organizacja zarządza tą zmienną.",
   "a4656c0da1840e7b": [
     "Używanie ",
     ["names"],
@@ -10254,6 +10258,12 @@
     " wyłączyła zbieranie danych o użytkowaniu produktu."
   ],
   "004b2b37fbbf025e": ["Zarządzane przez ", ["organization"], "."],
+  "1fb72ef67210fc7b": "Wprowadź nazwę dla tego konta.",
+  "a51bc05af73b61af": [
+    "Wprowadź folder konfiguracji ",
+    ["provider"],
+    ", z którym to konto jest zalogowane."
+  ],
   "32fc030f2962f0cf": "Połącz się z tym serwerem, aby sprawdzić wydania.",
   "14cba9a2080ebbc9": "Ten serwer nie obsługuje sprawdzania rejestru. Zaktualizuj go przed przełączeniem torów.",
   "5d381e48fec89417": "Nie udało się sprawdzić rejestru npm tego środowiska. Sprawdź połączenie i ustawienia rejestru.",

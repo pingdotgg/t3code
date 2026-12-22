@@ -102,6 +102,7 @@ export type SettingsLinkScreen =
         | "Environment"
         | "AddEnvironment"
         | "ServerSettings"
+        | "Provider"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"

@@ -2,9 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { SecretProviderId } from "@t3tools/contracts";
 
 import {
+  editProviderEnvironmentVariable,
   nextProviderEnvironmentWithFieldSecret,
   nextProviderEnvironmentWithFieldValue,
-} from "./ProviderInstanceCard";
+} from "./providerEnvironmentVariables.ts";
 
 describe("provider environment helpers", () => {
   const cursorApiKeyField = {
@@ -55,5 +56,39 @@ describe("provider environment helpers", () => {
     expect(
       nextProviderEnvironmentWithFieldSecret(referenced, cursorApiKeyField, undefined),
     ).toEqual([]);
+  });
+});
+
+describe("editProviderEnvironmentVariable", () => {
+  const stored = { name: "FAKE_API_KEY", value: "", sensitive: true, valueRedacted: true };
+  const plain = { name: "BASE_URL", value: "https://example.com", sensitive: false };
+  const environment = [stored, plain];
+
+  it("keeps a stored secret untouched until its value is replaced", () => {
+    const edit = { name: "RENAMED", sensitive: false };
+    expect(editProviderEnvironmentVariable(environment, stored, { ...edit, value: null })).toEqual({
+      environment,
+    });
+    expect(editProviderEnvironmentVariable(environment, stored, { ...edit, value: "new" })).toEqual(
+      {
+        environment: [
+          { name: "RENAMED", value: "new", sensitive: false, valueRedacted: false },
+          plain,
+        ],
+      },
+    );
+  });
+
+  it("refuses names that are invalid, taken, or pinned by the policy", () => {
+    const issue = (name: string) =>
+      editProviderEnvironmentVariable(
+        environment,
+        null,
+        { name, sensitive: true, value: "x" },
+        new Set(["HTTPS_PROXY"]),
+      );
+    expect(issue("1ST")).toEqual({ issue: "name" });
+    expect(issue("BASE_URL")).toEqual({ issue: "duplicate" });
+    expect(issue("HTTPS_PROXY")).toEqual({ issue: "managed" });
   });
 });
