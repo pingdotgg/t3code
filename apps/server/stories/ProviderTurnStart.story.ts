@@ -473,10 +473,14 @@ describe("Regressions: Provider turn startup", () => {
         Story.runningTurn(thread, "Baseline"),
         Story.emit(Provider.turnCompleted(thread)),
         Story.when(Thread.send(thread, body, { scheduledTaskId })),
-        Story.turnStarts(
-          thread,
-          /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:scheduled-receiver%3Asend%3A2"/,
-        ),
+        Story.call(Provider.startTurn, {
+          threadId: thread,
+          text: /^(?![\s\S]*MARKER_SCHEDULED_BODY)[\s\S]*t3_thread_read .*"itemId":"turn-item:message:scheduled-receiver%3Asend%3A2"/,
+          // The adapter delivers this itself when the thread turns out unable to read the reference.
+          referenced: /^\[T3 Code: scheduled task [^\n]*\n\nMARKER_SCHEDULED_BODY/,
+        }),
+        Story.succeed(Provider.startTurn),
+        Story.emit(Provider.turnRunning(thread)),
         Story.projection(thread, ({ messages }) => {
           assert.ok(messages.some((message) => message.text === body));
         }),

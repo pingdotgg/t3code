@@ -120,6 +120,11 @@ export const ProviderAdapterTurnMessage = Schema.Struct({
   senderThreadId: OrchestrationV2ConversationMessage.fields.senderThreadId,
   /** Pending steers included in this prompt, in delivery order. */
   carriedSteerMessageIds: Schema.optional(Schema.Array(MessageId)),
+  /**
+   * What `text` names only by reference, in order. An adapter that finds the thread cannot read
+   * the references delivers these itself.
+   */
+  referencedTexts: Schema.optional(Schema.Array(Schema.String)),
 });
 export type ProviderAdapterTurnMessage = typeof ProviderAdapterTurnMessage.Type;
 
@@ -992,7 +997,8 @@ export interface ProviderAdapterSessionRuntime {
   /**
    * Compaction retains user input verbatim, so delegated results, other threads' messages and
    * scheduled prompts arrive as references the agent reads with a T3 tool. False for a thread
-   * that cannot be known to reach T3's tools: it gets the text itself.
+   * known to be without T3's tools: it gets the text itself. A thread not loaded yet cannot be
+   * known, so its message carries `referencedTexts` for the adapter to fall back on.
    */
   readonly prefersMessageReferences?: (providerThread: OrchestrationV2ProviderThread) => boolean;
   /** Whether the running provider can confirm which restart prompt it recorded. */

@@ -3056,9 +3056,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // starting counts its MCP servers.
         const appThreadByNativeThread = new Map<string, ThreadId>();
         const startingMcpServers = new Map<string, Set<string>>();
-        // T3's own servers that last reported anything but ready, by native thread: while one is
-        // listed, a message reference could name a tool the thread cannot call.
-        const unreadyT3McpServers = new Map<string, Set<string>>();
+        // T3's own servers that last reported failed or cancelled, by native thread: while one
+        // is listed, a message reference names a tool the thread cannot call.
+        const failedT3McpServers = new Map<string, Set<string>>();
+        // Texts this thread's running turn got as references. Startup status arrives after
+        // turn/start, so a server that fails then leaves them unreadable until they are steered in.
+        const referencedTextsByThread = new Map<string, ReadonlyArray<string>>();
+        const lacksT3Tools = (nativeThreadId: string) =>
+          loadedConfig.get(nativeThreadId)?.hasT3Mcp === false ||
+          failedT3McpServers.has(nativeThreadId);
+        /** The message a thread can act on: with the referenced texts when it cannot read them. */
+        const readableMessage = (
+          nativeThreadId: string | null | undefined,
+          message: ProviderAdapter.ProviderAdapterTurnMessage,
+          turn: "starts" | "runs",
+        ) => {
+          if (nativeThreadId == null) return message;
+          const texts = message.referencedTexts ?? [];
+          const unreadable = texts.length > 0 && lacksT3Tools(nativeThreadId);
+          const pending = [
+            ...(turn === "runs" ? (referencedTextsByThread.get(nativeThreadId) ?? []) : []),
+            ...(unreadable ? [] : texts),
+          ];
+          if (pending.length === 0) referencedTextsByThread.delete(nativeThreadId);
+          else referencedTextsByThread.set(nativeThreadId, pending);
+          return unreadable ? { ...message, text: [message.text, ...texts].join("\n\n") } : message;
+        };
         const resumingThreads = new Set<ThreadId>();
         let reportedStartupPhase:
           | { readonly phase: string; readonly threadId: ThreadId }
@@ -4446,7 +4469,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Startup can arrive before Codex identifies the thread as a child.
             startingMcpServers.delete(input.nativeThreadId);
             pendingMcpStartup.delete(input.nativeThreadId);
-            unreadyT3McpServers.delete(input.nativeThreadId);
+            failedT3McpServers.delete(input.nativeThreadId);
+            referencedTextsByThread.delete(input.nativeThreadId);
             yield* emitProviderEvent({
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
@@ -6271,11 +6295,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             else startingMcpServers.set(payload.threadId, starting);
             yield* reportStartupPhase();
             if (CODEX_T3_MCP_SERVERS.has(payload.name)) {
-              const unready = unreadyT3McpServers.get(payload.threadId) ?? new Set<string>();
-              if (payload.status === "ready") unready.delete(payload.name);
-              else unready.add(payload.name);
-              if (unready.size === 0) unreadyT3McpServers.delete(payload.threadId);
-              else unreadyT3McpServers.set(payload.threadId, unready);
+              const failed = failedT3McpServers.get(payload.threadId) ?? new Set<string>();
+              if (payload.status === "failed" || payload.status === "cancelled") {
+                failed.add(payload.name);
+              } else failed.delete(payload.name);
+              if (failed.size === 0) failedT3McpServers.delete(payload.threadId);
+              else failedT3McpServers.set(payload.threadId, failed);
+              const unread = referencedTextsByThread.get(payload.threadId);
+              if (failed.size === 0 || unread === undefined) return;
+              referencedTextsByThread.delete(payload.threadId);
+              const turn = yield* awaitRegisteredTurn(
+                findActiveTurnByNativeThreadId(payload.threadId),
+              );
+              if (turn === undefined) return;
+              // No clientUserMessageId: this is the turn's own prompt, not a new message.
+              yield* client
+                .request("turn/steer", {
+                  expectedTurnId: turn.nativeTurnId,
+                  input: [{ type: "text", text: unread.join("\n\n") }],
+                  threadId: payload.threadId,
+                })
+                .pipe(
+                  Effect.catch((cause) =>
+                    Effect.logWarning(
+                      "Could not deliver a referenced prompt after T3's MCP server failed.",
+                      { cause },
+                    ),
+                  ),
+                  Effect.forkIn(scope),
+                );
               return;
             }
             const pending =
@@ -6618,7 +6666,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
-            unreadyT3McpServers.delete(payload.threadId);
+            failedT3McpServers.delete(payload.threadId);
+            referencedTextsByThread.delete(payload.threadId);
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
           }).pipe(
@@ -10167,11 +10216,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           resumeTurn: (input) => runtime.startTurn(ProviderAdapter.resumeTurnInput(input)),
           prefersMessageReferences: (providerThread) => {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
-            return (
-              nativeThreadId != null &&
-              loadedConfig.get(nativeThreadId)?.hasT3Mcp === true &&
-              !unreadyT3McpServers.has(nativeThreadId)
-            );
+            return nativeThreadId == null || !lacksT3Tools(nativeThreadId);
           },
           supportsRestartSteerReceipts: () => supportsRestartSteerReceipts,
           reportsSteerAcceptance: true,
@@ -10183,6 +10228,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {
               yield* rejectIfRetired;
+              const readable = {
+                ...turnInput,
+                message: readableMessage(nativeThreadId, turnInput.message, "starts"),
+              };
               const continuesRestartGoal =
                 nativeThreadId != null && (yield* continuesRestartLoad(turnInput, nativeThreadId));
               const projectedGoal = turnInput.providerThread.goal;
@@ -10209,9 +10258,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 goalsByNativeThread.get(nativeThreadId)?.status === "paused"
               ) {
                 return yield* activateGoal(
-                  turnInput,
+                  readable,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(readable.message, turnInput.modelSelection.model),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10219,9 +10268,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 yield* applyThreadName(nativeThreadId, turnInput.appThread.title);
               }
               yield* startNativeTurn(
-                turnInput,
+                readable,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(readable.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
               );
@@ -10271,7 +10320,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
               const codexInput = yield* toCodexInput(
-                turnInput.message,
+                readableMessage(threadId, turnInput.message, "runs"),
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
               );

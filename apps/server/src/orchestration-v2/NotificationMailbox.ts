@@ -71,6 +71,11 @@ export function withMessageReferences<Message extends PromptMessage>(
   return text.length < message.text.length ? { ...message, text } : message;
 }
 
+/** The text a reference stands for, as the provider would have received it inline. */
+export function referencedText(stored: PromptMessage, sent: PromptMessage): ReadonlyArray<string> {
+  return sent.text === stored.text ? [] : [withMessageSenderNote(stored, stored.text)];
+}
+
 export function isLaunchCompletion(
   message: Pick<OrchestrationV2ConversationMessage, "creationSource" | "notification">,
 ) {

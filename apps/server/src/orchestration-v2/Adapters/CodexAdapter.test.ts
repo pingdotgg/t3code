@@ -2415,11 +2415,23 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("[#62899] hands out message references only while T3's tools are reachable", () =>
+  it.effect("[#62899] a thread that cannot read a message reference still gets the text", () =>
     Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const steered = yield* Deferred.make<void>();
       const { harness, controller } = yield* openCodexHarness({
         scenario: "message-references-t3-mcp",
         ensureThread: false,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "turn/steer"
+              ? Deferred.succeed(steered, undefined).pipe(Effect.andThen(fallback()))
+              : fallback(),
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+        },
       });
       const threadId = ThreadId.make("thread-references");
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -2434,7 +2446,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const thread = yield* harness.ensureThread({ threadId });
       const providerThread = thread.currentProviderThread();
       const nativeThreadId = providerThread.nativeThreadRef!.nativeId;
-      const prefers = () => harness.session.prefersMessageReferences?.(providerThread);
+      const prefers = (nativeId = nativeThreadId) =>
+        harness.session.prefersMessageReferences?.({
+          ...providerThread,
+          nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId },
+        });
       const report = (status: "starting" | "ready" | "failed") =>
         controller.emitNotification("mcpServer/startupStatus/updated", {
           threadId: nativeThreadId,
@@ -2443,19 +2459,37 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           error: status === "failed" ? "MCP client for `t3-code` failed to start" : null,
           failureReason: null,
         });
+      const sent = (method: string) =>
+        controller
+          .requests()
+          .filter((request) => request.method === method)
+          .map((request) => JSON.stringify(request.params));
+
+      assert.isTrue(prefers("idle-and-unloaded"), "an unloaded thread still gets references");
+      // Codex reports MCP startup after turn/start, so the reference goes out before any status.
+      const turn = yield* thread.startTurn("Read the message with t3_thread_read {}", {
+        referencedTexts: ["SCHEDULED BODY"],
+      });
+      yield* turn.awaitStarted();
+      assert.notInclude(sent("turn/start").join(), "SCHEDULED BODY");
+      yield* report("starting");
       assert.isTrue(prefers());
+      assert.isEmpty(sent("turn/steer"));
       yield* report("failed");
       assert.isFalse(prefers(), "a failed T3 server cannot serve the read the reference names");
-      yield* report("starting");
-      assert.isFalse(prefers());
+      yield* Deferred.await(steered);
+      assert.lengthOf(sent("turn/steer"), 1);
+      assert.include(sent("turn/steer")[0], "SCHEDULED BODY");
+      yield* Deferred.succeed(release, undefined);
+      yield* turn.awaitTerminal();
+
+      yield* thread.turn("Read the message with t3_thread_read {}", {
+        referencedTexts: ["SECOND BODY"],
+      });
+      assert.include(sent("turn/start").at(-1), "SECOND BODY");
+      assert.lengthOf(sent("turn/steer"), 1);
       yield* report("ready");
       assert.isTrue(prefers());
-      assert.isFalse(
-        harness.session.prefersMessageReferences?.({
-          ...providerThread,
-          nativeThreadRef: { ...providerThread.nativeThreadRef!, nativeId: "never-loaded" },
-        }),
-      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

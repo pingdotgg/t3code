@@ -22,7 +22,11 @@ import * as Stream from "effect/Stream";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
-import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
+import {
+  isLaunchCompletion,
+  referencedText,
+  withMessageReferences,
+} from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -436,6 +440,7 @@ export const layer: Layer.Layer<
             providerThread: loaded.providerThread,
             opensConversation: false,
           });
+          const referencedTexts = referencedText(storedMessage, message);
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,
             input.threadId,
@@ -461,6 +466,7 @@ export const layer: Layer.Layer<
                   }),
                 ),
                 attachments: message.attachments,
+                ...(referencedTexts.length === 0 ? {} : { referencedTexts }),
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
                 ...(message.scheduledTaskId === undefined

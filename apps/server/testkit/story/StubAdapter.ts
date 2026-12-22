@@ -249,6 +249,7 @@ export const make = (input: {
             runId: turn.runId,
             messageId: turn.message.messageId,
             text: turn.message.text,
+            referenced: (turn.message.referencedTexts ?? []).join("\n\n"),
             attachments: turn.message.attachments.map((attachment) => attachment.name),
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
@@ -277,6 +278,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              referenced: (steer.message.referencedTexts ?? []).join("\n\n"),
               requeuedIfUnread: steer.requeuedIfUnread === true,
               raw: steer,
             })
