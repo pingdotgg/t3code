@@ -1398,19 +1398,22 @@ describe("v2 run and attempt history", () => {
     expect(
       expandedRows.find((row) => row.kind === "turn-fold" && row.expanded === true),
     ).toBeDefined();
-    const openedActivity = deriveMessagesTimelineRows({
-      timelineEntries,
-      expandedRunIds: new Set(["turn-1" as never]),
-      expandedWorkGroupIds: new Set(["work-group:work-entry-1"]),
-      isWorking: false,
-      turnDiffSummaries: [],
-      supportsConversationRollback: false,
-    });
-    const expandedWork = openedActivity.find((row) => row.kind === "work");
-    expect(expandedWork?.kind === "work" ? expandedWork.groupedEntries : []).toEqual([
-      expect.objectContaining({ id: "work-1" }),
-      expect.objectContaining({ id: "provider-recovered" }),
-    ]);
+    // The second group was opened before its older entry loaded in front.
+    for (const openGroupId of ["work-group:work-entry-1", "work-group:provider-recovered"]) {
+      const openedActivity = deriveMessagesTimelineRows({
+        timelineEntries,
+        expandedRunIds: new Set(["turn-1" as never]),
+        expandedWorkGroupIds: new Set([openGroupId]),
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      const expandedWork = openedActivity.find((row) => row.kind === "work");
+      expect(expandedWork?.kind === "work" ? expandedWork.groupedEntries : []).toEqual([
+        expect.objectContaining({ id: "work-1" }),
+        expect.objectContaining({ id: "provider-recovered" }),
+      ]);
+    }
   });
 
   describe("replies kept outside a turn fold", () => {
