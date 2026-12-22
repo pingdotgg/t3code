@@ -69,7 +69,7 @@ export function IssueFilterSearchScreen({
       candidates={candidates}
       allowed
       notice={candidates.length > 0 ? known.error : null}
-      pending={known.isPending && !loaded}
+      pending={known.awaitingFirstAnswer && !loaded}
       loadError={known.error}
       onRetry={() => refreshIssueFilterCandidates(scopes)}
       truncated={known.truncated}

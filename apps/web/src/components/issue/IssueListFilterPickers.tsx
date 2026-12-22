@@ -273,7 +273,7 @@ function LabelChoices(props: {
         aria-label={gt`Search labels`}
       />
       <MenuPrimitive.List>
-        {visible.length === 0 && !known.isPending ? (
+        {visible.length === 0 && !known.awaitingFirstAnswer ? (
           <MenuItem disabled>
             {known.error === null ? <T>No labels found</T> : <T>The labels could not be read</T>}
           </MenuItem>
@@ -343,6 +343,7 @@ function AssigneeChoices(props: {
   );
   const searching =
     searchQuery.length > 0 && known.assigneeSearch.length > 0 && (!current || searched.isPending);
+  const awaitingSearch = searching && (!current || searched.awaitingFirstAnswer);
   const error = known.error ?? (current ? searched.error : null);
   return (
     <>
@@ -375,7 +376,7 @@ function AssigneeChoices(props: {
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
-        {visible.length === 0 && !known.isPending && !searching && error !== null ? (
+        {visible.length === 0 && !known.awaitingFirstAnswer && !awaitingSearch && error !== null ? (
           <MenuItem disabled>
             <T>The people could not be read</T>
           </MenuItem>

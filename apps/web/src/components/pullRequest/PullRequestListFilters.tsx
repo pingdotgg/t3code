@@ -314,7 +314,9 @@ function useHostedFilterOptions(
     })),
   );
   // Until the search catches up with the typing, the host's answers are for older text.
-  return sent === typed ? hosted : { labels: [], authors: [], error: null, isPending: true };
+  return sent === typed
+    ? hosted
+    : { labels: [], authors: [], error: null, isPending: true, awaitingFirstAnswer: true };
 }
 
 function PullRequestAuthorChoices({
@@ -381,7 +383,7 @@ function PullRequestAuthorChoices({
               </span>
             </MenuRadioItem>
           ))}
-          {visible.length === 0 && !hosted.isPending ? (
+          {visible.length === 0 && !hosted.awaitingFirstAnswer ? (
             <MenuItem disabled>
               {hosted.error === null
                 ? gt`No authors found`
@@ -468,7 +470,7 @@ function PullRequestLabelChoices({
         aria-label={gt`Search labels`}
       />
       <MenuPrimitive.List>
-        {visible.length === 0 && !hosted.isPending ? (
+        {visible.length === 0 && !hosted.awaitingFirstAnswer ? (
           <MenuItem disabled>
             {hosted.error === null ? gt`No labels found` : gt`Couldn't search labels on the host`}
           </MenuItem>

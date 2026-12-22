@@ -46,6 +46,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => ({
           ],
     error: null,
     isPending: false,
+    awaitingFirstAnswer: false,
   }),
 }));
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";

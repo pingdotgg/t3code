@@ -109,7 +109,7 @@ export function IssueAssigneesScreen({ route }: StaticScreenProps<IssueParams>) 
           ? (access?.blocked ?? gt`Changing assignees needs triage access on this tracker.`)
           : null
       }
-      pending={(result.isPending && !result.data) || view.pending}
+      pending={(result.isPending && !result.data && !result.error) || view.pending}
       loadError={result.data ? view.error : result.error}
       onRetry={hostQuery === null ? result.refresh : search.refresh}
       truncated={result.data?.truncated === true}

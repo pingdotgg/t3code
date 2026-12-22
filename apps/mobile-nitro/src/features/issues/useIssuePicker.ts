@@ -83,7 +83,8 @@ export function useIssuePicker<T>(input: {
     draft: current.draft,
     setDraft: (draft: SelectionDraft<T>) => setPicks({ ...current, draft }),
     candidates: AsyncResult.getOrElse(candidates, () => null),
-    candidatesPending: candidates.waiting || candidates._tag === "Initial",
+    candidatesPending:
+      candidates._tag === "Initial" || (candidates.waiting && candidates._tag !== "Failure"),
     candidatesError: candidates._tag === "Failure" ? formatQueryError(candidates.cause) : null,
     retry: () => appAtomRegistry.refresh(candidatesAtom),
   };
