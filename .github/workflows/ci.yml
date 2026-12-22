@@ -101,8 +101,29 @@ jobs:
         run: vp run --filter @t3tools/desktop ensure:electron
 
       # Files/dependencies are repo-wide; export checks cover clean workspaces only.
-      - name: Check unused code
-        run: vp run knip:check
+      # knip:check (~23s), i18n:check (~11s), and html-render:generate (~1s) are
+      # independent read-only Node scripts; running them alongside vpr check keeps
+      # all 8 vCPUs busy instead of serializing ~35s of single-threaded work.
+      - name: Start background lint checks
+        id: lint_bg
+        run: |
+          mkdir -p "$RUNNER_TEMP/lint-bg"
+          start_bg() {
+            local name="$1"
+            shift
+            (
+              set +e
+              SECONDS=0
+              "$@"
+              rc=$?
+              echo "Finished $name in ${SECONDS}s (exit $rc)"
+              echo "$rc" > "$RUNNER_TEMP/lint-bg/$name.status.tmp"
+              mv "$RUNNER_TEMP/lint-bg/$name.status.tmp" "$RUNNER_TEMP/lint-bg/$name.status"
+            ) > "$RUNNER_TEMP/lint-bg/$name.log" 2>&1 < /dev/null &
+          }
+          start_bg knip node scripts/knip-check.ts
+          start_bg i18n node scripts/i18n-check.ts
+          start_bg html-render node scripts/generate-html-render.ts --check
 
       - name: Check generated GitHub GraphQL operations
         run: vp run --filter @t3tools/source-control-github generate --check
@@ -113,15 +134,35 @@ jobs:
       - name: Check generated Linear GraphQL operations
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
-      - name: Check generated HTML preview assets
-        run: vp run html-render:generate --check
-
-      - name: Check i18n catalogs
-        run: vp run i18n:check
-
       # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
         run: vpr check
+
+      - name: Finish background lint checks
+        if: ${{ !cancelled() && steps.lint_bg.outcome == 'success' }}
+        timeout-minutes: 5
+        run: |
+          failed=0
+          for name in knip i18n html-render; do
+            for _ in $(seq 280); do
+              test -s "$RUNNER_TEMP/lint-bg/$name.status" && break
+              sleep 1
+            done
+            echo "::group::Background check: $name"
+            test -f "$RUNNER_TEMP/lint-bg/$name.log" && cat "$RUNNER_TEMP/lint-bg/$name.log"
+            echo "::endgroup::"
+            if ! test -s "$RUNNER_TEMP/lint-bg/$name.status"; then
+              echo "::error::$name did not finish in 280s"
+              failed=1
+            else
+              rc="$(cat "$RUNNER_TEMP/lint-bg/$name.status")"
+              if [[ "$rc" != "0" ]]; then
+                echo "::error::$name failed with exit code $rc"
+                failed=1
+              fi
+            fi
+          done
+          exit "$failed"
 
   build:
     permissions:
