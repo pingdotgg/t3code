@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Node's HMAC is an independent oracle for the Effect implementation.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Node's HMAC is an independent oracle for the Effect implementation.
 import * as NodeCrypto from "node:crypto";
 
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";

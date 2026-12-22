@@ -60,10 +60,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
+
 // Only the Electron preview host is stubbed; the rest of the app runs as on the web.
 vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
@@ -75,36 +72,39 @@ vi.mock(import("~/previewStateStore"), async (original) => {
   return {
     ...actual,
     isPreviewSupportedInRuntime: () => true,
-    useThreadPreviewState: ((ref: { threadId: string }) => ({
-      ...actual.useThreadPreviewState(ref as never),
-      activeTabId: "tab-1",
-      desktopByTabId: {
-        "tab-1": {
-          hasWebContents: true,
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          loading: false,
-          zoomFactor: 1,
-          pictureInPicture: false,
-          colorScheme: "system",
-          audioMuted: false,
-          audible: false,
-          controller: "none",
+    useThreadPreviewState: ((ref: { threadId: string } | null | undefined) => {
+      if (!ref) return actual.useThreadPreviewState(ref as never);
+      return {
+        ...actual.useThreadPreviewState(ref as never),
+        activeTabId: "tab-1",
+        desktopByTabId: {
+          "tab-1": {
+            hasWebContents: true,
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            loading: false,
+            zoomFactor: 1,
+            pictureInPicture: false,
+            colorScheme: "system",
+            audioMuted: false,
+            audible: false,
+            controller: "none",
+          },
         },
-      },
-      sessions: {
-        "tab-1": {
-          threadId: ref.threadId,
-          tabId: "tab-1",
-          runtime: "desktop",
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          updatedAt: "2026-07-13T00:00:00.000Z",
+        sessions: {
+          "tab-1": {
+            threadId: ref.threadId,
+            tabId: "tab-1",
+            runtime: "desktop",
+            navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
+            canGoBack: false,
+            canGoForward: false,
+            updatedAt: "2026-07-13T00:00:00.000Z",
+          },
         },
-      },
-    })) as never,
+      };
+    }) as never,
   };
 });
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({

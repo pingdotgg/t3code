@@ -36,4 +36,20 @@ describe("findFailedWebhookFilter", () => {
       { index: 0, path: "body.issue.labels[].name" },
     );
   });
+
+  it("compares a JSON integer above 2^53 by its exact digits", () => {
+    const request = {
+      ...issueComment,
+      bodyText: '{"id":9007199254740993,"ids":[9007199254740993]}',
+    };
+    assert.isNull(
+      findFailedWebhookFilter(
+        [
+          { path: "body.id", op: "equals", value: "9007199254740993" },
+          { path: "body.ids[]", op: "in", value: ["9007199254740993"] },
+        ],
+        request,
+      ),
+    );
+  });
 });

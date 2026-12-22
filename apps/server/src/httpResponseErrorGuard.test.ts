@@ -1,5 +1,5 @@
 // Exercise the raw Node HTTP boundary before Effect attaches serving handlers.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
@@ -175,6 +175,50 @@ describe("keepIdleConnections", () => {
   });
 });
 
+describe("exemptLongUploadsFromRequestTimeout", () => {
+  it("keeps the request limit on every request but an accepted upload", async () => {
+    const server = HttpResponseErrorGuard.exemptLongUploadsFromRequestTimeout(
+      NodeHttp.createServer({ requestTimeout: 50, connectionsCheckingInterval: 10 }),
+    );
+    const uploadArrived = Promise.withResolvers<void>();
+    server.on("request", (request, response) => {
+      if (request.url === "/upload") {
+        HttpResponseErrorGuard.allowLongUpload(request);
+        uploadArrived.resolve();
+      }
+      request.resume().on("end", () => response.end());
+    });
+    const port = await listen(server);
+    // Each request sends its headers and holds back its body.
+    const open = (path: string) => {
+      const request = NodeHttp.request({
+        host: "127.0.0.1",
+        port,
+        path,
+        method: "POST",
+        agent: false,
+        headers: { "content-length": 1 },
+      });
+      requests.push(request);
+      request.on("error", () => {});
+      request.flushHeaders();
+      return request;
+    };
+
+    const upload = open("/upload");
+    await uploadArrived.promise;
+    const other = open("/other");
+    // Only the server can end this request, and Node checks the older upload in the same pass.
+    await new Promise((resolve) => other.once("close", resolve));
+
+    const uploaded = new Promise<number | undefined>((resolve) =>
+      upload.once("response", (response) => resolve(response.statusCode)),
+    );
+    upload.end("x");
+    await expect(uploaded).resolves.toBe(200);
+  });
+});
+
 describe("rejectRequestsUntilServing", () => {
   it("rejects early HTTP and upgrades, then hands each off to its serving handler", async () => {
     const writeErrors: unknown[] = [];
@@ -196,7 +240,7 @@ describe("rejectRequestsUntilServing", () => {
       "text/html",
     );
     const startupHtml = startup.body;
-    expect(startupHtml).toContain("Upgrading database (2 of 7)");
+    expect(startupHtml).toContain("Step 2 of 7");
     expect(startupHtml).not.toContain("<script>");
     expect(startup.headers["cache-control"]).toBe("no-store");
     expect(startup.headers["content-security-policy"]).toContain("default-src 'none'");
@@ -207,7 +251,7 @@ describe("rejectRequestsUntilServing", () => {
     const finished = await fetchResponse(port, "/.well-known/t3/environment");
     expect(JSON.parse(finished.body)).toEqual({ status: "starting", migration: null });
     const finishingPage = await fetchResponse(port, "/", false, "text/html");
-    expect(finishingPage.body).not.toContain("Upgrading database");
+    expect(finishingPage.body).not.toContain("Finishing update");
 
     const earlyUpgrade = await fetchResponse(port, "/rpc", true);
     expect(earlyUpgrade.statusCode).toBe(503);
