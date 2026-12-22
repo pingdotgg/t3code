@@ -393,6 +393,23 @@ describe("ThreadLiveEventCoalescer", () => {
       }),
   );
 
+  it.effect("keeps the final tool output in order and flushes it with the next message", () =>
+    Effect.gen(function* () {
+      const coalescer = yield* makeThreadLiveEventCoalescer();
+      const pull = yield* Stream.toPull(coalescer.stream);
+      const next = yield* Effect.forkScoped(pull, { startImmediately: true });
+      const running = makeToolActivity(1);
+      const completed = makeToolActivity(2, { kind: "tool.completed" });
+      const later = makeToolActivity(3);
+      const response = makeMessage(4);
+      yield* coalescer.offerAll([running, completed, later]);
+      yield* TestClock.adjust("1 millis");
+      expect(next.pollUnsafe()).toBeUndefined();
+      yield* coalescer.offer(response);
+      expect(yield* Fiber.join(next)).toEqual([running, completed, later, response]);
+    }),
+  );
+
   it.effect("flushes text at synchronization and completion boundaries", () =>
     Effect.gen(function* () {
       const coalescer = yield* makeThreadLiveEventCoalescer();
