@@ -488,7 +488,7 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
     return "authentication";
   }
 
-  if (normalized.includes("not found") || normalized.includes("(http 404)")) {
+  if (normalized.includes("not found") || normalized.includes("http 404")) {
     return "not-found";
   }
 
