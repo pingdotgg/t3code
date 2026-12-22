@@ -1,5 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as McpProviderSessions from "./McpProviderSessions.ts";
@@ -38,6 +44,39 @@ it.effect("a healthy server cannot clear a different project’s same-named MCP 
     assert.deepEqual(yield* sessions.startupFailures, []);
   }).pipe(Effect.provide(McpProviderSessions.layer)),
 );
+
+describe("McpProviderSessions startup failures shared by two threads", () => {
+  const instance = ProviderInstanceId.make("codex");
+  const a = ThreadId.make("a");
+  const b = ThreadId.make("b");
+  const needsSignIn = (threadId: ThreadId) => ({
+    canDisable: true,
+    signIn: { threadId, providerThreadId: ProviderThreadId.make(`provider-${threadId}`) },
+  });
+  const signInThreads = Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    return (yield* sessions.startupFailures).map(({ signIn }) => signIn?.threadId);
+  });
+
+  it.effect("keeps one thread's sign-in when another thread connects", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.reportStartup(a, instance, "docs", needsSignIn(a));
+      yield* sessions.reportStartup(b, instance, "docs", null);
+      assert.deepEqual(yield* signInThreads, [a]);
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+
+  it.effect("offers the remaining thread's sign-in after the other recovers", () =>
+    Effect.gen(function* () {
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* sessions.reportStartup(a, instance, "docs", needsSignIn(a));
+      yield* sessions.reportStartup(b, instance, "docs", needsSignIn(b));
+      yield* sessions.reportStartup(b, instance, "docs", null);
+      assert.deepEqual(yield* signInThreads, [a]);
+    }).pipe(Effect.provide(McpProviderSessions.layer)),
+  );
+});
 
 describe("McpProviderSessions tool results", () => {
   const threadId = ThreadId.make("thread-tool-results");
