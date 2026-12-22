@@ -39,8 +39,6 @@ export const ko: Messages = {
     screenshotAlt: "하나의 스레드에서 Claude, Codex, Muse, Gemini 서브에이전트를 실행 중인 T3 Code",
     endorsementsTitle: "{users}명이 넘는 개발자가 나쁘지 않다고 합니다",
     harnessTitle: ["쓰던 구독", "그대로."],
-    harnessBody:
-      "앱은 무료입니다. 이미 결제 중인 구독을 그대로 쓰세요. Claude Code에서 시작한 작업을 같은 스레드에서 Codex로 마무리할 수 있습니다.",
     googleSignIn: "Google 로그인",
     phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
     phonesTitle: ["자리를 비워도,", "에이전트는 계속 일합니다."],

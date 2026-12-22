@@ -38,8 +38,6 @@ export const en = {
     screenshotAlt: "T3 Code running Claude, Codex, Muse, and Gemini subagents in one thread",
     endorsementsTitle: "Tolerated by over {users} devs",
     harnessTitle: ["Bring your", "own sub."],
-    harnessBody:
-      "The app is free. Use the subs you already pay for. Start a task in Claude Code and finish it in Codex, in the same thread.",
     googleSignIn: "Google sign-in",
     phoneAlt: "T3 Code on a phone, listing agent threads from three machines",
     phonesTitle: ["Leave your desk.", "Your agents keep working."],

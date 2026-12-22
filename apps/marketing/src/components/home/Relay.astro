@@ -31,9 +31,9 @@ const wires = [
 ];
 ---
 
-<section class="relay">
-  <div class="stage">
-    <h2 style={`--fit: ${fitLines(t.relayTitle, messagesFor("en").home.relayTitle, 0.7)}`}>
+<section class="relay" style={`--fit: ${fitLines(t.relayTitle, messagesFor("en").home.relayTitle, 0.7)}`}>
+  <div class="stage" data-holds>
+    <h2>
       {t.relayTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
     </h2>
     <div class="lanes">
@@ -80,9 +80,13 @@ const wires = [
     return top;
   }
 
+  const startPadding = () => parseFloat(getComputedStyle(section).paddingTop);
+  /** The scroll position at which the stage stops moving. */
+  const startsAt = () => pageTop(section) + startPadding() - parseFloat(getComputedStyle(stage).top);
+
   function draw() {
     const scrolled = pins.matches
-      ? clamp((scrollY - pageTop(section)) / (section.offsetHeight - stage.offsetHeight))
+      ? clamp((scrollY - startsAt()) / (section.offsetHeight - startPadding() - stage.offsetHeight))
       : 1;
     for (const part of parts) {
       const from = Number(part.dataset.from);
@@ -112,19 +116,21 @@ const wires = [
   .relay {
     --p: 1;
     --scrolled: 1;
-    padding-top: 170px;
+    --title: calc(clamp(38px, min(6vw, 10.5vh), 88px) * var(--fit));
+    --gap: 56px;
+    --phone: 236px;
+    --computer: 112px;
+    padding-top: 120px;
   }
 
-  h2 { font-size: calc(clamp(38px, min(6vw, 10.5vh), 88px) * var(--fit)); }
+  h2 { font-size: var(--title); }
   h2 span { display: block; text-wrap: balance; }
   h2 span + span { margin-left: 0.7em; }
 
   .lanes {
-    --phone: 236px;
-    --computer: 112px;
     display: grid;
     grid-template: var(--phone) var(--computer) var(--computer) / 116px repeat(9, minmax(0, 1fr));
-    margin-top: 56px;
+    margin-top: var(--gap);
   }
 
   .lane { grid-column: 1 / -1; display: flex; align-items: center; border-top: 1px solid var(--border); }
@@ -181,23 +187,17 @@ const wires = [
 
   /* The page holds still. The prompt starts big, shrinks into the phone row, and the rest follows. */
   @media (min-width: 1081px) and (min-height: 700px) and (prefers-reduced-motion: no-preference) {
-    :global(.js) .relay { height: 330vh; padding-top: 0; }
-
-    :global(.js) .stage {
-      position: sticky;
-      top: 0;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      height: 100vh;
-      padding-top: 56px;
-    }
-
-    :global(.js) .lanes {
+    :global(.js) .relay {
+      --gap: clamp(24px, 5vh, 56px);
       --phone: clamp(190px, 27vh, 236px);
       --computer: clamp(84px, 13vh, 112px);
-      margin-top: clamp(24px, 5vh, 56px);
+      --stage: calc(var(--title) * 2 + var(--gap) + var(--phone) + var(--computer) * 2);
+      box-sizing: border-box;
+      height: calc(120px + var(--stage) + 230vh);
     }
+
+    /* It stops in the middle of the space below the menu, and takes no more room than it needs. */
+    :global(.js) .stage { position: sticky; top: calc((100vh + 60px - var(--stage)) / 2); }
 
     :global(.js) .lane { opacity: calc(var(--scrolled) * 7 - 0.9); }
 

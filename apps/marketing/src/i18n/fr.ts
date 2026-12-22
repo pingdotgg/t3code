@@ -39,8 +39,6 @@ export const fr: Messages = {
       "T3 Code exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
     endorsementsTitle: "Toléré par plus de {users} devs",
     harnessTitle: ["Apportez votre", "abonnement."],
-    harnessBody:
-      "L'app est gratuite. Utilisez les abonnements que vous payez déjà. Commencez une tâche dans Claude Code et finissez-la dans Codex, dans le même fil.",
     googleSignIn: "Connexion Google",
     phoneAlt: "T3 Code sur un téléphone, avec les fils d'agents de trois machines",
     phonesTitle: ["Quittez votre bureau.", "Vos agents continuent."],

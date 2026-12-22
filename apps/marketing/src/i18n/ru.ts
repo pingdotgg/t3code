@@ -38,8 +38,6 @@ export const ru: Messages = {
     screenshotAlt: "T3 Code запускает субагентов Claude, Codex, Muse и Gemini в одном треде",
     endorsementsTitle: "Более {users} разработчиков не против",
     harnessTitle: ["Со своей", "подпиской."],
-    harnessBody:
-      "Приложение бесплатное. Используйте подписки, за которые уже платите. Начните задачу в Claude Code и закончите в Codex, в том же треде.",
     googleSignIn: "Вход через Google",
     phoneAlt: "T3 Code на телефоне: треды агентов с трёх машин",
     phonesTitle: ["Отойдите от стола.", "Агенты продолжат работу."],

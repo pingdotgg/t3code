@@ -39,8 +39,6 @@ export const ptBR: Messages = {
       "T3 Code executando subagentes do Claude, Codex, Muse e Gemini em uma mesma thread",
     endorsementsTitle: "Tolerado por mais de {users} devs",
     harnessTitle: ["Traga sua própria", "assinatura."],
-    harnessBody:
-      "O app é grátis. Use as assinaturas que você já paga. Comece uma tarefa no Claude Code e termine no Codex, na mesma thread.",
     googleSignIn: "Login com Google",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
     phonesTitle: ["Saia da mesa.", "Seus agentes seguem trabalhando."],

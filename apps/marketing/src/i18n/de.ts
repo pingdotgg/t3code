@@ -39,8 +39,6 @@ export const de: Messages = {
       "T3 Code führt Subagenten von Claude, Codex, Muse und Gemini in einem Thread aus",
     endorsementsTitle: "Toleriert von über {users} Devs",
     harnessTitle: ["Eigenes Abo", "mitbringen."],
-    harnessBody:
-      "Die App ist kostenlos. Nutze die Abos, für die du schon zahlst. Starte eine Aufgabe in Claude Code und bring sie in Codex zu Ende, im selben Thread.",
     googleSignIn: "Google-Anmeldung",
     phoneAlt: "T3 Code auf einem Handy mit Agenten-Threads von drei Rechnern",
     phonesTitle: ["Steh vom Schreibtisch auf.", "Deine Agenten arbeiten weiter."],

@@ -16,7 +16,6 @@ const t = messagesFor(locale).home;
   <h2 style={`--fit: ${fitLines(t.harnessTitle, messagesFor("en").home.harnessTitle, 1)}`}>
     {t.harnessTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
   </h2>
-  <p>{t.harnessBody}</p>
   <ul>
     {HARNESSES.map((harness) => (
       <li>
@@ -42,16 +41,6 @@ const t = messagesFor(locale).home;
 
   .byo h2 span { display: block; width: max-content; }
   .byo h2 span + span { margin-left: 1.32em; }
-
-  .byo > p {
-    position: absolute;
-    top: 14px;
-    right: var(--gutter);
-    width: 330px;
-    color: var(--fg-muted);
-    font-size: 16px;
-    line-height: 1.5;
-  }
 
   .byo ul {
     list-style: none;
@@ -92,15 +81,10 @@ const t = messagesFor(locale).home;
   .byo li:nth-child(5) { --s: 92px; --r: -4deg; margin-top: 0; }
   .byo li:nth-child(6) { --s: 120px; --r: 10deg; margin-top: 44px; }
 
-  @media (max-width: 1080px) {
-    .byo > p { width: 250px; font-size: 15px; }
-  }
-
   @media (max-width: 900px) {
-    .byo { padding-top: 56px; }
+    .byo { padding-block: 56px max(72px, 23.6vw - 90px); }
     .byo h2 { font-size: calc(18.4vw * var(--fit)); }
     .byo h2 span + span { margin-left: 0.62em; }
-    .byo > p { position: static; width: auto; max-width: 480px; font-size: 16px; margin: 28px 0 0 14%; }
     .byo ul { display: grid; grid-template-columns: repeat(3, auto); gap: 20px 12px; margin: 36px 0 0; }
   }
 

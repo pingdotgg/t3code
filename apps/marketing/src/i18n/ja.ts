@@ -39,8 +39,6 @@ export const ja: Messages = {
       "ひとつのスレッドで Claude、Codex、Muse、Gemini のサブエージェントを動かす T3 Code",
     endorsementsTitle: "{users}人以上の開発者たちが「悪くない」と言っています",
     harnessTitle: ["サブスクは", "持ち込みで"],
-    harnessBody:
-      "アプリは無料。すでに契約しているサブスクをそのまま使えます。Claude Code で始めた作業を、同じスレッドのまま Codex で仕上げられます。",
     googleSignIn: "Google でサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
     phonesTitle: ["デスクを離れても、", "エージェントは働き続ける。"],

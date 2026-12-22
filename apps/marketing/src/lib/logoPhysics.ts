@@ -134,7 +134,11 @@ export function startLogoPhysics() {
     width = document.documentElement.clientWidth;
     heroBottom = hero!.getBoundingClientRect().bottom + scrollY;
 
+    // A section that holds still while the reader scrolls is measured where it starts.
+    const held = landing!.closest<HTMLElement>("[data-holds]");
+    if (held) held.style.position = "static";
     const landingLetters = letterBoxes(landing!);
+    held?.style.removeProperty("position");
     const letterRange = {
       left: Math.min(...landingLetters.map((box) => box.left)),
       right: Math.max(...landingLetters.map((box) => box.right)),
@@ -159,7 +163,7 @@ export function startLogoPhysics() {
     carryEnd = Math.max(heroBottom, ...letters.map((box) => box.bottom + scrollY));
     const blocks = [
       ...document.querySelectorAll<HTMLElement>(
-        ".hero .dl-btn, .hero .source, .hero .award, .hero-copy p, .byo > p, .byo li strong, .byo li code",
+        ".hero .dl-btn, .hero .source, .hero .award, .hero-copy p, .byo li strong, .byo li code",
       ),
     ].map((el) => el.getBoundingClientRect());
     const statics = [...letters, ...blocks].filter((rect) => rect.width > 0).map(solid(THING));
