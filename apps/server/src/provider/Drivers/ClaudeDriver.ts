@@ -74,6 +74,7 @@ import {
 import { makeClaudeAuth } from "../ClaudeAuth.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { makeClaudeMaintenanceResolution } from "./ClaudeMaintenance.ts";
+import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
 const decodeClaudeSettings = Schema.decodeSync(ClaudeSettings);
 
 const DRIVER_KIND = ProviderDriverKind.make("claudeAgent");
@@ -232,7 +233,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+    // Claude Code lets a token in its settings replace the process one.
+    const settingsEnv = effectiveConfig.enabled
+      ? yield* readClaudeSettingsEnv(effectiveConfig, undefined, processEnv)
+      : undefined;
+    const oauthToken = (
+      settingsEnv?.CLAUDE_CODE_OAUTH_TOKEN ?? processEnv.CLAUDE_CODE_OAUTH_TOKEN
+    )?.trim();
     // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
     // A token overrides that sign-in, so the file's organization is not the token's.
     const readOrganizationId = usageAccess.pipe(
