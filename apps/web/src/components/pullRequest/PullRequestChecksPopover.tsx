@@ -98,7 +98,11 @@ function ChecksBody({
               >
                 <PullRequestCheckStatusIcon status={check.status} />
                 <SharedTooltipTrigger
-                  render={<span className="min-w-0 truncate">{check.name}</span>}
+                  render={
+                    <span dir="auto" className="min-w-0 truncate">
+                      {check.name}
+                    </span>
+                  }
                   label={check.description ?? check.name}
                 />
                 <span className="justify-self-end whitespace-nowrap text-muted-foreground">
