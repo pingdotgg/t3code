@@ -872,6 +872,46 @@ function antigravityUpdateSteps(
   );
 }
 
+const isAntigravityConversationId = Schema.is(Schema.String.check(Schema.isUUID()));
+
+/**
+ * `agy acp` forwards concurrent child subagent tool calls onto the root session with
+ * `toolCallId = "<childConversationId>:<toolCallId>"`. Returns the child conversation ID when
+ * the prefix is a conversation UUID distinct from `sessionId` and followed by a non-empty call ID.
+ */
+export function antigravityChildToolSessionId(
+  toolCallId: string,
+  sessionId: string,
+): string | undefined {
+  const separator = toolCallId.indexOf(":");
+  if (separator <= 0) return undefined;
+  const suffix = toolCallId.slice(separator + 1);
+  if (suffix.trim().length === 0) return undefined;
+  const prefix = toolCallId.slice(0, separator);
+  if (!isAntigravityConversationId(prefix)) return undefined;
+  if (prefix.toLowerCase() === sessionId.trim().toLowerCase()) return undefined;
+  return prefix;
+}
+
+/**
+ * True when an ACP session update carries a forwarded child-conversation tool call
+ * (`tool_call`, `tool_call_update`, or `tool_call_content_chunk`). The child's own transcript
+ * projects its work into the subagent thread, so parent-stream delivery should ignore these.
+ */
+export function isAntigravityForwardedChildToolUpdate(
+  notification: EffectAcpSchema.SessionNotification,
+): boolean {
+  const update = notification.update;
+  if (
+    update.sessionUpdate !== "tool_call" &&
+    update.sessionUpdate !== "tool_call_update" &&
+    update.sessionUpdate !== "tool_call_content_chunk"
+  ) {
+    return false;
+  }
+  return antigravityChildToolSessionId(update.toolCallId, notification.sessionId) !== undefined;
+}
+
 /**
  * agy reports its update_steps checklist only as tool calls, never as ACP `plan` updates. Each
  * call carrying steps becomes a plan update; its other updates name it by id only and are dropped.
@@ -883,6 +923,9 @@ export function makeAntigravityUpdateStepsPlans() {
   ): EffectAcpSchema.SessionNotification | undefined => {
     const update = notification.update;
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+      return notification;
+    }
+    if (isAntigravityForwardedChildToolUpdate(notification)) {
       return notification;
     }
     const key = `${notification.sessionId}\u0000${update.toolCallId}`;
@@ -1500,6 +1543,9 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyEndsInText = false;
   // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
   let answeredSteer = false;
+  // `usage_update` precedes the tool calls of its own model step, so a reply that ended in text is
+  // complete only once the next step starts without one.
+  let awaitingOwnToolCall = false;
   return {
     onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
       if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
@@ -1524,7 +1570,10 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         replyOpen = false;
         const answered = replyEndsInText;
         replyEndsInText = false;
+        const previousReplyComplete = awaitingOwnToolCall && !answered;
+        awaitingOwnToolCall = answered;
         if (hasPendingSteers) return "mark_reply_complete";
+        if (previousReplyComplete) return "finalize_substantive_reply";
         if (!answeringSteer || !answered) return "none";
         answeringSteer = false;
         answeredSteer = true;
@@ -1532,6 +1581,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       }
       if (
         !ingestsOutput ||
+        isAntigravityForwardedChildToolUpdate(notification) ||
         ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
           isKnownToolCall)
       ) {
@@ -1543,14 +1593,32 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
         replyEndsInText = false;
       }
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
+      const previousReplyComplete =
+        awaitingOwnToolCall &&
+        (update.sessionUpdate === "agent_message_chunk" ||
+          update.sessionUpdate === "agent_thought_chunk");
+      awaitingOwnToolCall = false;
+      if (!hasCompletedPreSteerReply || !hasPendingSteers) {
+        return previousReplyComplete ? "finalize_substantive_reply" : "none";
+      }
       answeringSteer = true;
       return "release_deferred";
     },
-    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
-      if (isKnownToolCall) return "none";
+    onPermissionRequest: ({
+      request,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      if (
+        isKnownToolCall ||
+        antigravityChildToolSessionId(request.toolCall.toolCallId, request.sessionId) !== undefined
+      ) {
+        return "none";
+      }
       replyOpen = true;
       answeredSteer = false;
+      awaitingOwnToolCall = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
       return "release_deferred";
@@ -1558,6 +1626,7 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
     onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
       replyOpen = true;
       answeredSteer = false;
+      awaitingOwnToolCall = false;
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
       return "release_deferred";

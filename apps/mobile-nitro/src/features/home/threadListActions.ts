@@ -718,7 +718,13 @@ export function markThreadUnread(thread: Thread) {
     threadEnvironment.markUnread,
     { environmentId: thread.environmentId, input: { threadId: thread.id } },
     { reportFailure: false },
-  );
+  ).then((result) => {
+    if (result._tag === "Success") return;
+    alert(
+      m(msg("Could not mark thread unread")),
+      failureText(result.cause, m(msg("The thread could not be marked unread."))),
+    );
+  });
 }
 
 /** apps/mobile's turnThreadIntoProject: promotes a No project thread's folder to a project. */
@@ -809,8 +815,6 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     threads: appAtomRegistry.get(steadyNavigationThreadShellsAtom),
     section,
     now: nowIso,
-    settlementEnvironmentIds: loaded,
-    snoozeEnvironmentIds: loaded,
   });
   const assignments = createThreadMovePlanner({
     allThreads: shells,
