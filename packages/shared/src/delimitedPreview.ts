@@ -127,6 +127,8 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
   let headerSemicolons = 0;
   let commas = 0;
   let semicolons = 0;
+  let decimalCommas = 0;
+  let number: "none" | "integer" | "comma" | "fraction" = "none";
   let inHeader = true;
   let dataRecords = 0;
   let hasContent = false;
@@ -141,9 +143,12 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     const content = hasContent;
     const recordCommas = commas;
     const recordSemicolons = semicolons;
+    const onlyDecimalCommas = decimalCommas === commas;
     hasContent = false;
     commas = 0;
     semicolons = 0;
+    decimalCommas = 0;
+    number = "none";
     if (!content) return;
     if (inHeader) {
       inHeader = false;
@@ -152,9 +157,10 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
       return headerSemicolons === 0 ? "," : undefined;
     }
     dataRecords++;
-    // Comma-free records that both hold semicolons are a ragged semicolon file, not one column.
+    // Under a comma-free header, a ragged record with semicolons and no commas except decimal
+    // ones (1,5) belongs to a semicolon file.
     if (recordSemicolons !== headerSemicolons)
-      return headerCommas === 0 && recordCommas === 0 && recordSemicolons > 0 ? ";" : ",";
+      return headerCommas === 0 && onlyDecimalCommas && recordSemicolons > 0 ? ";" : ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";
   }
 
@@ -210,8 +216,15 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
         hasContent = true;
         if (char === '"' && (recordStart || fieldSeparator)) {
           quote = "quoted";
+          number = "none";
           continue;
         }
+        if (char !== undefined && char >= "0" && char <= "9") {
+          if (number === "comma") {
+            decimalCommas++;
+            number = "fraction";
+          } else if (number === "none") number = "integer";
+        } else number = char === "," && number === "integer" ? "comma" : "none";
         if (char === ",") commas++;
         else if (char === ";") semicolons++;
         fieldSeparator = char === "," || char === ";" ? char : undefined;
