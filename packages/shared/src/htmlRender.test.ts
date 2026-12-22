@@ -94,6 +94,20 @@ describe("readHtmlRenderLinkRequest", () => {
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
   });
+
+  it.each(["t3-thread://v1/thread-a", "t3-thread://v2/env-a/thread-a"])(
+    "accepts the thread link %s",
+    (url) => {
+      expect(
+        readHtmlRenderLinkRequest({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "ui/open-link",
+          params: { url },
+        }),
+      ).toEqual({ id: 1, url, metaKey: false, ctrlKey: false });
+    },
+  );
 });
 
 describe("readHtmlRenderImageRequest", () => {

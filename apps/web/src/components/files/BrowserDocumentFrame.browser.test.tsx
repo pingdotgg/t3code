@@ -134,6 +134,36 @@ describe("HtmlRenderDocument", () => {
     );
   });
 
+  it("forwards a clicked thread link to the app", async () => {
+    const threadUrl = "t3-thread://v2/local/other-thread";
+    const html = injectHtmlRenderBootstrap(
+      `<!doctype html><html><body><a href="${threadUrl}">Other thread</a></body></html>`,
+    );
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const reported = vi.fn();
+    const listener = new AbortController();
+    using _listener = { [Symbol.dispose]: () => listener.abort() };
+    window.addEventListener("message", (event) => reported(event.data), {
+      signal: listener.signal,
+    });
+    const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("thread"));
+    await using screen = await render(
+      <HtmlRenderDocument src={src} title="Thread links" threadRef={threadRef} />,
+    );
+
+    await page.frameLocator(screen.getByTitle("Thread links")).getByRole("link").click();
+
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenCalledWith(
+        expect.objectContaining({
+          method: "ui/open-link",
+          params: expect.objectContaining({ url: threadUrl }),
+        }),
+      ),
+    );
+  });
+
   it("forwards Ctrl+Shift+] typed as } on a Japanese keyboard", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><p>Loading</p><script>
