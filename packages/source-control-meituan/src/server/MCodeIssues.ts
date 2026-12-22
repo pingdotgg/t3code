@@ -39,14 +39,21 @@ function repositoryKey(remote: string): string | null {
 export const make = Effect.gen(function* () {
   const host = yield* SourceControlHost.SourceControlHost;
   const cli = yield* MCodeCli.MCodeCli;
-  const run = Effect.fn("MCodeIssues.run")(function* (cwd: string, args: ReadonlyArray<string>) {
+  const run = Effect.fn("MCodeIssues.run")(function* (
+    cwd: string,
+    args: ReadonlyArray<string>,
+    options?: { readonly timeoutMs?: number },
+  ) {
     return yield* host.process
       .run({
         cwd,
         command: "ones2",
         args,
+        // ones2 attaches a readline interface to stdin when no TTY is present; close stdin
+        // immediately so non-interactive commands exit once their HTTP call completes.
+        stdin: "",
         operation: "branchIssues",
-        timeoutMs: 60_000,
+        timeoutMs: options?.timeoutMs ?? 60_000,
         maxOutputBytes: 1_000_000,
         concurrency: { key: "mep-ones-cli", limit: 2 },
       })
@@ -180,20 +187,24 @@ export const make = Effect.gen(function* () {
         });
       const apply = Effect.gen(function* () {
         if (input.action === "associate") {
-          yield* run(input.cwd, [
-            "branch",
-            "associate",
-            "-i",
-            input.issue.id,
-            "-s",
-            input.issue.repository,
-            "--repo",
-            `ssh://git@git.sankuai.com/${repo}.git`,
-            "--branch-name",
-            input.branch,
-            "--yes",
-            "--json",
-          ]);
+          yield* run(
+            input.cwd,
+            [
+              "branch",
+              "associate",
+              "-i",
+              input.issue.id,
+              "-s",
+              input.issue.repository,
+              "--repo",
+              `ssh://git@git.sankuai.com/${repo}.git`,
+              "--branch-name",
+              input.branch,
+              "--yes",
+              "--json",
+            ],
+            { timeoutMs: 30_000 },
+          );
           return;
         }
         let page = 1;
@@ -214,18 +225,22 @@ export const make = Effect.gen(function* () {
             (item) => item.name === input.branch && repositoryKey(item.repoAddress) === repository,
           );
           for (const branch of matches)
-            yield* run(input.cwd, [
-              "branch",
-              "disassociate",
-              "-i",
-              input.issue.id,
-              "-s",
-              input.issue.repository,
-              "--branch-id",
-              String(branch.id),
-              "--yes",
-              "--json",
-            ]);
+            yield* run(
+              input.cwd,
+              [
+                "branch",
+                "disassociate",
+                "-i",
+                input.issue.id,
+                "-s",
+                input.issue.repository,
+                "--branch-id",
+                String(branch.id),
+                "--yes",
+                "--json",
+              ],
+              { timeoutMs: 30_000 },
+            );
           if (matches.length > 0 || page * 100 >= branches.total || branches.items.length === 0)
             return;
           page++;

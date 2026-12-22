@@ -74,7 +74,11 @@ describe("MEP issue adapter", () => {
     "unlinks only the exact branch in this repository and supplies noninteractive CLI flags",
     () =>
       Effect.gen(function* () {
-        const calls: ReadonlyArray<string>[] = [];
+        const calls: Array<{
+          readonly args: ReadonlyArray<string>;
+          readonly stdin: string | undefined;
+          readonly timeoutMs: number | undefined;
+        }> = [];
         const issues = yield* Issues.make.pipe(
           Effect.provide(
             MCodeCli.layer.pipe(
@@ -82,7 +86,11 @@ describe("MEP issue adapter", () => {
                 TestHost.layer({
                   process: {
                     run: (input) => {
-                      calls.push(input.args);
+                      calls.push({
+                        args: input.args,
+                        stdin: input.stdin,
+                        timeoutMs: input.timeoutMs,
+                      });
                       return Effect.succeed(
                         TestHost.processOutput(
                           input.args.includes("list")
@@ -127,33 +135,41 @@ describe("MEP issue adapter", () => {
           issue: ref,
           action: "disassociate",
         });
-        expect(calls[0]).toEqual([
-          "branch",
-          "associate",
-          "-i",
-          "456",
-          "-s",
-          "123",
-          "--repo",
-          context.remoteUrl,
-          "--branch-name",
-          "feature/search",
-          "--yes",
-          "--json",
-        ]);
-        expect(calls.filter((args) => args.includes("disassociate"))).toHaveLength(1);
-        expect(calls[2]).toEqual([
-          "branch",
-          "disassociate",
-          "-i",
-          "456",
-          "-s",
-          "123",
-          "--branch-id",
-          "3",
-          "--yes",
-          "--json",
-        ]);
+        expect(calls[0]).toEqual({
+          args: [
+            "branch",
+            "associate",
+            "-i",
+            "456",
+            "-s",
+            "123",
+            "--repo",
+            context.remoteUrl,
+            "--branch-name",
+            "feature/search",
+            "--yes",
+            "--json",
+          ],
+          stdin: "",
+          timeoutMs: 30_000,
+        });
+        expect(calls.filter((call) => call.args.includes("disassociate"))).toHaveLength(1);
+        expect(calls[2]).toEqual({
+          args: [
+            "branch",
+            "disassociate",
+            "-i",
+            "456",
+            "-s",
+            "123",
+            "--branch-id",
+            "3",
+            "--yes",
+            "--json",
+          ],
+          stdin: "",
+          timeoutMs: 30_000,
+        });
         expect(yield* issues.branches({ cwd, context, issue: ref })).toEqual([
           "feature/other",
           "feature/search",

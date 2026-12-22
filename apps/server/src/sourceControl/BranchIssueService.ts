@@ -11,6 +11,7 @@ import {
   SourceControlProviderError,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -20,7 +21,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as Providers from "./SourceControlProviderRegistry.ts";
 
@@ -65,7 +65,7 @@ const make = Effect.gen(function* () {
   const digester = yield* Digest.Digest;
   const git = yield* GitVcsDriver.GitVcsDriver;
   const providers = yield* Providers.SourceControlProviderRegistry;
-  const lock = yield* Semaphore.make(1);
+  const branchLocks = yield* KeyedLock.make<string>();
   const remoteProbeBranches = new Set<string>();
   const rememberRemoteProbeBranch = (branchKey: string) => {
     remoteProbeBranches.delete(branchKey);
@@ -224,17 +224,23 @@ const make = Effect.gen(function* () {
   const update = Effect.fn("BranchIssueService.update")(
     function* (input: BranchIssuesUpdateInput) {
       const handle = yield* resolve(input);
-      if (input.action === "associate" && !(yield* isPublished(input, handle.context.remoteName)))
+      if (
+        input.action === "associate" &&
+        !(yield* isPublished(input, handle.context.remoteName, { timeoutMs: 10_000 }))
+      )
         return yield* new BranchIssueError({ operation: "update", reason: "unpublished" });
       const refs = input.urls.map(parseBranchIssueUrl);
       if (refs.some((issue) => !issue || issue.provider !== handle.provider.kind))
         return yield* new BranchIssueError({ operation: "update", reason: "invalid-link" });
       const unique = new Map(refs.flatMap((issue) => (issue ? [[issue.url, issue] as const] : [])));
-      yield* lock.withPermit(
+      const remoteBacked =
+        handle.capability.list !== undefined && handle.capability.update !== undefined;
+      yield* branchLocks.withLock(
+        handle.key,
         Effect.gen(function* () {
-          const current = new Map(
-            (yield* stored(input.cwd, handle.key)).map((issue) => [issue.url, issue]),
-          );
+          const current = remoteBacked
+            ? new Map<string, BranchIssue>()
+            : new Map((yield* stored(input.cwd, handle.key)).map((issue) => [issue.url, issue]));
           const remote = handle.capability.list
             ? yield* handle.capability.list({ ...input, context: handle.context })
             : [];
@@ -252,6 +258,12 @@ const make = Effect.gen(function* () {
                 remote.some((item) => item.url === issue.url)
               )
                 continue;
+              if (remoteBacked) {
+                // Remote-backed providers read exclusively from the host, so skip the extra work-item
+                // detail fetch and local git-config cache write on associate.
+                yield* handle.capability.update!({ ...input, context: handle.context, issue });
+                continue;
+              }
               const detail = yield* handle.capability.read({ cwd: input.cwd, issue });
               if (handle.capability.update)
                 yield* handle.capability.update({ ...input, context: handle.context, issue });
@@ -264,6 +276,7 @@ const make = Effect.gen(function* () {
             } else {
               if (handle.capability.update)
                 yield* handle.capability.update({ ...input, context: handle.context, issue });
+              if (remoteBacked) continue;
               current.delete(issue.url);
             }
             const value = yield* encodeStored([...current.values()]);
