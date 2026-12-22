@@ -286,13 +286,14 @@ const make = Effect.gen(function* () {
       return { name: title === "New thread" ? currentName : title };
     },
     Effect.scoped,
-    Effect.mapError(
-      (cause) =>
-        new TextGenerationError({
-          operation: "nameGroup",
-          detail: "The model did not return a name.",
-          cause,
-        }),
+    Effect.mapError((cause) =>
+      isTextGenerationError(cause)
+        ? cause
+        : new TextGenerationError({
+            operation: "nameGroup",
+            detail: "Could not start title generation.",
+            cause,
+          }),
     ),
   );
 

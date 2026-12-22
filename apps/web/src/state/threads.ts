@@ -95,7 +95,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 });
 export const threadGroupTitles = createThreadGroupTitleAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
-  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  presentationsAtom: environmentPresentations.presentationsAtom,
   generateGroupName: threadEnvironment.generateGroupName,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
