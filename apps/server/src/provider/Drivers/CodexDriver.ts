@@ -245,10 +245,11 @@ export const CodexDriver: ProviderDriver<
         : config;
     const homeLayout = yield* resolveCodexHomeLayout(homeConfig);
     const processEnv = withCodexSqliteHome(homeLayout, instanceEnv);
-    let login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+    // `helperCurrent`: the warm helper no longer runs as an earlier login.
+    let login = { changed: Deferred.makeUnsafe<void>(), account: "", helperCurrent: true };
     const rotateLogin = () => {
       const previous = login.changed;
-      login = { changed: Deferred.makeUnsafe<void>(), account: "" };
+      login = { changed: Deferred.makeUnsafe<void>(), account: "", helperCurrent: false };
       Deferred.doneUnsafe(previous, Exit.void);
     };
     const continuationIdentity = codexContinuationIdentity(homeLayout);
@@ -358,12 +359,17 @@ export const CodexDriver: ProviderDriver<
     let checkedLogin = login;
     const checkUsageLimits = Effect.gen(function* () {
       const checked = login;
+      const { helperCurrent } = checked;
       const result = yield* probeCodexUsageLimits({
         helper: codexHelper,
         codexSettings: effectiveConfig,
         environment: processEnv,
       });
-      if (isUsageRead(unpackUsageLimitsProbe(result).usageLimits) && checked === login) {
+      if (
+        helperCurrent &&
+        checked === login &&
+        isUsageRead(unpackUsageLimitsProbe(result).usageLimits)
+      ) {
         checkedLogin = checked;
       }
       return result;
@@ -420,6 +426,18 @@ export const CodexDriver: ProviderDriver<
       ),
     );
     readCurrentSnapshot = snapshot.getSnapshot;
+    const refreshForNewLogin = Effect.suspend(() => {
+      const renewed = login;
+      return codexHelper.invalidateAll.pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            renewed.helperCurrent = true;
+          }),
+        ),
+        Effect.andThen(snapshot.refresh),
+        Effect.ignoreCause({ log: true }),
+      );
+    });
     // The auth.json directory. Auth overlays use effectiveHomePath; the continuation key would
     // conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
@@ -432,11 +450,7 @@ export const CodexDriver: ProviderDriver<
         launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
         environment: processEnv,
       },
-      onChanged: Effect.sync(rotateLogin).pipe(
-        Effect.andThen(codexHelper.invalidateAll),
-        Effect.andThen(snapshot.refresh),
-        Effect.ignoreCause({ log: true }),
-      ),
+      onChanged: Effect.sync(rotateLogin).pipe(Effect.andThen(refreshForNewLogin)),
     }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
     const textGeneration = yield* makeCodexTextGeneration(
       effectiveConfig,
@@ -560,13 +574,9 @@ export const CodexDriver: ProviderDriver<
     if (effectiveConfig.enabled) {
       yield* homeChanges.pipe(
         // A running app-server can keep using the previous login after auth.json changes.
-        Stream.tap(() =>
-          Effect.sync(rotateLogin).pipe(
-            Effect.andThen(codexHelper.invalidateAll.pipe(Effect.ignoreCause({ log: true }))),
-          ),
-        ),
+        Stream.tap(() => Effect.sync(rotateLogin)),
         Stream.debounce(Duration.millis(250)),
-        Stream.runForEach(() => snapshot.refresh.pipe(Effect.ignoreCause({ log: true }))),
+        Stream.runForEach(() => refreshForNewLogin),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );

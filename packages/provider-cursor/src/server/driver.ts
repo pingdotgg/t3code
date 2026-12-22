@@ -1,6 +1,7 @@
 import {
   ProviderDriverKind,
   ProviderSetupError,
+  type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
@@ -12,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import { cursorRateModel } from "./accountUsage.ts";
+import { attributeFailedCheck } from "@t3tools/provider-core/server/usageLimits";
 import { readCursorUsageLimits } from "./usageLimits.ts";
 
 import {
@@ -233,6 +235,8 @@ export const CursorDriver: ProviderDriver<
       ),
     });
 
+    let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
+    let publishedApiKey: string | undefined;
     const checkProvider = auth.readApiKey.pipe(
       Effect.orElseSucceed(() => undefined),
       Effect.flatMap((apiKey) =>
@@ -257,6 +261,14 @@ export const CursorDriver: ProviderDriver<
                 CURSOR_API_KEY: apiKey,
               }).pipe(Effect.map((usageLimits) => ({ ...snapshot, usageLimits }))),
           ),
+          Effect.zipWith(readCurrentSnapshot, (provider, current) => {
+            if (provider.auth.status === "unknown") {
+              const sameLogin = publishedApiKey !== undefined && publishedApiKey === apiKey;
+              return attributeFailedCheck(provider, current, sameLogin);
+            }
+            publishedApiKey = provider.auth.status === "authenticated" ? apiKey : undefined;
+            return provider;
+          }),
         ),
       ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -331,6 +343,7 @@ export const CursorDriver: ProviderDriver<
           }),
       ),
     );
+    readCurrentSnapshot = snapshot.getSnapshot;
 
     return {
       instanceId,

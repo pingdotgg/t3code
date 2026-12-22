@@ -599,8 +599,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           "#!/usr/bin/env node",
           'import * as fs from "node:fs";',
           'import * as readline from "node:readline";',
-          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(0); }',
           `const statePath = ${JSON.stringify(probeStatePath)};`,
+          'if (process.argv.includes("--version")) { process.stdout.write("claude 2.1.219\\n"); process.exit(JSON.parse(fs.readFileSync(statePath, "utf8")).failVersion ? 1 : 0); }',
           `const logPath = ${JSON.stringify(probeLogPath)};`,
           "const lines = readline.createInterface({ input: process.stdin });",
           'lines.on("line", (line) => {',
@@ -633,6 +633,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       yield* fs.chmod(fakeClaudePath, 0o755);
       const setProbeState = (state: {
         readonly fail: boolean;
+        readonly failVersion?: boolean;
         readonly command: string;
         readonly email: string;
       }) => fs.writeFileString(probeStatePath, JSON.stringify(state));
@@ -647,20 +648,18 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       });
       const claudeId = ProviderInstanceId.make("claude_probe_recovery");
 
-      const { registry } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
+      const claudeEntry = {
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        config: makeClaudeConfig({
+          enabled: true,
+          binaryPath: fakeClaudePath,
+          homePath: fixtures.claudeHomePath,
+        }),
+      };
+      const { registry, mutator } = yield* makeProviderInstanceRegistry<ClaudeDriverEnv>({
         drivers: [ClaudeDriver],
-        configMap: {
-          [claudeId]: {
-            driver: ProviderDriverKind.make("claudeAgent"),
-            enabled: true,
-            usageAccess: "allowed",
-            config: makeClaudeConfig({
-              enabled: true,
-              binaryPath: fakeClaudePath,
-              homePath: fixtures.claudeHomePath,
-            }),
-          },
-        },
+        configMap: { [claudeId]: { ...claudeEntry, usageAccess: "allowed" } },
       });
       const claude = yield* registry.getInstance(claudeId);
       expect(claude).toBeDefined();
@@ -762,6 +761,24 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         windows: [],
         unavailable: { reason: "probeFailed", message: stillFailing.message },
       });
+
+      // Without usage access T3 cannot see a terminal account switch, so it must not assume none.
+      const unobservedId = ProviderInstanceId.make("claude_unobserved_login");
+      yield* setProbeState({ fail: false, command: "ready", email: "account-b@example.com" });
+      yield* mutator.reconcile({ [unobservedId]: claudeEntry });
+      const unobserved = (yield* registry.getInstance(unobservedId))!;
+      const observed = yield* unobserved.snapshot.refresh;
+      expect(observed.auth.email).toBe("account-b@example.com");
+      expect(observed.usageLimits?.windows).toHaveLength(1);
+      yield* setProbeState({
+        fail: false,
+        failVersion: true,
+        command: "ready",
+        email: "account-c@example.com",
+      });
+      const unattributed = yield* unobserved.snapshot.refresh;
+      expect(unattributed.auth).toEqual({ status: "unknown" });
+      expect(unattributed.usageLimits).toBeUndefined();
     }).pipe(Effect.provide(layerTest)),
   );
 

@@ -234,66 +234,79 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       modelRoutes.route,
     );
 
-    // Claude's sign-in file, which T3 reads only with usage access.
-    const readAccount = usageAccess.pipe(
-      Effect.flatMap((allowed) =>
-        allowed ? ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath) : Effect.undefined,
-      ),
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-    );
-    const readOrganizationId = Effect.map(
-      readAccount,
-      (account) => account?.organizationUuid?.trim() || undefined,
-    );
-    // T3's own sign-ins and sign-outs, which the account misses without usage access.
-    let loginGeneration = 0;
-    const readLogin = Effect.map(readAccount, (account) =>
-      JSON.stringify([loginGeneration, account?.organizationUuid, account?.accountUuid]),
-    );
-    let checkedLogin: string | undefined;
+    // Claude's sign-in file, which T3 reads only with usage access. `login` stays undefined when
+    // the file cannot say which account a probe that reported `email` ran as.
+    const readAccount = (email?: string) =>
+      usageAccess.pipe(
+        Effect.flatMap((allowed) =>
+          allowed ? ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath) : Effect.undefined,
+        ),
+        Effect.map((account) => {
+          const fileEmail = account?.emailAddress;
+          const switched =
+            email !== undefined &&
+            typeof fileEmail === "string" &&
+            fileEmail.toLowerCase() !== email.toLowerCase();
+          return {
+            workspaceId: account?.organizationUuid?.trim() || undefined,
+            login:
+              account?.accountUuid && !switched
+                ? JSON.stringify([account.organizationUuid, account.accountUuid])
+                : undefined,
+          };
+        }),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      );
+    // The login behind the published account, known without rereading the sign-in file.
+    let publishedLogin: string | undefined;
+    let probedLogin: string | undefined;
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
     const lastGoodCapabilities = yield* Ref.make<
-      { readonly login: string; readonly capabilities: ClaudeCapabilitiesProbe } | undefined
+      | { readonly login: string | undefined; readonly capabilities: ClaudeCapabilitiesProbe }
+      | undefined
     >(undefined);
     const capabilitiesProbeCache = yield* Cache.makeWith(
-      Effect.fnUntraced(
-        function* () {
-          const login = yield* readLogin;
-          return yield* probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-            Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
+      () =>
+        probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
+          Effect.flatMap((capabilities) =>
+            Effect.map(readAccount(capabilities.email), ({ workspaceId, login }) => ({
               _tag: "fresh" as const,
+              login,
               capabilities:
                 workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
             })),
-            Effect.tap(({ capabilities }) =>
-              Ref.set(lastGoodCapabilities, { login, capabilities }).pipe(
-                Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
+          ),
+          Effect.tap(({ login, capabilities }) =>
+            Ref.set(lastGoodCapabilities, { login, capabilities }).pipe(
+              Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
+            ),
+          ),
+          Effect.ensuring(modelRoutes.settle),
+          Effect.catch((error) =>
+            Ref.getAndSet(lastGoodCapabilities, undefined).pipe(
+              Effect.flatMap((lastGood) =>
+                lastGood === undefined
+                  ? Effect.fail(error)
+                  : readAccount(lastGood.capabilities.email).pipe(
+                      Effect.flatMap(({ workspaceId, login }) =>
+                        workspaceId === lastGood.capabilities.workspaceId &&
+                        login === lastGood.login
+                          ? Effect.succeed({
+                              _tag: "fallback" as const,
+                              login,
+                              capabilities: withoutUsage(lastGood.capabilities),
+                            })
+                          : Effect.fail(error),
+                      ),
+                    ),
               ),
             ),
-            Effect.ensuring(modelRoutes.settle),
-            Effect.catch((error) =>
-              Effect.zipWith(
-                Ref.getAndSet(lastGoodCapabilities, undefined),
-                readLogin,
-                (lastGood, current) => (lastGood?.login === current ? lastGood : undefined),
-              ).pipe(
-                Effect.flatMap((lastGood) =>
-                  lastGood === undefined
-                    ? Effect.fail(error)
-                    : Effect.succeed({
-                        _tag: "fallback" as const,
-                        capabilities: withoutUsage(lastGood.capabilities),
-                      }),
-                ),
-              ),
-            ),
-          );
-        },
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      ),
+          ),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        ),
       {
         capacity: 1,
         timeToLive: (exit) =>
@@ -310,12 +323,15 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       stateDir,
       processEnv,
     );
-    // A changed account or usage access probes again.
-    const resolveCapabilities = readLogin.pipe(
-      Effect.flatMap((login) =>
-        Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${login}`),
+    // A probe holds the organization ID only if access was allowed, so a changed answer probes again.
+    const resolveCapabilities = usageAccess.pipe(
+      Effect.flatMap((allowed) =>
+        Cache.get(capabilitiesProbeCache, `${capabilitiesCacheKey}\0${allowed}`),
       ),
-      Effect.map((result) => result.capabilities),
+      Effect.map((result) => {
+        probedLogin = result.login;
+        return result.capabilities;
+      }),
     );
 
     const checkStatus = catalogService.refreshInBackground.pipe(
@@ -360,20 +376,18 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
 
     let readCurrentSnapshot: Effect.Effect<ServerProvider | undefined> = Effect.undefined;
     const checkProvider = Effect.gen(function* () {
-      const checked = yield* readLogin;
-      checkedLogin ??= checked;
       const provider = yield* checkStatus;
-      const login = yield* readLogin;
-      const current = yield* readCurrentSnapshot;
-      // A usage read already confirmed a newer login than this check ran as.
-      if (checked !== login && checkedLogin === login && current) return current;
-      if (isUsageRead(provider.usageLimits)) checkedLogin = checked;
-      return attributeFailedCheck(provider, current, checkedLogin === login);
+      if (provider.auth.status !== "unknown") {
+        publishedLogin = provider.auth.status === "authenticated" ? probedLogin : undefined;
+        return provider;
+      }
+      const sameLogin =
+        publishedLogin !== undefined && publishedLogin === (yield* readAccount()).login;
+      return attributeFailedCheck(provider, yield* readCurrentSnapshot, sameLogin);
     });
 
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
-      const checked = yield* readLogin;
       const current = yield* readCurrentSnapshot;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
@@ -391,7 +405,9 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         Boolean(capabilities.subscriptionType) &&
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
-      const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const { workspaceId, login } = usesSavedOAuth
+        ? yield* readAccount(capabilities.email)
+        : { workspaceId: undefined, login: undefined };
       const auth =
         capabilities.email || workspaceId
           ? {
@@ -425,7 +441,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
-      if (isUsageRead(usageLimits) && checked === (yield* readLogin)) checkedLogin = checked;
+      if (isUsageRead(usageLimits)) publishedLogin = login;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
@@ -484,10 +500,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       credentialKey: continuationGroupKey,
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Effect.sync(() => {
-        loginGeneration += 1;
-      }).pipe(
-        Effect.andThen(Cache.invalidateAll(capabilitiesProbeCache)),
+      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),
