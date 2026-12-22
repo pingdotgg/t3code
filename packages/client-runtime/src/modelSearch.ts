@@ -15,15 +15,10 @@ export type ModelPickerSearchableModel = {
 
 const MODEL_PICKER_FAVORITE_SCORE_BOOST = 24;
 const MODEL_PICKER_EXACT_NAME_SCORE = -1000;
-const MODEL_PICKER_EFFORT_NORMALIZED_SLUG_SCORE = -900;
 const IGNORE_POSITION = { ignorePosition: true } as const;
-const EFFORT_SLUG_TOKEN_RE = /-(?:minimal|low|medium|high|xhigh|max)(?=-|$)/gu;
+const EFFORT_SLUG_TOKEN_RE = /(?<=\w)-(?:minimal|low|medium|high|xhigh|max)(?=[-\s]|$)/gu;
 
 const normalizeOptionalField = (value?: string) => (value ? normalizeModelSearchText(value) : "");
-
-function stripEffortSlugTokens(value: string): string {
-  return value.replace(EFFORT_SLUG_TOKEN_RE, "");
-}
 
 // Each field keeps its slot's weight even when an earlier optional field is missing.
 function getModelPickerSearchFields(
@@ -73,7 +68,11 @@ export function scoreModelPickerSearch(
   return parsed === null ? 0 : scoreParsedModelPickerSearch(model, parsed);
 }
 
-function parseModelPickerQuery(query: string) {
+const stripEffortSlugTokens = (value: string) => value.replace(EFFORT_SLUG_TOKEN_RE, "");
+
+type ParsedModelPickerQuery = { tokens: string[]; normalizedQuery: string };
+
+function parseModelPickerQuery(query: string): ParsedModelPickerQuery | null {
   const tokens = normalizeModelSearchText(query)
     .split(/\s+/u)
     .filter((token) => token.length > 0);
@@ -82,7 +81,7 @@ function parseModelPickerQuery(query: string) {
 
 function scoreParsedModelPickerSearch(
   model: ModelPickerSearchableModel,
-  parsed: { tokens: string[]; normalizedQuery: string },
+  parsed: ParsedModelPickerQuery,
 ): number | null {
   const name = normalizeOptionalField(model.name);
   const shortName = normalizeOptionalField(model.shortName);
@@ -93,17 +92,6 @@ function scoreParsedModelPickerSearch(
     parsed.normalizedQuery === collapseSearchWhitespace(slug)
   ) {
     return MODEL_PICKER_EXACT_NAME_SCORE;
-  }
-
-  const normalizedSlug = collapseSearchWhitespace(slug);
-  const strippedSlug = normalizedSlug ? stripEffortSlugTokens(normalizedSlug) : "";
-  if (
-    strippedSlug &&
-    parsed.tokens.length === 1 &&
-    parsed.normalizedQuery.includes("-") &&
-    stripEffortSlugTokens(parsed.normalizedQuery) === strippedSlug
-  ) {
-    return MODEL_PICKER_EFFORT_NORMALIZED_SLUG_SCORE;
   }
 
   const fields = getModelPickerSearchFields(model, name, shortName, slug);
@@ -119,15 +107,6 @@ function scoreParsedModelPickerSearch(
       if (hit !== null) {
         best = hit;
         break;
-      }
-    }
-    if (best === Number.POSITIVE_INFINITY && strippedSlug && token.includes("-")) {
-      const strippedToken = stripEffortSlugTokens(token);
-      if (strippedToken && strippedToken !== token) {
-        const hit = scoreNonFuzzyQueryMatch(strippedSlug, strippedToken, fields.length * 10);
-        if (hit !== null) {
-          best = hit;
-        }
       }
     }
     if (best === Number.POSITIVE_INFINITY && token.length >= 3) {
@@ -151,6 +130,25 @@ export function rankModelPickerSearch<T>(
   toSearchable: (item: T) => ModelPickerSearchableModel,
 ): T[] {
   const parsed = parseModelPickerQuery(query);
+  const ranked = rankParsedModelPickerSearch(items, parsed, toSearchable);
+  if (ranked.length > 0 || parsed === null) return ranked;
+
+  // Agents can put the selected effort in the model ID they report, so a pasted ID may name another effort than the catalog's.
+  const effortlessQuery = stripEffortSlugTokens(parsed.normalizedQuery);
+  if (effortlessQuery === parsed.normalizedQuery) return ranked;
+  return rankParsedModelPickerSearch(items, parseModelPickerQuery(effortlessQuery), (item) => {
+    const model = toSearchable(item);
+    return model.slug
+      ? { ...model, slug: stripEffortSlugTokens(normalizeModelSearchText(model.slug)) }
+      : model;
+  });
+}
+
+function rankParsedModelPickerSearch<T>(
+  items: ReadonlyArray<T>,
+  parsed: ParsedModelPickerQuery | null,
+  toSearchable: (item: T) => ModelPickerSearchableModel,
+): T[] {
   const ranked: Array<{
     item: T;
     score: number;
