@@ -229,9 +229,7 @@ const CODEX_LATE_INTERRUPT_MAX_RETRIES = 2;
 // How long Stop waits for Codex to end the turn before the user is offered Force stop.
 const CODEX_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 
-type CodexFileChangeKinds = Readonly<
-  Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
->;
+type CodexFileChangeKinds = Readonly<Record<string, CodexSchema.V2PatchChangeKind>>;
 
 // Codex cannot edit a goal; setting "edit <text>" would replace the current one.
 function parseCodexGoalCommand(
@@ -250,9 +248,7 @@ function quotedPatchPath(path: string): string {
 }
 
 // Diff parsers split at Git headers once one exists, so each file of a multi-file patch needs its own.
-function codexFileChangePatch(
-  changes: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__FileUpdateChange>,
-): string {
+function codexFileChangePatch(changes: ReadonlyArray<CodexSchema.V2FileUpdateChange>): string {
   return changes
     .map(({ path, kind, diff }) => {
       const oldPath = path;
@@ -320,9 +316,7 @@ function codexCommandApprovalPrompt(
   );
 }
 
-function codexFileSystemPathLabel(
-  path: CodexSchema.PermissionsRequestApprovalParams__FileSystemPath,
-): string {
+function codexFileSystemPathLabel(path: CodexSchema.V2FileSystemPath): string {
   if (path.type === "path") return path.path;
   if (path.type === "glob_pattern") return path.pattern;
   const special = path.value;
@@ -471,9 +465,7 @@ function codexTimestamp(seconds: number | null | undefined): DateTime.Utc {
     : DateTime.makeUnsafe(seconds * 1000);
 }
 
-function codexUserMessageText(
-  content: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__UserInput>,
-): string {
+function codexUserMessageText(content: ReadonlyArray<CodexSchema.V2UserInput>): string {
   return content
     .flatMap((item) => (item.type === "text" ? [item.text] : []))
     .join("\n")
@@ -481,7 +473,7 @@ function codexUserMessageText(
 }
 
 function mapCodexTurnStatus(
-  status: CodexSchema.V2TurnCompletedNotification__TurnStatus,
+  status: CodexSchema.V2TurnStatus,
 ): OrchestrationV2ProviderTurn["status"] {
   switch (status) {
     case "completed":
@@ -703,7 +695,7 @@ function nonEmptyText(value: string | null | undefined, fallback: string): strin
 }
 
 function codexPlanStepStatus(
-  status: CodexSchema.V2TurnPlanUpdatedNotification__TurnPlanStepStatus,
+  status: CodexSchema.V2TurnPlanStepStatus,
 ): OrchestrationV2PlanStep["status"] {
   switch (status) {
     case "completed":
@@ -717,7 +709,7 @@ function codexPlanStepStatus(
 
 function approvalDecisionToLegacyReviewDecision(
   decision: ProviderApprovalDecision,
-): CodexSchema.ExecCommandApprovalResponse__ReviewDecision {
+): CodexSchema.ReviewDecision {
   switch (decision) {
     case "accept":
       return "approved";
@@ -822,13 +814,13 @@ function webSearchPatterns(item: CodexWebSearchItem): ReadonlyArray<string> {
 }
 
 const decodeTurnApprovalPolicy = Schema.decodeUnknownEffect(
-  Schema.Union([CodexSchema.V2TurnStartParams__AskForApproval, Schema.Null]),
+  Schema.Union([CodexSchema.V2AskForApproval, Schema.Null]),
 );
 const decodeTurnSandboxPolicy = Schema.decodeUnknownEffect(
-  Schema.Union([CodexSchema.V2TurnStartParams__SandboxPolicy, Schema.Null]),
+  Schema.Union([CodexSchema.V2SandboxPolicy, Schema.Null]),
 );
 const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
-  Schema.Union([CodexSchema.V2TurnStartParams__ReasoningEffort, Schema.Null]),
+  Schema.Union([CodexSchema.V2ReasoningEffort, Schema.Null]),
 );
 
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
@@ -839,9 +831,9 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
 );
 
 function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
-  readonly approvalPolicy: CodexSchema.V2TurnStartParams__AskForApproval;
-  readonly approvalsReviewer: CodexSchema.V2TurnStartParams__ApprovalsReviewer;
-  readonly sandboxPolicy: CodexSchema.V2TurnStartParams__SandboxPolicy;
+  readonly approvalPolicy: CodexSchema.V2AskForApproval;
+  readonly approvalsReviewer: CodexSchema.V2ApprovalsReviewer;
+  readonly sandboxPolicy: CodexSchema.V2SandboxPolicy;
 } {
   switch (runtimeMode) {
     case "approval-required":
@@ -938,7 +930,7 @@ const codexLoadPermissions = Effect.fnUntraced(function* (
   };
 });
 
-const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
+const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2CyberAccessProgram);
 
 function codexCyberAccess(
   models: ReadonlyArray<ServerProviderModel>,
@@ -987,7 +979,7 @@ function codexTurnTrigger(
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
-    readonly codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>;
+    readonly codexInput: ReadonlyArray<CodexSchema.V2UserInput>;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly modelSelection: ModelSelection;
     readonly models?: ReadonlyArray<ServerProviderModel>;
@@ -1001,7 +993,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
-    readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    readonly configuredReasoningSummary?: CodexSchema.V2ReasoningSummary;
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
@@ -1449,7 +1441,7 @@ function codexErrorInfoCode(value: unknown): string | null {
   return Object.keys(value)[0] ?? null;
 }
 
-type CodexErrorInfo = CodexSchema.ServerNotification__CodexErrorInfo;
+type CodexErrorInfo = CodexSchema.V2CodexErrorInfo;
 
 /**
  * Retry exhaustion only says why it failed through the last attempt's HTTP
@@ -1588,7 +1580,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly runningWebSearchItems: Map<string, CodexWebSearchItem>;
   readonly runningFileChangeItems: Map<
     string,
-    Extract<CodexSchema.V2ItemStartedNotification__ThreadItem, { type: "fileChange" }>
+    Extract<CodexSchema.V2ThreadItem, { type: "fileChange" }>
   >;
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
   readonly fileChangeKindsByItem: Map<string, CodexFileChangeKinds>;
@@ -1771,26 +1763,21 @@ type CodexWebSearchItem = {
   readonly id: string;
   readonly type: "webSearch";
   readonly query?: string | null;
-  readonly action?:
-    | CodexSchema.V2ItemStartedNotification__WebSearchAction
-    | CodexSchema.V2ItemCompletedNotification__WebSearchAction
-    | null;
+  readonly action?: CodexSchema.V2WebSearchAction | null;
 };
 
 export type CodexDynamicToolItem = Extract<
-  | CodexSchema.V2ItemStartedNotification__ThreadItem
-  | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  CodexSchema.V2ThreadItem,
   { readonly type: "mcpToolCall" | "dynamicToolCall" }
 >;
 
 type CodexCollabAgentToolCallItem = Extract<
-  CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  CodexSchema.V2ThreadItem,
   { readonly type: "collabAgentToolCall" }
 >;
 
 type CodexSubAgentActivityItem = Extract<
-  | CodexSchema.V2ItemStartedNotification__ThreadItem
-  | CodexSchema.V2ItemCompletedNotification__ThreadItem,
+  CodexSchema.V2ThreadItem,
   { readonly type: "subAgentActivity" }
 >;
 
@@ -4688,7 +4675,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 shutdown: "cancelled",
                 notFound: "failed",
               } as const satisfies Record<
-                CodexSchema.ServerNotification__CollabAgentStatus,
+                CodexSchema.V2CollabAgentStatus,
                 OrchestrationV2Subagent["status"]
               >;
               const status = statuses[state.status];
@@ -4744,7 +4731,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           return {
             type: "image" as const,
             url: `data:${imageMimeTypeFromBytes(bytes) ?? attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-          } satisfies CodexSchema.V2TurnStartParams__UserInput;
+          } satisfies CodexSchema.V2UserInput;
         });
 
         const codexEncodedAudioBudget = 50 * 1024 * 1024;
@@ -4774,7 +4761,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
         ) {
-          const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const inputItems: Array<CodexSchema.V2UserInput> = [];
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: codexSkillMentionText(message.text),
             attachments: message.attachments,
@@ -5112,11 +5099,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (
             context: ActiveCodexTurnContext,
-            item: Extract<
-              | CodexSchema.V2ItemStartedNotification__ThreadItem
-              | CodexSchema.V2ItemCompletedNotification__ThreadItem,
-              { type: "userMessage" }
-            >,
+            item: Extract<CodexSchema.V2ThreadItem, { type: "userMessage" }>,
             nativeStartedAt?: DateTime.Utc,
           ) {
             if (context.subagent === null || context.providerTurnOrdinal === 1) {
@@ -5168,11 +5151,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           "CodexAdapter.buildCommandExecutionArtifacts",
         )(function* (
           context: ActiveCodexTurnContext,
-          item: Extract<
-            | CodexSchema.V2ItemStartedNotification__ThreadItem
-            | CodexSchema.V2ItemCompletedNotification__ThreadItem,
-            { type: "commandExecution" }
-          >,
+          item: Extract<CodexSchema.V2ThreadItem, { type: "commandExecution" }>,
         ) {
           const updatedAt = yield* DateTime.now;
           const status = codexItemStatus(item.status);
@@ -5243,11 +5222,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const buildFileChangeArtifacts = Effect.fn("CodexAdapter.buildFileChangeArtifacts")(
           function* (
             context: ActiveCodexTurnContext,
-            item: Extract<
-              | CodexSchema.V2ItemStartedNotification__ThreadItem
-              | CodexSchema.V2ItemCompletedNotification__ThreadItem,
-              { type: "fileChange" }
-            >,
+            item: Extract<CodexSchema.V2ThreadItem, { type: "fileChange" }>,
             override?: {
               readonly status: "cancelled" | "interrupted" | "failed";
               readonly updatedAt: DateTime.Utc;
@@ -5332,11 +5307,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         const emitFileChangeArtifacts = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
-          item: Extract<
-            | CodexSchema.V2ItemStartedNotification__ThreadItem
-            | CodexSchema.V2ItemCompletedNotification__ThreadItem,
-            { type: "fileChange" }
-          >,
+          item: Extract<CodexSchema.V2ThreadItem, { type: "fileChange" }>,
           override?: {
             readonly status: "cancelled" | "interrupted" | "failed";
             readonly updatedAt: DateTime.Utc;
@@ -5473,10 +5444,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const emitImageGenerationItem = Effect.fn("CodexAdapter.emitImageGenerationItem")(
           function* (
             context: ActiveCodexTurnContext,
-            item: Extract<
-              CodexSchema.V2ItemCompletedNotification__ThreadItem,
-              { type: "imageGeneration" }
-            >,
+            item: Extract<CodexSchema.V2ThreadItem, { type: "imageGeneration" }>,
             completed: boolean,
           ) {
             const cancelled = completed && item.status === "cancelled";
@@ -5941,7 +5909,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly context: ActiveCodexTurnContext;
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
-          readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputParams__ToolRequestUserInputQuestion>;
+          readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputQuestion>;
           readonly responseMode?: "message";
         }) {
           const createdAt = yield* DateTime.now;
@@ -9220,7 +9188,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           function* (
             threadId: string,
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-            codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+            codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
           ) {
             // A turn writes the rollout a "no rollout found" archive did not find.
             archivedThreads.delete(threadId);
@@ -9312,7 +9280,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const startNativeTurn = Effect.fn("CodexAdapter.startNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
-            codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+            codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
             // The turn continues the goal for a run a restart cut off, when the goal is still active.
             continuesRestartGoal = false,
           ) {
@@ -9891,11 +9859,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(yield* Ref.get(activeTurns)).values(),
               ...(yield* Ref.get(settledTurns)).values(),
             ];
-            const roots = contexts.filter(
-              (context) => context.providerThread.id === providerThread.id,
-            );
             for (const context of contexts) {
-              if (!roots.some((root) => context === root || isDescendantCodexTurn(context, root)))
+              // A parent turn that ended is in neither list while its subagent still runs.
+              if (
+                context.providerThread.id !== providerThread.id &&
+                !isSubagentOfProviderThread(context, providerThread.id)
+              )
                 continue;
               if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
               if (
@@ -10347,6 +10316,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }),
           isThreadArchived: (providerThread) =>
             archivedThreads.has(providerThread.nativeThreadRef?.nativeId ?? ""),
+          releaseOnNetworkChange: Effect.succeed(true),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapter.unloadThread")(

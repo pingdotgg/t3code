@@ -1,8 +1,10 @@
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Notification,
   OrchestrationV2NotificationSource,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadReference,
   OrchestrationV2TurnItem,
   ThreadId,
 } from "@t3tools/contracts";
@@ -26,13 +28,7 @@ export function reportLabel(label: string | undefined): string | undefined {
   const firstLine = label?.trim().split("\n")[0]?.trim();
   if (firstLine === undefined || firstLine.length === 0) return undefined;
   if (firstLine.length <= LABEL_MAX_LENGTH) return firstLine;
-  let end = LABEL_MAX_LENGTH - 1;
-  const previous = firstLine.charCodeAt(end - 1);
-  const next = firstLine.charCodeAt(end);
-  if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
-    end -= 1;
-  }
-  return `${firstLine.slice(0, end)}…`;
+  return `${graphemePrefix(firstLine, LABEL_MAX_LENGTH - 1)}…`;
 }
 
 const KIND_NOUN: Record<BackgroundWork["kind"], readonly [string, string]> = {
@@ -144,6 +140,7 @@ function reportsSource(
         ? { kind: "subagent", childThreadId: first.childThreadId }
         : { kind: "subagent" };
     case "command":
+      return { kind: "command", commandCount: reports.length };
     case "monitor":
     case "background_task":
       return { kind: first.kind };
@@ -163,10 +160,20 @@ export function backgroundWorkNotification(
   if (first === undefined) return null;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
   const command = rest.length === 0 && first.kind === "command" ? first.label?.trim() : undefined;
+  // A lone subagent's thread is the source's own.
+  const threads =
+    rest.length === 0
+      ? []
+      : reports.flatMap((report): Array<OrchestrationV2ThreadReference> => {
+          if (report.kind !== "subagent" || report.childThreadId === undefined) return [];
+          const title = reportLabel(report.label);
+          return [{ threadId: report.childThreadId, ...(title === undefined ? {} : { title }) }];
+        });
   return {
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest]),
+    ...(threads.length === 0 ? {} : { threads }),
     ...(command && command !== reportLabel(command) ? { detail: command } : {}),
   };
 }
@@ -203,6 +210,21 @@ function delegatedCompletionNotification(
   ).length;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
   const verb = outcome === "failed" ? "failed" : outcome === "cancelled" ? "stopped" : "finished";
+  const groupOf = ({ outcome }: BackgroundWorkReport) =>
+    outcome === "unknown" ? "completed" : outcome;
+  // In the order the summary names them, so tasks that share a title keep their own.
+  const namedTaskIds = OUTCOME_GROUPS.flatMap((group) =>
+    taskIds.filter((_, index) => groupOf(reports[index]!) === group),
+  );
+  const threads = namedTaskIds.flatMap((taskId): Array<OrchestrationV2ThreadReference> => {
+    const task = tasks.find((candidate) => candidate.id === taskId);
+    const title = reportLabel(task?.title?.trim() || task?.prompt);
+    const named = title === undefined ? {} : { title };
+    if (task?.childThreadId != null) return [{ threadId: task.childThreadId, ...named }];
+    if (task?.remoteChild === undefined) return [];
+    const { environmentId, threadId } = task.remoteChild;
+    return [{ environmentId, threadId, ...named }];
+  });
   const [only] = reports;
   if (reports.length === 1 && only !== undefined) {
     const label = reportLabel(only.label);
@@ -214,12 +236,11 @@ function delegatedCompletionNotification(
       },
       outcome,
       summary: `Delegated task${label === undefined ? "" : ` "${label}"`} ${verb}`,
+      ...(only.childThreadId === undefined && threads.length > 0 ? { threads } : {}),
     };
   }
   const groups = OUTCOME_GROUPS.flatMap((group) => {
-    const members = reports.filter(
-      (report) => (report.outcome === "unknown" ? "completed" : report.outcome) === group,
-    );
+    const members = reports.filter((report) => groupOf(report) === group);
     const labels = members.flatMap((report) => reportLabel(report.label) ?? []);
     return members.length === 0 ? [] : [{ group, count: members.length, labels }];
   });
@@ -239,6 +260,7 @@ function delegatedCompletionNotification(
     source: { kind: "delegated_task", taskIds },
     outcome,
     summary,
+    ...(threads.length === 0 ? {} : { threads }),
   };
 }
 
