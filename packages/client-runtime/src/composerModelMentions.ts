@@ -94,6 +94,13 @@ export function collectComposerModelMentions(
   return occurrences;
 }
 
+const COMPLETED_MENTION_SUFFIX = /[.;:!?)\],"']*\s/uy;
+/** A typed mention is finished once whitespace follows it, after any punctuation the parser left out. */
+export function isCompletedComposerModelMention(text: string, mention: { readonly end: number }) {
+  COMPLETED_MENTION_SUFFIX.lastIndex = mention.end;
+  return COMPLETED_MENTION_SUFFIX.test(text);
+}
+
 /** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
 export function composerModelMentionsToPlainText(
   text: string,
