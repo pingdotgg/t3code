@@ -18,6 +18,8 @@ const ASSET_PATH_MAX_LENGTH = 4096;
  * it first, and servers and clients of different releases must keep understanding each other.
  */
 export const SOURCE_CONTROL_MEDIA_ASSET = "github-media" as const;
+/** As its `repository`: only what costs no API request. Older servers find no repository in it. */
+export const FREE_MEDIA_REPOSITORY = "free";
 
 export const NativeAppIconReference = Schema.Union([
   ToolActivityNativeAppReference,

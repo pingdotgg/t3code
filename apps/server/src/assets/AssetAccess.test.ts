@@ -8,6 +8,7 @@ import {
   AssetPreviewTypeValidationError,
   CommandId,
   EventId,
+  FREE_MEDIA_REPOSITORY,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1643,6 +1644,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       // A pull request's own repository wins over the checkout it is shown in.
       yield* sourceControlMediaResponse({ ...asset, repository: "enterprise/private" }, {});
       expect(fetched.at(-1)?.repository).toBe("enterprise/private");
+      yield* sourceControlMediaResponse({ ...asset, repository: FREE_MEDIA_REPOSITORY }, {});
+      expect(fetched.at(-1)).toMatchObject({ free: true, repository: "owner/repo" });
     }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerDrivers, layerIdentities)));
   });
 

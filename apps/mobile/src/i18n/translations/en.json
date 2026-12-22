@@ -3638,6 +3638,7 @@
   "a10f79215faceff5": [["preview"], ", turned off"],
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "b0869ddd3f0cf8c2": "This connection cannot read host files. Pair again with a new link to view it.",
+  "95e7346d69d88cd3": "Tap to load.",
   "bd07c6957afd1119": "Could not load subagent work.",
   "8deda35b623b297e": "Read only. These subagents cannot take messages.",
   "660d4592c4e9501d": "The provider has no record of which subagents this call started.",

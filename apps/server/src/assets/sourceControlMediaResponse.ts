@@ -1,3 +1,4 @@
+import { FREE_MEDIA_REPOSITORY } from "@t3tools/contracts";
 import * as Mime from "effect/http/Mime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -86,7 +87,8 @@ export const sourceControlMediaResponse = Effect.fn(
     if (value !== undefined) forwarded[name] = value;
   }
   // Clients that predate `repository` fall back to the repository checked out at `cwd`.
-  let repository = asset.repository;
+  const free = asset.repository === FREE_MEDIA_REPOSITORY;
+  let repository = free ? undefined : asset.repository;
   if (repository === undefined) {
     const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
     const identity = yield* identities.resolve(asset.cwd).pipe(Effect.orElseSucceed(() => null));
@@ -97,6 +99,7 @@ export const sourceControlMediaResponse = Effect.fn(
   const response = yield* fetchMedia({
     url: asset.url,
     headers: forwarded,
+    ...(free ? { free } : {}),
     ...(repository === undefined ? {} : { repository }),
   });
   // Where the server holds no credential for it, the client loads the URL as it would unproxied.

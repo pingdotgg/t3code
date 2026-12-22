@@ -156,7 +156,7 @@ export const make = Effect.gen(function* () {
     const upload = uploadRepository(request);
     const account = upload ?? request.repository;
     const signedIn = yield* credential(account);
-    const repository = signedIn === null ? undefined : upload;
+    const repository = signedIn === null || request.free ? undefined : upload;
     const cacheKey =
       signedIn === null || repository === undefined
         ? null

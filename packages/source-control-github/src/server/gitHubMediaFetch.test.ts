@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { FREE_MEDIA_REPOSITORY } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -222,6 +223,11 @@ describe("GitHubMediaFetch", () => {
     const request = { url, headers: {}, repository: PR_REPOSITORY };
     return Effect.gen(function* () {
       const fetchMedia = yield* GitHubMediaFetch.make;
+      // A server without `free` sees the second. It then asks as the default account.
+      yield* fetchMedia({ ...request, free: true });
+      yield* fetchMedia({ ...request, repository: FREE_MEDIA_REPOSITORY });
+      expect(fixture.rendered).toHaveLength(0);
+      expect(fixture.credentialScopes).toEqual([PR_REPOSITORY, null]);
       yield* fetchMedia(request);
       fixture.state.account = "account-b";
       yield* fetchMedia(request);

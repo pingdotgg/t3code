@@ -729,6 +729,10 @@ function useThreadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
   return worktreePath ?? project?.workspaceRoot ?? null;
 }
 
+/** What a tap may ask for and a chat does not by itself: it can cost an API request. */
+const tappedMedia = (resource: AssetResource): AssetResource =>
+  "url" in resource ? { _tag: resource._tag, cwd: resource.cwd, url: resource.url } : resource;
+
 function openImageInPreview(
   navigation: Navigation,
   environmentId: EnvironmentId,
@@ -743,10 +747,13 @@ function openImageInPreview(
 ) {
   const index = gallery.indexByUrl.get(url);
   if (gallery.items.length > 1 && index !== undefined) {
+    const items = gallery.items.map((item, itemIndex) =>
+      itemIndex === index && fallback.resource ? { ...item, resource: fallback.resource } : item,
+    );
     openImagePreview(
       navigation,
-      { environmentId, title: fallback.title, items: gallery.items, initialIndex: index },
-      gallery.items.map((_, itemIndex) => (itemIndex === index ? thumbnail : undefined)),
+      { environmentId, title: fallback.title, items, initialIndex: index },
+      items.map((_, itemIndex) => (itemIndex === index ? thumbnail : undefined)),
     );
     return;
   }
@@ -807,6 +814,7 @@ function InlineResolvedMarkdown(props: {
   readonly onImagePress: (url: string) => void;
   readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
 }) {
+  const { onImagePress } = props;
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   const onResolved = useCallback((href: string, signedUrl: string | null) => {
     setSignedByHref((prev) => {
@@ -850,7 +858,10 @@ function InlineResolvedMarkdown(props: {
         linksJson={props.linksJson}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={props.onImagePress}
+        // The native view knows an image by its signed URL.
+        onImagePress={(url) =>
+          onImagePress([...signedByHref].find(([, signed]) => signed === url)?.[0] ?? url)
+        }
         renderImage={props.renderImage}
       />
     </>
@@ -1090,7 +1101,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
           ...(resolved.forgeResource
-            ? { resource: resolved.forgeResource }
+            ? { resource: tappedMedia(resolved.forgeResource) }
             : { uri: resolved.uri }),
         });
         return;
@@ -1448,11 +1459,13 @@ function DirectMessageImage(props: {
   readonly navigation: Navigation;
 }) {
   const theme = useTheme();
+  const m = useMessages();
   const thumbnail = useRef<NativeView | null>(null);
   const forgeAsset = useAssetUrlState(props.environmentId, props.forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, props.forgeResource !== undefined, forgeAsset);
   const effectiveUrl = resolved.uri;
-  const cacheKey = props.uri;
+  // An opened file can have shown the image that a chat still waits for.
+  const cacheKey = JSON.stringify(props.forgeResource ?? props.uri);
   if (forgeAsset._tag === "Success" && forgeAsset.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, forgeAsset.imageDimensions);
   }
@@ -1486,7 +1499,8 @@ function DirectMessageImage(props: {
     };
   }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
 
-  if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
+  const failed = effectiveUrl !== null && failedUrl === effectiveUrl;
+  if (resolved.unavailable || (failed && !resolved.proxied)) {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;
   }
 
@@ -1518,22 +1532,26 @@ function DirectMessageImage(props: {
             {
               title: props.title,
               ...(props.forgeResource !== undefined && resolved.proxied
-                ? { resource: props.forgeResource }
+                ? { resource: failed ? tappedMedia(props.forgeResource) : props.forgeResource }
                 : { uri: effectiveUrl }),
             },
             thumbnail.current,
           )
         }
       >
-        <Image
-          ref={(view: NativeView | null) => {
-            thumbnail.current = view;
-          }}
-          image={loader}
-          resizeMode="contain"
-          layout={size}
-          style={{ background: theme.codeBackground, cornerRadius: 10 }}
-        />
+        {failed ? (
+          <ImageUnavailableBox width={props.width} alt="" detail={m(msg("Tap to load."))} />
+        ) : (
+          <Image
+            ref={(view: NativeView | null) => {
+              thumbnail.current = view;
+            }}
+            image={loader}
+            resizeMode="contain"
+            layout={size}
+            style={{ background: theme.codeBackground, cornerRadius: 10 }}
+          />
+        )}
       </Pressable>
       <ImageCaption alt={props.alt} />
     </View>

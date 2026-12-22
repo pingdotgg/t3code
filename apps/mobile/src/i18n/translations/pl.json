@@ -3821,6 +3821,7 @@
   "a10f79215faceff5": [["preview"], ", wyłączony"],
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
   "b0869ddd3f0cf8c2": "To połączenie nie może odczytać plików hosta. Sparuj ponownie z nowym linkiem, aby go wyświetlić.",
+  "95e7346d69d88cd3": "Dotknij, aby wczytać.",
   "bd07c6957afd1119": "Nie udało się wczytać pracy podagenta.",
   "8deda35b623b297e": "Tylko do odczytu. Te subagenty nie mogą odbierać wiadomości.",
   "660d4592c4e9501d": "Dostawca nie ma zapisu, które subagenty uruchomiło to wywołanie.",

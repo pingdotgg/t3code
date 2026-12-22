@@ -1,4 +1,9 @@
-import { EnvironmentId, SOURCE_CONTROL_MEDIA_ASSET, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  FREE_MEDIA_REPOSITORY,
+  SOURCE_CONTROL_MEDIA_ASSET,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
@@ -102,8 +107,12 @@ describe("resolveMessageMedia", () => {
         _tag: SOURCE_CONTROL_MEDIA_ASSET,
         cwd: baseContext.workspaceRoot,
         url: ghAsset,
+        repository: FREE_MEDIA_REPOSITORY,
       },
     });
+    // The images of an opened file are not limited to what costs no API request.
+    const inFile = resolveMessageMedia(ghAsset, "", { ...baseContext, directory: "/repo/docs" });
+    expect(inFile.kind === "direct-image" && inFile.forgeResource).not.toHaveProperty("repository");
   });
 
   it("resolves inline data:image raster and SVG URIs while blocking non-media data URIs", () => {

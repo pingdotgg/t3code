@@ -30,6 +30,8 @@ export interface SourceControlMediaRequest {
   readonly headers: Readonly<Record<string, string>>;
   /** `owner/name` of the change request the media is in, else of the checkout it was shown in. */
   readonly repository?: string;
+  /** Answer with what comes without an API request, even if that is not the media. */
+  readonly free?: boolean;
 }
 
 /** The server side of a definition's `credentials.appSignIn`. */

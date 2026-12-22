@@ -2,6 +2,7 @@ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-im
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { FREE_MEDIA_REPOSITORY } from "@t3tools/contracts";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -137,7 +138,12 @@ export function resolveMessageMedia(
     }
     const forgeLocation =
       context.workspaceRoot !== null
-        ? { environmentId: context.environmentId, cwd: context.workspaceRoot }
+        ? {
+            environmentId: context.environmentId,
+            cwd: context.workspaceRoot,
+            // A file was opened with a tap. In a chat, what costs an API request waits for one.
+            ...(context.directory ? {} : { repository: FREE_MEDIA_REPOSITORY }),
+          }
         : null;
     const forge = forgeMediaSource(uri, forgeLocation);
     return {
