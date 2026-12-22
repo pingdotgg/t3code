@@ -172,6 +172,7 @@ import {
   detectPastedSecrets,
   lonePastedSecret,
   pastedSecretReferenceFiles,
+  pastedSecretReferenceInsertion,
   pastedSecretsInEdit,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
@@ -895,8 +896,7 @@ export const Composer = memo(function Composer(props: {
           if (latestDraftKey.current !== key) return;
           const current = draftRef.current;
           const position = current === captured ? at : current.length;
-          const before = current[position - 1];
-          const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${reference} `;
+          const text = pastedSecretReferenceInsertion(current, position, [reference]);
           latestReplaceDraft.current(
             current.slice(0, position) + text + current.slice(position),
             position + text.length,
@@ -946,8 +946,7 @@ export const Composer = memo(function Composer(props: {
         if (references.length === 0 || latestDraftKey.current !== key) return;
         const current = draftRef.current;
         const position = current === removed ? caret : current.length;
-        const before = current[position - 1];
-        const text = `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `;
+        const text = pastedSecretReferenceInsertion(current, position, references);
         latestReplaceDraft.current(
           current.slice(0, position) + text + current.slice(position),
           position + text.length,
@@ -1670,11 +1669,10 @@ export const Composer = memo(function Composer(props: {
       if (references.length === 0 || latestDraftKey.current !== draftKey) return;
       const current = draftRef.current;
       const range = selection.current ?? { start: current.length, end: current.length };
-      const before = current[range.start - 1];
       const insertion = replaceTextSelection({
         value: current,
         selection: range,
-        text: `${before !== undefined && !/\s/u.test(before) ? " " : ""}${references.join(" ")} `,
+        text: pastedSecretReferenceInsertion(current, range.start, references),
       });
       latestReplaceDraft.current(insertion.value, insertion.cursor);
     };

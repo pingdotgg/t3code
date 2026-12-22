@@ -3,6 +3,7 @@ import {
   lonePastedSecret,
   pastedSecretReference,
   pastedSecretReferenceFiles,
+  pastedSecretReferenceInsertion,
   pastedSecretsInEdit,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
@@ -79,9 +80,11 @@ export function useSecurePastedKeys(input: {
     });
     if (operation.signal.aborted) return false;
     if (references.length > 0) {
-      const before = target.text[target.start - 1];
-      const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
-      insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, target);
+      insertComposerDraftText(
+        draftKey,
+        pastedSecretReferenceInsertion(target.text, target.start, references),
+        target,
+      );
     }
     if (failed) {
       Dialog.alert(

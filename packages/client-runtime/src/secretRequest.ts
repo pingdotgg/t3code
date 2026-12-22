@@ -526,6 +526,17 @@ export type PastedSecretSource =
 export const pastedSecretReference = (name: string, file: string) =>
   `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
 
+/** Saved-key references as inserted at `at` in a draft: apart from the word before, then a space. */
+export function pastedSecretReferenceInsertion(
+  draft: string,
+  at: number,
+  references: readonly string[],
+) {
+  const before = draft[at - 1];
+  const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
+  return `${prefix}${references.join(" ")} `;
+}
+
 const PASTED_SECRET_REFERENCE_FILE =
   /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32})`; read it inside commands and never print it\)/g;
 

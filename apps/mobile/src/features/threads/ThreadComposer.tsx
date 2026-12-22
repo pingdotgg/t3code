@@ -93,7 +93,10 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
-import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import {
+  pastedSecretReferenceFiles,
+  pastedSecretReferenceInsertion,
+} from "@t3tools/client-runtime/secret-request";
 import {
   ComposerAttachmentStrip,
   ComposerAttachmentThumbnail,
@@ -499,9 +502,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const insertSecretReference = (reference: string) => {
     const target = addingSecret?.target;
     if (!target) return;
-    const before = target.text[target.start - 1];
-    const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
-    insertComposerDraftText(composerDraftKey, `${prefix}${reference} `, target);
+    insertComposerDraftText(
+      composerDraftKey,
+      pastedSecretReferenceInsertion(target.text, target.start, [reference]),
+      target,
+    );
   };
   const composerMenu = useComposerCommandMenu({
     projects,
