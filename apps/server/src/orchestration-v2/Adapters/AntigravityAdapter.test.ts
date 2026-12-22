@@ -3923,6 +3923,86 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
       assert.deepEqual(ops, [...expectedOps]);
     }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect("canonicalizes runtime-slot image and message paths at ACP ingress", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-agy-slot-ingress-",
+      });
+      const slotId = "44444444-4444-4444-8444-444444444444";
+      const slotImage = path.join(
+        profileDirectory,
+        "runtime-slots",
+        slotId,
+        "brain",
+        "c1",
+        "shot.png",
+      );
+      const canonicalImage = path.join(
+        profileDirectory,
+        "antigravity-acp",
+        "brain",
+        "c1",
+        "shot.png",
+      );
+      const splitIndex = slotImage.indexOf(slotId) + 10;
+      const agy = yield* openAgyHarness({
+        profileDirectory,
+        runtime: {
+          onPrompt: Effect.fn("slotIngress.onPrompt")(function* (_p, _o, ctrl) {
+            const emitNorm = (update: EffectAcpSchema.SessionUpdate) =>
+              ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update }).update,
+              );
+            yield* emitNorm({
+              sessionUpdate: "tool_call",
+              toolCallId: "call_img",
+              kind: "read",
+              title: `Read ${slotImage}`,
+              status: "in_progress",
+              locations: [{ path: slotImage }],
+              rawInput: { Path: slotImage },
+            });
+            yield* emitNorm({
+              sessionUpdate: "tool_call_update",
+              toolCallId: "call_img",
+              status: "completed",
+              rawOutput: { imagePath: slotImage },
+            });
+            yield* emitNorm({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "msg-1",
+              content: { type: "text", text: `![shot](${slotImage.slice(0, splitIndex)}` },
+            });
+            yield* emitNorm({
+              sessionUpdate: "agent_message_chunk",
+              messageId: "msg-1",
+              content: { type: "text", text: `${slotImage.slice(splitIndex)})` },
+            });
+            yield* emitNorm(AGY_USAGE);
+            return END_TURN;
+          }),
+        },
+      });
+      yield* agy.thread.turn("show shot");
+      const toolItem = agy.harness
+        .turnItems()
+        .findLast((item) => item.nativeItemRef?.nativeId === "call_img");
+      assert.equal(
+        toolItem?.type === "dynamic_tool" ? toolItem.viewedImagePath : undefined,
+        canonicalImage,
+      );
+      const assistantItem = agy.harness
+        .turnItems()
+        .findLast((item) => item.type === "assistant_message");
+      assert.equal(
+        assistantItem?.type === "assistant_message" ? assistantItem.text : undefined,
+        `![shot](${canonicalImage})`,
+      );
+    }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter forwarded child tool calls", () => {

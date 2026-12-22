@@ -47,6 +47,10 @@ import {
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
 import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  createAntigravitySlotPathNormalizer,
+  resolveAntigravityProfileRoots,
+} from "../../provider/acp/AntigravitySessionSlots.ts";
 import { watchAntigravityPromptOutcome } from "../../provider/acp/AntigravityTurnOutcome.ts";
 import {
   antigravityApprovalOptions,
@@ -223,6 +227,15 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const slotNormalizer =
+        profileDirectory === undefined
+          ? undefined
+          : createAntigravitySlotPathNormalizer(
+              yield* resolveAntigravityProfileRoots(profileDirectory).pipe(
+                Effect.provideService(Path.Path, options.path),
+              ),
+            );
+      const slotUpdates = slotNormalizer?.createSessionUpdateRewriter();
       const prompt: typeof runtime.prompt = (...args) =>
         runtime.prompt(...args).pipe(
           Effect.catchTags({
@@ -231,6 +244,7 @@ export function makeAntigravityAcpAdapterFlavor(
                 Effect.provideService(FileSystem.FileSystem, options.fileSystem),
               ),
           }),
+          Effect.ensuring(flushHeldChunk().pipe(Effect.ignore)),
         );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
@@ -242,6 +256,15 @@ export function makeAntigravityAcpAdapterFlavor(
       let startupDone = false;
       let cancels = 0;
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+      const flushHeldChunk = () =>
+        updates.withPermit(
+          Effect.suspend(() => {
+            const pending = slotUpdates?.flush();
+            return pending === undefined || projectUpdate === undefined
+              ? Effect.void
+              : projectUpdate(pending);
+          }),
+        );
       return {
         ...runtime,
         handleReadTextFile: (handler) =>
@@ -256,19 +279,56 @@ export function makeAntigravityAcpAdapterFlavor(
                 ) {
                   return Effect.void;
                 }
+                const emit = projectUpdate;
                 return updates
                   .withPermit(
-                    projectUpdate({
-                      sessionId: served.sessionId,
-                      update: {
-                        sessionUpdate: "tool_call_update",
-                        toolCallId: served.toolCallId,
-                        status: "completed",
-                      },
+                    Effect.gen(function* () {
+                      const pending = slotUpdates?.flush();
+                      if (pending !== undefined) yield* emit(pending);
+                      yield* emit({
+                        sessionId: served.sessionId,
+                        update: {
+                          sessionUpdate: "tool_call_update",
+                          toolCallId: served.toolCallId,
+                          status: "completed",
+                        },
+                      });
                     }),
                   )
                   .pipe(Effect.ignore);
               }),
+            ),
+          ),
+        handleRequestPermission: (handler) =>
+          runtime.handleRequestPermission((request, context) =>
+            flushHeldChunk().pipe(
+              Effect.ignore,
+              Effect.andThen(
+                handler(
+                  slotNormalizer === undefined
+                    ? request
+                    : {
+                        ...request,
+                        toolCall: slotNormalizer.rewriteValue(request.toolCall),
+                        ...(request.subject === undefined
+                          ? {}
+                          : { subject: slotNormalizer.rewriteValue(request.subject) }),
+                      },
+                  context,
+                ),
+              ),
+            ),
+          ),
+        handleElicitation: (handler) =>
+          runtime.handleElicitation((request, context) =>
+            flushHeldChunk().pipe(
+              Effect.ignore,
+              Effect.andThen(
+                handler(
+                  slotNormalizer === undefined ? request : slotNormalizer.rewriteValue(request),
+                  context,
+                ),
+              ),
             ),
           ),
         prompt: Effect.fn("AntigravityAdapter.prompt")(function* (
@@ -351,11 +411,26 @@ export function makeAntigravityAcpAdapterFlavor(
             const update = plans(repaired);
             return started.pipe(
               Effect.andThen(
-                update === undefined ? Effect.void : updates.withPermit(handler(update)),
+                update === undefined
+                  ? Effect.void
+                  : updates.withPermit(
+                      Effect.gen(function* () {
+                        const next =
+                          slotUpdates === undefined ? [update] : slotUpdates.transform(update);
+                        for (const item of next) yield* handler(item);
+                      }),
+                    ),
               ),
             );
           });
         },
+        loadSession: (sessionId, loadOptions) =>
+          runtime
+            .loadSession(sessionId, loadOptions)
+            .pipe(Effect.ensuring(flushHeldChunk().pipe(Effect.ignore))),
+        drainEvents: Effect.suspend(() =>
+          runtime.drainEvents.pipe(Effect.andThen(flushHeldChunk().pipe(Effect.ignore))),
+        ),
         start: Effect.fn("AntigravityAdapter.start")(
           function* () {
             const { resumeSessionId } = input;
@@ -378,7 +453,9 @@ export function makeAntigravityAcpAdapterFlavor(
                 errorMessage: "The Antigravity session belongs to another workspace.",
               });
             }
-            return yield* runtime.start();
+            return yield* runtime
+              .start()
+              .pipe(Effect.ensuring(flushHeldChunk().pipe(Effect.ignore)));
           },
           Effect.tap(
             (started) =>
