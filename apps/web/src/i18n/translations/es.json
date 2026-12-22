@@ -12876,7 +12876,15 @@
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
-  "5bcb1854d06fdb27": [["hidden"], " ocultos"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ocultos"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Cualquiera",
   "2b234896c0ffea22": [
     [
@@ -13897,7 +13905,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ archivos"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ archivos"],
+        "other": [["count"], "+ archivos"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["visto en ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcas se guardan aquí, no en el host",
