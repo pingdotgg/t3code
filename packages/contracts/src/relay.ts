@@ -1070,8 +1070,33 @@ const RelayHealthGroup = HttpApiGroup.make("health")
   )
   .annotate(OpenApi.Description, "Service health and readiness.");
 
+/**
+ * The relay's signed mint key manifests (`t3-relay-key-manifest+jwt`), oldest generation first.
+ * Each is signed by a key of the generation before it; environments advance through them from the
+ * key they pinned at link time, and keys a manifest omits are retired. Environments skip entries
+ * that are not compact JWS strings, so later formats can be added beside them.
+ */
+export const RelayCloudMintKeysResponse = Schema.Struct({
+  manifests: Schema.Array(TrimmedNonEmptyString),
+});
+export type RelayCloudMintKeysResponse = typeof RelayCloudMintKeysResponse.Type;
+
+/**
+ * `after` is the generation the environment already holds. The relay may then omit manifests of
+ * that generation and older, but must keep every later one so any environment can catch up.
+ */
+export const RelayCloudMintKeysQuery = Schema.Struct({
+  after: Schema.optionalKey(Schema.String),
+});
+
+export const RELAY_CLOUD_MINT_KEYS_PATH = "/v1/cloud-mint-keys";
+
 const RelayMetadataGroup = HttpApiGroup.make("metadata")
   .add(
+    HttpApiEndpoint.get("cloudMintKeys", RELAY_CLOUD_MINT_KEYS_PATH, {
+      query: RelayCloudMintKeysQuery,
+      success: RelayCloudMintKeysResponse,
+    }).annotate(OpenApi.Summary, "List signed cloud mint key manifests"),
     HttpApiEndpoint.get("authorizationServer", "/.well-known/oauth-authorization-server", {
       success: RelayAuthorizationServerMetadata,
     }).annotate(OpenApi.Summary, "Read OAuth authorization-server metadata"),
