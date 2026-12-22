@@ -38,6 +38,8 @@ it.each([
   ["az repos pr update --id 19 --status completed", [19]],
   ["gh pr merge --squash", "any"],
   ['zsh -lc "gh pr merge --squash " >merge.log && echo " 42 "', "any"],
+  [`true;# don't wait\ngh pr merge --subject "it's done" 42`, [42]],
+  [`cat > b.md <<'EOF'\nit's done\nEOF\ngh pr merge --body-file b.md --subject 'Fix x' 19`, [19]],
   [`/bin/zsh -lc "gh pr merge --squash --body \\"Closes #19 because it's done\\""`, "any"],
   [`/bin/bash -lc "gh pr merge --squash --body \\"Closes #19 it's done"'!"'`, "any"],
   [`/bin/bash -lc "gh pr merge --body \\"Fix for \\"19 42"`, [42]],
