@@ -43,7 +43,7 @@ const COMMIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`; Bitbucket spells it `/pull-requests/` and its code tab `diff`.
 function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
-  const tab = /\/(?:pulls?|pull-requests|-\/merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(
+  const tab = /\/(?:pulls?|pull-requests|merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(
     pathname,
   );
   const rest = tab?.[2] ?? "";
@@ -129,11 +129,11 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   }
   const fallback = pullRequestPathTab(parsed.pathname) ?? azureDevOpsQueryTab(parsed);
   const anchor = pullRequestUrlHash(url);
-  const isGitLabMergeRequest = /\/-\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
+  const isGitLabMergeRequest = /\/merge_requests\/\d+(?:\/|$)/i.test(parsed.pathname);
   const gitLab = isGitLabMergeRequest
     ? gitLabDiffAnchor(
         anchor,
-        /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
+        /\/merge_requests\/\d+\/diffs\/?$/i.test(parsed.pathname)
           ? parsed.searchParams.get("file")
           : null,
       )
@@ -230,7 +230,7 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
   if (!url) return null;
   try {
     const { pathname, searchParams } = new URL(url);
-    const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
+    const commit = /\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
       : /\/(?:(?:pulls?|pull-requests)\/\d+\/commits|pull\/\d+\/changes)\/([a-f0-9]+)\/?$/i.exec(
           pathname,

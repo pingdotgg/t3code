@@ -17,11 +17,14 @@ import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
+// GitLab 12.5 serves merge requests without `/-/`. Without it, an API route or a file below
+// `merge_requests/` would read as one too, so names GitLab reserves are not part of a project path.
 const CHANGE_REQUEST_REFERENCE =
-  /^https?:\/\/[^/?#\s]+\/(?!groups\/)[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
+  /^https?:\/\/[^/?#\s]+\/(?!(?:api|groups)\/)[^/?#\s]+(?:\/(?!(?:-|blame|blob|edit|raw|tree)\/)[^/?#\s]+)+(?:\/-)?\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
 
 // Self-managed GitLab runs on any hostname and nests projects in groups.
-const CHANGE_REQUEST_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/merge_requests\/(\d+)(?:\/|$)/u;
+const CHANGE_REQUEST_PATH =
+  /^\/(?!(?:api|groups)\/)([^/]+(?:\/(?!(?:-|blame|blob|edit|raw|tree)\/)[^/]+)+)(?:\/-)?\/merge_requests\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/commit\/([0-9a-f]+)\/?$/iu;
 // An incident is an issue that GitLab also serves at `/-/issues/incident/<iid>`. No project is
 // below `/groups/`: a work item there is the group's own, such as an epic.
