@@ -248,6 +248,7 @@ describe("createDiskCleanupCommand", () => {
       const { launches, start } = yield* setup({
         settings: {
           defaultRuntimeMode: "approval-required",
+          defaultModelSelection: { instanceId: claude, model: "model" },
           projectSettingsOverrides: {
             [v2Project.id]: {
               defaultRuntimeMode: "full-access",
@@ -259,7 +260,7 @@ describe("createDiskCleanupCommand", () => {
       yield* start;
       const expected = {
         runtimeMode: "approval-required",
-        modelSelection: { instanceId: codex, model: "model" },
+        modelSelection: { instanceId: claude, model: "model" },
       };
       expect(launches[0]).toMatchObject(expected);
       expect(launches[0]!.bootstrap!.createThread).toMatchObject(expected);
