@@ -615,6 +615,32 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
       (projection) => projection.turnItems,
     );
     const before = yield* read;
+    const side = ThreadId.make("thread:compacted-side");
+    yield* ingest([
+      threadCreatedEvent(
+        "event:compacted-side",
+        makeFixtureThread(side, now, {
+          lineage: {
+            parentThreadId: threadId,
+            rootThreadId: threadId,
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        }),
+      ),
+      ...items.map((item) =>
+        turnItemUpdatedEvent(`event:side:${item.id}`, {
+          ...item,
+          id: TurnItemId.make(`side:${item.id}`),
+          threadId: side,
+        }),
+      ),
+    ]);
+    const sideRead = Effect.map(
+      projections.getThreadProjection(side),
+      (projection) => projection.turnItems,
+    );
+    const sideBefore = yield* sideRead;
     const handoff = (item: OrchestrationV2TurnItem) => historicalMessage(limitCommandOutput(item));
 
     yield* TestClock.adjust("47 hours");
@@ -623,6 +649,7 @@ it.effect("output from before a compaction shrinks two days later, once", () =>
     assert.equal((yield* pruneSteps).expiredOutputCount, 2);
     const [command, tool, ...rest] = yield* read;
     assert.deepEqual(rest, before.slice(2));
+    assert.deepEqual(yield* sideRead, sideBefore);
     // Another provider gets the same text, and the red mark outlives the output it was read from.
     assert.deepEqual(handoff(command!), handoff(before[0]!));
     assert.deepInclude(command, { outputIndicatesFailure: true });

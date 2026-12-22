@@ -177,21 +177,26 @@ const make = Effect.gen(function* () {
     });
     const events = yield* maintenance.pruneEventStore(betweenPages);
     const { databaseBytes, reclaimableBytes } = yield* readPages;
-    const { deleteOldToolCalls } = yield* settings.getSettings;
-    const steps =
-      deleteOldToolCalls && databaseBytes - reclaimableBytes >= MIN_BYTES_TO_PRUNE_STEPS
-        ? yield* maintenance.pruneSteps({ betweenPages }).pipe(
-            // A pass can take hours at this pace, so turning the setting off ends it.
-            Effect.raceFirst(
-              settings.streamChanges.pipe(
-                Stream.filter((next) => !next.deleteOldToolCalls),
-                Stream.concat(Stream.never),
-                Stream.runHead,
-                Effect.as(NO_STEPS_PRUNED),
-              ),
+    const steps = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // Subscribed before the read, so a change between the two is not missed.
+        const changes = yield* settings.subscribeChanges;
+        const { deleteOldToolCalls } = yield* settings.getSettings;
+        if (!deleteOldToolCalls || databaseBytes - reclaimableBytes < MIN_BYTES_TO_PRUNE_STEPS)
+          return NO_STEPS_PRUNED;
+        // A pass can take hours at this pace, so turning the setting off ends it.
+        return yield* maintenance.pruneSteps({ betweenPages }).pipe(
+          Effect.raceFirst(
+            changes.pipe(
+              Stream.filter((next) => !next.deleteOldToolCalls),
+              Stream.concat(Stream.never),
+              Stream.runHead,
+              Effect.as(NO_STEPS_PRUNED),
             ),
-          )
-        : NO_STEPS_PRUNED;
+          ),
+        );
+      }),
+    );
     const result = { ...events, ...steps };
     const completedAt = yield* Clock.currentTimeMillis;
     yield* fs.writeFileString(compactedAtPath, String(completedAt)).pipe(Effect.ignore);

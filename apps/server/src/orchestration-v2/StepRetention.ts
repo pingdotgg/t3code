@@ -58,8 +58,17 @@ export const shownThreads = (sql: SqlClient.SqlClient) => sql`shown(thread_id) A
  */
 export const makeStepRetention = (sql: SqlClient.SqlClient) => {
   const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
+  // Both rules check this again in their write, since a pass runs for hours beside new forks.
+  const protectedThread = sql`(
+    -- Restoring files checks a side chat's steps to learn whether it touched them.
+    json_extract(thread.payload_json, '$.lineage.sideChat') IS 1
+    OR thread.thread_id IN (
+      WITH RECURSIVE ${shownThreads(sql)}
+      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
+    )
+  )`;
   // A provider's own subagent works in turns without a run.
-  const inUse = sql`(
+  const working = sql`(
     EXISTS (
       SELECT 1 FROM orchestration_v2_projection_runs AS run
       WHERE run.thread_id = thread.thread_id
@@ -70,10 +79,6 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         INDEXED BY orchestration_v2_projection_nodes_live_idx
       WHERE root.thread_id = thread.thread_id AND root.kind = 'root_turn' AND root.run_id IS NULL
         AND root.status IN ('pending', 'starting', 'running', 'waiting')
-    )
-    OR thread.thread_id IN (
-      WITH RECURSIVE ${shownThreads(sql)}
-      SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
     )
   )`;
 
@@ -98,14 +103,12 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
       }>`
         SELECT thread.rowid AS row_id, thread.thread_id, thread.updated_at,
           thread.deleted_at IS NULL
-            -- Restoring files checks a side chat's steps to learn whether it touched them.
-            AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
             AND thread.updated_at <= CASE
               WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                 OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
               THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
             END
-            AND NOT ${inUse} AS idle
+            AND NOT ${protectedThread} AND NOT ${working} AS idle
         FROM orchestration_v2_projection_threads AS thread
         WHERE thread.rowid > ${cursor}
         ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}
@@ -129,7 +132,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
                     SELECT 1 FROM orchestration_v2_projection_threads AS thread
                     WHERE thread.thread_id = ${thread.thread_id}
                       AND thread.updated_at = ${thread.updated_at}
-                      AND NOT ${inUse}
+                      AND NOT ${protectedThread} AND NOT ${working}
                   )
                 RETURNING turn_item_id AS id, node_id
               `;
@@ -171,6 +174,14 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
         SELECT 1 FROM orchestration_v2_projection_runs AS run
         WHERE run.run_id = compaction.run_id AND run.status = 'rolled_back'
       )`;
+    // A scheduled task or another provider compacts only its own conversation.
+    const compactedPast = sql`EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_turn_items AS compaction
+        INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+      WHERE compaction.thread_id = item.thread_id AND ${oldCompaction}
+        AND compaction.provider_thread_id IS item.provider_thread_id
+        AND compaction.ordinal > item.ordinal
+    )`;
     const threads = yield* sql<{
       readonly thread_id: string;
       readonly after: number;
@@ -188,10 +199,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
             WHERE compaction.thread_id = thread.thread_id AND ${oldCompaction}
           ) AS before
         FROM orchestration_v2_projection_threads AS thread
-        WHERE thread.deleted_at IS NULL AND thread.thread_id NOT IN (
-          WITH RECURSIVE ${shownThreads(sql)}
-          SELECT thread_id FROM shown WHERE thread_id IS NOT NULL
-        )
+        WHERE thread.deleted_at IS NULL AND NOT ${protectedThread}
       ) WHERE before > after
     `.pipe(NodeSqliteClient.readOnly);
     let expired = 0;
@@ -220,14 +228,7 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
             AND inline_work_output >= 0
             AND type IN ('command_execution', 'dynamic_tool')
             AND octet_length(payload_json) > ${MIN_EXPIRED_ITEM_BYTES} AND ${unread}
-            -- A scheduled task or another provider compacts only its own conversation.
-            AND EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items AS compaction
-                INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
-              WHERE compaction.thread_id = item.thread_id AND ${oldCompaction}
-                AND compaction.provider_thread_id IS item.provider_thread_id
-                AND compaction.ordinal > item.ordinal
-            )
+            AND ${compactedPast}
           ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
         `.pipe(NodeSqliteClient.readOnly);
         const updates = rows.flatMap((row) => {
@@ -238,9 +239,13 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
           const payload = encodeItem(expireToolItemOutput(item.value));
           return [
             sql`
-            UPDATE orchestration_v2_projection_turn_items SET payload_json = ${payload}
-            WHERE rowid = ${row.row_id} AND thread_id = ${threadId}
-              AND payload_json = ${row.payload_json}
+            UPDATE orchestration_v2_projection_turn_items AS item SET payload_json = ${payload}
+            WHERE item.rowid = ${row.row_id} AND item.thread_id = ${threadId}
+              AND item.payload_json = ${row.payload_json} AND ${compactedPast}
+              AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                WHERE thread.thread_id = item.thread_id AND NOT ${protectedThread}
+              )
           `,
           ];
         });
