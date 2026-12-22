@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import { acquireLiveSshAskpass, buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
@@ -250,9 +250,26 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
+  const liveAskpassSession =
+    input.liveAskpass === undefined
+      ? null
+      : yield* acquireLiveSshAskpass(input.liveAskpass).pipe(
+          Effect.provideService(Scope.Scope, commandScope),
+          Effect.mapError(
+            (cause) =>
+              new SshCommandError({
+                command: ["ssh"],
+                exitCode: null,
+                stderr: "",
+                message: "Failed to prepare SSH authentication helpers.",
+                cause,
+              }),
+          ),
+        );
   const environment = yield* buildSshChildEnvironment({
     ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
     ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(liveAskpassSession === null ? {} : { liveAskpassEnv: liveAskpassSession.env }),
   }).pipe(
     Effect.mapError(
       (cause) =>

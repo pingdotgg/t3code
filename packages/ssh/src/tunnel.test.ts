@@ -106,6 +106,60 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
   return command._tag === "StandardCommand" ? command.args.map(String) : [];
 }
 
+function commandEnvString(command: ChildProcess.Command, key: string): string | undefined {
+  if (command._tag !== "StandardCommand") {
+    return undefined;
+  }
+  const value = command.options.env?.[key];
+  return typeof value === "string" ? value : undefined;
+}
+
+const postLiveAskpass = (
+  command: ChildProcess.Command,
+  prompt: string,
+  promptMode = "",
+): Effect.Effect<{ readonly status: number; readonly secret: string | null }> =>
+  Effect.callback((resume) => {
+    const url = commandEnvString(command, "T3_SSH_ASKPASS_URL");
+    const token = commandEnvString(command, "T3_SSH_ASKPASS_TOKEN");
+    if (!url || !token) {
+      resume(Effect.succeed({ status: 0, secret: null }));
+      return;
+    }
+    const payload = JSON.stringify({ prompt, promptMode });
+    const parsed = new URL(url);
+    const req = NodeHttp.request(
+      {
+        hostname: parsed.hostname,
+        port: parsed.port,
+        path: parsed.pathname,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": Buffer.byteLength(payload),
+          authorization: `Bearer ${token}`,
+        },
+      },
+      (res) => {
+        const chunks: Array<Buffer> = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          let secret: string | null = null;
+          if (res.statusCode === 200) {
+            secret = (JSON.parse(raw) as { readonly secret: string }).secret;
+          }
+          resume(Effect.succeed({ status: res.statusCode ?? 0, secret }));
+        });
+      },
+    );
+    req.on("error", (error) => resume(Effect.die(error)));
+    req.end(payload);
+    return Effect.sync(() => {
+      req.destroy();
+    });
+  });
+
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
 // The launch's POSIX bootstrap without the account login shell around it, so the
@@ -792,31 +846,36 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect.each([
+  it.live.each([
     {
       name: "does not ask for a password when the host key cannot be verified",
       stderr: "Host key verification failed.\r\n",
+      askpassPrompt: "Are you sure you want to continue connecting (yes/no/[fingerprint])? ",
+      askpassMode: "confirm",
       expectedPromptAttempts: [],
     },
     {
-      name: "asks for a password when the server rejects every key",
+      name: "asks for a password via live askpass when the server rejects every key",
       stderr: "julius@devbox: Permission denied (publickey,password).\r\n",
+      askpassPrompt: "julius@devbox's password: ",
+      askpassMode: "",
       expectedPromptAttempts: [1],
     },
-  ])("$name", ({ stderr, expectedPromptAttempts }) =>
+  ])("$name", ({ stderr, askpassPrompt, askpassMode, expectedPromptAttempts }) =>
     Effect.gen(function* () {
       const promptAttempts: Array<number> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.succeed(
-          commandArgs(command).includes("-G")
-            ? makeSuccessfulProcess("")
-            : {
-                ...makeSuccessfulProcess(""),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-                stderr: Stream.make(new TextEncoder().encode(stderr)),
-              },
-        ),
-      );
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (commandArgs(command).includes("-G")) {
+          return Effect.succeed(makeSuccessfulProcess(""));
+        }
+        return postLiveAskpass(command, askpassPrompt, askpassMode).pipe(
+          Effect.map(() => ({
+            ...makeSuccessfulProcess(""),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+            stderr: Stream.make(new TextEncoder().encode(stderr)),
+          })),
+        );
+      });
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1853,5 +1912,493 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("remote stop sc
       ).pipe(Effect.provide(layer));
       assert.isFalse(yield* fs.exists(`${stateDir}/pid`), "the stopped server is still on record");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
+describe("live askpass tunnel integration", () => {
+  it.live("caches passphrases strictly per (target, prompt) and never caches or replays PINs", () =>
+    Effect.gen(function* () {
+      const passphrasePrompt = "Enter passphrase for key '/home/julius/.ssh/id_ed25519_sk': ";
+      const pinPrompt = "Enter PIN for ED25519-SK key /home/julius/.ssh/id_ed25519_sk: ";
+      const receivedByStage: Array<{
+        readonly stage: string;
+        readonly pass: string | null;
+        readonly pin: string | null;
+      }> = [];
+      const prompted: Array<{ readonly prompt: string; readonly cacheable: boolean | undefined }> =
+        [];
+      let pinCount = 0;
+
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(makeSuccessfulProcess(""));
+        }
+        if (args.includes("-N")) {
+          return Effect.gen(function* () {
+            const passRes = yield* postLiveAskpass(command, passphrasePrompt);
+            const pinRes = yield* postLiveAskpass(command, pinPrompt);
+            receivedByStage.push({ stage: "tunnel", pass: passRes.secret, pin: pinRes.secret });
+            return makeRunningProcess(() => undefined);
+          });
+        }
+        if (args.includes("-c")) {
+          return Effect.gen(function* () {
+            const passRes = yield* postLiveAskpass(command, passphrasePrompt);
+            const pinRes = yield* postLiveAskpass(command, pinPrompt);
+            receivedByStage.push({ stage: "launch", pass: passRes.secret, pin: pinRes.secret });
+            return makeSuccessfulProcess('{"remotePort":3773}\n');
+          });
+        }
+        return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
+      });
+
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        Layer.succeed(
+          SshAuth.SshPasswordPrompt,
+          SshAuth.SshPasswordPrompt.of({
+            isAvailable: true,
+            request: (request) =>
+              Effect.sync(() => {
+                prompted.push({ prompt: request.prompt, cacheable: request.cacheable });
+                if (request.prompt.includes("PIN")) {
+                  pinCount += 1;
+                  return `pin-${pinCount}`;
+                }
+                return "sk-passphrase";
+              }),
+          }),
+        ),
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: "julius",
+          port: null,
+        });
+      }).pipe(Effect.provide(layer), Effect.scoped);
+
+      assert.deepEqual(receivedByStage, [
+        { stage: "launch", pass: "sk-passphrase", pin: "pin-1" },
+        { stage: "tunnel", pass: "sk-passphrase", pin: "pin-2" },
+      ]);
+      assert.deepEqual(prompted, [
+        { prompt: passphrasePrompt, cacheable: true },
+        { prompt: pinPrompt, cacheable: false },
+        { prompt: pinPrompt, cacheable: false },
+      ]);
+    }),
+  );
+
+  it.live(
+    "evicts a stale cached passphrase on SshAuthFailure and retries once without looping",
+    () =>
+      Effect.gen(function* () {
+        const passphrasePrompt = "Enter passphrase for key '/home/julius/.ssh/id_ed25519': ";
+        const prompted: Array<string> = [];
+        let pairingSpawns = 0;
+        let acceptedPassphrase = "old-pass";
+
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(makeSuccessfulProcess(""));
+          }
+          if (args.includes("-N")) {
+            return Effect.succeed(makeRunningProcess(() => undefined));
+          }
+          if (args.includes("-c") && args.join(" ").includes("exec sh -s --")) {
+            return Effect.gen(function* () {
+              const res = yield* postLiveAskpass(command, passphrasePrompt);
+              assert.equal(res.secret, "old-pass");
+              // Rotate password after initial launch so pairing encounters stale cache.
+              acceptedPassphrase = "new-pass";
+              return makeSuccessfulProcess('{"remotePort":3773}\n');
+            });
+          }
+          if (args.includes("-c")) {
+            pairingSpawns += 1;
+            return Effect.gen(function* () {
+              const res = yield* postLiveAskpass(command, passphrasePrompt);
+              if (res.secret !== acceptedPassphrase) {
+                return {
+                  ...makeSuccessfulProcess(""),
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+                  stderr: Stream.make(
+                    new TextEncoder().encode("Permission denied (publickey,password).\n"),
+                  ),
+                };
+              }
+              return makeSuccessfulProcess('{"credential":"pair-token"}\n');
+            });
+          }
+          return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
+        });
+
+        let promptIndex = 0;
+        const answers = ["old-pass", "new-pass"];
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: (request) =>
+                Effect.sync(() => {
+                  prompted.push(request.prompt);
+                  return answers[promptIndex++] ?? null;
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const bootstrap = yield* manager.ensureEnvironment(
+            { alias: "devbox", hostname: "devbox", username: "julius", port: null },
+            { issuePairingToken: true },
+          );
+          assert.equal(bootstrap.pairingToken, "pair-token");
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        assert.equal(pairingSpawns, 2);
+        assert.deepEqual(prompted, [passphrasePrompt, passphrasePrompt]);
+      }),
+  );
+
+  it.live("does not auto-retry failed fresh PIN prompts or pubkey-only failures", () =>
+    Effect.gen(function* () {
+      for (const mode of ["fresh-pin", "pubkey-only"] as const) {
+        let launchSpawns = 0;
+        let promptCount = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(makeSuccessfulProcess(""));
+          }
+          launchSpawns += 1;
+          return Effect.gen(function* () {
+            if (mode === "fresh-pin") {
+              yield* postLiveAskpass(command, "Enter PIN for ED25519-SK key /id_sk: ");
+            }
+            return {
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(new TextEncoder().encode("Permission denied (publickey).\n")),
+            };
+          });
+        });
+
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, testHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: () =>
+                Effect.sync(() => {
+                  promptCount += 1;
+                  return "wrong-pin";
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          return yield* Effect.result(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "julius",
+              port: null,
+            }),
+          );
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        assert.isTrue(Result.isFailure(result), mode);
+        if (Result.isFailure(result)) {
+          assert.instanceOf(result.failure, SshCommandError);
+        }
+        assert.equal(launchSpawns, 1, mode);
+        assert.equal(promptCount, mode === "fresh-pin" ? 1 : 0, mode);
+      }
+    }),
+  );
+
+  it.live(
+    "runs readRemoteServerLogTail non-interactively with BatchMode=yes on tunnel failure",
+    () =>
+      Effect.gen(function* () {
+        const logTailSpawns: Array<{
+          readonly args: ReadonlyArray<string>;
+          readonly hasAskpassUrl: boolean;
+        }> = [];
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(makeSuccessfulProcess(""));
+          }
+          if (args.includes("-N")) {
+            return Effect.succeed({
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(new TextEncoder().encode("Connection closed by remote host\n")),
+            });
+          }
+          if (args.includes("-c")) {
+            return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+          }
+          // readRemoteServerLogTail runs `sh -s`
+          logTailSpawns.push({
+            args,
+            hasAskpassUrl: Boolean(commandEnvString(command, "T3_SSH_ASKPASS_URL")),
+          });
+          return Effect.succeed(makeSuccessfulProcess("server log line\n"));
+        });
+
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: () => Effect.succeed("unused"),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          return yield* Effect.result(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "julius",
+              port: null,
+            }),
+          );
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        assert.isTrue(Result.isFailure(result));
+        assert.equal(logTailSpawns.length, 1);
+        assert.include(logTailSpawns[0]!.args, "BatchMode=yes");
+        assert.equal(logTailSpawns[0]!.hasAskpassUrl, false);
+      }),
+  );
+
+  it.live(
+    "interrupting tunnel startup closes live askpass and interrupts active notice prompt",
+    () =>
+      Effect.gen(function* () {
+        const noticeStarted = yield* Deferred.make<void>();
+        const noticeInterrupted = yield* Deferred.make<void>();
+        let askpassUrl: string | undefined;
+
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(makeSuccessfulProcess(""));
+          }
+          if (args.includes("-c")) {
+            return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+          }
+          if (args.includes("-N")) {
+            askpassUrl = commandEnvString(command, "T3_SSH_ASKPASS_URL");
+            const token = commandEnvString(command, "T3_SSH_ASKPASS_TOKEN");
+            // Simulate ssh holding an open touch-notice request while waiting for user presence.
+            if (askpassUrl && token) {
+              const payload = JSON.stringify({
+                prompt: "Confirm user presence for key ED25519-SK SHA256:abc",
+                promptMode: "none",
+              });
+              const parsed = new URL(askpassUrl);
+              const req = NodeHttp.request({
+                hostname: parsed.hostname,
+                port: parsed.port,
+                path: parsed.pathname,
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "content-length": Buffer.byteLength(payload),
+                  authorization: `Bearer ${token}`,
+                },
+              });
+              req.on("error", () => undefined);
+              req.end(payload);
+            }
+            return Effect.succeed(makeRunningProcess(() => undefined));
+          }
+          return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
+        });
+
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(HttpClient.HttpClient, hangingHttpClient),
+          Layer.succeed(
+            NetService.NetService,
+            NetService.NetService.of({
+              ...testNetService,
+              hasListenerOnHost: () => Effect.succeed(false),
+            }),
+          ),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: () =>
+                Deferred.succeed(noticeStarted, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                  Effect.onInterrupt(() =>
+                    Deferred.succeed(noticeInterrupted, undefined).pipe(Effect.asVoid),
+                  ),
+                ),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const fiber = yield* Effect.forkChild(
+            manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "julius",
+              port: null,
+            }),
+          );
+          yield* Deferred.await(noticeStarted);
+          yield* Fiber.interrupt(fiber);
+          yield* Deferred.await(noticeInterrupted);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+
+        assert.ok(askpassUrl);
+      }),
+  );
+
+  it.live(
+    "stopRemoteServer finalizer uses cache-only live askpass when cache is non-empty and BatchMode=yes when empty",
+    () =>
+      Effect.gen(function* () {
+        const passphrasePrompt = "Enter passphrase for key '/home/julius/.ssh/id_ed25519': ";
+
+        for (const withCachedSecret of [true, false] as const) {
+          let stopArgs: ReadonlyArray<string> = [];
+          let stopHasAskpassUrl = false;
+          let stopCachedStatus = 0;
+          let stopCachedSecret: string | null = null;
+          let stopMissStatus = 0;
+          let stopPinStatus = 0;
+          let promptCalls = 0;
+
+          const spawner = ChildProcessSpawner.make((command) => {
+            const args = commandArgs(command);
+            if (args.includes("-G")) {
+              return Effect.succeed(makeSuccessfulProcess(""));
+            }
+            if (args.includes("-N")) {
+              return Effect.succeed(makeRunningProcess(() => undefined));
+            }
+            if (args.includes("-c")) {
+              return Effect.gen(function* () {
+                if (withCachedSecret) {
+                  yield* postLiveAskpass(command, passphrasePrompt);
+                }
+                return makeSuccessfulProcess('{"remotePort":3773}\n');
+              });
+            }
+            // stopRemoteServer in tunnelEntry.scope finalizer
+            stopArgs = args;
+            stopHasAskpassUrl = Boolean(commandEnvString(command, "T3_SSH_ASKPASS_URL"));
+            return Effect.gen(function* () {
+              if (withCachedSecret) {
+                const hit = yield* postLiveAskpass(command, passphrasePrompt);
+                stopCachedStatus = hit.status;
+                stopCachedSecret = hit.secret;
+                const miss = yield* postLiveAskpass(command, "julius@devbox's password: ");
+                stopMissStatus = miss.status;
+                const pin = yield* postLiveAskpass(
+                  command,
+                  "Enter PIN for ED25519-SK key /id_sk: ",
+                );
+                stopPinStatus = pin.status;
+              }
+              return makeSuccessfulProcess('{"stopped":true}\n');
+            });
+          });
+
+          const layer = Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Layer.succeed(HttpClient.HttpClient, testHttpClient),
+            Layer.succeed(NetService.NetService, testNetService),
+            Layer.succeed(
+              SshAuth.SshPasswordPrompt,
+              SshAuth.SshPasswordPrompt.of({
+                isAvailable: true,
+                request: () =>
+                  Effect.sync(() => {
+                    promptCalls += 1;
+                    return "cached-passphrase";
+                  }),
+              }),
+            ),
+            SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+          );
+
+          yield* Effect.gen(function* () {
+            const manager = yield* SshTunnel.SshEnvironmentManager;
+            yield* manager.ensureEnvironment({
+              alias: "devbox",
+              hostname: "devbox",
+              username: "julius",
+              port: null,
+            });
+            yield* manager.closeAllTunnels;
+          }).pipe(Effect.provide(layer), Effect.scoped);
+
+          if (withCachedSecret) {
+            assert.include(stopArgs, "BatchMode=no");
+            assert.equal(stopHasAskpassUrl, true);
+            assert.equal(stopCachedStatus, 200);
+            assert.equal(stopCachedSecret, "cached-passphrase");
+            assert.equal(stopMissStatus, 403);
+            assert.equal(stopPinStatus, 403);
+            assert.equal(promptCalls, 1);
+          } else {
+            assert.include(stopArgs, "BatchMode=yes");
+            assert.equal(stopHasAskpassUrl, false);
+            assert.equal(promptCalls, 0);
+          }
+        }
+      }),
   );
 });
