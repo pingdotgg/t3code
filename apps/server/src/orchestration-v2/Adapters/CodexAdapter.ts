@@ -880,6 +880,15 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+/**
+ * The profile an organization's admin set as the default. Named on the turn, because a thread keeps
+ * the sandbox of its last turn. Never the built-in full access, which no workspace mode may get.
+ */
+function codexManagedDefaultProfile(response: CodexSchema.V2ConfigRequirementsReadResponse) {
+  const profile = response.requirements?.defaultPermissions ?? undefined;
+  return profile === ":danger-full-access" ? undefined : profile;
+}
+
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ) {
@@ -994,6 +1003,8 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2ReasoningSummary;
+    /** A Codex permission profile that replaces the access mode's own sandbox. */
+    readonly permissionProfile?: string | undefined;
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
@@ -1061,7 +1072,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
       // Omitting the reviewer on resume preserves the previous Auto reviewer.
       approvalsReviewer,
       ...(approvalPolicy === undefined ? {} : { approvalPolicy }),
-      ...(sandboxPolicy === undefined ? {} : { sandboxPolicy }),
+      // Codex rejects a turn that carries both.
+      ...(input.permissionProfile !== undefined
+        ? { permissions: input.permissionProfile }
+        : sandboxPolicy === undefined
+          ? {}
+          : { sandboxPolicy }),
       ...(effort === undefined ? {} : { effort }),
       ...(serviceTier === undefined ? {} : { serviceTier }),
       // Codex keeps no per-thread choice for this, so every turn must carry it.
@@ -9189,6 +9205,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             threadId: string,
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
+            permissionProfile: string | undefined,
           ) {
             // A turn writes the rollout a "no rollout found" archive did not find.
             archivedThreads.delete(threadId);
@@ -9253,6 +9270,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
+              permissionProfile,
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
@@ -9277,18 +9295,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           (effect, threadId) => withRetryDeadline(effect, threadId),
         );
 
-        const startNativeTurn = Effect.fn("CodexAdapter.startNativeTurn")(
+        const requestNativeTurn = Effect.fn("CodexAdapter.requestNativeTurn")(
           function* (
             turnInput: ProviderAdapter.ProviderAdapterTurnInput,
             codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
             // The turn continues the goal for a run a restart cut off, when the goal is still active.
             continuesRestartGoal = false,
+            permissionProfile?: string,
           ) {
             const threadId = yield* getNativeThreadId(turnInput.providerThread);
             const { pendingTurn, turnStartParams, previousTurns } = yield* prepareNativeTurn(
               threadId,
               turnInput,
               codexInput,
+              permissionProfile,
             );
             const continuation = turnContinuations.get(threadId);
             // An orphan turn can start, and the goal can end or change, at any point before the
@@ -9387,6 +9407,32 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ),
             ),
         );
+
+        const startNativeTurn = (
+          turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+          codexInput: ReadonlyArray<CodexSchema.V2UserInput>,
+          continuesRestartGoal = false,
+        ) =>
+          requestNativeTurn(turnInput, codexInput, continuesRestartGoal).pipe(
+            Effect.catchTags({
+              // Only the workspace modes send `:workspace`. The rejected attempt has unwound here,
+              // so a turn Codex starts before the second one is not taken for the user's.
+              CodexAppServerRequestError: (cause) =>
+                turnInput.runtimePolicy.sandboxPolicy === undefined &&
+                cause.errorMessage.includes("managed requirements do not allow `:workspace`")
+                  ? client.request("configRequirements/read", undefined).pipe(
+                      withAppServerDeadline("configRequirements/read"),
+                      Effect.map(codexManagedDefaultProfile),
+                      Effect.orElseSucceed(() => undefined),
+                      Effect.flatMap((profile) =>
+                        profile === undefined
+                          ? Effect.fail(cause)
+                          : requestNativeTurn(turnInput, codexInput, continuesRestartGoal, profile),
+                      ),
+                    )
+                  : Effect.fail(cause),
+            }),
+          );
 
         /** Starts a turn and then activates its paused goal; Stop cancels activation. */
         const activateGoal = Effect.fnUntraced(function* (
