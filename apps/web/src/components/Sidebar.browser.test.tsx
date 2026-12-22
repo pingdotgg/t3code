@@ -827,6 +827,35 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar settled pagination", () => {
+  // regression: #63106 the empty Settled header flipped its chevron with nothing to show or hide
+  it("keeps the empty Settled header from expanding or collapsing", async () => {
+    const activeProject = project("active");
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make("only-active"),
+        title: "Only active thread",
+      }),
+    ]);
+    vi.mocked(useServerConfigEnvironmentIds).mockReturnValue(
+      new Set([activeProject.environmentId]),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Only active thread").first()).toBeInTheDocument();
+    const shelf = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!;
+    expect(shelf().textContent).toBe("Settled0");
+    const before = shelf().getAttribute("aria-expanded");
+    await act(() => shelf().click());
+    expect(shelf().getAttribute("aria-expanded")).toBe(before);
+  });
+
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;
