@@ -7301,6 +7301,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 updated.delete(context.nativeThreadId);
                 return updated;
               });
+              // The next report describes the compacted context, even when its numbers repeat.
+              yield* Ref.update(providerThreadByNativeSessionId, (current) => {
+                const known = current.get(context.nativeThreadId);
+                return known === undefined
+                  ? current
+                  : new Map(current).set(context.nativeThreadId, { ...known, contextUsage: null });
+              });
               // A completion projected at turn end must not swallow the agent's later real one.
               yield* markSessionCompacted(
                 context.nativeThreadId,
