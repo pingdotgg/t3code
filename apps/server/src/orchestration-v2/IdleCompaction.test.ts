@@ -16,6 +16,7 @@ import {
   RunId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
   type ScheduledTask,
 } from "@t3tools/contracts";
@@ -334,6 +335,48 @@ describe("idleCompactionWindow", () => {
       lineage: { ...sideChat.thread.lineage, relationshipToParent: "fork", sideChat: true },
     };
     expect(idleCompactionWindow(sideChat, NOW_MS)).toBeNull();
+  });
+
+  it("opens before the cache expires while a native background agent runs", () => {
+    const pending = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+    pending.turnItems = [
+      {
+        id: TurnItemId.make("agent-item"),
+        threadId,
+        runId,
+        nodeId: NodeId.make("agent-node"),
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: "Review the change",
+        startedAt: at(-MINUTE_MS),
+        completedAt: null,
+        updatedAt: at(-MINUTE_MS),
+        type: "subagent",
+        subagentId: NodeId.make("agent-node"),
+        origin: "provider_native",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: instanceId,
+        childThreadId: ThreadId.make("agent-child"),
+        prompt: "Review the change",
+        result: null,
+      },
+    ];
+    expect(idleCompactionWindow(pending, NOW_MS)?.runId).toBe(runId);
+  });
+
+  it("opens before the cache expires while a native background command runs", () => {
+    const pending = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+    pending.providerThreads = [
+      {
+        ...pending.providerThreads[0]!,
+        pendingBackgroundTasks: [{ taskId: "command-task", kind: "command" }],
+      },
+    ];
+    expect(idleCompactionWindow(pending, NOW_MS)?.runId).toBe(runId);
   });
 });
 
