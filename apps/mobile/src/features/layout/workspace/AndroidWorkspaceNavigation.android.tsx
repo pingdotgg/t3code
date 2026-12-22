@@ -35,6 +35,7 @@ import {
   FLOATING_TABS,
   floatingTabsBarWidth,
   floatingTabsMetrics,
+  floatingTabsPositionStyle,
 } from "./floating-workspace-tabs";
 
 // Matches RAIL_WIDTH in the native rail.
@@ -90,6 +91,7 @@ export function AndroidWorkspaceNavigation(props: {
   readonly floating?: boolean;
   readonly fillWidth?: boolean;
   readonly paneWidth?: number;
+  readonly sidebar?: boolean;
   readonly onSelect?: () => void;
   /** The rail needs the whole workspace while it widens over the list. */
   readonly onOverlayChange?: (overlay: boolean) => void;
@@ -137,20 +139,31 @@ export function AndroidWorkspaceNavigation(props: {
           rail || !floating ? 5 : 4,
         ),
   );
-  // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
-  const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left);
+  const showsCompose =
+    !(root?.settingsOpen ?? false) &&
+    workspace.state.selectedTab === "threads" &&
+    connectionState.hasConnections;
+  // FloatingWorkspaceTabs clears both safe-area edges when centered over the full window.
+  const rightInset = floating && !showsCompose && props.paneWidth === undefined ? insets.right : 0;
+  const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left, rightInset);
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
   if (!rail && keyboardVisible) return null;
 
   return (
     <View
+      pointerEvents={floating ? "box-none" : undefined}
       style={
         // The rail draws its own surface and pads the system bars; while open it spans the
         // workspace, so the rest of it must stay transparent.
         rail
           ? { flex: 1 }
           : floating
-            ? undefined
+            ? floatingTabsPositionStyle({
+                leftInset: insets.left,
+                rightInset: props.sidebar ? 0 : insets.right,
+                bottomInset: insets.bottom,
+                showsCompose,
+              })
             : { backgroundColor: containerColor, paddingBottom: insets.bottom }
       }
     >
@@ -236,21 +249,8 @@ export function FloatingWorkspaceTabs(props: {
   readonly fillWidth?: boolean;
   readonly onNewThread: () => void;
   readonly paneWidth?: number;
+  readonly sidebar?: boolean;
   readonly onSelect?: () => void;
 }) {
-  const insets = useSafeAreaInsets();
-  return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: "absolute",
-        left: Math.max(insets.left, FLOATING_TABS.edge) - FLOATING_TABS.shadow,
-        right: 0,
-        bottom: insets.bottom + FLOATING_TABS.bottom - FLOATING_TABS.shadow,
-        alignItems: "flex-start",
-      }}
-    >
-      <AndroidWorkspaceNavigation {...props} floating />
-    </View>
-  );
+  return <AndroidWorkspaceNavigation {...props} floating />;
 }
