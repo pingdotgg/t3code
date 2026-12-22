@@ -62,6 +62,7 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -1004,6 +1005,35 @@ describe("MessagesTimeline work rows", () => {
     expect(row.textContent).toContain("Submit empty value · None selected");
     await click(row);
     await vi.waitFor(() => expect(screen.text()).toContain("Which extras?None selected"));
+  });
+
+  it("names a saved key in an answer without its file path or agent instruction", async () => {
+    setup();
+    const file = `/srv/t3/userdata/secrets/files/${"0123456789abcdef".repeat(2)}`;
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("user_input_request", {
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+            requestId: "question",
+            questions: [{ id: "key", header: "Key", question: "Which staging key?", options: [] }],
+            questionAnswer: {
+              requestId: "question",
+              answers: { key: `Use ${pastedSecretReference("STAGING_KEY", file)}` },
+              attachmentsByQuestionId: {},
+              questionTextById: { key: "Which staging key?" },
+            },
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+    );
+    const row = screen.button(/Which staging key\?/);
+    expect.soft(row.textContent).toContain("STAGING_KEY");
+    expect.soft(row.textContent).not.toMatch(/secrets\/files|never print it/);
+    await click(row);
+    await vi.waitFor(() => expect(screen.text()).toMatch(/Which staging key\?Use\s*STAGING_KEY/));
+    expect(screen.text()).not.toMatch(/secrets\/files|never print it/);
   });
 });
 
