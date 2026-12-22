@@ -1463,6 +1463,12 @@ html[data-theme-id="iris"] {
   * {
     @apply border-border outline-ring/50;
   }
+  /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
+     like `->` lose their shaft once a space follows. Non-zero word-spacing
+     forces a full reshape; see .composer-tiptap.ProseMirror. */
+  :where(input, textarea) {
+    word-spacing: 0.01px;
+  }
   /* The app's 2px outlines stay inside controls at clipped and scrollport edges. */
   *,
   ::before,
