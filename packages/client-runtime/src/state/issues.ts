@@ -1,5 +1,6 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
+  IssueListResult,
   WS_METHODS,
   type EnvironmentId,
   type IssueAssigneeCandidate,
@@ -11,7 +12,6 @@ import {
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
-  type IssueListResult,
   type IssueRef,
   type IssueSummary,
   type IssueCandidatesInput,
@@ -31,9 +31,12 @@ import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
+  isAwaitingAnswer,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -50,6 +53,19 @@ class IssueSummaryRequest extends Request.Class<
   | Effect.Error<RpcSession["initialConfig"]>
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
+
+const savedList = persistQuery(IssueListResult);
+
+/** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
+export const issueListPersistence: QueryPersistence<IssueListResult> = {
+  load: (environmentId, key) =>
+    Effect.map(
+      savedList.load(environmentId, key),
+      Option.map((list) => ({ ...list, saved: true })),
+    ),
+  save: (environmentId, key, value) =>
+    savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
+};
 
 type IssueCommentDraft = {
   readonly body: string;
@@ -265,7 +281,7 @@ type IssueListRefreshMode = "manual" | "background";
  * the page, which knows which listings it is showing.
  */
 export function createIssueEnvironmentAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | PullRequestRefreshes | R, E>,
 ) {
   const commandScheduler = createAtomCommandScheduler();
   const serialPerEnvironment = {
@@ -412,6 +428,7 @@ export function createIssueEnvironmentAtoms<R, E>(
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:list",
+    persistence: issueListPersistence,
     staleTimeMs: 30_000,
     execute: Effect.fnUntraced(function* (
       input: IssueListInput,
@@ -540,9 +557,16 @@ export interface MergedIssueList {
   /** The first environment that failed outright; the others may still have answered. */
   readonly failure: Cause.Cause<unknown> | null;
   readonly isPending: boolean;
+  /** A target is reading and has not failed; a retry after a failure is pending but not this. */
+  readonly awaitingFirstAnswer: boolean;
 }
 
-const NO_ISSUE_LISTS: MergedIssueList = { answers: [], failure: null, isPending: false };
+const NO_ISSUE_LISTS: MergedIssueList = {
+  answers: [],
+  failure: null,
+  isPending: false,
+  awaitingFirstAnswer: false,
+};
 
 function refreshFailed<Target, A, E>(
   registry: AtomRegistry.AtomRegistry,
@@ -581,14 +605,16 @@ export function createMergedIssueListAtoms<E>({
       const answers: Array<readonly [EnvironmentId, IssueListResult]> = [];
       let failure: Cause.Cause<unknown> | null = null;
       let isPending = false;
+      let awaitingFirstAnswer = false;
       for (const target of JSON.parse(key) as ReadonlyArray<IssueListTarget>) {
         const result = get(list(target));
         isPending ||= result.waiting;
+        awaitingFirstAnswer ||= isAwaitingAnswer(result);
         if (result._tag === "Failure" && failure === null) failure = result.cause;
         const value = Option.getOrNull(AsyncResult.value(result));
         if (value !== null) answers.push([target.environmentId, value]);
       }
-      return { answers, failure, isPending };
+      return { answers, failure, isPending, awaitingFirstAnswer };
     }).pipe(Atom.withLabel(`issues:merged-list:${key}`)),
   );
   const refresh = (

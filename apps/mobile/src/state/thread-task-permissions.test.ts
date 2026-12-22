@@ -175,7 +175,9 @@ vi.mock("./use-thread-selection", () => ({
 vi.mock("./use-thread-detail", () => ({
   useSelectedThreadProjection: () =>
     state.projection === null ? null : { projection: state.projection },
-  useSelectedThreadVisibleTurnItems: () => [],
+  useSelectedQuietThreadStructure: () =>
+    state.projection === null ? null : { projection: state.projection },
+  useSelectedQuietVisibleTurnItems: () => [],
   useSelectedThreadPendingRequests: () => state.pendingRequests,
 }));
 vi.mock("./use-atom-command", () => ({ useAtomCommand: <A>(command: A) => command }));
@@ -438,7 +440,12 @@ describe("mobile task permissions", () => {
     expect(await composer.onSendMessage()).toBeNull();
     expect(startSideChat).toHaveBeenCalledExactlyOnceWith(
       { environmentId: "secondary", threadId: "thread" },
-      { text: "why does this fail?", attachments: [], titleSeed: "why does this fail?" },
+      {
+        text: "why does this fail?",
+        attachments: [],
+        draftAttachments: [],
+        titleSeed: "why does this fail?",
+      },
       { runtimeMode: "approval-required", modelSelection: selection },
     );
     expect(state.enqueue).not.toHaveBeenCalled();
@@ -470,6 +477,7 @@ describe("mobile task permissions", () => {
       expect.objectContaining({
         text: "what is this?",
         attachments: [expect.objectContaining({ id: "uploaded-shot" })],
+        draftAttachments: [expect.objectContaining({ id: "shot" })],
         context: { version: 1, records: [{ ...imageRecord, attachmentId: "uploaded-shot" }] },
       }),
       expect.anything(),

@@ -31,6 +31,13 @@ const PNPM_LAUNCHER_TARGET = /^@"%~dp0\\([^"%\r\n]+)"[ \t]+%\*[ \t]*\r?$/m;
 const CLAUDE_PACKAGE_EXECUTABLE_SUFFIX =
   "\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
 /**
+ * pnpm's cmd-shim for a JS bin runs `"%~dp0\node.exe"`, bare `node`, or a pinned `"...\node.exe"`
+ * against `"%~dp0\<target>" %*`. Only lowercase `.js`/`.mjs` pass the SDK's Node-script check;
+ * anything else would be spawned as a native binary.
+ */
+const PNPM_NODE_LAUNCHER_TARGET =
+  /^[ \t]*@?(?:"(?:[^"\r\n]*[\\/])?[nN][oO][dD][eE](?:\.[eE][xX][eE])?"|[nN][oO][dD][eE](?:\.[eE][xX][eE])?)[ \t]+"%~dp0\\([^"%\r\n]+\.m?js)"[ \t]+%\*[ \t]*\r?$/m;
+/**
  * npm's cmd-shim for a package bin run by node ends `"%_prog%"  "%dp0%\\node_modules\\<pkg>\\<bin>.js" %*`.
  * Third-party wrappers around Claude Code install this way; the SDK runs such script entries through node.
  */
@@ -51,7 +58,8 @@ function readLauncherTarget(shimPath: string): string | undefined {
       ? executable
       : undefined;
   }
-  const scriptTarget = NPM_NODE_LAUNCHER_TARGET.exec(contents)?.[1];
+  const scriptTarget =
+    PNPM_NODE_LAUNCHER_TARGET.exec(contents)?.[1] ?? NPM_NODE_LAUNCHER_TARGET.exec(contents)?.[1];
   return scriptTarget === undefined ? undefined : NodePath.win32.join(shimDirectory, scriptTarget);
 }
 
@@ -90,16 +98,19 @@ export const resolveClaudeSdkExecutablePath = Effect.fn("resolveClaudeSdkExecuta
       return resolved;
     }
 
-    const shimDirectory = NodePath.win32.dirname(resolved);
-    for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
-      const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
-      if (isFile(candidate)) {
-        return candidate;
-      }
-    }
     const launcherTarget = readLauncherTarget(resolved);
     if (launcherTarget !== undefined && isFile(launcherTarget)) {
       return launcherTarget;
+    }
+    // Global npm keeps every package in one directory, so only a claude launcher may fall back to stock entries.
+    if (NodePath.win32.basename(resolved).toLowerCase() === `claude${extension}`) {
+      const shimDirectory = NodePath.win32.dirname(resolved);
+      for (const entrySegments of PACKAGE_ENTRY_CANDIDATES) {
+        const candidate = NodePath.win32.join(shimDirectory, ...entrySegments);
+        if (isFile(candidate)) {
+          return candidate;
+        }
+      }
     }
 
     yield* Effect.logWarning(

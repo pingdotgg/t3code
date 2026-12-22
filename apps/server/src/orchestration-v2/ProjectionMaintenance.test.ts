@@ -42,7 +42,6 @@ import {
   makeDynamicToolItem,
   makeMessage,
   makeNode,
-  makePersistenceLayers,
   makeProviderThread,
   makeRun,
   makeThread as makeFixtureThread,
@@ -56,6 +55,7 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const database = SqlitePersistence.layerMemory;
@@ -337,16 +337,36 @@ it.effect.each([false, true])(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each([false, true])(
-  "keeps the anchor a retained stream head borrows from (offline=%s)",
-  (offline) =>
+it.effect.each([
+  { offline: false, otherStreams: 0 },
+  { offline: true, otherStreams: 0 },
+  // Online cleanup reads stream heads a page at a time, newest stream key first.
+  { offline: false, otherStreams: 600 },
+])(
+  "keeps the anchor a retained stream head borrows from (offline=$offline, other streams=$otherStreams)",
+  ({ offline, otherStreams }) =>
     Effect.gen(function* () {
       const sink = yield* EventSink.EventSinkV2;
       const eventStore = yield* EventStore.EventStoreV2;
       const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
       const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:prune-head");
+      // Half sort above the thread kind and half above this stream, so the walk crosses both.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${otherStreams})
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        )
+        SELECT
+          'event:other-stream:' || i, CASE WHEN i % 2 = 0 THEN 'zz-other' ELSE 'thread' END,
+          'thread:zz-other-' || i, 1, 'message.updated', ${DateTime.formatIso(now)}, 'server',
+          '{}', '{}', 2
+        FROM n
+        WHERE ${otherStreams} > 0
+      `;
       yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
       yield* sink.write({ events: subagentEvents(threadId, now, 0) });
       // The stream's newest row borrows prompt A, so it is kept below the boundary.
@@ -507,6 +527,43 @@ it.effect("a deleted run-fork source stays until its last live fork is deleted",
     yield* maintenance.purgeDeletedThread(fork.id);
     assert.equal(yield* contentRowCount(source.id), 0);
     assert.equal(yield* contentRowCount(fork.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a purge finds pending merge-backs without scanning every context transfer", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const deleted = makeThread(ThreadId.make("thread:purge-merge-back-plan"), now);
+    yield* writeThread(deleted, now);
+    yield* deleteThread(deleted, now);
+
+    const queries: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const capture: Statement.Transformer = (statement) => {
+      const [query, params] = statement.compile();
+      if (query.includes("WITH RECURSIVE shown")) queries.push([query, params]);
+      return Effect.succeed(statement);
+    };
+    yield* maintenance
+      .purgeDeletedThread(deleted.id)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+
+    const [purgeable] = queries;
+    assert.isDefined(purgeable);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${purgeable![0]}`,
+      purgeable![1],
+    )).map((row) => row.detail);
+    // Walking a full index still visits every transfer ever made; only a partial index stays small.
+    for (const step of plan.filter((detail) => detail.startsWith("SCAN transfer"))) {
+      const index = /USING (?:COVERING )?INDEX (\S+)/.exec(step)?.[1];
+      const [info] = yield* sql<{ readonly partial: number }>`
+        SELECT partial FROM pragma_index_list('orchestration_v2_projection_context_transfers')
+        WHERE name = ${index ?? ""}
+      `;
+      assert.equal(info?.partial, 1, step);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
