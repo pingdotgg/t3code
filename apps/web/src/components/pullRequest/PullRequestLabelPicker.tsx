@@ -16,6 +16,7 @@ import {
   toggleSelection,
 } from "@t3tools/client-runtime/pull-request-selection";
 
+import { textDirection } from "~/textDirection";
 import { toastManager } from "../ui/toast";
 import { PullRequestCandidatePicker } from "./PullRequestCandidatePicker";
 import { readableFailure } from "./pullRequestDetail.logic";
@@ -119,7 +120,10 @@ export function PullRequestLabelPicker({
             <span dir="auto" className="min-w-0 flex-1 truncate">
               {candidate.name}
               {candidate.description ? (
-                <span className="text-muted-foreground"> · {candidate.description}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · <bdi dir={textDirection(candidate.description)}>{candidate.description}</bdi>
+                </span>
               ) : null}
             </span>
             {isSelected(draft, candidate.name, candidate.isApplied) ? (
