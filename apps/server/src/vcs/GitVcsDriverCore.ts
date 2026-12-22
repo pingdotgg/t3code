@@ -1094,6 +1094,26 @@ function trace2ChildKey(record: Record<string, unknown>): string | null {
 const Trace2Record = Schema.Record(Schema.String, Schema.Unknown);
 const decodeTrace2Record = decodeJsonResult(Trace2Record);
 
+// Retain source locations so trace output on stderr can be distinguished from Git warnings.
+const GIT_TRACE_LOCATIONS_ENV = {
+  GIT_TRACE_BARE: "0",
+  GIT_TRACE2_BRIEF: "0",
+  GIT_TRACE2_PERF_BRIEF: "0",
+};
+
+function hasGitDiagnostics(stderr: string): boolean {
+  return stderr.split(/\r?\n/).some((line) => {
+    if (line === "" || /^\d{2}:\d{2}:\d{2}\.\d+\s+\S+:\d+\s+/.test(line)) return false;
+    if (!line.startsWith("{")) return true;
+    const record = decodeTrace2Record(line);
+    return (
+      Result.isFailure(record) ||
+      typeof record.success.event !== "string" ||
+      typeof record.success.sid !== "string"
+    );
+  });
+}
+
 const createTrace2Monitor = Effect.fnUntraced(function* (
   input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
   progress: GitVcsDriver.ExecuteGitProgress | undefined,
@@ -3473,8 +3493,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         {
           allowNonZeroExit: true,
           maxOutputBytes: REF_SNAPSHOT_MAX_OUTPUT_BYTES,
-          // Keep source locations so traces are distinguishable from warnings about skipped refs.
-          env: { GIT_TRACE_BARE: "0", GIT_TRACE2_BRIEF: "0", GIT_TRACE2_PERF_BRIEF: "0" },
+          env: GIT_TRACE_LOCATIONS_ENV,
         },
       );
       // Git can warn about skipped refs and still exit zero. Trace diagnostics share stderr.
@@ -3483,16 +3502,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         result.stdoutTruncated ||
         !result.stdout ||
         result.stderrTruncated ||
-        result.stderr.split(/\r?\n/).some((line) => {
-          if (line === "" || /^\d{2}:\d{2}:\d{2}\.\d+\s+\S+:\d+\s+/.test(line)) return false;
-          if (!line.startsWith("{")) return true;
-          const record = decodeTrace2Record(line);
-          return (
-            Result.isFailure(record) ||
-            typeof record.success.event !== "string" ||
-            typeof record.success.sid !== "string"
-          );
-        })
+        hasGitDiagnostics(result.stderr)
       ) {
         return null;
       }
@@ -8164,6 +8174,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                         "^submodule\\..*\\.path$",
                       ],
                       {
+                        env: GIT_TRACE_LOCATIONS_ENV,
                         allowNonZeroExit: true,
                         maxOutputBytes: 1024 * 1024,
                         appendTruncationMarker: true,
@@ -8173,7 +8184,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               if (
                 manifest !== null &&
                 manifest.exitCode !== 0 &&
-                (manifest.exitCode !== 1 || manifest.stderr.trim() !== "")
+                (manifest.exitCode !== 1 ||
+                  manifest.stderrTruncated ||
+                  hasGitDiagnostics(manifest.stderr))
               ) {
                 return yield* new GitCommandError({
                   operation: "GitVcsDriver.review.repositories",

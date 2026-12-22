@@ -3413,10 +3413,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* writeTextFile(cwd, ".gitmodules", "# No submodules\n");
-        assert.lengthOf((yield* driver.getReviewRepositories({ cwd })).repositories, 1);
+        const discover = driver.getReviewRepositories({ cwd }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            ...(yield* HostProcess.Environment),
+            GIT_TRACE: "1",
+            GIT_TRACE_BARE: "1",
+            GIT_TRACE2_EVENT: "1",
+          }),
+        );
+        yield* writeTextFile(cwd, ".gitmodules", "");
+        assert.lengthOf((yield* discover).repositories, 1);
         yield* writeTextFile(cwd, ".gitmodules", '[submodule "broken"\n');
-        const error = yield* driver.getReviewRepositories({ cwd }).pipe(Effect.flip);
+        const error = yield* discover.pipe(Effect.flip);
         assert.include(error.detail, ".gitmodules");
       }),
     );
