@@ -72,6 +72,22 @@ const IMPORT_SPECIFIER = new RegExp(
 const COMMENT_LINE = new RegExp(
   String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
 );
+// Strings and block comments that end before a match, then what is left when the match itself sits in
+// a comment or string, or continues a longer name.
+const CLOSED_TEXT = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\*.*?\*\//g;
+const NOT_A_CALL = /^\s*\*|\/[/*]|["'`]|[.#$]\s*$/;
+
+function endsInsideBlockComment(lines: ReadonlyArray<string>, end: number): boolean {
+  for (let index = end - 1; index >= 0; index--) {
+    const line = lines[index]!;
+    if (!line.includes("/*") && !line.includes("*/")) continue;
+    const rest = line.replace(CLOSED_TEXT, "");
+    if (rest.includes("/*")) return true;
+    if (rest.includes("*/")) return false;
+  }
+  return false;
+}
+
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
@@ -93,7 +109,7 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (line: string) => {
+  const scan = (line: string, lines: ReadonlyArray<string>, index: number) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
@@ -102,9 +118,16 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
-      // `require.resolve("path")` names a package or built-in. Matching it to a changed `path.js` by
-      // name could reverse a real import between the two files.
-      if (!isRelative && /^require\s*\./.test(match[0])) continue;
+      // A package or built-in name, a comment, a string or another object's `require.resolve` is no
+      // dependency, and following it could reverse a real import between the two files.
+      if (
+        /^require\s*\./.test(match[0]) &&
+        (!isRelative ||
+          NOT_A_CALL.test(line.slice(0, match.index).replace(CLOSED_TEXT, "")) ||
+          endsInsideBlockComment(lines, index))
+      ) {
+        continue;
+      }
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
@@ -147,7 +170,7 @@ function importedPaths(
         QUOTED_LINE_START.test(line) &&
         DANGLING_IMPORT.test(lines[index - 1]!) &&
         !file.hunks?.some((hunk) => hunk[hunkStart] === index);
-      scan(continuesImport ? `import ${line.trimStart()}` : line);
+      scan(continuesImport ? `import ${line.trimStart()}` : line, lines, index);
     });
   };
   for (const file of files) {
