@@ -9497,12 +9497,58 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           session_class: "bypass",
         }),
       );
+      yield* h.harness.awaitMatchingEvent(() => notices().size > before, "held notice");
       const held = notices();
       assert.isAbove(held.size, before, "no notice for the held message");
       assert.isTrue([...held].some((notice) => notice.includes("Sender thread")));
 
       yield* h.claude.emitAndWait(F.raw({ ...hold, state: "dropped", outcome: "expired" }));
+      yield* h.harness.awaitMatchingEvent(() => notices().size > held.size, "expired notice");
       assert.isAbove(notices().size, held.size, "no notice for the expired message");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("stores held-message notices without a run once a failed turn leaves it idle", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const hold = (id: string, cause?: string) =>
+        F.raw({
+          type: "system",
+          subtype: "peer_message_hold",
+          hold_id: id,
+          from: "uds:/tmp/sender.sock",
+          state: "held",
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const notices = () =>
+        h.harness
+          .eventsOf("turn_item.updated")
+          .filter(({ turnItem }) => turnItem.type === "system_notice");
+      yield* h.startTurn("Wait for a message.");
+      yield* h.claude.emitAndWait(hold("active", "mode-mismatch"));
+      yield* h.harness.awaitMatchingEvent(() => notices().length === 1, "notice in a turn");
+      assert.deepEqual(
+        notices().map((event) => event.sessionScoped),
+        [undefined],
+      );
+
+      yield* h.claude.emitAndWait(
+        F.result({
+          result: "API Error: 502 Bad Gateway",
+          isError: true,
+          apiErrorStatus: 502,
+          terminalReason: "api_error",
+        }),
+      );
+      assert.equal((yield* h.awaitTerminal(1)).status, "failed");
+      // Only waits for room in Claude Code's queue, so it gets no notice.
+      yield* h.claude.emitAndWait(hold("queued"));
+      yield* h.claude.emitAndWait(hold("idle", "explicit-setting"));
+      yield* h.harness.awaitMatchingEvent(() => notices().length > 1, "notice while idle");
+      assert.deepEqual(
+        notices().map((event) => event.sessionScoped),
+        [undefined, true],
+      );
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
