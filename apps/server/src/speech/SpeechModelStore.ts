@@ -303,26 +303,26 @@ const make = Effect.gen(function* () {
 
   const filesUnder = Effect.fn("SpeechModelStore.filesUnder")(function* (source: string) {
     const files: Array<{ readonly file: string; readonly size: number }> = [];
-    const rootInfo = yield* statFile(source);
-    if (rootInfo?.type === "File") return [{ file: source, size: Number(rootInfo.size) }];
-    if (rootInfo?.type !== "Directory") return files;
     // The remaining depth each real folder was searched with; an alias with more depth looks again.
     const seenDirectories = new Map<string, number>();
     const pending = [{ entry: source, depth: LINK_SEARCH_DEPTH }];
-    let visited = 1;
-    while (pending.length > 0 && visited < LINK_SEARCH_ENTRIES) {
+    // Files directly in a folder are checked before its subfolders, on an allowance of their own so
+    // a folder with many files leaves the walk its full budget.
+    let directChecks = LINK_SEARCH_ENTRIES;
+    for (let visited = 0; pending.length > 0 && visited < LINK_SEARCH_ENTRIES; visited += 1) {
       const { entry, depth } = pending.pop()!;
+      const info = yield* statFile(entry);
+      if (info?.type === "File") files.push({ file: entry, size: Number(info.size) });
+      if (info?.type !== "Directory" || depth === 0) continue;
       const canonical = (yield* realPath(entry)) ?? entry;
       if ((seenDirectories.get(canonical) ?? -1) >= depth) continue;
       seenDirectories.set(canonical, depth);
       for (const name of yield* fs.readDirectory(entry).pipe(Effect.orElseSucceed(() => []))) {
-        if (visited >= LINK_SEARCH_ENTRIES) break;
         const child = path.join(entry, name);
-        const info = yield* statFile(child);
-        visited += 1;
-        if (info?.type === "File") files.push({ file: child, size: Number(info.size) });
-        else if (info?.type === "Directory" && depth > 1)
-          pending.push({ entry: child, depth: depth - 1 });
+        const direct = directChecks > 0 ? yield* statFile(child) : undefined;
+        directChecks -= 1;
+        if (direct?.type === "File") files.push({ file: child, size: Number(direct.size) });
+        else pending.push({ entry: child, depth: depth - 1 });
       }
     }
     return files;

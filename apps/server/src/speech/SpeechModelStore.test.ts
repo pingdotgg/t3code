@@ -388,7 +388,7 @@ it.effect("discards an oversized partial file instead of sending an unsatisfiabl
   }).pipe(Effect.provide(dependencies)),
 );
 
-it.effect("finds a model beside or after a folder larger than the search limit", () =>
+it.effect("finds a model beside, after, or inside a folder larger than the search limit", () =>
   Effect.gen(function* () {
     const h = yield* harness;
     const path = yield* Path.Path;
@@ -414,5 +414,16 @@ it.effect("finds a model beside or after a folder larger than the search limit",
     yield* h.fs.rename(large, path.join(downloads, "z-large"));
     expect(yield* h.store.link([h.model], downloads)).toEqual([h.model]);
     expect(yield* h.store.linkedFrom(h.model)).toBe(direct);
+
+    const crowded = path.join(downloads, "z-large");
+    yield* h.fs.makeDirectory(path.join(crowded, "z-models"));
+    for (const name of ["a.gguf", "z.gguf", path.join("z-models", "model.gguf")]) {
+      yield* h.store.remove(h.model);
+      const file = path.join(crowded, name);
+      yield* h.fs.writeFile(file, bytes);
+      yield* h.store.link([h.model], crowded);
+      expect(yield* h.store.linkedFrom(h.model)).toBe(file);
+      yield* h.fs.remove(file);
+    }
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );
