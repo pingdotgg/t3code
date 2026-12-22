@@ -2845,7 +2845,8 @@ it.effect.each([
           { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
           manager.open(moved).pipe(Effect.flip),
         );
-        assert.equal(busy._tag, "ProviderSessionOpenError");
+        assert.instanceOf(busy, ProviderSessionManager.ProviderSessionOpenError);
+        assert.include(String(busy.cause), "busy in the previous working directory");
         assert.strictEqual(yield* manager.open(input), original);
       }
       const replacement = yield* manager.open(moved);
