@@ -117,7 +117,7 @@ export class LinearApi extends Context.Service<
     readonly linkedIssue: (
       id: string,
       commentLimit?: number,
-    ) => Effect.Effect<LinkedIssue | null, IssueTrackerError>;
+    ) => Effect.Effect<LinkedIssue, IssueTrackerError>;
     readonly listIssues: (input: {
       readonly filter: IssueFilter;
       readonly first: number;
@@ -453,13 +453,7 @@ export const make = Effect.gen(function* () {
           count: commentLimit !== undefined,
           comments: commentLimit ?? 1,
         }),
-      ).pipe(
-        Effect.map((data) => data.issue),
-        Effect.catchIf(
-          (error) => error.reason === "failed" && /not found/i.test(error.detail),
-          () => Effect.succeed(null),
-        ),
-      ),
+      ).pipe(Effect.map((data) => data.issue)),
     ),
     listIssues,
     getIssue,

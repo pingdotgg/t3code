@@ -535,7 +535,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
             }
             continue;
           }
-          if (result.success) byKey.set(id, result.success);
+          byKey.set(id, result.success);
         }
         return [...requested].flatMap(([key, identifier]) => {
           const issue = byKey.get(identifier);

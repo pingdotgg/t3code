@@ -54,10 +54,9 @@ fragment LinearComment on Comment {
   }
 }
 
-fragment LinearIssue on Issue {
-  id
+# Linked rows never render labels or discussions. Only expanded rows need comment counts.
+fragment LinkedIssue on Issue {
   identifier
-  number
   title
   url
   createdAt
@@ -67,9 +66,6 @@ fragment LinearIssue on Issue {
   state {
     ...LinearWorkflowState
   }
-  team {
-    key
-  }
   creator {
     ...LinearUser
   }
@@ -78,6 +74,15 @@ fragment LinearIssue on Issue {
   }
   assignee {
     ...LinearUser
+  }
+}
+
+fragment LinearIssue on Issue {
+  ...LinkedIssue
+  id
+  number
+  team {
+    key
   }
   labels {
     nodes {
@@ -115,29 +120,6 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
     pageInfo {
       ...LinearPageInfo
     }
-  }
-}
-
-# Linked rows never render labels or discussions. Only expanded rows need comment counts.
-fragment LinkedIssue on Issue {
-  identifier
-  title
-  url
-  createdAt
-  updatedAt
-  completedAt
-  canceledAt
-  state {
-    ...LinearWorkflowState
-  }
-  creator {
-    ...LinearUser
-  }
-  botActor {
-    ...LinearBot
-  }
-  assignee {
-    ...LinearUser
   }
 }
 

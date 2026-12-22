@@ -9,12 +9,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  ExecutionEnvironmentCapabilities,
-  IssueState,
-  ThreadIssueLink,
-} from "@t3tools/contracts";
+import type { EnvironmentId, IssueState, ThreadIssueLink } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -26,14 +21,6 @@ export type { IssueListTarget };
 
 export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
-const linkedIssueRef = ({ projectId, tracker, host, scope, key }: ThreadIssueLink) => ({
-  projectId,
-  tracker,
-  host,
-  scope,
-  key,
-});
-
 function useLinkedIssueCapabilities(environmentId: EnvironmentId, enabled: boolean) {
   return useAtomValue(environmentPresentations.serverConfigsAtom, (configs) => {
     if (!enabled) return null;
@@ -41,17 +28,6 @@ function useLinkedIssueCapabilities(environmentId: EnvironmentId, enabled: boole
     if (capabilities?.issues !== true) return null;
     return capabilities;
   });
-}
-
-function linkedIssueQuery(
-  environmentId: EnvironmentId,
-  link: ThreadIssueLink,
-  capabilities: ExecutionEnvironmentCapabilities,
-  includeCommentCount: boolean,
-  mountScope?: string,
-) {
-  const target = { environmentId, input: linkedIssueRef(link) };
-  return issueEnvironment.linked(target, capabilities, mountScope, { includeCommentCount });
 }
 
 export function useLinkedIssueDetail(
@@ -62,7 +38,9 @@ export function useLinkedIssueDetail(
   const capabilities = useLinkedIssueCapabilities(environmentId, link !== undefined);
   return useEnvironmentQueryData(
     link && capabilities
-      ? linkedIssueQuery(environmentId, link, capabilities, true, mountScope)
+      ? issueEnvironment.linked({ environmentId, input: link }, capabilities, mountScope, {
+          includeCommentCount: true,
+        })
       : null,
   );
 }
@@ -80,7 +58,9 @@ export function useSidebarLinkedIssueState(
           const states = links.map(
             (link) =>
               selectEnvironmentQueryData(
-                get(linkedIssueQuery(environmentId, link, capabilities, false, "sidebar")),
+                get(
+                  issueEnvironment.linked({ environmentId, input: link }, capabilities, "sidebar"),
+                ),
               )?.state,
           );
           const open = states.find((state) => state?.category === "open");

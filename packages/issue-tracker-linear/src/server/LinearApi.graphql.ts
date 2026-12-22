@@ -119,69 +119,6 @@ export const LinearComment = Schema.Struct({
 })
 export interface LinearComment extends Schema.Struct.Type<typeof LinearComment.fields> {}
 
-/** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
-export const LinearIssueTeamTeam = Schema.Struct({
-  /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
-  key: Schema.String
-})
-export interface LinearIssueTeamTeam extends Schema.Struct.Type<typeof LinearIssueTeamTeam.fields> {}
-
-export const LinearIssueLabelsIssueLabelConnection = Schema.Struct({
-  nodes: Schema.Array(LinearLabel)
-})
-export interface LinearIssueLabelsIssueLabelConnection extends Schema.Struct.Type<typeof LinearIssueLabelsIssueLabelConnection.fields> {}
-
-/**
- * `fragment LinearIssue on Issue`
- *
- * An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes.
- */
-export const LinearIssue = Schema.Struct({
-  /** The unique identifier of the entity. */
-  id: Shared.ID,
-  /** Issue's human readable identifier (e.g. ENG-123). */
-  identifier: Schema.String,
-  /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
-  number: Shared.Float,
-  /** The issue's title. This is the primary human-readable summary of the work item. */
-  title: Schema.String,
-  /** Issue URL. */
-  url: Schema.String,
-  /** The time at which the entity was created. */
-  createdAt: Shared.DateTime,
-  /**
-   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
-   *     been updated after creation.
-   */
-  updatedAt: Shared.DateTime,
-  /** The time at which the issue was moved into completed state. */
-  completedAt: Schema.NullOr(Shared.DateTime),
-  /** The time at which the issue was moved into canceled state. */
-  canceledAt: Schema.NullOr(Shared.DateTime),
-  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
-  state: LinearWorkflowState,
-  /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
-  team: LinearIssueTeamTeam,
-  /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
-  creator: Schema.NullOr(LinearUser),
-  /** The bot that created the issue, if applicable. */
-  botActor: Schema.NullOr(LinearBot),
-  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
-  assignee: Schema.NullOr(LinearUser),
-  /** Labels associated with this issue. */
-  labels: LinearIssueLabelsIssueLabelConnection
-})
-export interface LinearIssue extends Schema.Struct.Type<typeof LinearIssue.fields> {}
-
-/** `fragment LinearPageInfo on PageInfo` */
-export const LinearPageInfo = Schema.Struct({
-  /** Indicates if there are more results when paginating forward. */
-  hasNextPage: Schema.Boolean,
-  /** Cursor representing the last result in the paginated results. */
-  endCursor: Schema.NullOr(Schema.String)
-})
-export interface LinearPageInfo extends Schema.Struct.Type<typeof LinearPageInfo.fields> {}
-
 /**
  * `fragment LinkedIssue on Issue`
  *
@@ -215,6 +152,45 @@ export const LinkedIssue = Schema.Struct({
   assignee: Schema.NullOr(LinearUser)
 })
 export interface LinkedIssue extends Schema.Struct.Type<typeof LinkedIssue.fields> {}
+
+/** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
+export const LinearIssueTeamTeam = Schema.Struct({
+  /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
+  key: Schema.String
+})
+export interface LinearIssueTeamTeam extends Schema.Struct.Type<typeof LinearIssueTeamTeam.fields> {}
+
+export const LinearIssueLabelsIssueLabelConnection = Schema.Struct({
+  nodes: Schema.Array(LinearLabel)
+})
+export interface LinearIssueLabelsIssueLabelConnection extends Schema.Struct.Type<typeof LinearIssueLabelsIssueLabelConnection.fields> {}
+
+/**
+ * `fragment LinearIssue on Issue`
+ *
+ * An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes.
+ */
+export const LinearIssue = Schema.Struct({
+  ...LinkedIssue.fields,
+  /** The unique identifier of the entity. */
+  id: Shared.ID,
+  /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
+  number: Shared.Float,
+  /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
+  team: LinearIssueTeamTeam,
+  /** Labels associated with this issue. */
+  labels: LinearIssueLabelsIssueLabelConnection
+})
+export interface LinearIssue extends Schema.Struct.Type<typeof LinearIssue.fields> {}
+
+/** `fragment LinearPageInfo on PageInfo` */
+export const LinearPageInfo = Schema.Struct({
+  /** Indicates if there are more results when paginating forward. */
+  hasNextPage: Schema.Boolean,
+  /** Cursor representing the last result in the paginated results. */
+  endCursor: Schema.NullOr(Schema.String)
+})
+export interface LinearPageInfo extends Schema.Struct.Type<typeof LinearPageInfo.fields> {}
 
 /** A workspace (referred to as Organization in the API). Workspaces are the root-level container for all teams, users, projects, issues, and settings. Every user belongs to at least one workspace, and all data is scoped within a workspace boundary. */
 export const Organization = Schema.Struct({
@@ -285,12 +261,13 @@ export const T3Issues = GraphQL.query("T3Issues", {
       { name: "issues", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", " orderBy:$", "orderBy", "){nodes{...LinearIssue}pageInfo{...LinearPageInfo}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{...LinkedIssue id number team{key}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
-      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] }
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
     ]
   },
   variables: {
@@ -518,37 +495,13 @@ export interface IssueHistoryConnection extends Schema.Struct.Type<typeof IssueH
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3IssueIssueIssue = Schema.Struct({
+  ...LinkedIssue.fields,
   /** The unique identifier of the entity. */
   id: Shared.ID,
-  /** Issue's human readable identifier (e.g. ENG-123). */
-  identifier: Schema.String,
   /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
   number: Shared.Float,
-  /** The issue's title. This is the primary human-readable summary of the work item. */
-  title: Schema.String,
-  /** Issue URL. */
-  url: Schema.String,
-  /** The time at which the entity was created. */
-  createdAt: Shared.DateTime,
-  /**
-   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
-   *     been updated after creation.
-   */
-  updatedAt: Shared.DateTime,
-  /** The time at which the issue was moved into completed state. */
-  completedAt: Schema.NullOr(Shared.DateTime),
-  /** The time at which the issue was moved into canceled state. */
-  canceledAt: Schema.NullOr(Shared.DateTime),
-  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
-  state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
   team: IssueTeamTeam,
-  /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
-  creator: Schema.NullOr(LinearUser),
-  /** The bot that created the issue, if applicable. */
-  botActor: Schema.NullOr(LinearBot),
-  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
-  assignee: Schema.NullOr(LinearUser),
   /** Labels associated with this issue. */
   labels: LinearIssueLabelsIssueLabelConnection,
   /** Labels associated with this issue. */
@@ -577,14 +530,15 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{...LinkedIssue id number team{key}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] }
     ]
   },
   variables: {

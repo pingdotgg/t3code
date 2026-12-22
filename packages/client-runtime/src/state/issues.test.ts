@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   IssueTrackerKind,
+  IssueDetail,
   IssueSummariesInput,
   IssueSummary,
   WS_METHODS,
@@ -27,8 +28,7 @@ import {
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 
-const encodeSummaries = Schema.encodeSync(Schema.Array(IssueSummary));
-const decodeIssueSummariesInput = Schema.decodeUnknownSync(IssueSummariesInput);
+const decodeSummaries = Schema.decodeUnknownSync(IssueSummariesInput);
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -64,6 +64,12 @@ describe("linked issue summaries", () => {
         httpBaseUrl: "https://linear.example.test",
         capabilities,
       });
+      const legacy = Story.Host.define("legacy", {
+        label: "Older server",
+        httpBaseUrl: "https://legacy.example.test",
+        capabilities: { repositoryIdentity: true, issues: true },
+      });
+      const hosts = [host, legacy];
       const batches: string[][] = [];
       const counted: string[][] = [];
       let details = 0;
@@ -77,85 +83,77 @@ describe("linked issue summaries", () => {
           commentCount,
           ...(closed ? { state: { category: "closed" as const, name: "Done" } } : {}),
         });
-      return Story.make({ name: "linked-linear-badges", hosts: [host] })(
-        Story.Host.configure(host, "serve counts only for linked rows", (h) => {
-          h.setRpcHandler(WS_METHODS.issuesSetState, ({ socket, request }) =>
-            Effect.sync(() => {
-              closed = true;
-              socket.sendExitSuccess(request.id, null);
-            }),
-          );
-          h.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
-            Effect.sync(() => {
-              details += 1;
-              const permissions = { edit: true, comment: true, labels: true, assignees: true };
-              socket.sendExitSuccess(request.id, {
-                ...linkedRow("ENG-1", count),
-                writable: true,
-                body: "",
-                states: [],
-                viewer: null,
-                comments: [],
-                commentsCursor: null,
-                events: [],
-                linkedPullRequests: [],
-                viewerPermissions: { ...permissions, setState: true },
-                capabilities: {
-                  ...permissions,
-                  create: true,
-                  reactions: true,
-                  templates: true,
-                  linkedPullRequests: true,
-                  events: true,
-                  search: true,
-                },
-              });
-            }),
-          );
-          h.setRpcHandler(WS_METHODS.issuesSummaries, ({ socket, request }) =>
-            Effect.sync(() => {
-              const input = decodeIssueSummariesInput(request.payload);
-              expect(input.tracker).toBe(linear);
-              if (input.includeCommentCount) {
-                counted.push([...input.keys]);
-                socket.sendExitSuccess(
-                  request.id,
-                  encodeSummaries(input.keys.map((key) => linkedRow(key, count))),
-                );
-              } else {
-                batches.push([...input.keys]);
-                socket.sendExitSuccess(
-                  request.id,
-                  encodeSummaries(details ? [linkedRow("ENG-1", 0)] : []),
-                );
-              }
-            }),
-          );
+      return Story.make({ name: "linked-linear-badges", hosts })(
+        Story.Server.replyRpc(host, WS_METHODS.issuesSetState, Schema.Null, () => {
+          closed = true;
+          return null;
         }),
-        Story.Client.registerBearer(host),
-        Story.Client.awaitConnected(host),
+        ...hosts.map((server) =>
+          Story.Server.replyRpc(server, WS_METHODS.issuesDetail, IssueDetail, () => {
+            details++;
+            const permissions = { edit: true, comment: true, labels: true, assignees: true };
+            return {
+              ...linkedRow("ENG-1", count),
+              writable: true,
+              body: "",
+              states: [],
+              viewer: null,
+              comments: [],
+              commentsCursor: null,
+              events: [],
+              linkedPullRequests: [],
+              viewerPermissions: { ...permissions, setState: true },
+              capabilities: {
+                ...permissions,
+                create: true,
+                reactions: true,
+                templates: true,
+                linkedPullRequests: true,
+                events: true,
+                search: true,
+              },
+            };
+          }),
+        ),
+        Story.Server.replyRpc(
+          host,
+          WS_METHODS.issuesSummaries,
+          Schema.Array(IssueSummary),
+          ({ input }) => {
+            const { tracker, keys, includeCommentCount } = decodeSummaries(input);
+            expect(tracker).toBe(linear);
+            if (includeCommentCount) {
+              counted.push([...keys]);
+              return keys.map((key) => linkedRow(key, count));
+            }
+            batches.push([...keys]);
+            return details ? [linkedRow("ENG-1", 0)] : [];
+          },
+        ),
+        ...hosts.flatMap((server) => [
+          Story.Client.registerBearer(server),
+          Story.Client.awaitConnected(server),
+        ]),
         Story.do("mount all badges together", (state) =>
           Effect.gen(function* () {
             const issues = createIssueEnvironmentAtoms(Atom.runtime(state.runtimeLayer()));
+            const registry = state.atomRegistry;
+            const read = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+              AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
             const keys = Array.from({ length: 157 }, (_, i) => `ENG-${i + 1}`);
             const target = (key: string, tracker = linear) => ({
               environmentId: host.environmentId,
-              input: { tracker, projectId: ProjectId.make("p"), scope: "ENG", key },
+              input: { projectId: ProjectId.make("p"), tracker, scope: "ENG", key },
             });
             const older = { repositoryIdentity: true, gitLabIssueSummaries: true };
-            expect(issues.linked(target("ENG-1"), older)).toBe(issues.detail(target("ENG-1")));
+            const primary = target("ENG-1");
+            const link = { ...primary, input: { ...primary.input, title: "saved" } };
+            expect(issues.linked(link, older)).toBe(issues.detail(primary));
             const atoms = keys.map((key) => issues.linked(target(key), capabilities, "sidebar"));
             // A mounted GitLab badge can survive reconnecting to a Linear-only host.
             atoms.push(issues.linked(target("1", gitlab), older, "sidebar"));
-            const unmounts = atoms.map((atom) => state.atomRegistry.mount(atom));
-            yield* Effect.addFinalizer(() =>
-              Effect.sync(() => unmounts.forEach((unmount) => unmount())),
-            );
-            for (const atom of atoms) {
-              expect(
-                yield* AtomRegistry.getResult(state.atomRegistry, atom, { suspendOnWaiting: true }),
-              ).toBeNull();
-            }
+            for (const atom of atoms) yield* AtomRegistry.mount(registry, atom);
+            for (const atom of atoms) expect(yield* read(atom)).toBeNull();
             expect(details).toBe(0);
             expect(batches).toHaveLength(3);
             expect(batches.flat().sort()).toEqual(keys.sort());
@@ -166,65 +164,57 @@ describe("linked issue summaries", () => {
                 includeCommentCount: true,
               }),
             );
-            const stops = rows.map((row) => state.atomRegistry.mount(row));
-            yield* Effect.addFinalizer(() => Effect.sync(() => stops.forEach((stop) => stop())));
-            for (const row of rows) {
-              const item = yield* AtomRegistry.getResult(state.atomRegistry, row, {
-                suspendOnWaiting: true,
-              });
-              expect(item?.commentCount).toBe(7);
-            }
+            for (const row of rows) yield* AtomRegistry.mount(registry, row);
+            for (const row of rows) expect((yield* read(row))?.commentCount).toBe(7);
             expect(counted).toEqual([["ENG-1", "ENG-2", "ENG-3"]]);
-            const other = target("ENG-1");
             const separate = issues.linked(
-              { ...other, input: { ...other.input, projectId: ProjectId.make("other") } },
+              { ...primary, input: { ...primary.input, projectId: ProjectId.make("other") } },
               capabilities,
             );
-            const stop = state.atomRegistry.mount(separate);
-            yield* Effect.addFinalizer(() => Effect.sync(stop));
-            state.atomRegistry.refresh(atoms[0]!);
-            for (const atom of [separate, atoms[0]!]) {
-              yield* AtomRegistry.getResult(state.atomRegistry, atom, { suspendOnWaiting: true });
-            }
+            const badge = atoms[0]!;
+            const row = rows[0]!;
+            yield* AtomRegistry.mount(registry, separate);
+            registry.refresh(badge);
+            yield* read(separate);
+            yield* read(badge);
             expect(batches.slice(3)).toEqual([["ENG-1"], ["ENG-1"]]);
             expect(counted).toHaveLength(1);
             expect(details).toBe(0);
 
             // Opening a previously missing issue updates both views. Only rows track comment counts.
-            const panel = issues.detail(other);
-            const stopPanel = state.atomRegistry.mount(panel);
-            yield* Effect.addFinalizer(() => Effect.sync(stopPanel));
-            const read = { suspendOnWaiting: true };
+            const panel = issues.detail(primary);
+            yield* AtomRegistry.mount(registry, panel);
             count = 8;
-            yield* AtomRegistry.getResult(state.atomRegistry, panel, read);
-            expect((yield* AtomRegistry.getResult(state.atomRegistry, atoms[0]!, read))?.key).toBe(
-              "ENG-1",
-            );
-            expect(
-              (yield* AtomRegistry.getResult(state.atomRegistry, rows[0]!, read))?.commentCount,
-            ).toBe(8);
+            yield* read(panel);
+            expect((yield* read(badge))?.key).toBe("ENG-1");
+            expect((yield* read(row))?.commentCount).toBe(8);
             count = 9;
-            state.atomRegistry.refresh(panel);
-            yield* AtomRegistry.getResult(state.atomRegistry, panel, read);
-            expect(
-              (yield* AtomRegistry.getResult(state.atomRegistry, rows[0]!, read))?.commentCount,
-            ).toBe(9);
+            registry.refresh(panel);
+            yield* read(panel);
+            expect((yield* read(row))?.commentCount).toBe(9);
             expect(batches).toHaveLength(6);
             expect(counted).toHaveLength(3);
 
             yield* issues.setState.run(state.atomRegistry, {
               environmentId: host.environmentId,
-              input: { ...other.input, state: "Done" },
+              input: { ...primary.input, state: "Done" },
             });
-            for (const atom of [atoms[0]!, rows[0]!]) {
-              expect(
-                (yield* AtomRegistry.getResult(state.atomRegistry, atom, read))?.state.category,
-              ).toBe("closed");
-            }
+            for (const atom of [badge, row])
+              expect((yield* read(atom))?.state.category).toBe("closed");
+
             expect(batches).toHaveLength(7);
             expect(counted).toHaveLength(4);
+
+            // A stale caller can still advertise summaries after a downgrade.
+            const stale = issues.linked(
+              { ...link, environmentId: legacy.environmentId },
+              capabilities,
+              "sidebar",
+            );
+            expect((yield* read(stale))?.commentCount).toBe(9);
           }),
         ),
+        Story.Server.expectRpc(legacy, { [WS_METHODS.issuesDetail]: 1 }),
       );
     },
   );

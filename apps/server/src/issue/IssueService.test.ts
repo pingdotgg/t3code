@@ -648,24 +648,17 @@ describe("IssueService with a standalone tracker", () => {
           })),
       });
 
-      const linked = {
-        tracker: LINEAR,
-        scope: "ENG",
-        keys: ["ENG-1"],
-        projectId: "home" as ProjectId,
-      };
-      expect(yield* service.summaries(linked)).toMatchObject([{ commentCount: 0 }]);
-      expect(yield* service.summaries({ ...linked, includeCommentCount: true })).toMatchObject([
-        { commentCount: 7 },
-      ]);
-
-      expect(
-        yield* service.summaries({
-          ...linked,
-          projectId: "work" as ProjectId,
-          includeCommentCount: true,
-        }),
-      ).toMatchObject([{ commentCount: 2 }]);
+      const linked = (projectId: string, includeCommentCount?: boolean) =>
+        service.summaries({
+          tracker: LINEAR,
+          scope: "ENG",
+          keys: ["ENG-1"],
+          projectId: projectId as ProjectId,
+          ...(includeCommentCount ? { includeCommentCount } : {}),
+        });
+      expect(yield* linked("home")).toMatchObject([{ commentCount: 0 }]);
+      expect(yield* linked("home", true)).toMatchObject([{ commentCount: 7 }]);
+      expect(yield* linked("work", true)).toMatchObject([{ commentCount: 2 }]);
 
       // The same team key on two accounts is two scopes, each with its own cursor and viewer.
       const listed = yield* service.list({ state: "open", involvement: "assigned" });
