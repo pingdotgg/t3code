@@ -830,6 +830,29 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(nonblocking({ MCP_CONNECTION_NONBLOCKING: "1" }, true), "1");
   });
 
+  it("starts only delegated Claude threads without Artifact tools, unless the environment sets them", () => {
+    const rootThreadId = ThreadId.make("parent");
+    const main = {
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId },
+    };
+    const child = {
+      lineage: {
+        parentThreadId: rootThreadId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId,
+      },
+    };
+    const environmentFor = (
+      environment: NodeJS.ProcessEnv,
+      appThread: Parameters<typeof ClaudeAdapter.claudeQueryEnvironment>[1],
+    ) => ClaudeAdapter.claudeQueryEnvironment(environment, appThread, undefined);
+    assert.deepEqual(environmentFor({}, main), {});
+    assert.deepEqual(environmentFor({}, child), { CLAUDE_CODE_ARTIFACT: "0" });
+    assert.deepEqual(environmentFor({ CLAUDE_CODE_ARTIFACT: "1" }, child), {
+      CLAUDE_CODE_ARTIFACT: "1",
+    });
+  });
+
   it.each([
     {
       name: "read-only fullAccess never",
