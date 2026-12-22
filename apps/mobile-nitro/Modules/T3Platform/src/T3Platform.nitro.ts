@@ -19,6 +19,12 @@ export interface AppBuild {
 }
 
 /** A prefetched startup HTTP GET response captured before JS booted. */
+/** The newer build Google Play offers, and how many days this device has known about it. */
+export interface PlayStoreUpdate {
+  readonly versionCode: number;
+  readonly stalenessDays: number;
+}
+
 export interface PrefetchedHttpResponse {
   readonly status: number;
   readonly body: string;
@@ -165,6 +171,12 @@ export declare class T3Platform extends HybridObject {
 
   /** Opens this app's page in the Settings app, e.g. after a permission was denied. */
   openAppSettings(): void;
+
+  /** Asks the store for its rating sheet, which it may decline to show without saying so. */
+  requestReview(): Promise<void>;
+
+  /** Android only; rejects when Google Play did not install the app. */
+  readPlayStoreUpdate(): Promise<PlayStoreUpdate | undefined>;
 
   /** Puts `text` on the clipboard, with a success haptic like apps/mobile's copyTextWithHaptic. */
   copyText(text: string): void;

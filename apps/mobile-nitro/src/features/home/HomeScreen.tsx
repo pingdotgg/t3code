@@ -79,6 +79,7 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { msg } from "gt-i18n";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -156,6 +157,7 @@ import {
 } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic, isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import * as Actions from "./threadListActions.ts";
 import { ThreadListSelectionBar } from "./ThreadListSelectionBar.tsx";
@@ -631,6 +633,8 @@ function ChatsContent() {
   // Chats stays mounted under a thread and behind other tabs. What changes often is read only
   // while it is focused, which is also when its keyboard commands are registered.
   const focused = useIsFocused();
+  // Asks the store for its rating sheet when a finished thread closes; drops the ask if covered.
+  useEffect(() => (focused ? reviewPrompt.threadListShown() : undefined), [focused]);
   const theme = useTheme();
   const m = useMessages();
   const horizontalInsets = useSafeArea("left", "right");
