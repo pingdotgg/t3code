@@ -1383,8 +1383,11 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     // its current height can clip TextKit's laid-out line fragments.
     let fittedHeight = textView.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude)).height
       - textView.textContainerInset.top - textView.textContainerInset.bottom
-    let measuredHeight = min(lineHeight * 4, fittedHeight)
-    let width = fittedHeight <= lineHeight + 0.5
+    // Stacked marks (Thai tone over vowel) fit a few points past the fixed line height,
+    // so anything under 1.5 lines is one line, matching useCompactComposerEditor.
+    let isSingleLine = fittedHeight < lineHeight * 1.5
+    let measuredHeight = isSingleLine ? lineHeight : min(lineHeight * 4, fittedHeight)
+    let width = isSingleLine
       ? textView.layoutManager.usedRect(for: textView.textContainer).width
       : 0
     let nextSize = CGSize(width: ceil(width), height: ceil(measuredHeight))
