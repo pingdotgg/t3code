@@ -90,6 +90,7 @@ import type * as EffectAcpProtocol from "effect-acp/protocol";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import {
+  classifyToolActivity,
   collectToolFilePaths,
   commandDescription,
   formatReadToolLabel,
@@ -1796,7 +1797,14 @@ function targetlessToolTitle(toolCall: AcpToolCallState): string | undefined {
     toolCall.kind === "read"
       ? pathFromToolCall(toolCall) === undefined && collectToolFilePaths(toolCall.data).length === 0
       : toolCall.kind === "execute" && !toolCall.command;
-  return targetless && typeof toolCall.data.title === "string" ? toolCall.data.title : undefined;
+  const title = toolCall.data.title;
+  if (!targetless || typeof title !== "string") return undefined;
+  // Agents title a call "Terminal" or "Read File" until its input arrives; that says no more than the kind.
+  const namesOnlyTheKind =
+    title.toLowerCase() === "tool call" ||
+    classifyToolActivity({ data: { toolName: title } }) ===
+      (toolCall.kind === "read" ? "read" : "command");
+  return namesOnlyTheKind ? undefined : title;
 }
 
 function acpBackendWebSearch(

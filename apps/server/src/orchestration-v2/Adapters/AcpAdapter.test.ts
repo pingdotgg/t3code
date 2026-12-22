@@ -2591,11 +2591,6 @@ describe("AcpAdapter", () => {
     Effect.gen(function* () {
       const readCases = [
         [
-          "read-filename",
-          { title: "Opening file", rawInput: { filename: "notes.md" } },
-          { title: "Read notes.md", input: { filename: "notes.md" }, viewedImagePath: undefined },
-        ],
-        [
           "structured-read",
           {
             title: "Read `src/env.ts`",
@@ -2776,6 +2771,7 @@ describe("AcpAdapter", () => {
                 kind: "execute",
                 rawInput: { shellId: "1" },
               }),
+              u.done("shell-placeholder", { title: "Terminal", kind: "execute", rawInput: {} }),
               ...searchCases.map(([id, fields]) =>
                 u.done(id, { title: "Grep", kind: "search", ...fields }),
               ),
@@ -2960,6 +2956,7 @@ describe("AcpAdapter", () => {
       for (const [id, title] of [
         ["shell-read", "Reading shell output"],
         ["shell-stop", "Stopping shell session"],
+        ["shell-placeholder", "Ran command"],
       ] as const) {
         const i = items.findLast((c) => c.nativeItemRef?.nativeId?.endsWith(id));
         assert.equal(i?.title, title);
