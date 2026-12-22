@@ -16,7 +16,7 @@ import {
   type OrchestrationV2ThreadDetailSnapshot,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -289,7 +289,131 @@ function makeDatabase() {
   return { database, removed, schemaVersions, values };
 }
 
+function storedServerConfig(environmentId: EnvironmentId, cwd = "/repo") {
+  const provider = {
+    instanceId: "codex",
+    driver: "codex",
+    enabled: true,
+    installed: true,
+    version: "1.0.0",
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-07-29T12:00:00.000Z",
+    models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+    slashCommands: [],
+    skills: [],
+  };
+  return JSON.stringify({
+    schemaVersion: 1,
+    environmentId,
+    config: {
+      environment: {
+        environmentId,
+        label: "Host",
+        platform: { os: "linux", arch: "x64" },
+        serverVersion: "1.0.0",
+        capabilities: { repositoryIdentity: true },
+      },
+      auth: {
+        policy: "loopback-browser",
+        bootstrapMethods: [],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "t3_session",
+      },
+      cwd,
+      keybindingsConfigPath: "/tmp/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers: [
+        provider,
+        { ...provider, instanceId: "future", status: "status-from-a-newer-server" },
+      ],
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/tmp/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+        otlpLogsEnabled: false,
+      },
+      settings: {},
+    },
+  });
+}
+
 describe("mobile SQLite environment cache store", () => {
+  it.effect("decodes an unchanged server config once across home, connect, and reconnect", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const store = yield* make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const raw = storedServerConfig(ENVIRONMENT_ID);
+      memory.values.set(cacheId(ENVIRONMENT_ID, "server-config", "config"), raw);
+      using parse = vi.spyOn(JSON, "parse");
+
+      const load = store.loadServerConfig(ENVIRONMENT_ID);
+      const loaded = [...(yield* Effect.all([load, load], { concurrency: 2 })), yield* load];
+
+      const fullDecodes = parse.mock.calls.filter(([text]) => text === raw).length;
+      expect(fullDecodes, "redundant server config decodes").toBe(1);
+      expect(loaded.every(Option.isSome)).toBe(true);
+    }),
+  );
+
+  it.effect("serves the stored server config after saves, clears, and corrupt records", () =>
+    Effect.gen(function* () {
+      const memory = makeDatabase();
+      const makeStore = make().pipe(
+        Effect.provideService(MobileDatabase.MobileDatabase, memory.database),
+      );
+      const store = yield* makeStore;
+      const id = cacheId(ENVIRONMENT_ID, "server-config", "config");
+      const otherEnvironmentId = EnvironmentId.make("environment-2");
+      // A new store has nothing to reuse, so it always decodes the stored record in full.
+      const loadLikeNewStore = Effect.fn("loadLikeNewStore")(function* (
+        environmentId: EnvironmentId,
+      ) {
+        yield* store.loadServerConfig(environmentId);
+        const repeated = yield* store.loadServerConfig(environmentId);
+        expect(repeated).toEqual(yield* (yield* makeStore).loadServerConfig(environmentId));
+        return repeated;
+      });
+
+      const raw = storedServerConfig(ENVIRONMENT_ID);
+      memory.values.set(id, raw);
+      memory.values.set(
+        cacheId(otherEnvironmentId, "server-config", "config"),
+        storedServerConfig(otherEnvironmentId, "/other"),
+      );
+      const original = Option.getOrThrow(yield* loadLikeNewStore(ENVIRONMENT_ID));
+      expect(original.providers.map((provider) => provider.instanceId)).toEqual(["codex"]);
+      expect(original.settings.promptSuggestionsEnabled).toBe(false);
+      expect(Option.getOrThrow(yield* loadLikeNewStore(otherEnvironmentId)).cwd).toBe("/other");
+
+      yield* store.saveServerConfig(ENVIRONMENT_ID, { ...original, cwd: "/moved" });
+      expect(Option.getOrThrow(yield* loadLikeNewStore(ENVIRONMENT_ID)).cwd).toBe("/moved");
+
+      // Settings clears the database directly, without going through this store.
+      yield* memory.database.clearEnvironmentCache(ENVIRONMENT_ID);
+      expect(yield* store.loadServerConfig(ENVIRONMENT_ID)).toEqual(Option.none());
+      expect(Option.isSome(yield* store.loadServerConfig(otherEnvironmentId))).toBe(true);
+      yield* memory.database.clearAllCaches;
+      expect(yield* store.loadServerConfig(otherEnvironmentId)).toEqual(Option.none());
+
+      memory.values.set(id, raw);
+      yield* store.loadServerConfig(ENVIRONMENT_ID);
+      memory.values.set(id, storedServerConfig(otherEnvironmentId));
+      expect(yield* loadLikeNewStore(ENVIRONMENT_ID)).toEqual(Option.none());
+      expect(memory.removed).toEqual([]);
+      memory.values.set(id, "{broken");
+      expect(yield* store.loadServerConfig(ENVIRONMENT_ID)).toEqual(Option.none());
+      expect(memory.removed).toEqual([id]);
+      memory.values.set(id, raw);
+      expect(yield* loadLikeNewStore(ENVIRONMENT_ID)).toEqual(Option.some(original));
+    }),
+  );
+
   it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
