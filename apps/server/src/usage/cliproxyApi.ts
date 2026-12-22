@@ -554,13 +554,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const kept = skip.accounts.filter(
       (last) =>
         skip.drivers.includes(last.driver) &&
-        listed.some(
-          ({ account, provider }) =>
-            account.id === last.id &&
-            provider.driver === last.driver &&
-            // Auth file names can be reused for another login.
-            (!account.email || !last.email || account.email === last.email),
-        ),
+        listed.some(({ account, provider }) => {
+          if (account.id !== last.id || provider.driver !== last.driver) return false;
+          // Auth file names can be reused for another login or workspace.
+          const { email = last.email, workspaceId = last.workspaceId } = listedIdentity(account);
+          return (
+            (last.email ?? email) === email && (last.workspaceId ?? workspaceId) === workspaceId
+          );
+        }),
     );
     const unreadProviders = [
       ...new Set(

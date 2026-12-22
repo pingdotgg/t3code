@@ -529,6 +529,7 @@ it.effect(
     let usedPercent = 35;
     let pollCount = 0;
     let disabled = false;
+    let workspaceId = "account-a";
     const client = HttpClient.make((request) =>
       Effect.sync(() => {
         if (new URL(request.url).pathname.endsWith("/auth-files")) {
@@ -543,7 +544,7 @@ it.effect(
                   provider: "codex",
                   email: "first@example.com",
                   disabled,
-                  id_token: { chatgpt_account_id: "account-a" },
+                  id_token: { chatgpt_account_id: workspaceId },
                 },
               ],
             }),
@@ -699,6 +700,10 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
         expect((yield* sources.current)[0]?.accounts).toEqual(updated[0]?.accounts);
+        workspaceId = "account-b";
+        yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
+        expect((yield* sources.current)[0]?.accounts).toEqual([]);
+        yield* sources.refreshExcept([]);
         disabled = true;
         yield* sources.refreshExcept([ProviderDriverKind.make("codex")]);
         expect((yield* sources.current)[0]?.accounts).toEqual([]);

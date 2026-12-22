@@ -297,6 +297,7 @@ export const make = Effect.gen(function* () {
       );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const readInFull: string[] = [];
       const snapshots = yield* Effect.forEach(
         entries,
         ([id, config]) => {
@@ -307,12 +308,13 @@ export const make = Effect.gen(function* () {
           if (last && now - (fullReadAt.get(id) ?? 0) < HUB_AUTOMATIC_READ_INTERVAL_MS) {
             return Effect.succeed(last);
           }
-          if (skipDrivers.length === 0) fullReadAt.set(id, now);
+          if (skipDrivers.length === 0) readInFull.push(id);
           return readSource(id as UsageLimitSourceId, config, skipDrivers);
         },
         { concurrency: "unbounded" },
       );
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      for (const id of readInFull) fullReadAt.set(id, now);
     },
     refreshLock.withPermits(1),
     Effect.ignoreCause({ log: true }),
@@ -349,6 +351,7 @@ export const make = Effect.gen(function* () {
     const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
     yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
+    fullReadAt.set(input.sourceId, Date.parse(snapshot.checkedAt));
     return result;
   }, refreshLock.withPermits(1));
 
