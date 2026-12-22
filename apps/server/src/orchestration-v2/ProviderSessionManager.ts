@@ -3,9 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
-  isProviderNativeSubagentThread,
   ModelSelection,
   type OrchestrationV2AppThread,
   OrchestrationV2DomainEvent,
@@ -294,6 +292,10 @@ export interface ProviderSessionManagerV2Shape {
     ProviderSessionManagerV2Error
   >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
+  /** Until its next turn, a ready background compaction no longer holds the session past the idle timeout. */
+  readonly expireReadyCompactionWhenIdle: (
+    providerSessionId: ProviderSessionId,
+  ) => Effect.Effect<void>;
   readonly close: (
     providerSessionId: ProviderSessionId,
   ) => Effect.Effect<void, ProviderSessionManagerV2Error>;
@@ -380,8 +382,9 @@ interface LiveSessionEntry {
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly eventSubscribers: Ref.Ref<ReadonlyMap<number, SessionSubscriber>>;
   readonly preparingCompactions: Ref.Ref<number>;
-  /** The thread of each prepared copy not yet applied or discarded, by the copy's native id. */
-  readonly readyCompactions: Ref.Ref<ReadonlyMap<string, ThreadId | null>>;
+  /** Native ids of prepared copies not yet applied or discarded. */
+  readonly readyCompactions: Ref.Ref<ReadonlySet<string>>;
+  readonly readyCompactionExpiresWhenIdle: boolean;
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   /** Increases with every open, so a late release can tell a replacement took its session id. */
@@ -742,7 +745,7 @@ export const layerWithOptions = (
       };
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
-        check: Effect.Effect<void | "retry">,
+        check: (timedOut: boolean) => Effect.Effect<void | "retry">,
         providerThreadId?: ProviderThreadId,
         requestIdleRelease?: Deferred.Deferred<void>,
       ) {
@@ -775,8 +778,9 @@ export const layerWithOptions = (
           return true;
         });
         let update = requestIdleRelease;
+        let ready: boolean | "update";
         do {
-          const ready =
+          ready =
             update === undefined
               ? yield* wait
               : yield* Effect.raceFirst(
@@ -786,7 +790,7 @@ export const layerWithOptions = (
           if (!ready) return;
           // Keep listening across timer retries, but consume the update only once while pinned.
           if (ready === "update") update = undefined;
-        } while ((yield* check) === "retry");
+        } while ((yield* check(ready !== "update")) === "retry");
       });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -2034,29 +2038,12 @@ export const layerWithOptions = (
           ),
         );
 
-      // A finished delegate skips its detach to offer a ready copy to a follow-up, but only until
-      // idle expiry. One that waits for its own subagents will continue, so it keeps the copy.
-      const isFinishedDelegate = Effect.fn("ProviderSessionManager.isFinishedDelegate")(
-        function* (threadId: ThreadId | null) {
-          if (threadId === null) return false;
-          const { thread, subagents } = yield* projectionStore.getThreadRecords(
-            threadId,
-            ["subagents"],
-            { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
-          );
-          return (
-            isDelegatedAppThread(thread) &&
-            !isProviderNativeSubagentThread(thread) &&
-            subagents.length === 0
-          );
-        },
-        (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
-      );
-
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly idleFiber: Fiber.Fiber<unknown, unknown>;
+          /** False when a network change or an update runs the check before the idle timeout. */
+          readonly timedOut: boolean;
         }): Effect.fn.Return<void | "retry"> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -2088,12 +2075,8 @@ export const layerWithOptions = (
             hasListeningAgentServer ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
-            Option.isSome(
-              yield* Effect.findFirst(
-                new Set((yield* Ref.get(entry.readyCompactions)).values()),
-                (threadId) => Effect.map(isFinishedDelegate(threadId), (finished) => !finished),
-              ),
-            ) ||
+            (!(input.timedOut && entry.readyCompactionExpiresWhenIdle) &&
+              (yield* Ref.get(entry.readyCompactions)).size > 0) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
               yield* Effect.findFirst(entry.idleThreadUnloads.values(), ({ threadId }) =>
@@ -2188,7 +2171,11 @@ export const layerWithOptions = (
       ) {
         const { providerSessionId } = entry.runtime;
         if (!entry.supportsMultipleProviderThreads && entry.idleFiber !== null) {
-          yield* releaseIfStillIdle({ providerSessionId, idleFiber: entry.idleFiber });
+          yield* releaseIfStillIdle({
+            providerSessionId,
+            idleFiber: entry.idleFiber,
+            timedOut: false,
+          });
         }
         for (const [providerThreadId, { threadId: owner, generation }] of entry.idleThreadUnloads) {
           if (owner !== threadId) continue;
@@ -2246,7 +2233,7 @@ export const layerWithOptions = (
           yield* cancelIdleFiber(previous);
           yield* checkWhenIdle(
             entry.runtime,
-            releaseIfStillIdle({ providerSessionId, idleFiber }),
+            (timedOut) => releaseIfStillIdle({ providerSessionId, idleFiber, timedOut }),
             undefined,
             entry.requestIdleRelease,
           );
@@ -2504,6 +2491,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                readyCompactionExpiresWhenIdle: false,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -2616,12 +2604,13 @@ export const layerWithOptions = (
           const generation = ++unloadGeneration;
           const fiber = yield* checkWhenIdle(
             entry.runtime,
-            unloadIdleThread({
-              providerSessionId,
-              threadId: pending.threadId,
-              providerThreadId,
-              generation,
-            }),
+            () =>
+              unloadIdleThread({
+                providerSessionId,
+                threadId: pending.threadId,
+                providerThreadId,
+                generation,
+              }),
             providerThreadId,
           ).pipe(Effect.forkIn(entry.scope));
           const previous = yield* updateIdleThreadUnload(
@@ -2984,7 +2973,7 @@ export const layerWithOptions = (
           prepared: ProviderAdapter.ProviderAdapterPreparedCompaction,
         ) =>
           Ref.update(readyCompactions, (ready) => {
-            const next = new Map(ready);
+            const next = new Set(ready);
             next.delete(prepared.nativeThreadId);
             return next;
           });
@@ -3232,10 +3221,7 @@ export const layerWithOptions = (
                           prepared === null || applyPreparedCompaction === undefined
                             ? Effect.void
                             : Ref.update(readyCompactions, (ready) =>
-                                new Map(ready).set(
-                                  prepared.nativeThreadId,
-                                  input.providerThread.appThreadId,
-                                ),
+                                new Set(ready).add(prepared.nativeThreadId),
                               ),
                         ),
                       ),
@@ -3991,9 +3977,7 @@ export const layerWithOptions = (
                 new Map(),
               );
               const preparingCompactions = yield* Ref.make(0);
-              const readyCompactions = yield* Ref.make<ReadonlyMap<string, ThreadId | null>>(
-                new Map(),
-              );
+              const readyCompactions = yield* Ref.make<ReadonlySet<string>>(new Set());
               const exposedRuntime = decorateRuntime(
                 runtime,
                 eventSubscribers,
@@ -4017,6 +4001,7 @@ export const layerWithOptions = (
                 eventSubscribers,
                 preparingCompactions,
                 readyCompactions,
+                readyCompactionExpiresWhenIdle: false,
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 openGeneration: yield* Ref.updateAndGet(openGenerations, (last) => last + 1),
@@ -4092,6 +4077,15 @@ export const layerWithOptions = (
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
           ),
+        expireReadyCompactionWhenIdle: (providerSessionId) =>
+          Ref.update(sessions, (current) => {
+            const key = sessionKey(providerSessionId);
+            const entry = current.get(key);
+            // A shared process also holds the copies of threads that are not finished.
+            return entry === undefined || entry.supportsMultipleProviderThreads
+              ? current
+              : new Map(current).set(key, { ...entry, readyCompactionExpiresWhenIdle: true });
+          }),
         get: Effect.fn("ProviderSessionManager.get")(
           function* (providerSessionId) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));

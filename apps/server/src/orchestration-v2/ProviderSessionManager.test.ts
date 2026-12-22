@@ -1432,6 +1432,7 @@ it.effect.each<{
   readonly reopens?: boolean;
   readonly shared?: boolean;
   readonly listening?: boolean;
+  readonly readySummary?: boolean;
   readonly unmarked?: boolean;
   readonly wakingUp?: boolean;
   readonly working?: boolean;
@@ -1450,6 +1451,7 @@ it.effect.each<{
     up: { "10.0.1.2": "aa:00:00:00:00:01", "10.0.1.3": "aa:00:00:00:00:02" },
   },
   { outcome: "keeps a session with a dev server", address: "192.168.7.5", listening: true },
+  { outcome: "keeps a delegate's ready summary", address: "192.168.7.5", readySummary: true },
   { outcome: "keeps a session not marked for this", address: "192.168.7.5", unmarked: true },
   { outcome: "keeps a session while offline", address: undefined },
   { outcome: "keeps a session in a sandbox", address: "192.168.7.5", hidden: true },
@@ -1491,6 +1493,11 @@ it.effect.each<{
         return { open, runtime, providerThread };
       });
       const idle = yield* start("idle");
+      if (row.readySummary) {
+        const { runtime, providerThread } = idle;
+        yield* runtime.prepareCompaction!({ providerThread, modelSelection }).pipe(Effect.scoped);
+        yield* manager.expireReadyCompactionWhenIdle(providerSessionId);
+      }
       const nextTurns = Effect.gen(function* () {
         if (!row.reopens) assert.strictEqual(yield* idle.open, idle.runtime);
         yield* Ref.set(address, row.address);
@@ -1513,6 +1520,14 @@ it.effect.each<{
           state,
           idleTimeoutMs: 60_000,
           ...(!row.shared && { capabilities: ExclusiveCapabilities }),
+          ...(row.readySummary && {
+            prepareCompaction: () =>
+              Effect.succeed({
+                nativeThreadId: "copy",
+                sourceNativeThreadId: "idle",
+                cutPoint: "cut",
+              }),
+          }),
           runtime: {
             ...(!row.unmarked && { releaseOnNetworkChange: Effect.succeed(!row.wakingUp) }),
             ...(row.working && { hasPendingBackgroundWorkForThread: () => Effect.succeed(true) }),

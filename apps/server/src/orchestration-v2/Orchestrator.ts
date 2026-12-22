@@ -2122,6 +2122,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return withId;
       });
 
+  /** A follow-up needs the delegate's session for its copy, but only until the idle timeout. */
+  const keepForFollowUp = Effect.fn("Orchestrator.keepForFollowUp")(function* (
+    sessionId: ProviderSessionId,
+    providerThreadId: ProviderThreadId | null,
+  ) {
+    if (!(yield* backgroundCompactions.forFollowUp(sessionId, providerThreadId))) return false;
+    yield* providerSessions.expireReadyCompactionWhenIdle(sessionId);
+    return true;
+  });
+
   // Detaching kills background work running inside the provider process.
   // Probe even with an empty roster: Claude's native subagents never reach
   // pendingBackgroundTasks. Sessions shared across threads probe per thread.
@@ -7010,7 +7020,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               origin === "auto-settle" &&
               isDelegatedAppThread(thread) &&
               !isProviderNativeSubagentThread(thread) &&
-              (yield* backgroundCompactions.forFollowUp(session.id, thread.activeProviderThreadId))
+              (yield* keepForFollowUp(session.id, thread.activeProviderThreadId))
             )
               return;
             yield* emit(
@@ -17718,14 +17728,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // A native subagent that Claude resumed for its own finished background task is in
             // no roster; closing now kills it mid-turn. The idle timer releases the process later.
             if (yield* sessionHasBackgroundWork(session, child.providerThreads)) continue;
-            // A follow-up needs this process for its fork or installed summary. Idle expiry still applies.
-            if (
-              yield* backgroundCompactions.forFollowUp(
-                session.id,
-                child.thread.activeProviderThreadId,
-              )
-            )
-              continue;
+            if (yield* keepForFollowUp(session.id, child.thread.activeProviderThreadId)) continue;
             yield* dispatchWithReceiptEffect({
               type: "provider-session.detach",
               commandId: CommandId.make(
