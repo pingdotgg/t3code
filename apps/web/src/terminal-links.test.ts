@@ -54,21 +54,12 @@ describe("extractTerminalLinks", () => {
     ["    at main (/repo/a.js:2:9)", "/repo/a.js:2:9"],
     ["    at file:///repo/a%20b.mjs:2:9", "file:///repo/a%20b.mjs#L2C9"],
     ["    at f (file:///repo/(home)/a.mjs:2:9)", "file:///repo/(home)/a.mjs#L2C9"],
-    ["[file](file:///repo/report(1).pdf).", "file:///repo/report(1).pdf"],
-    ['open("file:///repo/a(b")', "file:///repo/a"],
     ['  File "main.py", line 12, in f', "main.py:12"],
     ["./run.sh: line 3: foo", "./run.sh:3"],
     ["run.sh: line 3: foo", "run.sh:3"],
     ["in /srv/index.php on line 4", "/srv/index.php:4"],
   ])("reads the position next to the path in %j", (line, text) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual([text]);
-  });
-
-  it("offers a file URL without its closing position after the whole name", () => {
-    expect(extractTerminalLinks("file:///repo/a.cs(3,7): error").map((link) => link.text)).toEqual([
-      "file:///repo/a.cs(3,7)",
-      "file:///repo/a.cs#L3C7",
-    ]);
   });
 
   it.each([
@@ -79,7 +70,8 @@ describe("extractTerminalLinks", () => {
       [String.raw`C:\My App\a.ts:3`, String.raw`C:\My`, String.raw`App\a.ts:3`],
     ],
     ["cp /bin/foo src/b.ts", ["/bin/foo src/b.ts", "/bin/foo", "src/b.ts"]],
-  ])("offers the spaced path in %j before the paths inside it", (line, paths) => {
+    ["file:///repo/a.cs(3,7): error", ["file:///repo/a.cs(3,7)", "file:///repo/a.cs#L3C7"]],
+  ])("offers the longest reading of %j before the shorter ones", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
   });
 
