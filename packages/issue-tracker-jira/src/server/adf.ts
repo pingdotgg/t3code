@@ -3,6 +3,7 @@
  * Reading keeps what markdown can say and names the rest; writing produces only nodes Jira's
  * schema accepts where markdown put them, since Jira refuses a whole document over one bad node.
  */
+import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import remarkGfm from "remark-gfm";
@@ -52,13 +53,22 @@ function addressEnd(run: string): number {
   return end;
 }
 
+// Chinese, Japanese and Arabic text has no space after an address, so one that is ASCII up to such
+// a mark ends there, as bare links do in every client (remarkEndAutolinksAtScriptPunctuation).
+const MARK = SCRIPT_PUNCTUATION.source;
+const ADDRESS = new RegExp(
+  `((?<![a-z])https?://(?!${MARK})(?:[!-;=?-~]+(?=${MARK})|[^\\s<>]+))`,
+  "iu",
+);
+const RUNS_ON = new RegExp(`^(?:[<>]|${MARK})`, "u");
+
 /** A bare link swallows a backslash or `>` in or right after it, so such an address gets `<>`. */
 const escapeText = (text: string) =>
   text
-    .split(/((?<![a-z])https?:\/\/[^\s<>]+)/iu)
+    .split(ADDRESS)
     .map((part, index, parts) => {
       if (index % 2 === 0) return escape(part);
-      if (escape(part) === part && !/^[<>]/.test(parts[index + 1]!)) return part;
+      if (escape(part) === part && !RUNS_ON.test(parts[index + 1]!)) return part;
       const end = addressEnd(part);
       return `<${part.slice(0, end)}>${escape(part.slice(end))}`;
     })

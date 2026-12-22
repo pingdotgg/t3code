@@ -35,7 +35,7 @@ describe("adf", () => {
 
   it("keeps plain web addresses intact when a description is read and saved", () => {
     const typed =
-      "See https://ci.test/run?job=7&step=2, (https://wiki.test/Foo_(bar)). <https://a.test> https://b.test/c";
+      "See https://ci.test/run?job=7&step=2, (https://wiki.test/Foo_(bar)). <https://a.test> https://b.test/c 请看https://c.test/?a=1&b=2，然后点击[设置]";
     const markdown = adfToMarkdown({
       type: "doc",
       content: [{ type: "paragraph", content: [{ type: "text", text: typed }] }],
@@ -47,6 +47,7 @@ describe("adf", () => {
       "https://wiki.test/Foo_(bar)",
       "https://a.test",
       "https://b.test/c",
+      "https://c.test/?a=1&b=2",
     ]);
   });
 
