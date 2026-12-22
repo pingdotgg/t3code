@@ -433,6 +433,7 @@ interface MountedAtomEntry {
   readonly atom: Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>;
   readonly awaitResult: (suspendOnWaiting?: boolean) => Effect.Effect<void, ClientStoryStepError>;
   readonly answeredAtom?: Atom.Atom<boolean>;
+  readonly unmount?: () => void;
 }
 
 const makeMountedEntry = <A, E>(
@@ -1295,11 +1296,9 @@ export const PullRequests = {
           const session = requireClient(state, options.client);
           for (const spec of specs) {
             const entry = mountSpecEntry(session, hostRef.environmentId, spec);
-            session.mounted.set(spec.as, entry);
-            yield* Scope.addFinalizer(
-              session.scope,
-              Effect.sync(session.registry.mount(entry.atom)),
-            );
+            const unmount = session.registry.mount(entry.atom);
+            session.mounted.set(spec.as, { ...entry, unmount });
+            yield* Scope.addFinalizer(session.scope, Effect.sync(unmount));
             if (spec.kind === "retainedList" || loadMode === "none") continue;
             if (loadMode === "execute") {
               yield* Effect.promise(() => executeAtomQuery(session.registry, entry.atom));
@@ -1308,6 +1307,13 @@ export const PullRequests = {
             }
           }
         }),
+    );
+  },
+
+  /** The reader leaves, as a closed view does; the registry keeps what its idle TTLs hold. */
+  unmount(name: string, options: { readonly client?: string } = {}): StoryStep {
+    return doStep(`unmount ${name}`, (state) =>
+      Effect.sync(() => requireMounted(requireClient(state, options.client), name).unmount?.()),
     );
   },
 

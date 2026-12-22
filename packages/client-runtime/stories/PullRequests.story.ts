@@ -1347,6 +1347,49 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
     });
   });
 
+  describe("detail polling follows its readers", () => {
+    const simpleRef: PullRequestRef = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+    };
+
+    const hasBody = (body: string) => (value: unknown) =>
+      (value as { readonly body?: string }).body === body;
+
+    it.effect("stops when the last reader leaves and reads once on return", () =>
+      Story.make({
+        name: "pr-detail-polling-stops-with-last-reader",
+        hosts: [ORIGIN_HOST],
+      })(
+        ...connectOrigin({ refreshStream: "silent", detail: makeDetail({ body: "Old" }) }),
+        PullRequests.useFakeTimers(),
+        PullRequests.openClient(),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "panel", input: simpleRef }], {
+          load: "getResult",
+        }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "row", input: simpleRef }], {
+          load: "getResult",
+        }),
+        PullRequests.unmount("panel"),
+        PullRequests.configureHost(ORIGIN_HOST, { detail: makeDetail({ body: "Polled" }) }),
+        PullRequests.advanceFakeTimers(65_000),
+        PullRequests.awaitAtom("row", hasBody("Polled")),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+        PullRequests.unmount("row"),
+        PullRequests.configureHost(ORIGIN_HOST, { detail: makeDetail({ body: "New" }) }),
+        PullRequests.advanceFakeTimers(4 * 65_000),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "reopened", input: simpleRef }], {
+          load: "none",
+        }),
+        PullRequests.expectAtom("reopened", { body: "Polled" }),
+        PullRequests.awaitAtom("reopened", hasBody("New")),
+        PullRequests.expectHostStats(ORIGIN_HOST, { detail: 3 }),
+      ),
+    );
+  });
+
   describe("shared refresh streams, multi-client sync, scoped filtering, and linked-thread refreshes", () => {
     const p1 = ProjectId.make("project-1");
     const p2 = ProjectId.make("project-2");
