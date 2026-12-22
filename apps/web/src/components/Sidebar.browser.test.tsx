@@ -722,6 +722,8 @@ describe("sidebar render isolation", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
+    // Hold the message search debounce, which renders the sidebar once on its own.
+    using _timers = fakeTimers();
     await userEvent.fill(screen.getByRole("combobox", { name: "Search threads" }), "Thread");
     const results = screen
       .getByRole("listbox", { name: "Thread search results" })
