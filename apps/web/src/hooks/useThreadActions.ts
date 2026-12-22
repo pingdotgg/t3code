@@ -1201,11 +1201,17 @@ export function useThreadActions() {
       action.finish();
       return result;
     }
+    // `resolved` is the thread before this snooze. Planned when Undo is pressed, because an earlier
+    // wake time that has passed by then should wake the thread.
+    const planUndo = () => ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
-      failureTitle: msg("Failed to wake thread"),
+      undo: () => runUndoPlan(target, planUndo()),
+      failureTitle:
+        planUndo()[0].action === "snooze"
+          ? msg("Failed to snooze thread")
+          : msg("Failed to wake thread"),
     });
     return result;
   };
