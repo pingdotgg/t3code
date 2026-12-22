@@ -5,6 +5,31 @@ export type Tweet = {
   link: string;
 };
 
+/** Who the quoted people are, from their own bios and sites. Someone without an entry shows as their handle. */
+export const people: Record<string, { name: string; role: string }> = {
+  mvanhorn: { name: "Matt Van Horn", role: "Co-founded June and Zimride (now Lyft)" },
+  greenzeta: { name: "Matthew Wilber", role: "Software engineer, S&P Global" },
+  kneath: { name: "Kyle Aster", role: "Helped design GitHub pull requests" },
+  VicVijayakumar: { name: "Vic Vijayakumar", role: "Principal engineer" },
+  ryanflorence: { name: "Ryan Florence", role: "Co-creator of React Router and Remix" },
+  QuinnyPig: { name: "Corey Quinn", role: "Chief Cloud Economist, Duckbill" },
+  DavidKPiano: { name: "David Khourshid", role: "Creator of XState" },
+  enesakar: { name: "Enes Akar", role: "Co-founder of Upstash" },
+  shadcn: { name: "shadcn", role: "Creator of shadcn/ui" },
+  MatthewBerman: { name: "Matthew Berman", role: "AI YouTuber, founder of Forward Future" },
+  NicolasZu: { name: "Nicolas Zullo", role: "Makes games with AI" },
+  dhh: { name: "DHH", role: "Creator of Ruby on Rails" },
+  tannerlinsley: { name: "Tanner Linsley", role: "Creator of TanStack" },
+  ChristianSelig: { name: "Christian Selig", role: "Creator of Apollo for Reddit" },
+  _winter_wonders: { name: "winter", role: "Security researcher" },
+  MichaelArnaldi: { name: "Michael Arnaldi", role: "BDFL of Effect" },
+  milos_gis: { name: "That map guy", role: "Teaches geospatial skills" },
+  jarrodwatts: { name: "Jarrod Watts", role: "Lead AI Engineer, Monad" },
+  EvanOtero: { name: "Evan Otero", role: "Google DeepMind" },
+  nutlope: { name: "Hassan", role: "Director of DevEx, Together AI" },
+  daniel_mac8: { name: "Dan McAteer", role: "Columnist, Latent Space" },
+};
+
 export const tweets = [
   {
     handle: "bigboxSWE",

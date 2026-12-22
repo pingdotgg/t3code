@@ -1,18 +1,22 @@
 ---
-import type { Tweet } from "../../lib/tweets";
+import { people, type Tweet } from "../../lib/tweets";
 
 interface Props {
   tweet: Tweet;
 }
 
 const { tweet } = Astro.props;
+const person = people[tweet.handle];
 ---
 
 <a class="tweet" href={tweet.link} target="_blank" rel="noopener noreferrer">
   <p>{tweet.excerpt ?? tweet.content}</p>
-  <span>
-    <img src={`/pfps/${tweet.handle}.webp`} alt="" width="22" height="22" loading="lazy" decoding="async" />
-    @{tweet.handle}
+  <span class="by">
+    <img src={`/pfps/${tweet.handle}.webp`} alt="" width="34" height="34" loading="lazy" decoding="async" />
+    <span>
+      <b>{person?.name ?? `@${tweet.handle}`}</b>
+      {person && <span class="role">{person.role}</span>}
+    </span>
   </span>
 </a>
 
@@ -31,16 +35,25 @@ const { tweet } = Astro.props;
     white-space: pre-line;
   }
 
-  span {
+  .by {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    font-size: 13.5px;
+    line-height: 1.3;
+  }
+
+  .by > span { min-width: 0; }
+  b { display: block; font-weight: 600; letter-spacing: -0.01em; }
+
+  .role {
+    display: block;
     color: var(--fg-muted);
-    font-size: 13px;
+    text-wrap: balance;
     transition: color 0.16s ease;
   }
 
-  .tweet:hover span { color: var(--fg); }
+  .tweet:hover .role { color: var(--fg); }
 
-  img { border-radius: 50%; }
+  img { flex: none; border-radius: 50%; }
 </style>
