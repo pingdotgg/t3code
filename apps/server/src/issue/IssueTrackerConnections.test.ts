@@ -189,6 +189,19 @@ describe("IssueTrackerConnections", () => {
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: null }));
       expect(yield* readSecrets).toEqual({ "issue-tracker-bGluZWFy-token": "work" });
 
+      // A credential the server cannot read survives a failed binding clear too.
+      const fileSystem = yield* FileSystem.FileSystem;
+      const { secretsDir } = yield* ServerConfig.ServerConfig;
+      const secretPath = (yield* Path.Path).join(secretsDir, "issue-tracker-bGluZWFy-token.bin");
+      yield* fileSystem.chmod(secretPath, 0o000);
+      expect(
+        yield* Effect.flip(connections.connect({ tracker: LINEAR, token: null })),
+      ).toMatchObject({ detail: "The project bindings could not be cleared." });
+      expect(yield* fileSystem.readDirectory(secretsDir)).toContain(
+        "issue-tracker-bGluZWFy-token.bin",
+      );
+      yield* fileSystem.chmod(secretPath, 0o600);
+
       // An account that cannot be saved takes its new key with it.
       yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
