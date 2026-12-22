@@ -8,13 +8,7 @@
   "86e2b95d33827ca8": "Ajustes de voz",
   "20bcb51b72f81d18": "Cargar de todos modos",
   "0668127573310264": "En espera",
-  "f060f97f8a45de7d": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " hilo en espera"], "other": [["count"], " hilos en espera"] }
-    ]
-  ],
+  "f060f97f8a45de7d": [["count", "plural", { "one": [["count"], " hilo en espera"], "other": [["count"], " hilos en espera"] }]],
   "4d08aaf8bd897ff4": "Contrae los hilos en espera.",
   "d5b7c7300bde3c23": "Expande los hilos en espera.",
   "ff043b6f11a3c75e": "Este archivo es demasiado grande para la vista previa.",

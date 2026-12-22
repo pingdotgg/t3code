@@ -8,13 +8,7 @@
   "86e2b95d33827ca8": "Röstinställningar",
   "20bcb51b72f81d18": "Läs in ändå",
   "0668127573310264": "Väntar",
-  "f060f97f8a45de7d": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " väntande tråd"], "other": [["count"], " väntande trådar"] }
-    ]
-  ],
+  "f060f97f8a45de7d": [["count", "plural", { "one": [["count"], " väntande tråd"], "other": [["count"], " väntande trådar"] }]],
   "4d08aaf8bd897ff4": "Fäller ihop de väntande trådarna.",
   "d5b7c7300bde3c23": "Fäller ut de väntande trådarna.",
   "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",

@@ -8,13 +8,7 @@
   "86e2b95d33827ca8": "Configurações de voz",
   "20bcb51b72f81d18": "Carregar mesmo assim",
   "0668127573310264": "Aguardando",
-  "f060f97f8a45de7d": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " thread aguardando"], "other": [["count"], " threads aguardando"] }
-    ]
-  ],
+  "f060f97f8a45de7d": [["count", "plural", { "one": [["count"], " thread aguardando"], "other": [["count"], " threads aguardando"] }]],
   "4d08aaf8bd897ff4": "Recolhe os threads aguardando.",
   "d5b7c7300bde3c23": "Expande os threads aguardando.",
   "ff043b6f11a3c75e": "Este arquivo é grande demais para a prévia.",
