@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { readMeituanCodeMis } from "@t3tools/client-runtime/source-control-clients";
 import {
   SourceControlProviderKind,
   type EnvironmentId,
@@ -40,10 +41,14 @@ function appendUniqueTags(
   current: ReadonlyArray<string>,
   raw: string,
   splitOnSpace: boolean,
+  stripLeadingAt = false,
 ): Array<string> {
   const parts = raw
     .split(splitOnSpace ? /[\s,，]+/u : /[,，\n]+/u)
-    .map((item) => item.trim())
+    .map((item) => {
+      const trimmed = item.trim();
+      return stripLeadingAt ? trimmed.replace(/^@+/u, "") : trimmed;
+    })
     .filter((item) => item.length > 0);
   if (parts.length === 0) return [...current];
   const seen = new Set(current.map((item) => item.toLowerCase()));
@@ -66,6 +71,8 @@ function TagInput({
   mono = false,
   dashed = false,
   splitOnSpace = false,
+  stripLeadingAt = false,
+  invalid = false,
   onValuesChange,
   onInputValueChange,
 }: {
@@ -77,13 +84,15 @@ function TagInput({
   readonly mono?: boolean;
   readonly dashed?: boolean;
   readonly splitOnSpace?: boolean;
+  readonly stripLeadingAt?: boolean;
+  readonly invalid?: boolean;
   readonly onValuesChange: (next: Array<string>) => void;
   readonly onInputValueChange: (next: string) => void;
 }) {
   const t = useUiTranslation();
 
   const commit = (raw: string) => {
-    const next = appendUniqueTags(values, raw, splitOnSpace);
+    const next = appendUniqueTags(values, raw, splitOnSpace, stripLeadingAt);
     if (next.length !== values.length) onValuesChange(next);
     onInputValueChange("");
   };
@@ -114,6 +123,7 @@ function TagInput({
     <div
       className={cn(
         "flex min-h-8 flex-wrap items-center gap-1 rounded-lg border border-input bg-background p-1 text-xs text-foreground shadow-xs/5 ring-ring/24 transition-shadow focus-within:border-ring focus-within:ring-2 focus-within:ring-inset dark:bg-input/32",
+        invalid && "border-destructive focus-within:border-destructive",
         disabled && "pointer-events-none opacity-64",
       )}
     >
@@ -148,6 +158,7 @@ function TagInput({
         autoComplete="off"
         autoCapitalize="none"
         spellCheck={false}
+        aria-invalid={invalid}
         placeholder={values.length === 0 ? placeholder : ""}
         className={cn(
           "min-w-28 flex-1 bg-transparent px-1.5 py-0.5 text-xs text-foreground outline-none placeholder:text-placeholder",
@@ -297,11 +308,28 @@ export function MeituanDefaultReviewersSection({
     });
   };
 
+  const invalidManualReviewers =
+    editor === null
+      ? []
+      : appendUniqueTags(editor.manualDraft, editor.manualInput, true, true).filter(
+          (login) => !readMeituanCodeMis({ mis: login }),
+        );
+  const manualReviewersInvalid = invalidManualReviewers.length > 0;
+
   const handleSaveEdit = async (entry: RepositoryReviewersEntry) => {
     const key = repoEntryKey(entry);
-    if (!editor || editor.key !== key || !enabled || !canUpdate || savingKey !== null) return;
+    if (
+      !editor ||
+      editor.key !== key ||
+      !enabled ||
+      !canUpdate ||
+      savingKey !== null ||
+      manualReviewersInvalid
+    ) {
+      return;
+    }
 
-    const finalManual = appendUniqueTags(editor.manualDraft, editor.manualInput, true);
+    const finalManual = appendUniqueTags(editor.manualDraft, editor.manualInput, true, true);
     const finalIgnored = appendUniqueTags(editor.ignoredDraft, editor.ignoredInput, false);
     const manualChanged =
       editor.manualTouched ||
@@ -593,6 +621,8 @@ export function MeituanDefaultReviewersSection({
                       disabled={isRowSaving}
                       mono
                       splitOnSpace
+                      stripLeadingAt
+                      invalid={manualReviewersInvalid}
                       onValuesChange={(next) =>
                         setEditor((current) =>
                           current
@@ -606,7 +636,13 @@ export function MeituanDefaultReviewersSection({
                         )
                       }
                     />
-                    {entry.manualReviewers === null && entry.autoReviewers.length > 0 ? (
+                    {manualReviewersInvalid ? (
+                      <p role="alert" className="text-xs text-destructive">
+                        {t(
+                          "Use letters, numbers, dots, underscores or hyphens, starting with a letter.",
+                        )}
+                      </p>
+                    ) : entry.manualReviewers === null && entry.autoReviewers.length > 0 ? (
                       <p className="text-xs text-muted-foreground">
                         {t("Leave empty to keep auto-synced reviewers ({reviewers}).", {
                           reviewers: entry.autoReviewers.join(", "),
@@ -681,7 +717,7 @@ export function MeituanDefaultReviewersSection({
                       <Button
                         type="button"
                         size="xs"
-                        disabled={isRowSaving}
+                        disabled={isRowSaving || manualReviewersInvalid}
                         onClick={() => void handleSaveEdit(entry)}
                       >
                         {isRowSaving ? <Spinner /> : null}

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- OIDC loopback callback server uses Node HTTP APIs.
 import * as NodeHttp from "node:http";
 import { isMeituanServiceEnabled } from "@t3tools/contracts";
+import { readMis } from "@t3tools/source-control-meituan/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Clock from "effect/Clock";
@@ -872,10 +873,11 @@ export const makeMeituanOidcService = Effect.fn("MeituanOidcService.make")(funct
   const readStatus = readStored().pipe(
     Effect.map((stored): MeituanOidcSessionSnapshot => {
       const authenticated = Boolean(stored?.access_token?.trim() || stored?.refresh_token?.trim());
-      const mis = authenticated
+      const rawMis = authenticated
         ? ((stored?.access_token ? extractMisFromToken(stored.access_token) : null) ??
           (stored?.id_token ? extractMisFromToken(stored.id_token) : null))
         : null;
+      const mis = rawMis ? readMis({ mis: rawMis }) || null : null;
       return {
         authenticated,
         modifiedAt:

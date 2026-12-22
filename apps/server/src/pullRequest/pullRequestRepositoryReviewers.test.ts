@@ -3,6 +3,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   IsoDateTime,
   ProjectId,
+  RepositoryReviewersUpdateInput,
   SourceControlProviderKind,
   type PullRequestCheck,
   type PullRequestDetail,
@@ -14,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SourceControlRepositoryReviewers from "../persistence/SourceControlRepositoryReviewers.ts";
@@ -252,7 +254,6 @@ describe("pullRequestRepositoryReviewers", () => {
           readDetail: () => Effect.succeed(makeDetail()),
           viewerOf: () => Effect.succeed("alice"),
           requestReviewers: () => Effect.void,
-          invalidatePullRequest: () => Effect.void,
           notifyReaders: (scope) => Effect.sync(() => void notified.push(scope)),
           runFork: (effect) => {
             backgroundEffects.push(effect);
@@ -354,7 +355,6 @@ describe("pullRequestRepositoryReviewers", () => {
           readDetail: () => Effect.succeed(makeDetail()),
           viewerOf: () => Effect.succeed("alice"),
           requestReviewers: () => Effect.void,
-          invalidatePullRequest: () => Effect.void,
           notifyReaders: () => Effect.void,
           runFork: () => {},
         });
@@ -369,8 +369,9 @@ describe("pullRequestRepositoryReviewers", () => {
         assert.equal(forgotCacheCount, 1);
 
         // Listed repos: importedA (synced), importedB (not synced), removed-manual (retained), NOT removed-auto-only.
+        const listedAfterSync = yield* service.listRepositoryReviewers({ provider: meituan });
         assert.deepEqual(
-          synced.entries.map((entry) => ({
+          listedAfterSync.entries.map((entry) => ({
             repo: entry.repository,
             imported: entry.imported,
             effective: entry.effectiveReviewers,
@@ -391,7 +392,10 @@ describe("pullRequestRepositoryReviewers", () => {
         });
         assert.equal(failed.syncedCount, 0);
         assert.equal(failed.failedCount, 1);
-        const alphaEntry = failed.entries.find((entry) => entry.repository === "team/alpha");
+        const listedAfterFailure = yield* service.listRepositoryReviewers({ provider: meituan });
+        const alphaEntry = listedAfterFailure.entries.find(
+          (entry) => entry.repository === "team/alpha",
+        );
         assert.deepEqual(alphaEntry?.autoReviewers, ["bob", "carol"]);
         assert.equal(alphaEntry?.lastError, "HTTP 503 upstream timeout");
 
@@ -455,7 +459,6 @@ describe("pullRequestRepositoryReviewers", () => {
         });
 
         const assignedCalls: Array<ReadonlyArray<string>> = [];
-        const invalidated: Array<number> = [];
         let currentDetail = makeDetail({
           checks: [
             makeCheck("CI / Build", "pending"),
@@ -482,10 +485,6 @@ describe("pullRequestRepositoryReviewers", () => {
           requestReviewers: ({ reviewers }) =>
             Effect.sync(() => {
               assignedCalls.push(reviewers);
-            }),
-          invalidatePullRequest: (r) =>
-            Effect.sync(() => {
-              invalidated.push(r.number);
             }),
           notifyReaders: () => Effect.void,
           runFork: () => {},
@@ -517,7 +516,6 @@ describe("pullRequestRepositoryReviewers", () => {
           yield* service.maybeAutoAssignDefaultReviewers({ reference: ref, detail: currentDetail }),
         );
         assert.deepEqual(assignedCalls, [["bob", "carol"]]);
-        assert.deepEqual(invalidated, [42]);
 
         // Second sweep for the exact same headSha is idempotent even if detail.reviewers has not updated yet.
         assert.isFalse(
@@ -561,6 +559,177 @@ describe("pullRequestRepositoryReviewers", () => {
           }),
         );
         assert.equal(assignedCalls.length, 2);
+      }).pipe(Effect.provide(layerStore)),
+  );
+
+  it.effect(
+    "skips detail fetches for unconfigured or pending/approved summaries, skips already-reviewed PRs, and validates Meituan manual MIS logins",
+    () =>
+      Effect.gen(function* () {
+        const store =
+          yield* SourceControlRepositoryReviewers.SourceControlRepositoryReviewersRepository;
+        const github = SourceControlProviderKind.make("github");
+        const githubProject: SupportedProject = {
+          ...makeProject({
+            host: "github.com",
+            repository: "acme/web",
+          }),
+          kind: github,
+          api: {
+            kind: github,
+            capabilities: {
+              diff: true,
+              comment: true,
+              actions: ["merge"],
+              mergeMethods: ["merge"],
+              search: true,
+              reactions: false,
+              review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+              reviewers: { request: true, listCandidates: true, remove: true },
+            },
+          } as unknown as SupportedProject["api"],
+        };
+
+        let detailCalls = 0;
+        let lastDetailRef: PullRequestRef | undefined;
+        const assigned: Array<ReadonlyArray<string>> = [];
+        let detailValue = makeDetail({
+          provider: github,
+          repository: "acme/web",
+          headSha: "sha-gh-1",
+          checks: [makeCheck("CI", "success")],
+          reviewDecision: "review-required",
+        });
+
+        const service = yield* RepoReviewers.make({
+          store: Option.some(store),
+          serverSettings: makeServerSettings({ autoAssignOnChecksPass: true }),
+          listImportedProjects: () => Effect.succeed([githubProject]),
+          requireProject: () => Effect.succeed(githubProject),
+          readDetail: (ref) =>
+            Effect.sync(() => {
+              detailCalls += 1;
+              lastDetailRef = ref;
+              return detailValue;
+            }),
+          viewerOf: () => Effect.succeed("alice"),
+          requestReviewers: ({ reviewers }) =>
+            Effect.sync(() => {
+              assigned.push(reviewers);
+            }),
+          notifyReaders: () => Effect.void,
+          runFork: () => {},
+        });
+
+        const ref: PullRequestRef = {
+          projectId,
+          host: "github.com",
+          repository: "acme/web",
+          number: 7,
+        };
+        const baseSummary = {
+          provider: github,
+          projectId,
+          repository: "acme/web",
+          number: 7,
+          title: "PR",
+          url: "https://github.com/acme/web/pull/7",
+          author: { login: "alice", name: null, avatarUrl: null },
+          state: "open" as const,
+          isDraft: false,
+          mergeability: "mergeable" as const,
+          headBranch: "feat/x",
+          headSha: "sha-gh-1",
+          baseBranch: "main",
+          updatedAt: "2026-12-20T10:00:00.000Z",
+          checksState: "passing" as const,
+        };
+
+        // 1. Unconfigured GitHub repo: zero detail calls.
+        assert.isFalse(
+          yield* service.maybeAutoAssignDefaultReviewers({ reference: ref, summary: baseSummary }),
+        );
+        assert.equal(detailCalls, 0);
+
+        // Configure manual reviewers on GitHub repo.
+        yield* service.updateRepositoryReviewers({
+          provider: github,
+          host: "github.com",
+          repository: "acme/web",
+          manualReviewers: ["bob"],
+        });
+
+        // 2. Pending or failing checks (with no ignored checks): zero detail calls.
+        assert.isFalse(
+          yield* service.maybeAutoAssignDefaultReviewers({
+            reference: ref,
+            summary: { ...baseSummary, checksState: "pending" },
+          }),
+        );
+        assert.isFalse(
+          yield* service.maybeAutoAssignDefaultReviewers({
+            reference: ref,
+            summary: { ...baseSummary, checksState: "failing" },
+          }),
+        );
+        assert.equal(detailCalls, 0);
+
+        // 3. Already approved or changes-requested: skipped on summary, detail, and hint.
+        assert.isFalse(
+          yield* service.maybeAutoAssignDefaultReviewers({
+            reference: ref,
+            summary: { ...baseSummary, reviewDecision: "approved" },
+          }),
+        );
+        assert.equal(detailCalls, 0);
+        const approvedDetail = { ...detailValue, reviewDecision: "approved" as const };
+        assert.isUndefined(
+          yield* service.defaultReviewersHintForDetail(githubProject, approvedDetail),
+        );
+        assert.isFalse(
+          yield* service.maybeAutoAssignDefaultReviewers({
+            reference: ref,
+            detail: approvedDetail,
+          }),
+        );
+
+        // 4. Branch-protected PR with reviewDecision="review-required" & passing checks DOES assign using cached readDetail.
+        assert.isTrue(
+          yield* service.maybeAutoAssignDefaultReviewers({
+            reference: ref,
+            summary: { ...baseSummary, reviewDecision: "review-required" },
+          }),
+        );
+        assert.equal(detailCalls, 1);
+        assert.isUndefined(lastDetailRef?.allowStale);
+        assert.deepEqual(assigned, [["bob"]]);
+
+        // 5. Invalid Meituan MIS login is rejected on save, and schema enforces entry count & length bounds.
+        const invalidResult = yield* service
+          .updateRepositoryReviewers({
+            provider: meituan,
+            host: "git.sankuai.com",
+            repository: "team/service",
+            manualReviewers: ["@zhangsan"],
+          })
+          .pipe(Effect.result);
+        assert.equal(invalidResult._tag, "Failure");
+
+        const decodeUpdate = Schema.decodeUnknownEffect(RepositoryReviewersUpdateInput);
+        const tooMany = yield* decodeUpdate({
+          provider: "meituan",
+          host: "git.sankuai.com",
+          repository: "team/service",
+          manualReviewers: Array.from({ length: 51 }, (_, index) => `user${index}`),
+        }).pipe(Effect.result);
+        assert.equal(tooMany._tag, "Failure");
+        const tooLong = yield* decodeUpdate({
+          provider: "meituan",
+          host: "git.sankuai.com",
+          repository: "team/service",
+          ignoredChecks: ["x".repeat(129)],
+        }).pipe(Effect.result);
+        assert.equal(tooLong._tag, "Failure");
       }).pipe(Effect.provide(layerStore)),
   );
 });

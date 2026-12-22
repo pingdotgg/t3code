@@ -2951,6 +2951,19 @@ const make = Effect.gen(function* () {
   const knownSummaryHasReviewers = new Map<string, boolean>();
   const summaryReviewerKey = (project: SupportedProject, number: number, headSha?: string | null) =>
     `${project.kind}\0${project.host.toLowerCase()}\0${project.repository.toLowerCase()}\0${number}\0${headSha ?? ""}`;
+  const rememberSummaryHasReviewers = (
+    project: SupportedProject,
+    number: number,
+    headSha: string | null | undefined,
+    hasReviewers: boolean,
+  ) => {
+    const key = summaryReviewerKey(project, number, headSha);
+    knownSummaryHasReviewers.set(key, hasReviewers);
+    if (knownSummaryHasReviewers.size > 512) {
+      const oldest = knownSummaryHasReviewers.keys().next().value;
+      if (oldest !== undefined) knownSummaryHasReviewers.delete(oldest);
+    }
+  };
 
   const summaryUncached: PullRequestService["Service"]["summary"] = (input) =>
     requireProject(input).pipe(
@@ -2980,12 +2993,7 @@ const make = Effect.gen(function* () {
                     ? value.hasReviewers
                     : undefined;
               if (hasReviewers !== undefined) {
-                const key = summaryReviewerKey(project, input.number, value.headSha);
-                knownSummaryHasReviewers.set(key, hasReviewers);
-                if (knownSummaryHasReviewers.size > 512) {
-                  const oldest = knownSummaryHasReviewers.keys().next().value;
-                  if (oldest !== undefined) knownSummaryHasReviewers.delete(oldest);
-                }
+                rememberSummaryHasReviewers(project, input.number, value.headSha, hasReviewers);
               }
             }),
           ),
@@ -3136,6 +3144,12 @@ const make = Effect.gen(function* () {
                 ? {}
                 : { visibility: changeRequest.visibility }),
             };
+            rememberSummaryHasReviewers(
+              project,
+              input.number,
+              changeRequest.headSha,
+              changeRequest.reviewers.length > 0,
+            );
             if (defaultReviewersHintForDetail === undefined) {
               return Effect.succeed(baseDetail);
             }
@@ -5946,13 +5960,40 @@ const make = Effect.gen(function* () {
     requireProject,
     readDetail: credentialCached(detail),
     viewerOf,
-    requestReviewers: ({ reference, reviewers }) =>
-      requestReviewersAndInvalidate({
+    requestReviewers: Effect.fn("PullRequestService.requestRepositoryReviewers")(function* ({
+      project,
+      reference,
+      reviewers,
+    }) {
+      const targets =
+        project.api.kind === "gitlab"
+          ? yield* Effect.forEach(reviewers, (login) =>
+              reviewerCandidates({ ...reference, query: login }).pipe(
+                Effect.flatMap(({ candidates }) => {
+                  const wanted = login.toLowerCase();
+                  const match = candidates.find(
+                    (candidate) =>
+                      candidate.login.toLowerCase() === wanted ||
+                      candidate.id.toLowerCase() === wanted,
+                  );
+                  return match === undefined
+                    ? Effect.fail(
+                        new PullRequestOperationError({
+                          operation: "assignDefaultReviewers",
+                          detail: `No reviewer named ${login} can be requested on this pull request.`,
+                        }),
+                      )
+                    : Effect.succeed({ id: match.id, kind: match.kind });
+                }),
+              ),
+            )
+          : reviewers.map((id) => ({ id, kind: "user" as const }));
+      yield* requestReviewersAndInvalidate({
         ...reference,
-        reviewers: reviewers.map((id) => ({ id, kind: "user" as const })),
+        reviewers: targets,
         requested: true,
-      }),
-    invalidatePullRequest: (reference, options) => invalidate({ reference }, options),
+      });
+    }),
     notifyReaders: (scope) =>
       emitRefresh(
         scope === undefined

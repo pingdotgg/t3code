@@ -1024,9 +1024,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
 
   const defaultReviewersHint = detail.defaultReviewers;
+  const hasSubmittedReview =
+    detail.reviewDecision === "approved" || detail.reviewDecision === "changes-requested";
   const showAutoAssignHint =
     reviewerEntries.length === 0 &&
-    !detail.reviewDecision &&
+    !hasSubmittedReview &&
     defaultReviewersHint?.autoAssignPending === true;
 
   return (

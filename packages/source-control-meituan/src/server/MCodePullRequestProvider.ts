@@ -173,6 +173,87 @@ export const make = Effect.gen(function* () {
     return output.stdout.split(/\r?\n/u).filter(Boolean).length;
   });
 
+  const dedupeUsers = <T extends { readonly mis: string }>(
+    users: ReadonlyArray<T>,
+    excludeLogin?: string,
+  ): Array<T> => {
+    const excluded = excludeLogin?.trim().toLowerCase();
+    const seen = new Set<string>();
+    const result: Array<T> = [];
+    for (const user of users) {
+      const mis = user.mis.trim();
+      if (!mis) continue;
+      const lowered = mis.toLowerCase();
+      if (lowered === excluded || seen.has(lowered)) continue;
+      seen.add(lowered);
+      result.push(user);
+    }
+    return result;
+  };
+  const readDefaultReviewerUsers = Effect.fn("MCodePullRequestProvider.readDefaultReviewerUsers")(
+    function* (
+      input: ProviderRepositoryRef,
+      options: {
+        readonly operation: string;
+        readonly excludeLogin?: string;
+        readonly excludePrId?: number;
+        readonly recentLimit: number;
+        readonly matchFirstWithReviewers: boolean;
+      },
+    ) {
+      // `code-cli repo reviewers` can return non-JSON or fail on repos without defaults;
+      // fall back to recent PRs unless auth or the CLI itself is broken.
+      const repoResult = yield* read(
+        input,
+        options.operation,
+        ["reviewers"],
+        Json.Reviewers,
+        "repo",
+      ).pipe(
+        Effect.catchIf(
+          (error) => error.reason !== "unauthenticated" && error.reason !== "missing-tool",
+          () => Effect.succeed([] as const),
+        ),
+      );
+      const repoUsers = dedupeUsers(
+        "candidates" in repoResult ? repoResult.candidates : repoResult,
+        options.excludeLogin,
+      );
+      if (repoUsers.length > 0) {
+        return { users: repoUsers, sourceKind: "repo_default" as const };
+      }
+
+      const viewer = yield* getViewer(input);
+      const recent = yield* read(
+        input,
+        "listPreviousReviewerCandidates",
+        [
+          "list",
+          "--author",
+          viewer,
+          "--state",
+          "all",
+          "--order",
+          "DESC",
+          "--order-by",
+          "id",
+          "--limit",
+          String(options.recentLimit),
+        ],
+        Schema.Array(Json.PullRequest),
+      );
+      for (const entry of recent) {
+        if (options.excludePrId !== undefined && entry.id === options.excludePrId) continue;
+        if (entry.author.mis.toLowerCase() !== viewer.toLowerCase()) continue;
+        const users = dedupeUsers(entry.reviewers, options.excludeLogin ?? entry.author.mis);
+        if (!options.matchFirstWithReviewers || users.length > 0) {
+          return { users, sourceKind: users.length > 0 ? ("recent_pr" as const) : null };
+        }
+      }
+      return { users: [], sourceKind: null };
+    },
+  );
+
   const provider: PullRequestProviderApi = {
     kind: definition.kind,
     capabilities: CAPABILITIES,
@@ -360,111 +441,28 @@ export const make = Effect.gen(function* () {
     listRepositoryDefaultReviewers: Effect.fn(
       "MCodePullRequestProvider.listRepositoryDefaultReviewers",
     )(function* (input) {
-      const dedupeLogins = (
-        users: ReadonlyArray<{ readonly mis: string }>,
-        excludeLogin?: string,
-      ) => {
-        const excluded = excludeLogin?.trim().toLowerCase();
-        const seen = new Set<string>();
-        const logins: Array<string> = [];
-        for (const user of users) {
-          const mis = user.mis.trim();
-          if (!mis) continue;
-          const lowered = mis.toLowerCase();
-          if (lowered === excluded || seen.has(lowered)) continue;
-          seen.add(lowered);
-          logins.push(mis);
-        }
-        return logins;
+      const resolved = yield* readDefaultReviewerUsers(input, {
+        operation: "listRepositoryDefaultReviewers",
+        recentLimit: 5,
+        matchFirstWithReviewers: true,
+      });
+      return {
+        reviewers: resolved.users.map((user) => user.mis.trim()),
+        sourceKind: resolved.sourceKind,
       };
-
-      const repoResult = yield* read(
-        input,
-        "listRepositoryDefaultReviewers",
-        ["reviewers"],
-        Json.Reviewers,
-        "repo",
-      ).pipe(
-        Effect.catchIf(
-          (error) => error.reason === "not-found",
-          () => Effect.succeed([] as const),
-        ),
-      );
-      const repoUsers = "candidates" in repoResult ? repoResult.candidates : repoResult;
-      const repoDefaults = dedupeLogins(repoUsers);
-      if (repoDefaults.length > 0) {
-        return { reviewers: repoDefaults, sourceKind: "repo_default" as const };
-      }
-
-      const viewer = yield* getViewer(input);
-      const recent = yield* read(
-        input,
-        "listPreviousReviewerCandidates",
-        [
-          "list",
-          "--author",
-          viewer,
-          "--state",
-          "all",
-          "--order",
-          "DESC",
-          "--order-by",
-          "id",
-          "--limit",
-          "5",
-        ],
-        Schema.Array(Json.PullRequest),
-      );
-      for (const entry of recent) {
-        if (entry.author.mis.toLowerCase() !== viewer.toLowerCase()) continue;
-        const logins = dedupeLogins(entry.reviewers, entry.author.mis);
-        if (logins.length > 0) {
-          return { reviewers: logins, sourceKind: "recent_pr" as const };
-        }
-      }
-      return { reviewers: [], sourceKind: null };
     }),
     listReviewerCandidates: Effect.fn("MCodePullRequestProvider.listReviewerCandidates")(
       function* (input) {
         const pr = yield* getPr(input);
-        const isCandidate = (user: { readonly mis: string }) =>
-          !!user.mis && user.mis.toLowerCase() !== pr.author.mis.toLowerCase();
-        const result = yield* read(
-          input,
-          "listReviewerCandidates",
-          ["reviewers"],
-          Json.Reviewers,
-          "repo",
-        ).pipe(Effect.orElseSucceed(() => [] as const));
-        let candidates = ("candidates" in result ? result.candidates : result).filter(isCandidate);
-        if (candidates.length === 0) {
-          const viewer = yield* getViewer(input);
-          const recent = yield* read(
-            input,
-            "listPreviousReviewerCandidates",
-            [
-              "list",
-              "--author",
-              viewer,
-              "--state",
-              "all",
-              "--order",
-              "DESC",
-              "--order-by",
-              "id",
-              "--limit",
-              "2",
-            ],
-            Schema.Array(Json.PullRequest),
-          );
-          const previous = recent.find(
-            (entry) =>
-              entry.id !== pr.id && entry.author.mis.toLowerCase() === viewer.toLowerCase(),
-          );
-          candidates = previous?.reviewers.filter(isCandidate) ?? [];
-        }
+        const resolved = yield* readDefaultReviewerUsers(input, {
+          operation: "listReviewerCandidates",
+          excludeLogin: pr.author.mis,
+          excludePrId: pr.id,
+          recentLimit: 2,
+          matchFirstWithReviewers: false,
+        });
         return {
-          candidates: candidates.map((user) => ({
+          candidates: resolved.users.map((user) => ({
             id: user.mis,
             kind: "user" as const,
             login: user.mis,

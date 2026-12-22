@@ -728,18 +728,22 @@ export const RepositoryReviewersSyncInput = Schema.Struct({
 export type RepositoryReviewersSyncInput = typeof RepositoryReviewersSyncInput.Type;
 
 export const RepositoryReviewersSyncResult = Schema.Struct({
-  entries: Schema.Array(RepositoryReviewersEntry),
   syncedCount: NonNegativeInt,
   failedCount: NonNegativeInt,
 });
 export type RepositoryReviewersSyncResult = typeof RepositoryReviewersSyncResult.Type;
 
+const RepositoryReviewerEntryName = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+const RepositoryReviewerEntryNames = Schema.Array(RepositoryReviewerEntryName).check(
+  Schema.isMaxLength(50),
+);
+
 export const RepositoryReviewersUpdateInput = Schema.Struct({
   provider: SourceControlProviderKind,
   host: TrimmedNonEmptyString,
   repository: TrimmedNonEmptyString,
-  manualReviewers: Schema.optional(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
-  ignoredChecks: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  manualReviewers: Schema.optional(Schema.NullOr(RepositoryReviewerEntryNames)),
+  ignoredChecks: Schema.optional(RepositoryReviewerEntryNames),
 });
 export type RepositoryReviewersUpdateInput = typeof RepositoryReviewersUpdateInput.Type;
 

@@ -204,7 +204,7 @@ function EnvironmentIntegration({
     serverEnvironment.mutateMeituanOidc.permissionAtom(environmentId),
   );
   const manualMis = readMeituanCodeMis(settings.sourceControlHosts.meituan);
-  const oidcMis = oidcQuery.data?.mis ?? null;
+  const oidcMis = readMeituanCodeMis({ mis: oidcQuery.data?.mis }) || null;
   const effectiveMis = resolveMeituanCodeMis(settings.sourceControlHosts.meituan, oidcMis);
   const [misExpanded, setMisExpanded] = useState(false);
   const [misDraft, setMisDraft] = useState<string | null>(null);
@@ -379,16 +379,16 @@ function EnvironmentIntegration({
                   autoCorrect={false}
                   maxLength={64}
                   editable={enabled && allowed && !busy}
-                  className="min-h-11 rounded-xl border border-border px-3 py-2 text-base text-foreground"
+                  className="min-h-11 rounded-xl bg-input px-3 py-2 text-base text-foreground"
                 />
                 {misInvalid ? (
-                  <Text accessibilityRole="alert" className="text-sm text-destructive">
+                  <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
                     {t(
                       "Use letters, numbers, dots, underscores or hyphens, starting with a letter.",
                     )}
                   </Text>
                 ) : misError ? (
-                  <Text accessibilityRole="alert" className="text-sm text-destructive">
+                  <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
                     {misError}
                   </Text>
                 ) : null}

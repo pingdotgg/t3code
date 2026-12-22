@@ -748,6 +748,76 @@ describe("Meituan pull requests", () => {
       }),
   );
 
+  it.effect(
+    "falls back to recent PRs when code-cli repo reviewers returns non-JSON, but surfaces unauthenticated errors",
+    () =>
+      Effect.gen(function* () {
+        const providerNonJson = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) => {
+              if (input.args[0] === "repo" && input.args.includes("reviewers")) {
+                return Effect.succeed(TestHost.processOutput("not json"));
+              }
+              if (input.args[0] === "auth") {
+                return Effect.succeed(
+                  TestHost.processOutput(
+                    "Logged in to http://git.sankuai.com as meituan_dev (via CLI)",
+                  ),
+                );
+              }
+              return Effect.succeed(
+                TestHost.processOutput(
+                  JSON.stringify([
+                    {
+                      ...pullRequest,
+                      author: { mis: "meituan_dev", name: "Dev" },
+                      reviewers: [{ mis: "erin", name: "Erin", approved: false, action: "NULL" }],
+                    },
+                  ]),
+                ),
+              );
+            }),
+          ),
+        );
+        expect(
+          yield* providerNonJson.listRepositoryDefaultReviewers!({
+            cwd: repositoryRef.cwd,
+            host: repositoryRef.host,
+            repository: repositoryRef.repository,
+          }),
+        ).toEqual({
+          reviewers: ["erin"],
+          sourceKind: "recent_pr",
+        });
+
+        const providerUnauth = yield* Provider.make.pipe(
+          Effect.provide(
+            layerFor((input) =>
+              Effect.fail(
+                new VcsProcessExitError({
+                  operation: input.operation,
+                  command: input.command,
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: "Authentication failed.",
+                  failureKind:
+                    input.classifyFailure?.("error: HTTP 401 Unauthorized") ?? "command-failed",
+                }),
+              ),
+            ),
+          ),
+        );
+        const failure = yield* Effect.flip(
+          providerUnauth.listRepositoryDefaultReviewers!({
+            cwd: repositoryRef.cwd,
+            host: repositoryRef.host,
+            repository: repositoryRef.repository,
+          }),
+        );
+        expect(failure.reason).toBe("unauthenticated");
+      }),
+  );
+
   it.effect("reports hasReviewers on getChangeRequestSummary", () =>
     Effect.gen(function* () {
       const provider = yield* Provider.make.pipe(

@@ -95,7 +95,7 @@ export function MeituanCodeSettingsSection(props: {
       />
       {errorMessage ? (
         <View className="px-4 py-2">
-          <Text accessibilityRole="alert" className="text-sm text-destructive">
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
             {t(errorMessage)}
           </Text>
         </View>

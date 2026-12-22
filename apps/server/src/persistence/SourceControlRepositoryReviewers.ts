@@ -432,57 +432,52 @@ const make = Effect.gen(function* () {
             ? "[]"
             : encodeStringArray(normalizeStringList(input.ignoredChecks));
 
-        return sql
-          .withTransaction(
-            Effect.asVoid(
-              sql`
-                INSERT INTO source_control_repository_reviewers (
-                  provider,
-                  host,
-                  repository,
-                  auto_reviewers_json,
-                  source_kind,
-                  synced_at,
-                  last_error,
-                  manual_reviewers_json,
-                  ignored_checks_json,
-                  updated_at
-                )
-                VALUES (
-                  ${key.provider},
-                  ${key.host},
-                  ${key.repository},
-                  '[]',
-                  NULL,
-                  NULL,
-                  NULL,
-                  ${manualJson},
-                  ${ignoredJson},
-                  ${input.updatedAt}
-                )
-                ON CONFLICT (provider, host, repository)
-                DO UPDATE SET
-                  manual_reviewers_json = CASE
-                    WHEN ${hasManual ? 1 : 0} = 1 THEN excluded.manual_reviewers_json
-                    ELSE source_control_repository_reviewers.manual_reviewers_json
-                  END,
-                  ignored_checks_json = CASE
-                    WHEN ${hasIgnored ? 1 : 0} = 1 THEN excluded.ignored_checks_json
-                    ELSE source_control_repository_reviewers.ignored_checks_json
-                  END,
-                  updated_at = excluded.updated_at
-              `,
-            ),
+        return sql`
+          INSERT INTO source_control_repository_reviewers (
+            provider,
+            host,
+            repository,
+            auto_reviewers_json,
+            source_kind,
+            synced_at,
+            last_error,
+            manual_reviewers_json,
+            ignored_checks_json,
+            updated_at
           )
-          .pipe(
-            Effect.mapError(
-              (cause) =>
-                new PersistenceSqlError({
-                  operation: "upsertManualConfigSourceControlRepositoryReviewers",
-                  cause,
-                }),
-            ),
-          );
+          VALUES (
+            ${key.provider},
+            ${key.host},
+            ${key.repository},
+            '[]',
+            NULL,
+            NULL,
+            NULL,
+            ${manualJson},
+            ${ignoredJson},
+            ${input.updatedAt}
+          )
+          ON CONFLICT (provider, host, repository)
+          DO UPDATE SET
+            manual_reviewers_json = CASE
+              WHEN ${hasManual ? 1 : 0} = 1 THEN excluded.manual_reviewers_json
+              ELSE source_control_repository_reviewers.manual_reviewers_json
+            END,
+            ignored_checks_json = CASE
+              WHEN ${hasIgnored ? 1 : 0} = 1 THEN excluded.ignored_checks_json
+              ELSE source_control_repository_reviewers.ignored_checks_json
+            END,
+            updated_at = excluded.updated_at
+        `.pipe(
+          Effect.asVoid,
+          Effect.mapError(
+            (cause) =>
+              new PersistenceSqlError({
+                operation: "upsertManualConfigSourceControlRepositoryReviewers",
+                cause,
+              }),
+          ),
+        );
       },
     ),
 

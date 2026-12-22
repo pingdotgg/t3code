@@ -16,6 +16,7 @@ import {
   type RepositoryReviewersUpdateInput,
   type SourceControlProviderKind,
 } from "@t3tools/contracts";
+import { readMis } from "@t3tools/source-control-meituan/shared/definition";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -143,6 +144,12 @@ function sanitizeSyncError(error: unknown): string {
   return "Failed to synchronize default reviewers.";
 }
 
+function hasSubmittedReviewDecision(
+  decision: PullRequestDetail["reviewDecision"] | null | undefined,
+): boolean {
+  return decision === "approved" || decision === "changes-requested";
+}
+
 function effectiveReviewersOf(
   record: Pick<
     SourceControlRepositoryReviewers.SourceControlRepositoryReviewersRecord,
@@ -169,13 +176,10 @@ export interface Dependencies {
   readonly readDetail: (ref: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
   readonly viewerOf: (project: SupportedProject) => Effect.Effect<string | null>;
   readonly requestReviewers: (input: {
+    readonly project: SupportedProject;
     readonly reference: PullRequestRef;
     readonly reviewers: ReadonlyArray<string>;
   }) => Effect.Effect<void, PullRequestError>;
-  readonly invalidatePullRequest: (
-    reference: PullRequestRef,
-    options?: { readonly notifyReaders?: boolean },
-  ) => Effect.Effect<void>;
   readonly notifyReaders: (scope?: {
     readonly host: string;
     readonly repository: string;
@@ -199,7 +203,6 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
     readDetail,
     viewerOf,
     requestReviewers,
-    invalidatePullRequest,
     notifyReaders,
     runFork,
   } = deps;
@@ -553,12 +556,10 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
 
     const syncedCount = outcomes.filter((result) => result.ok).length;
     const failedCount = outcomes.length - syncedCount;
-    const listed = yield* buildEntries(input.provider);
     if (syncedCount > 0) {
       yield* notifyReaders().pipe(Effect.ignore);
     }
     return {
-      entries: listed.entries,
       syncedCount,
       failedCount,
     };
@@ -568,6 +569,19 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
     "pullRequestRepositoryReviewers.updateRepositoryReviewers",
   )(function* (input: RepositoryReviewersUpdateInput): Effect.fn.Return<void, PullRequestError> {
     const repositoryStore = yield* requireStore("updateRepositoryReviewers");
+    if (
+      input.provider === "meituan" &&
+      input.manualReviewers !== undefined &&
+      input.manualReviewers !== null
+    ) {
+      const invalid = input.manualReviewers.find((login) => readMis({ mis: login }) === "");
+      if (invalid !== undefined) {
+        return yield* new PullRequestOperationError({
+          operation: "updateRepositoryReviewers",
+          detail: `Invalid Meituan MIS login: ${invalid}`,
+        });
+      }
+    }
     const timestamp = yield* nowIso;
     yield* repositoryStore
       .upsertManualConfig({
@@ -609,6 +623,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
       | "author"
       | "viewer"
       | "reviewers"
+      | "reviewDecision"
       | "checks"
       | "capabilities"
       | "viewerPermissions"
@@ -617,6 +632,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
     if (
       detail.state !== "open" ||
       detail.reviewers.length > 0 ||
+      hasSubmittedReviewDecision(detail.reviewDecision) ||
       !detail.capabilities.reviewers.request
     ) {
       return undefined;
@@ -684,7 +700,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
         };
       }
 
-      yield* requestReviewers({ reference, reviewers: resolved.reviewers });
+      yield* requestReviewers({ project, reference, reviewers: resolved.reviewers });
       const repositoryStore = Option.getOrUndefined(store);
       if (repositoryStore !== undefined) {
         const assignedAt = yield* nowIso;
@@ -700,7 +716,6 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
           })
           .pipe(Effect.ignoreCause({ log: true }));
       }
-      yield* invalidatePullRequest(reference, { notifyReaders: true }).pipe(Effect.ignore);
       return { assigned: resolved.reviewers };
     },
   );
@@ -710,7 +725,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
   )(function* (input: {
     readonly reference: PullRequestRef;
     readonly detail?: PullRequestDetail;
-    readonly summary?: PullRequestSummary & { readonly hasReviewers?: boolean };
+    readonly summary?: PullRequestSummary;
   }): Effect.fn.Return<boolean, never> {
     const policy = yield* readSettings;
     if (!policy.autoAssignOnChecksPass) return false;
@@ -722,7 +737,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
         input.summary.isDraft === true ||
         input.summary.mergeability === "conflicting" ||
         input.summary.rebaseRequired === true ||
-        input.summary.hasReviewers === true
+        hasSubmittedReviewDecision(input.summary.reviewDecision)
       ) {
         return false;
       }
@@ -744,8 +759,10 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
       lockKey,
       Effect.gen(function* () {
         const repositoryStore = Option.getOrUndefined(store);
+        let preResolved: Effect.Success<ReturnType<typeof resolveDefaultReviewers>> | undefined;
 
-        // Check persisted headSha dedup and viewer ownership before fetching full detail.
+        // Check persisted dedup, ownership, local reviewer config, and summary check status
+        // before doing any full detail fetch.
         if (input.detail === undefined && input.summary !== undefined) {
           if (repositoryStore !== undefined && input.summary.headSha) {
             const existing = yield* repositoryStore
@@ -769,13 +786,29 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
           ) {
             return false;
           }
+          preResolved = yield* resolveDefaultReviewers(project, {
+            excludeLogins: [authorLogin, viewer],
+            allowRemoteFallback: false,
+          });
+          const hasDefaultSource =
+            preResolved.reviewers.length > 0 ||
+            (project.api.listRepositoryDefaultReviewers !== undefined &&
+              preResolved.record?.syncedAt == null &&
+              preResolved.record?.lastError == null);
+          if (!hasDefaultSource) {
+            return false;
+          }
+          if (
+            input.summary.checksState === "pending" ||
+            (input.summary.checksState === "failing" && preResolved.ignoredChecks.length === 0)
+          ) {
+            return false;
+          }
         }
 
         const detail =
           input.detail ??
-          (yield* readDetail({ ...input.reference, allowStale: false }).pipe(
-            Effect.orElseSucceed(() => null),
-          ));
+          (yield* readDetail(input.reference).pipe(Effect.orElseSucceed(() => null)));
         if (detail === null) return false;
         if (
           detail.state !== "open" ||
@@ -783,6 +816,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
           detail.mergeability === "conflicting" ||
           detail.rebaseRequired === true ||
           detail.reviewers.length > 0 ||
+          hasSubmittedReviewDecision(detail.reviewDecision) ||
           !detail.capabilities.reviewers.request ||
           !detail.viewerPermissions.requestReviewers
         ) {
@@ -814,10 +848,12 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
           }
         }
 
-        const resolved = yield* resolveDefaultReviewers(project, {
-          excludeLogins: [authorLogin, viewer],
-          allowRemoteFallback: false,
-        });
+        const resolved =
+          preResolved ??
+          (yield* resolveDefaultReviewers(project, {
+            excludeLogins: [authorLogin, viewer],
+            allowRemoteFallback: false,
+          }));
         const checkEval = evaluateChecksForAutoAssign(detail.checks, resolved.ignoredChecks);
         if (!checkEval.ready) return false;
 
@@ -831,6 +867,7 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
         if (finalReviewers.length === 0) return false;
 
         const assigned = yield* requestReviewers({
+          project,
           reference: input.reference,
           reviewers: finalReviewers,
         }).pipe(
@@ -859,7 +896,6 @@ export const make = Effect.fn("pullRequestRepositoryReviewers.make")(function* (
             })
             .pipe(Effect.ignoreCause({ log: true }));
         }
-        yield* invalidatePullRequest(input.reference, { notifyReaders: true }).pipe(Effect.ignore);
         return true;
       }),
     );

@@ -977,6 +977,23 @@ it.effect("readStatus extracts MIS from stored AT_ and JWT tokens", () =>
       modifiedAt: 1_700_000_000_123,
       mis: "lisi",
     });
+
+    const numericSubPayload = Buffer.from(JSON.stringify({ sub: "1048576" }), "utf8").toString(
+      "base64url",
+    );
+    yield* fs.writeFileString(
+      storagePath,
+      JSON.stringify({
+        access_token: "opaque-token",
+        id_token: `eyJhbGciOiJub25lIn0.${numericSubPayload}.signature123`,
+        modified_at: 1_700_000_000_456,
+      }),
+    );
+    expect(yield* oidc.readStatus).toEqual({
+      authenticated: true,
+      modifiedAt: 1_700_000_000_456,
+      mis: null,
+    });
   }).pipe(
     Effect.scoped,
     Effect.provide(

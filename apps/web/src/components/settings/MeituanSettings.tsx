@@ -399,7 +399,7 @@ function MeituanMisRow({
   const canSave = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const manualMis = readMeituanCodeMis(saved);
-  const oidcMis = oidcQuery.data?.mis ?? null;
+  const oidcMis = readMeituanCodeMis({ mis: oidcQuery.data?.mis }) || null;
   const effectiveMis = resolveMeituanCodeMis(saved, oidcMis);
 
   const [editing, setEditing] = useState(false);
