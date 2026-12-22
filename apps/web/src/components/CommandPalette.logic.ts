@@ -15,6 +15,8 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import {
+  orderThreadResults,
+  type ThreadResultOrder,
   filterSearchableThreads,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -234,6 +236,7 @@ export interface CommandPaletteItem {
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
   readonly timestamp?: string;
+  readonly activityAt?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
   readonly threadRef?: ScopedThreadRef;
@@ -528,6 +531,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
       ? input.renderDescription(thread, { projectTitle })
       : descriptionParts.join(` · `);
 
+    const activityAt = resolveThreadActivityTimestamp(thread) ?? thread.createdAt;
     return Object.assign(
       {
         kind: "action" as const,
@@ -543,10 +547,8 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         title: thread.title,
         description,
         descriptionBelow: true,
-        timestamp: formatRelativeTimeLabel(
-          resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
-          resolve,
-        ),
+        activityAt,
+        timestamp: formatRelativeTimeLabel(activityAt, resolve),
         icon: input.icon,
       },
       leadingContent ? { titleLeadingContent: leadingContent } : {},
@@ -607,6 +609,23 @@ function scorePaletteItem(
  * Equal match classes put commands before threads, so "new" runs "New thread".
  * Exact message phrases go after whole names and before weaker matches.
  */
+
+export function sortThreadResults(
+  groups: CommandPaletteGroup[],
+  order: ThreadResultOrder,
+  resolve: MessageResolver = mSource,
+): CommandPaletteGroup[] {
+  if (order === "relevance") return groups;
+  const isThreadGroup = (group: CommandPaletteGroup) => group.value.startsWith("threads-");
+  const first = groups.findIndex(isThreadGroup);
+  if (first < 0) return groups;
+  const items = groups.filter(isThreadGroup).flatMap((group) => group.items);
+  orderThreadResults(items, order, (item) => item.activityAt ?? "");
+  const result = groups.filter((group) => !isThreadGroup(group));
+  result.splice(first, 0, { value: "threads-search", label: resolve(msg("Threads")), items });
+  return result;
+}
+
 export function filterCommandPaletteGroups(
   input: {
     activeGroups: ReadonlyArray<CommandPaletteGroup>;

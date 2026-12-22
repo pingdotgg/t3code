@@ -1,3 +1,5 @@
+import { ThreadResultSort } from "./ThreadResultSort";
+
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
@@ -59,6 +61,8 @@ import {
   threadSearchMatchKey,
   threadSearchSubject,
   type ShownOrder,
+  orderedThreadMatches,
+  type ThreadResultOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
@@ -1602,7 +1606,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
       titleLimit: 50,
     });
-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
+  const [threadOrder, setThreadOrder] = useState<ThreadResultOrder>("relevance");
+  const threadSearchResults = orderedThreadMatches(
+    threadTitleResults,
+    threadContentResults,
+    threadOrder,
+  );
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(
     threadContentResults.flatMap((thread) => {
@@ -3778,6 +3787,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }}
           >
             <SidebarThreadHeader
+              sortControl={
+                isSearchingThreads ? (
+                  <ThreadResultSort
+                    sidebar
+                    value={threadOrder}
+                    onChange={(order) => {
+                      setThreadOrder(order);
+                      clearSearchHighlight();
+                      threadSearchInputRef.current?.focus();
+                    }}
+                  />
+                ) : null
+              }
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
                 <SidebarProjectScopeMenu

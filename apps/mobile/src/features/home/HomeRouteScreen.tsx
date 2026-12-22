@@ -1,3 +1,4 @@
+import { type ThreadResultOrder } from "@t3tools/client-runtime/state/thread-search";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
 import { use } from "react";
@@ -75,6 +76,7 @@ export function HomeRouteScreen() {
     Platform.OS === "android" ? androidSearchActive : threadsTab?.searchMode === "active";
   // From the query, not its setters, which the native search bar and recents bypass. Results
   // read live rows, so the held list is off screen and catches up meanwhile.
+  const [searchOrder, setSearchOrder] = useState<ThreadResultOrder>("relevance");
   const searching = searchQuery.trim().length > 0;
   useThreadListOnScreen(
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
@@ -222,6 +224,7 @@ export function HomeRouteScreen() {
             {
               environments,
               projects: projectFilterOptions,
+              ...(searching ? { searchOrder, onSearchOrderChange: setSearchOrder } : {}),
               selectedEnvironmentId,
               selectedProjectKey,
               onEnvironmentChange: setSelectedEnvironmentId,
@@ -280,6 +283,7 @@ export function HomeRouteScreen() {
         projects={projects}
         projectSortOrder={listOptions.projectSortOrder}
         searchActive={searchActive}
+        searchOrder={searchOrder}
         searchQuery={searchQuery}
         selectedEnvironmentId={selectedEnvironmentId}
         selectedProjectKey={selectedProjectKey}

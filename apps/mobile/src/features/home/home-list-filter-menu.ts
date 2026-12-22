@@ -1,3 +1,8 @@
+import {
+  type ThreadResultOrder,
+  sortThreadsLabel,
+  threadResultOrders,
+} from "@t3tools/client-runtime/state/thread-search";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
@@ -52,6 +57,8 @@ export function buildHomeListFilterMenuItems(
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
+    readonly searchOrder?: ThreadResultOrder;
+    readonly onSearchOrderChange?: (order: ThreadResultOrder) => void;
     readonly onSelectThreads?: () => void;
   },
   resolve: MessageResolver = mSource,
@@ -109,5 +116,16 @@ export function buildHomeListFilterMenuItems(
     });
   }
 
+  if (props.searchOrder)
+    items.unshift({
+      id: "search-order",
+      title: resolve(sortThreadsLabel),
+      items: threadResultOrders.map(({ value, label }) => ({
+        id: "order:" + value,
+        title: resolve(label),
+        selected: value === props.searchOrder,
+        onPress: () => props.onSearchOrderChange?.(value),
+      })),
+    });
   return items;
 }

@@ -1,3 +1,5 @@
+import { type ThreadResultOrder } from "@t3tools/client-runtime/state/thread-search";
+import { ThreadResultSort } from "./ThreadResultSort";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -232,6 +234,7 @@ import {
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
   filterCommandPaletteGroups,
+  sortThreadResults,
   buildNestedSearchItems,
   filterPinnedBrowseEntries,
   getCommandPaletteInputPlaceholder,
@@ -2298,7 +2301,12 @@ function OpenCommandPaletteDialog(props: {
     messages,
   );
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
-  const filteredGroups = searchedGroups.map((group) => {
+  const [threadOrder, setThreadOrder] = useState<ThreadResultOrder>("relevance");
+  const showThreadOrder = threadSearchQuery.trim() !== "" && !isLinkedThreadSearch;
+  const orderedGroups = showThreadOrder
+    ? sortThreadResults(searchedGroups, threadOrder, messages)
+    : searchedGroups;
+  const filteredGroups = orderedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;
     const jumpItems = new Map(
       enumerateCommandPaletteItems(
@@ -3098,6 +3106,7 @@ function OpenCommandPaletteDialog(props: {
   } else if (isBrowsing || workspaceFolder !== null) {
     displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
   }
+  const showSortControl = showThreadOrder && displayedGroups === filteredGroups;
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
@@ -3689,7 +3698,20 @@ function OpenCommandPaletteDialog(props: {
       autoHighlight={autoHighlightsFirstRow ? "always" : false}
       footerActionLabel={footerActionLabel}
       footerTrailing={footerTrailing}
-      inputAccessory={inputAccessory}
+      inputAccessory={
+        inputAccessory ??
+        (showSortControl ? (
+          <div className="absolute right-3 top-1/2 -translate-y-1/2">
+            <ThreadResultSort
+              value={threadOrder}
+              onChange={(order) => {
+                setThreadOrder(order);
+                void resultListRef.current?.scrollToOffset({ offset: 0, animated: false });
+              }}
+            />
+          </div>
+        ) : null)
+      }
       inputProps={{
         className:
           hasHighlightedNewProjectItem || workspaceFolder !== null
@@ -3701,7 +3723,9 @@ function OpenCommandPaletteDialog(props: {
                     willCreateProjectPath,
                     hasHighlightedBrowseItem,
                   })
-                : undefined,
+                : showSortControl
+                  ? "*:data-[slot=autocomplete-input]:pr-12!"
+                  : undefined,
         placeholder: inputPlaceholder,
         "aria-describedby": inputAccessory ? submitButtonId : undefined,
         ...(isBrowsing ? { dir: "ltr" } : {}),

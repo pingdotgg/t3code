@@ -24,7 +24,42 @@ import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { getThreadSortTimestamp } from "./threadSort.ts";
+import { getThreadSortTimestamp, resolveThreadActivityTimestamp } from "./threadSort.ts";
+import { msg } from "gt-i18n";
+
+export const threadResultOrders = [
+  { value: "relevance", label: msg("Best match") },
+  { value: "newest", label: msg("Newest first") },
+  { value: "oldest", label: msg("Oldest first") },
+  { value: "title", label: msg("Title A–Z") },
+] as const;
+export type ThreadResultOrder = (typeof threadResultOrders)[number]["value"];
+export const sortThreadsLabel = msg("Sort threads");
+
+export function orderThreadResults<T extends { readonly title: unknown }>(
+  items: T[],
+  order: ThreadResultOrder,
+  activityAt: (item: T) => string,
+): T[] {
+  if (order === "relevance") return items;
+  if (order === "title")
+    return items.sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const direction = order === "oldest" ? 1 : -1;
+  return items.sort((a, b) => direction * (Date.parse(activityAt(a)) - Date.parse(activityAt(b))));
+}
+
+export function orderedThreadMatches<
+  T extends Pick<
+    EnvironmentThreadShell,
+    "title" | "latestUserMessageAt" | "latestRun" | "updatedAt" | "createdAt"
+  >,
+>(titles: readonly T[], messages: readonly T[], order: ThreadResultOrder = "relevance") {
+  return orderThreadResults(
+    [...titles, ...messages],
+    order,
+    (thread) => resolveThreadActivityTimestamp(thread) ?? thread.createdAt,
+  );
+}
 
 /**
  * This client's own thread opens. Recents and palette ranking read them before the server echo

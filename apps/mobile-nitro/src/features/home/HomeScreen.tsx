@@ -1,3 +1,8 @@
+import {
+  type ThreadResultOrder,
+  sortThreadsLabel,
+  threadResultOrders,
+} from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
@@ -625,6 +630,7 @@ function ChatsContent() {
   const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const [searchOrder, setSearchOrder] = useState<ThreadResultOrder>("relevance");
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
@@ -719,6 +725,16 @@ function ChatsContent() {
   const machineByEnvironmentId = listEnvironments.machineByEnvironmentId;
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
+      ...(searching
+        ? [
+            filterGroup(
+              m(sortThreadsLabel),
+              threadResultOrders.map(({ value, label }) => ({ value, label: m(label) })),
+              searchOrder,
+              setSearchOrder,
+            ),
+          ]
+        : []),
       filterGroup(
         m(msg({ context: "filter menu heading" })`Environment`),
         [
@@ -747,6 +763,8 @@ function ChatsContent() {
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [
+    searching,
+    searchOrder,
     environmentFilter,
     filterEnvironments,
     m,
@@ -931,6 +949,7 @@ function ChatsContent() {
         threads,
         environmentId: environmentFilter === "all" ? null : environmentFilter,
         projectRefs,
+        searchOrder,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
         projectTitleByKey: searchProjectTitleByKey,
@@ -957,6 +976,7 @@ function ChatsContent() {
       environmentFilter,
       projectRefs,
       query,
+      searchOrder,
       searchMatches,
       searchProjectTitleByKey,
       searchEnvironmentLabelById,
