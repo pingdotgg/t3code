@@ -218,25 +218,38 @@ function updateLogin(account: Account, report: UsageReport) {
   account.login = { auth: switched ? auth : { ...previous?.auth, ...auth }, at };
 }
 
+function pickScopedWindow(
+  matches: readonly ServerProviderUsageWindow[],
+  now: number,
+): ServerProviderUsageWindow | undefined {
+  if (!matches.length) return undefined;
+  const exhausted = matches.filter((candidate) => {
+    const reset = Date.parse(candidate.resetsAt ?? "");
+    return candidate.usedPercent >= 100 && (!Number.isFinite(reset) || reset > now);
+  });
+  // Preserve the existing hold deadline when any exhausted matching window lacks a known reset.
+  const undated = exhausted.find(
+    (candidate) => !Number.isFinite(Date.parse(candidate.resetsAt ?? "")),
+  );
+  if (undated) return undated;
+  return (
+    exhausted.sort(
+      (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
+    )[0] ?? matches[0]
+  );
+}
+
 function matchingScopedWindow(
   windows: readonly ServerProviderUsageWindow[],
   model: string | Pick<ServerProviderUsageWindow, "id" | "modelIds">,
   now: number,
 ): ServerProviderUsageWindow | undefined {
   if (typeof model === "string") {
-    const matches = windows.filter(
-      (candidate) => !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model),
-    );
-    if (!matches.length) return undefined;
-    return (
-      matches
-        .filter((candidate) => {
-          const reset = Date.parse(candidate.resetsAt ?? "");
-          return candidate.usedPercent >= 100 && (!Number.isFinite(reset) || reset > now);
-        })
-        .sort(
-          (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
-        )[0] ?? matches[0]
+    return pickScopedWindow(
+      windows.filter(
+        (candidate) => !windowLimitsModel(candidate, null) && windowLimitsModel(candidate, model),
+      ),
+      now,
     );
   }
   const exact = windows.find((candidate) => candidate.id === model.id);
@@ -245,17 +258,9 @@ function matchingScopedWindow(
   // reconciles against all windows in that pool so a refilled pool clears early.
   const pool = antigravityWindowPool(model.id);
   if (pool === undefined || model.id !== `${pool}-quota`) return undefined;
-  const poolWindows = windows.filter((candidate) => antigravityWindowPool(candidate.id) === pool);
-  if (!poolWindows.length) return undefined;
-  return (
-    poolWindows
-      .filter((candidate) => {
-        const reset = Date.parse(candidate.resetsAt ?? "");
-        return candidate.usedPercent >= 100 && (!Number.isFinite(reset) || reset > now);
-      })
-      .sort(
-        (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
-      )[0] ?? poolWindows[0]
+  return pickScopedWindow(
+    windows.filter((candidate) => antigravityWindowPool(candidate.id) === pool),
+    now,
   );
 }
 
@@ -609,23 +614,22 @@ const make = Effect.gen(function* () {
     since: number,
   ) => {
     const { modelResets } = account;
-    for (const [key, hold] of Array.from(modelResets)) {
+    const reconciled = new Map<string, QuotaHold>();
+    let cleared = false;
+    for (const [key, hold] of modelResets) {
       since = Math.min(since, hold.at);
       const next = reconcileQuota(hold, reports, now);
       if (next) {
         const nextKey = typeof next.model === "object" ? next.model.id : key;
-        if (nextKey !== key) {
-          modelResets.delete(key);
-          const existing = modelResets.get(nextKey);
-          if (!existing || next.reset > existing.reset) modelResets.set(nextKey, next);
-        } else {
-          modelResets.set(key, next);
-        }
+        const existing = reconciled.get(nextKey);
+        if (!existing || next.reset > existing.reset) reconciled.set(nextKey, next);
       } else {
-        modelResets.delete(key);
-        if (account.pending.size) limit(account, now);
+        cleared = true;
       }
     }
+    modelResets.clear();
+    for (const [key, hold] of reconciled) modelResets.set(key, hold);
+    if (cleared && account.pending.size) limit(account, now);
     // Startup has the failed instance and deadline but no reliable model.
     // Recover the actual scope from the current login's named allowances.
     for (const provider of reports) {
@@ -827,10 +831,17 @@ const make = Effect.gen(function* () {
       function* (instanceId, parent, attemptId, slot, model, checkout) {
         const ready = yield* Deferred.make<void>();
         const { key, provider } = yield* accountKey(instanceId);
+        const models =
+          provider?.models ??
+          (model === undefined
+            ? undefined
+            : (yield* (
+                (yield* instances.getInstance(instanceId))?.snapshot.getSnapshot ?? Effect.undefined
+              ))?.models);
         const canonicalModel =
           model === undefined
             ? undefined
-            : provider?.models.find((entry) => entry.aliases?.includes(model))?.slug;
+            : models?.find((entry) => entry.aliases?.includes(model))?.slug;
         const job = yield* Effect.acquireRelease(
           Effect.sync(() => {
             movePending((id) => (id === instanceId ? key : undefined));
@@ -987,9 +998,10 @@ const make = Effect.gen(function* () {
         at,
         reset: restoring ? 0 : reset,
       };
-      if (modelCooldown?.resetAt) {
+      if (modelCooldown && (modelCooldown.resetAt || !checkQuota)) {
         const { model, resetAt, windowId } = modelCooldown;
-        const end = Date.parse(resetAt);
+        const parsed = resetAt ? Date.parse(resetAt) : NaN;
+        const end = Number.isFinite(parsed) ? parsed : Math.max(until, now + BACKOFF_MS);
         const id = windowId ?? model;
         if (end > Math.max(now, account.modelResets.get(id)?.reset ?? 0))
           account.modelResets.set(id, { model: windowId ? { id } : model, reset: end, at, auth });
