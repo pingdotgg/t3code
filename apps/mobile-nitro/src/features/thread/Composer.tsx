@@ -83,9 +83,10 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View, type ViewRef } from "nitro-ui-renderer";
 
-import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useIOSChromePosture, usesLargeIOSComposerControls } from "../../ui/chromePosture.ts";
+import { useKeyboardOpen } from "../../ui/KeyboardInset.tsx";
 
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import {
@@ -641,6 +642,7 @@ export const Composer = memo(function Composer(props: {
   const m = useMessages();
   const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
+  const splitRole = useSplitRole();
   const barLine = useBarLineBeside();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =
@@ -693,7 +695,6 @@ export const Composer = memo(function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [editorFocused, setEditorFocused] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -1839,19 +1840,19 @@ export const Composer = memo(function Composer(props: {
       )}
     </>
   );
-  const sideInset = editorFocused
-    ? DEFAULT_COMPOSER_SIDE_INSET
-    : restingPhoneComposerSideInset(
-        {
-          isIOS: Platform.OS === "ios",
-          isPhone: chromePosture === "phone",
-          usesLargeControls,
-          bottomSafeArea: props.bottomInset,
-          leftSafeArea: sides.left,
-          rightSafeArea: sides.right,
-        },
-        pillRadius,
-      );
+  const restingSideInset = restingPhoneComposerSideInset(
+    {
+      isIOS: Platform.OS === "ios",
+      isPhone: chromePosture === "phone" && splitRole !== "sheet",
+      usesLargeControls,
+      bottomSafeArea: props.bottomInset,
+      leftSafeArea: sides.left,
+      rightSafeArea: sides.right,
+    },
+    pillRadius,
+  );
+  const keyboardOpen = useKeyboardOpen(restingSideInset !== DEFAULT_COMPOSER_SIDE_INSET);
+  const sideInset = keyboardOpen ? DEFAULT_COMPOSER_SIDE_INSET : restingSideInset;
   const outerLayout = useMemo(
     () => ({
       position: "absolute" as const,
@@ -2072,10 +2073,9 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                onFocusChange={(focused) => {
-                  setEditorFocused(focused);
-                  props.onFocusChange?.(focused);
-                }}
+                {...(props.onFocusChange === undefined
+                  ? {}
+                  : { onFocusChange: props.onFocusChange })}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2089,7 +2089,6 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
-                    setEditorFocused(false);
                     props.onFocusChange?.(false);
                   };
                 }}

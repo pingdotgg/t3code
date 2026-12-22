@@ -89,6 +89,7 @@ import {
   useCanUseInspectorSheet,
   useCanUseSplitInspector,
   useOptionalSplitView,
+  useSplitRole,
 } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useDeviceSupportEnabled, useThreadDevicePreviewCount } from "../../state/device.ts";
@@ -446,6 +447,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const bottomInset = useBottomInset();
   const contentSides = useThreadContentInsets();
   const posture = useIOSChromePosture();
+  const splitRole = useSplitRole();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -1324,7 +1326,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const providerSubagentSideInset = restingPhoneComposerSideInset(
     {
       isIOS: Platform.OS === "ios",
-      isPhone: posture === "phone",
+      isPhone: posture === "phone" && splitRole !== "sheet",
       usesLargeControls: false,
       bottomSafeArea: bottomInset,
       leftSafeArea: contentSides.left,

@@ -1,4 +1,7 @@
-import { restingPhoneComposerSideInset } from "@t3tools/client-runtime/mobile-composer-insets";
+import {
+  DEFAULT_COMPOSER_SIDE_INSET,
+  restingPhoneComposerSideInset,
+} from "@t3tools/client-runtime/mobile-composer-insets";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -6,7 +9,9 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSplitRole } from "../../navigation/splitView.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { useKeyboardOpen } from "../../ui/KeyboardInset.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -138,11 +143,12 @@ export function CommentComposer(props: {
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
   const chromePosture = useIOSChromePosture();
+  const splitRole = useSplitRole();
   const resolvedBottomInset = props.bottomInset ?? bottomInset;
-  const sideInset = restingPhoneComposerSideInset(
+  const restingSideInset = restingPhoneComposerSideInset(
     {
       isIOS: Platform.OS === "ios",
-      isPhone: chromePosture === "phone",
+      isPhone: chromePosture === "phone" && splitRole !== "sheet",
       usesLargeControls: false,
       bottomSafeArea: resolvedBottomInset,
       leftSafeArea: sides.left,
@@ -150,6 +156,8 @@ export function CommentComposer(props: {
     },
     COMPOSER_MIN_HEIGHT / 2,
   );
+  const keyboardOpen = useKeyboardOpen(restingSideInset !== DEFAULT_COMPOSER_SIDE_INSET);
+  const sideInset = keyboardOpen ? DEFAULT_COMPOSER_SIDE_INSET : restingSideInset;
   const input = useRef<TextInputRef>(null);
   const draftRef = useRef("");
   const [draft, setDraft] = useState("");

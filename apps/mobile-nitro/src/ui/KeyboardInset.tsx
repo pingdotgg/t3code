@@ -1,5 +1,11 @@
+import { useMemo, useSyncExternalStore } from "react";
 import { KeyboardInsetView } from "app-t3uikit";
-import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
+import {
+  registerView,
+  type SharedViewProps,
+  useRootContext,
+  viewPropsSetters,
+} from "nitro-ui-renderer";
 
 declare module "nitro-ui-renderer" {
   interface ViewDefinitionMap {
@@ -23,3 +29,35 @@ export const KeyboardInset = registerView("KeyboardInsetView", () => new Keyboar
     view.contentRise = value ?? 0;
   },
 });
+
+const NOOP_KEYBOARD_OPEN_STORE = {
+  getSnapshot: () => false,
+  subscribe: () => () => {},
+};
+
+/**
+ * Whether a docked software keyboard is currently raised above the bottom safe area. Subscribes
+ * only while `enabled` is true and re-renders only when the open/closed boolean flips (not per frame).
+ */
+export function useKeyboardOpen(enabled = true): boolean {
+  const controller = useRootContext();
+  const store = useMemo(() => {
+    if (!enabled) return NOOP_KEYBOARD_OPEN_STORE;
+    return {
+      getSnapshot: () => controller.keyboardInset > 0,
+      subscribe: (onChange: () => void) => {
+        let lastOpen = controller.keyboardInset > 0;
+        const subscription = controller.addOnKeyboardInsetChangedListener((inset) => {
+          const nextOpen = inset > 0;
+          if (nextOpen === lastOpen) return;
+          lastOpen = nextOpen;
+          onChange();
+        });
+        return () => {
+          subscription.remove();
+        };
+      },
+    };
+  }, [controller, enabled]);
+  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+}
