@@ -255,10 +255,10 @@ function nextLineBreak(text: string, from: number): number {
   return text.length;
 }
 
-const hasFrontmatterClose = (lines: readonly string[]) =>
-  // As in maskMarkdownFrontmatter, a rule before a blank line opens no frontmatter.
-  lines[1]?.trim() !== "" &&
-  lines.slice(1, FRONTMATTER_MAX_LINES + 1).some((line) => FRONTMATTER_CLOSE.test(line));
+const hasFrontmatter = (lines: readonly string[]) => {
+  const head = lines.slice(0, FRONTMATTER_MAX_LINES + 1).join("\n");
+  return maskMarkdownFrontmatter(head) !== head;
+};
 
 // Footnotes are collected separately so body pieces do not each render their own footnote section.
 const LINK_DEFINITION_START = /^ {0,3}\[(?!\^)/;
@@ -1404,7 +1404,7 @@ function splitMarkdownBlocks(
       ) {
         knownLines.set(lineIndex + 1, "indented-code");
       }
-    } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
+    } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatter(sourceLines)) {
       closes = (next) => {
         openedStandaloneBlock = FRONTMATTER_CLOSE.test(next);
         return openedStandaloneBlock;

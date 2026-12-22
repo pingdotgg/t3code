@@ -18,4 +18,9 @@ describe("maskMarkdownFrontmatter", () => {
     const rules = "---\r\n\r\n# A\r\n\r\n---\r\nB";
     expect(maskMarkdownFrontmatter(rules)).toBe(rules);
   });
+
+  it("masks a YAML mapping that starts after a blank line", () => {
+    const markdown = "---\n\ntitle: Draft\ntags:\n- a\n\nauthor: Alice\n---\n\nBody";
+    expect(maskMarkdownFrontmatter(markdown).trim()).toBe("Body");
+  });
 });
