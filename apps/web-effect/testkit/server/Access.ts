@@ -1,6 +1,7 @@
 import {
   type AuthAccessSnapshot,
   type AuthClientSession,
+  type AuthConnectDevice,
   AuthEnvironmentScopes,
   AuthMcpClientAccess,
   AuthSessionId,
@@ -23,7 +24,21 @@ export interface AccessOptions {
   readonly pairingTokens?: ReadonlyArray<string>;
   /** The agent asking to sign in over MCP, as it registered; Claude Code unless set. */
   readonly mcpClientName?: string;
+  /** T3 Connect devices the server let in before the story. */
+  readonly connectDevices?: ReadonlyArray<AuthConnectDevice>;
 }
+
+/** A T3 Connect device the server let in at `approvedAt` (ISO), named by its label. */
+export const connectDevice = (
+  thumbprint: string,
+  label: string,
+  approvedAt: string,
+): AuthConnectDevice => ({
+  proofKeyThumbprint: thumbprint,
+  verificationCode: "ABC-123",
+  client: { label, deviceType: "tablet" },
+  approvedAt: DateTime.makeUnsafe(approvedAt),
+});
 
 const ISSUED_AT = DateTime.makeUnsafe("2026-11-27T00:00:00.000Z");
 const EXPIRES_AT = DateTime.makeUnsafe("2026-12-27T00:00:00.000Z");
@@ -78,7 +93,7 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
       }),
       ...(options.clients ?? []),
     ],
-    connectDevices: [],
+    connectDevices: options.connectDevices ?? [],
   };
   const stream = subscription(ctx.host, WS_METHODS.subscribeAuthAccess, () => [
     { version: 1, revision, type: "snapshot", payload: snapshot },
@@ -158,7 +173,19 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
       oneClickAccess: AuthMcpClientAccess.literals,
     });
   });
-  return { pairings, othersRevokes, browserPairings, mcpApprovals, current: () => snapshot };
+  /** A T3 Connect device joins, as when the host lets one in without asking. */
+  const connect = (device: AuthConnectDevice) =>
+    Effect.sync(() =>
+      change({ ...snapshot, connectDevices: [...(snapshot.connectDevices ?? []), device] }),
+    );
+  return {
+    pairings,
+    othersRevokes,
+    browserPairings,
+    mcpApprovals,
+    connect,
+    current: () => snapshot,
+  };
 };
 
 export type FakeAccess = ReturnType<typeof install>;
