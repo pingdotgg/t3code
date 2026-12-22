@@ -140,7 +140,7 @@ function renumberFollowingItems(
   let position = afterLineEnd;
   let copiedUntil = afterLineEnd;
   let tokenIndex = 0;
-  while (position < value.length && expected <= MAX_ORDERED_MARKER) {
+  while (position < value.length) {
     const lineStart = position + 1;
     const nextBreak = value.indexOf("\n", lineStart);
     const lineEnd = nextBreak === -1 ? value.length : nextBreak;
@@ -211,9 +211,12 @@ function renumberFollowingItems(
     const padded = current.indent + padding;
     const indent = open.some((item) => padded.startsWith(item.to)) ? current.indent : padded;
     open.length = 0;
-    const replacement = current.numberText.startsWith("0")
-      ? String(expected).padStart(current.numberText.length, "0")
-      : String(expected);
+    const replacement =
+      expected <= MAX_ORDERED_MARKER
+        ? current.numberText.startsWith("0")
+          ? String(expected).padStart(current.numberText.length, "0")
+          : String(expected)
+        : current.numberText;
     if (indent !== current.indent || replacement !== current.numberText) {
       parts.push(value.slice(copiedUntil, lineStart), indent, replacement);
       copiedUntil = numberEnd;
@@ -223,7 +226,9 @@ function renumberFollowingItems(
         parents.push({ column: baseWidth + 1, shift: padding.length, from, indent });
       if (padding || replacement.length !== current.numberText.length) {
         const after = parseListMarker(indent + replacement + value.slice(numberEnd, lineEnd))!;
-        const shift = after.contentColumn - parsed.contentColumn;
+        // A selected sibling is renumbered temporarily before it is lifted by the outer edit.
+        // Its descendants must wait for that final edit instead of following the temporary width.
+        const shift = selected ? 0 : after.contentColumn - parsed.contentColumn;
         if (padding || shift) parents.push({ column: parsed.contentColumn, shift, from, indent });
       }
     }

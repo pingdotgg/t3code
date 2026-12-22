@@ -236,6 +236,18 @@ describe("composer list indentation", () => {
     expect(applyEdit(value, edit)).toBe("1. a\n2. b\n3. c\n   - d\n4. e");
   });
 
+  it("keeps siblings aligned after a nine-digit child reaches the marker limit", () => {
+    const value = "- a\n  1. b\n     999999999. x\n  2. c";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("b") + 1)!;
+    expect(applyEdit(value, edit)).toBe("- a\n1. b\n     999999999. x\n   2. c");
+  });
+
+  it("does not shift an unselected descendant for a selected sibling's temporary number", () => {
+    const value = "1. a\n   1. b\n      9. x\n   2. c\n      - d";
+    const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("c") + 1)!;
+    expect(applyEdit(value, edit)).toBe("1. a\n2. b\n   9. x\n3. c\n      - d");
+  });
+
   it("keeps the caret off a renumbered marker when the selection ends at a line start", () => {
     const value = "8. a\n   1. b\n9. c";
     const edit = listOutdentForTab(value, value.indexOf("b"), value.indexOf("9"))!;
