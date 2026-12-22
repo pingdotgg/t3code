@@ -54,11 +54,15 @@ export class ThreadTitleRegenerationService extends Context.Service<
 type Outcome =
   | { readonly status: "renamed"; readonly title: string }
   | { readonly status: "unchanged" }
+  // The initial model could not name the subject yet; the seed title stays until the reply lands.
+  | { readonly status: "needsRefinement" }
   | { readonly status: "failed"; readonly message: string };
 
 const MAX_FAILURE_MESSAGE_LENGTH = 300;
 // Bounds all initial-title attempts; runners otherwise wait minutes each, keeping the shimmer on.
 const INITIAL_TITLE_TIMEOUT = "45 seconds";
+// Polls every 5 seconds for the first reply before retitling a needsRefinement thread (30 minutes).
+const REFINE_AFTER_REPLY_ATTEMPTS = 360;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProjectionStoreThreadNotFoundError = Schema.is(ProjectionStoreThreadNotFoundError);
 // An auth, permission or quota refusal fails the same way on every attempt.
@@ -88,24 +92,32 @@ const make = Effect.gen(function* () {
     readonly requestId: CommandId;
     readonly kind: { readonly type: "initial" | "regenerate" };
     readonly outcome: Outcome;
-  }) =>
-    threads
+  }) => {
+    const { outcome } = input;
+    const recorded: "renamed" | "unchanged" | "failed" | undefined =
+      outcome.status === "needsRefinement"
+        ? "unchanged"
+        : input.kind.type === "regenerate"
+          ? outcome.status
+          : undefined;
+    return threads
       .dispatch({
         type: "thread.title.regeneration.complete",
         commandId: CommandId.make(`${input.requestId}:title-complete`),
         threadId: input.threadId,
         requestId: input.requestId,
-        ...(input.outcome.status === "renamed" ? { title: input.outcome.title } : {}),
-        ...(input.kind.type === "regenerate"
-          ? {
+        ...(outcome.status === "renamed" ? { title: outcome.title } : {}),
+        ...(recorded === undefined
+          ? {}
+          : {
               outcome: {
-                status: input.outcome.status,
-                ...(input.outcome.status === "failed" ? { message: input.outcome.message } : {}),
+                status: recorded,
+                ...(outcome.status === "failed" ? { message: outcome.message } : {}),
               },
-            }
-          : {}),
+            }),
       })
       .pipe(Effect.asVoid);
+  };
 
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
     function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
@@ -150,6 +162,34 @@ const make = Effect.gen(function* () {
       ? undefined
       : { title, history: context.message };
   });
+
+  // The initial title ran before any reply existed, so a needsRefinement thread keeps its seed
+  // title until the first reply lands; then a normal regeneration names it from the conversation.
+  const refineWhenReplyLands = Effect.fn("ThreadTitleRegenerationService.refineWhenReplyLands")(
+    function* (input: { readonly threadId: ThreadId; readonly requestId: CommandId }) {
+      for (let attempt = 0; attempt < REFINE_AFTER_REPLY_ATTEMPTS; attempt++) {
+        const projection = yield* threads.getThreadRecords(input.threadId, ["messages"], {
+          messageRoles: ["assistant"],
+        });
+        if (
+          projection.thread.titleRenamed === true ||
+          projection.thread.titleRegeneration != null
+        ) {
+          return;
+        }
+        if (projection.messages.some((message) => !message.streaming)) {
+          yield* threads.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`title-refinement:${input.requestId}`),
+            threadId: input.threadId,
+            regenerateTitle: true,
+          });
+          return;
+        }
+        yield* Effect.sleep("5 seconds");
+      }
+    },
+  );
 
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
@@ -231,8 +271,12 @@ const make = Effect.gen(function* () {
         modelSelection: settings.textGenerationModelSelection,
         projectId: projection.thread.projectId,
       });
+      if (input.kind.type === "initial" && result.needsRefinement === true) {
+        return { status: "needsRefinement" as const };
+      }
       const generatedTitle = result.title.trim();
       return generatedTitle === "New thread" ||
+        result.needsRefinement === true ||
         (input.kind.type === "regenerate" && generatedTitle === projection.thread.title.trim())
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
@@ -261,6 +305,19 @@ const make = Effect.gen(function* () {
       return;
     }
     yield* complete({ ...input, outcome });
+    if (outcome.status === "needsRefinement") {
+      yield* refineWhenReplyLands({ threadId: input.threadId, requestId: input.requestId }).pipe(
+        Effect.catchCause((cause) =>
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.interrupt
+            : Effect.logWarning("Thread title refinement deferral failed", {
+                threadId: input.threadId,
+                requestId: input.requestId,
+                cause,
+              }),
+        ),
+      );
+    }
   });
 
   return ThreadTitleRegenerationService.of({ execute });

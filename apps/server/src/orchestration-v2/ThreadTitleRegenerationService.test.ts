@@ -614,4 +614,70 @@ describe("ThreadTitleRegenerationService", () => {
       }).pipe(Effect.provide(harness.layer));
     }),
   );
+
+  it.effect("defers a needsRefinement initial title until the first reply, then regenerates", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const harness = makeHarness({
+        generateTitle: () => {
+          calls += 1;
+          return Effect.succeed(
+            calls === 1
+              ? { title: "Unexplained screenshot question", needsRefinement: true as const }
+              : { title: "Fix the login redirect" },
+          );
+        },
+      });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+        const threadId = yield* createThread({
+          command: "command:title:refine:create",
+          thread: "thread:title:refine",
+        });
+        yield* dispatchUserMessage({
+          command: "command:title:refine:message",
+          threadId,
+          text: "why are these named this badly?",
+        });
+        const requestId = yield* armRegeneration({ command: "command:title:refine", threadId });
+        const messageId = MessageId.make("command:title:refine:message:message");
+
+        const fiber = yield* Effect.forkChild(
+          service.execute({ threadId, requestId, kind: { type: "initial", messageId } }),
+        );
+        yield* TestClock.adjust("6 seconds");
+
+        let projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Seed title");
+        assert.isNotOk(projection.thread.titleRegeneration);
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 1);
+
+        yield* recordRun({
+          threadId,
+          runId: RunId.make("thread:title:refine:run"),
+          ordinal: 2,
+          user: "why are these named this badly?",
+          assistant: "Because the first title ran before this reply existed.",
+        });
+        yield* TestClock.adjust("10 seconds");
+        yield* Fiber.join(fiber);
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.isOk(projection.thread.titleRegeneration);
+        const refineRequestId = projection.thread.titleRegeneration.requestId;
+        // The harness runs no worker, so run the armed regeneration as the worker would.
+        yield* service.execute({
+          threadId,
+          requestId: refineRequestId,
+          kind: { type: "regenerate" },
+        });
+
+        projection = yield* threads.getThreadProjection(threadId);
+        assert.equal(projection.thread.title, "Fix the login redirect");
+        assert.equal(harness.generateThreadTitle.mock.calls.length, 2);
+        assert.equal(harness.generateThreadTitle.mock.calls[1]?.[0]?.previousTitle, "Seed title");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
 });

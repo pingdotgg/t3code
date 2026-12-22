@@ -142,6 +142,19 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
+  it.effect("passes through thread title needsRefinement", () =>
+    Effect.gen(function* () {
+      const test = fixture(
+        finish('{"title":"Unexplained screenshot question","needsRefinement":true}'),
+      );
+      const service = yield* test.make;
+      expect(yield* service.generateThreadTitle(titleInput)).toEqual({
+        title: "Unexplained screenshot question",
+        needsRefinement: true,
+      });
+    }),
+  );
+
   it.effect("settles when the transport closes before completion", () =>
     Effect.gen(function* () {
       const test = fixture();
