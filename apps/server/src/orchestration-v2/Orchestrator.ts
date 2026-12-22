@@ -275,6 +275,11 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as ServerSettings from "../serverSettings.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
+// Caps crash loops when a client resends a message whose planning kills the server.
+const MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS = 3;
+const REPEATED_CRASH_DISPATCH_ERROR =
+  "This message could not be sent because processing it repeatedly crashed the server.";
+
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
 );
@@ -4378,11 +4383,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // Older servers recorded planning failures permanently. Only a confirmed
         // rejection may switch IDs, and recovery must reuse the same retry ID.
         Effect.catchTags({
-          OrchestratorCommandPreviouslyRejectedError: () =>
-            dispatchWithReceiptEffect({
-              ...followUp,
-              commandId: CommandId.make(`command:unread-steer-retry:${run.id}:${message.id}`),
-            }),
+          OrchestratorCommandPreviouslyRejectedError: (error) =>
+            error.detail === REPEATED_CRASH_DISPATCH_ERROR
+              ? Effect.fail(error)
+              : dispatchWithReceiptEffect({
+                  ...followUp,
+                  commandId: CommandId.make(`command:unread-steer-retry:${run.id}:${message.id}`),
+                }),
         }),
         Effect.retry({ times: 1, while: (cause) => cause._tag === "OrchestratorProjectionError" }),
         Effect.catchCause((cause) =>
@@ -19404,8 +19411,80 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
-  // Caps crash loops when a client resends a message whose planning kills the server.
-  const MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS = 3;
+  const settleCrashedSteerFollowUp = Effect.fn(
+    "orchestrationV2.dispatch.settleCrashedSteerFollowUp",
+  )(function* (
+    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
+    sourceRunId: RunId,
+    occurredAt: DateTime.Utc,
+  ) {
+    const itemId = idAllocator.derive.userTurnItem({ messageId: command.messageId });
+    const item = yield* projectionStore
+      .getTurnItem({ threadId: command.threadId, itemId })
+      .pipe(mapDispatchError(command));
+    if (item === null || item.runId !== sourceRunId || !isUnreadSteer(item)) {
+      return;
+    }
+    const sourceRun = yield* projectionStore
+      .getRun(command.threadId, sourceRunId)
+      .pipe(mapDispatchError(command));
+    const providerInstanceId =
+      sourceRun?.providerInstanceId ??
+      (yield* projectionStore.getThreadShell(command.threadId).pipe(mapDispatchError(command)))
+        ?.providerInstanceId;
+    if (providerInstanceId === undefined) {
+      return;
+    }
+    yield* writeSystemEvents([
+      {
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: sourceRunId,
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        providerInstanceId,
+        occurredAt,
+        payload: {
+          ...item,
+          status: "failed" as const,
+          completedAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      },
+      {
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        runId: sourceRunId,
+        ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+        providerInstanceId,
+        occurredAt,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: sourceRunId,
+            signal: `unread-steer-failed:${command.messageId}`,
+          }),
+          threadId: command.threadId,
+          runId: sourceRunId,
+          nodeId: item.nodeId,
+          providerThreadId: item.providerThreadId ?? null,
+          providerTurnId: item.providerTurnId ?? null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: item.ordinal,
+          type: "system_notice" as const,
+          status: "completed" as const,
+          title: "Steer could not be sent",
+          message:
+            item.type === "user_message"
+              ? `${REPEATED_CRASH_DISPATCH_ERROR} Resend it if needed: "${command.text}"`
+              : REPEATED_CRASH_DISPATCH_ERROR,
+          startedAt: occurredAt,
+          completedAt: occurredAt,
+          updatedAt: occurredAt,
+        },
+      },
+    ]).pipe(mapDispatchError(command));
+  });
+
   const withScopedCommandMetrics = <A, E, R, Args extends ReadonlyArray<unknown>>(
     effect: Effect.Effect<A, E, R | Scope.Scope>,
     command: DispatchCommand,
@@ -19453,34 +19532,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (command.type === "message.dispatch") {
       const startedAt = yield* DateTime.now;
-      const attemptCount = yield* commandReceipts
-        .recordDispatchAttempt({
-          commandId: command.commandId,
-          threadId: command.threadId,
-          commandType: command.type,
-          updatedAt: startedAt,
-        })
-        .pipe(mapDispatchError(command));
-      // Cleared on any normal exit; only a process crash leaves the count for the next restart.
-      yield* Effect.addFinalizer(() =>
-        commandReceipts.clearDispatchAttempt(command.commandId).pipe(Effect.ignore),
+      // Record and register cleanup atomically so fiber interruption cannot leak attempt_count.
+      const attemptCount = yield* Effect.acquireRelease(
+        commandReceipts
+          .recordDispatchAttempt({
+            commandId: command.commandId,
+            threadId: command.threadId,
+            commandType: command.type,
+            updatedAt: startedAt,
+          })
+          .pipe(mapDispatchError(command)),
+        () => commandReceipts.clearDispatchAttempt(command.commandId).pipe(Effect.ignore),
       );
       if (attemptCount > MAX_CRASHED_MESSAGE_DISPATCH_ATTEMPTS) {
-        const detail =
-          "This message could not be sent because processing it repeatedly crashed the server.";
         yield* Effect.logWarning("Rejecting message dispatch after repeated server crashes", {
           commandId: command.commandId,
           threadId: command.threadId,
           commandType: command.type,
           attemptCount,
         });
+        if (command.steerFollowUpOfRunId !== undefined) {
+          yield* settleCrashedSteerFollowUp(command, command.steerFollowUpOfRunId, startedAt);
+        }
         const receipt = yield* eventSink
           .commitRejectedCommand({
             commandId: command.commandId,
             threadId: command.threadId,
             commandType: command.type,
             rejectedAt: startedAt,
-            error: detail,
+            error: REPEATED_CRASH_DISPATCH_ERROR,
           })
           .pipe(mapDispatchError(command));
         return yield* replayCommandReceipt(command, receipt);
