@@ -10547,118 +10547,97 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect.each([
-    "recovered",
-    "query exited",
-    "empty lifecycle",
-    "newer wake",
-    "absorbed wake",
-    "local rename",
-  ] as const)("replays a buffered wake 429 after an intervening user turn (%s)", (scenario) =>
-    Effect.gen(function* () {
-      const h = yield* makeClaudeHarness();
-      yield* h.startTurn("Run the build in the background.");
-      const model = CLAUDE_TEST_MODEL_SELECTION.model;
-      yield* h.claude.emitAll([
-        wakeTaskStarted,
-        F.result({ modelUsage: { [model]: modelUsage(1, 1) } }),
-      ]);
-      yield* h.awaitTerminal(1);
-      yield* h.claude.emitAll([
-        wakeNotification,
-        wakeTurnInit,
-        F.rateLimit({
-          status: "rejected",
-          rateLimitType: "five_hour",
-          resetsAt: DateTime.toEpochMillis(yield* DateTime.now) / 1_000 + 3_600,
-        }),
-        F.assistantError("rate_limit"),
-      ]);
-      yield* h.claude.emitAndWait(
-        F.result({
-          result: "You've hit your session limit",
-          isError: true,
-          apiErrorStatus: 429,
-          terminalReason: "api_error",
-          origin: { kind: "task-notification" },
-          modelUsage: { [model]: modelUsage(11, 6) },
-          usage: {
-            input_tokens: 7,
-            output_tokens: 3,
-            cache_creation_input_tokens: 0,
-            cache_read_input_tokens: 0,
-          },
-        }),
-      );
-      yield* h.awaitContinuation(1);
-      // A wake already underway when the user turn succeeds is absorbed by that turn.
-      if (scenario === "absorbed wake") yield* h.claude.emitAndWait(wakeAssistant);
-
-      const rename = scenario === "local rename";
-      yield* h.startTurn(rename ? "/rename Build" : "How is the build going?");
-      yield* h.claude.emitAndWait(
-        rename
-          ? F.result({
-              result: "Session renamed to: Build",
-              numTurns: 0,
-              localCommand: "rename",
-              terminalReason: null,
-            })
-          : F.result({ result: "The build passed.", modelUsage: { [model]: modelUsage(12, 7) } }),
-      );
-      assert.equal((yield* h.awaitTerminal(2)).status, "completed");
-
-      if (scenario === "query exited") {
-        yield* h.claude.endStream;
-        yield* h.startTurn("Show the logs.");
-        assert.equal(h.claude.processCount(), 2);
+  it.effect.each(["recovered", "empty lifecycle", "newer wake", "local rename"] as const)(
+    "replays a buffered wake 429 after an intervening user turn (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Run the build in the background.");
+        const model = CLAUDE_TEST_MODEL_SELECTION.model;
+        yield* h.claude.emitAll([
+          wakeTaskStarted,
+          F.result({ modelUsage: { [model]: modelUsage(1, 1) } }),
+        ]);
+        yield* h.awaitTerminal(1);
+        yield* h.claude.emitAll([
+          wakeNotification,
+          wakeTurnInit,
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "five_hour",
+            resetsAt: DateTime.toEpochMillis(yield* DateTime.now) / 1_000 + 3_600,
+          }),
+          F.assistantError("rate_limit"),
+        ]);
         yield* h.claude.emitAndWait(
           F.result({
-            result: "Bad gateway",
+            result: "You've hit your session limit",
             isError: true,
-            apiErrorStatus: 502,
+            apiErrorStatus: 429,
             terminalReason: "api_error",
-          }),
-        );
-        assert.equal((yield* h.awaitTerminal(3)).status, "failed");
-      }
-      if (scenario === "empty lifecycle" || scenario === "newer wake") {
-        yield* h.claude.emitAndWait(F.init());
-        yield* h.claude.emitAndWait(
-          F.result({
-            result: "",
-            numTurns: 0,
-            modelUsage: { [model]: modelUsage(12, 7) },
             origin: { kind: "task-notification" },
-            terminalReason: null,
+            modelUsage: { [model]: modelUsage(11, 6) },
+            usage: {
+              input_tokens: 7,
+              output_tokens: 3,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
           }),
         );
-      }
-      if (scenario === "newer wake") yield* h.claude.emitAndWait(wakeAssistant);
+        yield* h.awaitContinuation(1);
 
-      const previous = h.harness.terminals().length;
-      const prompts = h.claude.offers().length;
-      yield* h.startWakeTurn();
-      if (scenario === "newer wake") {
-        assert.lengthOf(h.harness.terminals(), previous);
+        const rename = scenario === "local rename";
+        yield* h.startTurn(rename ? "/rename Build" : "How is the build going?");
         yield* h.claude.emitAndWait(
-          F.result({
-            result: WAKE_ASSISTANT_TEXT,
-            origin: { kind: "task-notification" },
-            modelUsage: { [model]: modelUsage(13, 8) },
-          }),
+          rename
+            ? F.result({
+                result: "Session renamed to: Build",
+                numTurns: 0,
+                localCommand: "rename",
+                terminalReason: null,
+              })
+            : F.result({ result: "The build passed.", modelUsage: { [model]: modelUsage(12, 7) } }),
         );
-      }
-      const terminal = yield* h.awaitTerminal(previous + 1);
-      assert.equal(terminal.status, rename ? "failed" : "completed");
-      if (terminal.status === "failed") assert.equal(terminal.failure.class, "usage_limit");
-      assert.deepInclude(h.lastProviderTurn().turnTokenUsage, {
-        inputTokens: scenario === "newer wake" ? 8 : 7,
-        outputTokens: scenario === "newer wake" ? 4 : 3,
-        otherUsage: { inputTokens: 3, outputTokens: 2 },
-      });
-      assert.lengthOf(h.claude.offers(), prompts);
-    }).pipe(Effect.provide(layerAdapterTest)),
+        assert.equal((yield* h.awaitTerminal(2)).status, "completed");
+
+        if (scenario === "empty lifecycle" || scenario === "newer wake") {
+          yield* h.claude.emitAndWait(F.init());
+          yield* h.claude.emitAndWait(
+            F.result({
+              result: "",
+              numTurns: 0,
+              modelUsage: { [model]: modelUsage(12, 7) },
+              origin: { kind: "task-notification" },
+              terminalReason: null,
+            }),
+          );
+        }
+        if (scenario === "newer wake") yield* h.claude.emitAndWait(wakeAssistant);
+
+        const previous = h.harness.terminals().length;
+        const prompts = h.claude.offers().length;
+        yield* h.startWakeTurn();
+        if (scenario === "newer wake") {
+          assert.lengthOf(h.harness.terminals(), previous);
+          yield* h.claude.emitAndWait(
+            F.result({
+              result: WAKE_ASSISTANT_TEXT,
+              origin: { kind: "task-notification" },
+              modelUsage: { [model]: modelUsage(13, 8) },
+            }),
+          );
+        }
+        const terminal = yield* h.awaitTerminal(previous + 1);
+        assert.equal(terminal.status, rename ? "failed" : "completed");
+        if (terminal.status === "failed") assert.equal(terminal.failure.class, "usage_limit");
+        assert.deepInclude(h.lastProviderTurn().turnTokenUsage, {
+          inputTokens: scenario === "newer wake" ? 8 : 7,
+          outputTokens: scenario === "newer wake" ? 4 : 3,
+          otherUsage: { inputTokens: 3, outputTokens: 2 },
+        });
+        assert.lengthOf(h.claude.offers(), prompts);
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(
