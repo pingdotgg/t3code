@@ -12449,7 +12449,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             detail: buffered?.detail ?? null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent: retire,
-            retireIfCurrent: retire,
             onRunEndedWithoutStarting: retire,
           });
         });

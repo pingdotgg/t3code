@@ -7891,7 +7891,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             }
           });
           const clearIfCurrent = () => continuationPermit.withPermit(clearOwner);
-          const retireIfCurrent = () =>
+          const retire = () =>
             continuationPermit.withPermit(
               Effect.gen(function* () {
                 if ((yield* Ref.get(continuationGeneration)) !== generation) return;
@@ -7913,7 +7913,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             detail: null,
             ...(notification === null ? {} : { notification }),
             clearIfCurrent,
-            retireIfCurrent,
+            retireAfterSwitch: { providerInstanceId: options.instanceId, retire },
             onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(

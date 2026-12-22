@@ -1858,7 +1858,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
           })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* agy.offers[0]!.retireIfCurrent!();
+        yield* agy.offers[0]!.retireAfterSwitch!.retire();
         assert.deepEqual(yield* Fiber.join(permFiber), {
           outcome: { outcome: "cancelled" },
         });

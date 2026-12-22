@@ -563,7 +563,7 @@ describe("ProviderContinuationService", () => {
   );
 
   it.effect(
-    "after a provider switch, retires only wakes that can drop their output without stopping work",
+    "after a provider switch, retires only wakes that ask for it and delivers the rest",
     () =>
       Effect.gen(function* () {
         const replacement = {
@@ -587,36 +587,6 @@ describe("ProviderContinuationService", () => {
         yield* Effect.gen(function* () {
           yield* createThread(threadId);
           const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const sink = yield* EventSink.EventSinkV2;
-          const now = yield* DateTime.now;
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make("evt:origin-provider-thread"),
-                type: "provider-thread.updated",
-                threadId,
-                providerInstanceId: instanceId,
-                occurredAt: now,
-                payload: {
-                  id: providerThreadId,
-                  appThreadId: threadId,
-                  ownerNodeId: null,
-                  driver,
-                  providerInstanceId: instanceId,
-                  providerSessionId: null,
-                  nativeThreadRef: null,
-                  nativeConversationHeadRef: null,
-                  status: "idle",
-                  firstRunOrdinal: null,
-                  lastRunOrdinal: null,
-                  handoffIds: [],
-                  forkedFrom: null,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              },
-            ],
-          });
           yield* orchestrator.dispatch({
             type: "thread.model-selection.set",
             commandId: CommandId.make("switch-provider"),
@@ -635,7 +605,10 @@ describe("ProviderContinuationService", () => {
             driver,
             detail: null,
             clearIfCurrent,
-            retireIfCurrent: () => Deferred.succeed(retired, undefined),
+            retireAfterSwitch: {
+              providerInstanceId: instanceId,
+              retire: () => Deferred.succeed(retired, undefined),
+            },
             dispatchIfCurrent: (effect) =>
               Effect.sync(() => {
                 guardedDispatchCalled = true;
@@ -647,14 +620,13 @@ describe("ProviderContinuationService", () => {
             (event) =>
               event.type === "message.updated" &&
               event.threadId === threadId &&
-              event.payload.text === "Command exited with code 0.",
+              event.payload.text === 'Background command "npm test" completed (exit code 0)',
           );
           yield* requests.offer({
             threadId,
             providerThreadId,
             driver,
-            detail: "Command exited with code 0.",
-            delivery: "message_text",
+            detail: 'Background command "npm test" completed (exit code 0)',
             clearIfCurrent,
           });
           yield* Fiber.join(textCommitted);
@@ -664,7 +636,7 @@ describe("ProviderContinuationService", () => {
           assert.isFalse(cleared, "clearing can stop the old provider's background work");
           assert.deepEqual(
             projection.messages.map((message) => [message.text, message.creationSource]),
-            [["Command exited with code 0.", "server"]],
+            [['Background command "npm test" completed (exit code 0)', "provider"]],
           );
           assert.lengthOf(projection.runs, 1);
           assert.equal(projection.runs[0]?.providerInstanceId, replacement.instanceId);

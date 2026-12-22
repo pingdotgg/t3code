@@ -2,7 +2,6 @@ import {
   CommandId,
   type MessageId,
   type OrchestrationV2ThreadProjection,
-  type ProviderInstanceId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -84,11 +83,10 @@ export const layer = Layer.effectDiscard(
       function* (
         request: ProviderContinuationRequests.ProviderContinuationRequest,
         messageId: MessageId,
-        originInstanceId: ProviderInstanceId | undefined,
         dispatched: Orchestrator.OrchestratorV2DispatchResult,
       ) {
-        const { onRunEndedWithoutStarting, retireIfCurrent } = request;
-        if (onRunEndedWithoutStarting === undefined && retireIfCurrent === undefined) return;
+        const { onRunEndedWithoutStarting, retireAfterSwitch } = request;
+        if (onRunEndedWithoutStarting === undefined && retireAfterSwitch === undefined) return;
         const runId = dispatched.storedEvents.flatMap(({ event }) =>
           event.type === "run.created" && event.payload.userMessageId === messageId
             ? [event.payload.id]
@@ -115,11 +113,10 @@ export const layer = Layer.effectDiscard(
               }
               const run = ended.value.event.payload;
               if (
-                retireIfCurrent !== undefined &&
-                originInstanceId !== undefined &&
-                run.providerInstanceId !== originInstanceId
+                retireAfterSwitch !== undefined &&
+                run.providerInstanceId !== retireAfterSwitch.providerInstanceId
               ) {
-                return retireIfCurrent();
+                return retireAfterSwitch.retire();
               }
               return run.startedAt === null && onRunEndedWithoutStarting !== undefined
                 ? onRunEndedWithoutStarting()
@@ -143,17 +140,11 @@ export const layer = Layer.effectDiscard(
       const completion = request.delegatedCompletion;
       return yield* threads.getThreadRecords(
         request.threadId,
-        ["messages", "runs", "providerTurns", "providerThreads"],
+        ["messages", "runs", "providerTurns"],
         completion === undefined
-          ? {
-              messageIds: [],
-              runIds: [],
-              providerTurnIds: [],
-              providerThreadIds: [request.providerThreadId],
-            }
+          ? { messageIds: [], runIds: [], providerTurnIds: [] }
           : {
               messageIds: [completion.messageId],
-              providerThreadIds: [],
               mailboxDelivery: completion,
             },
       );
@@ -282,22 +273,16 @@ export const layer = Layer.effectDiscard(
           yield* clearRetryAttempt(retryKey);
           return;
         }
-        // Another provider would run the origin session's buffered output as an empty turn.
-        // activeProviderThreadId can't tell: any late update from the old provider moves it back.
-        const originInstanceId = projection.providerThreads.find(
-          (candidate) => candidate.id === request.providerThreadId,
-        )?.providerInstanceId;
         if (
-          request.retireIfCurrent !== undefined &&
-          originInstanceId !== undefined &&
-          originInstanceId !== projection.thread.providerInstanceId
+          request.retireAfterSwitch !== undefined &&
+          request.retireAfterSwitch.providerInstanceId !== projection.thread.providerInstanceId
         ) {
           yield* Effect.logInfo("orchestration-v2.provider-continuation.provider-switched", {
             threadId: request.threadId,
             providerThreadId: request.providerThreadId,
             providerInstanceId: projection.thread.providerInstanceId,
           });
-          yield* request.retireIfCurrent();
+          yield* request.retireAfterSwitch.retire();
           return;
         }
         const messageId =
@@ -325,11 +310,7 @@ export const layer = Layer.effectDiscard(
             // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
-          .pipe(
-            Effect.tap((dispatched) =>
-              releaseIfNeverReached(request, messageId, originInstanceId, dispatched),
-            ),
-          );
+          .pipe(Effect.tap((dispatched) => releaseIfNeverReached(request, messageId, dispatched)));
         // Catch after dispatchIfCurrent so adapters see raw failures first; clearIfCurrent is idempotent and covers others.
         const logInstanceDisabled = (
           error: ThreadManagementService.ThreadManagementProviderInstanceDisabledError,
