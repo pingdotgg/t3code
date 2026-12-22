@@ -16460,6 +16460,7 @@
   "8dd67277f2d1cd24": "Approval for new devices is off, so a revoked device signed in to your T3 Connect account can connect again on its own.",
   "2a2edb6abfed5ac8": "Connect this environment to manage who can access it.",
   "084c575a3deafc62": "This connection does not have permission to manage access.",
+  "05eafb32f5469017": "Revoked access for all other devices",
   "9c1b99fcc371af0f": "Failed to revoke other clients.",
   "316902c450bb7c62": "Could not revoke other clients",
   "c769ccb88389d452": "Failed to switch the backend on.",

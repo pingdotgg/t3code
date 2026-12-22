@@ -16691,6 +16691,7 @@
   "8dd67277f2d1cd24": "A aprovação de novos dispositivos está desativada, então um dispositivo revogado conectado à sua conta T3 Connect pode se conectar novamente sozinho.",
   "2a2edb6abfed5ac8": "Conecte este ambiente para gerenciar quem pode acessá-lo.",
   "084c575a3deafc62": "Esta conexão não tem permissão para gerenciar o acesso.",
+  "05eafb32f5469017": "Acesso revogado para todos os outros dispositivos",
   "9c1b99fcc371af0f": "Falha ao revogar os outros clientes.",
   "316902c450bb7c62": "Não foi possível revogar os outros clientes",
   "c769ccb88389d452": "Falha ao ativar o backend.",

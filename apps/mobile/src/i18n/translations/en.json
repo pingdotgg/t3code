@@ -14595,6 +14595,7 @@
   "a880d93d21f26093": "Nobody can pair with this link anymore.",
   "0e16aa889a58568c": "That link was used, revoked or has expired.",
   "084c575a3deafc62": "This connection does not have permission to manage access.",
+  "05eafb32f5469017": "Revoked access for all other devices",
   "c01765f188188dcf": "Failed to create pairing URL.",
   "a7a358d271fd127f": "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
   "cd31ebcb15054d4a": "Label",

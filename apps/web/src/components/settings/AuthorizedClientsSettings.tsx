@@ -2,7 +2,6 @@ import {
   type AccessClientSession,
   type AccessPairingLink,
   accessScopeCountLabel,
-  canRevokeOtherClients,
   clientSessionDetails,
   clientSessionName,
   clientSessionStatus,
@@ -598,7 +597,7 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
 type AuthorizedClientsHeaderActionProps = {
   environmentId: EnvironmentId;
   onPairingLinkCreated: (result: AuthPairingCredentialResult) => void;
-  clientSessions: ReadonlyArray<AccessClientSession> | null;
+  canRevokeOthers: boolean;
   isRevokingOtherClients: boolean;
   onRevokeOtherClients: () => void;
   delegatableScopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -607,7 +606,7 @@ type AuthorizedClientsHeaderActionProps = {
 export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHeaderAction({
   environmentId,
   onPairingLinkCreated,
-  clientSessions,
+  canRevokeOthers,
   isRevokingOtherClients,
   onRevokeOtherClients,
   delegatableScopes,
@@ -695,7 +694,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
         size="xs-multiline"
         className="max-w-full"
         variant="destructive-outline"
-        disabled={isRevokingOtherClients || !canRevokeOtherClients(clientSessions)}
+        disabled={isRevokingOtherClients || !canRevokeOthers}
         onClick={() => void onRevokeOtherClients()}
       >
         {isRevokingOtherClients ? gt`Revoking…` : gt`Revoke others`}

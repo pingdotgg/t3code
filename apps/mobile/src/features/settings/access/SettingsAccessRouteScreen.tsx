@@ -316,9 +316,7 @@ function EnvironmentAccess({
                 tone="danger"
                 label={revoking === "others" ? gt`Revoking…` : gt`Revoke others`}
                 loading={revoking === "others"}
-                disabled={
-                  revoking !== null || !canRevokeOtherClients(lists?.clientSessions ?? null)
-                }
+                disabled={revoking !== null || !canRevokeOtherClients(lists, access.deviceKey)}
                 onPress={confirmRevokeOthers}
               />
             ) : null}

@@ -135,6 +135,27 @@ export function environmentAccessLists(snapshot: AuthAccessSnapshot): Environmen
   };
 }
 
+/**
+ * Whether a link this client created was used, revoked or expired. `staleSnapshot` is the one from
+ * `rereadAuthAccess` right after creating it: it can predate the link, any other cannot.
+ */
+export function createdPairingLinkEnded(
+  created: {
+    readonly id: string;
+    readonly expiresAt: string;
+    readonly staleSnapshot: AuthAccessSnapshot | null;
+  },
+  snapshot: AuthAccessSnapshot | null,
+  nowMs: number,
+): boolean {
+  if (Date.parse(created.expiresAt) <= nowMs) return true;
+  return (
+    snapshot !== null &&
+    snapshot !== created.staleSnapshot &&
+    !snapshot.pairingLinks.some((link) => link.id === created.id)
+  );
+}
+
 export interface ListedPairingLink {
   readonly link: AccessPairingLink;
   /** "gone": the server dropped it before it expired, so it was used or revoked. */
@@ -280,11 +301,19 @@ export function clientSessionStatus(
     : resolve(msg("Not connected yet."));
 }
 
-/** Null sessions are unknown: this client may revoke without being allowed to list. */
+/**
+ * Whether "revoke all others" has anything to revoke: another session, or an approved T3 Connect
+ * device, which can sign in again without one. The server spares only the device whose key signed
+ * the asking session. Null lists, or a null key, are unknown, and then a revoke is offered.
+ */
 export function canRevokeOtherClients(
-  clientSessions: ReadonlyArray<{ readonly current: boolean }> | null,
+  lists: Pick<EnvironmentAccessLists, "clientSessions" | "connectDevices"> | null,
+  deviceKey: string | null,
 ): boolean {
-  return clientSessions === null || clientSessions.some((session) => !session.current);
+  if (lists === null || lists.clientSessions.some((session) => !session.current)) return true;
+  const signed = lists.clientSessions.some(({ method }) => method === "dpop-access-token");
+  const keptKey = signed ? deviceKey : null;
+  return lists.connectDevices?.some((device) => device.proofKeyThumbprint !== keptKey) ?? false;
 }
 
 export const isConnectClientSession = (session: Pick<AccessClientSession, "subject">): boolean =>
@@ -392,6 +421,8 @@ export function pairingLinkUnavailableMessage(
 }
 
 export function revokedOtherClientsMessage(count: number, resolve: M = mSource): string {
+  // Only sessions are counted, and an approved device can be revoked without having one.
+  if (count === 0) return resolve(msg("Revoked access for all other devices"));
   return count === 1
     ? resolve(msg("Revoked 1 other client"))
     : resolve(msg`${plural({ count }, { other: gtPart`Revoked ${{ count }} clients` })}`);

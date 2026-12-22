@@ -14838,6 +14838,7 @@
   "a880d93d21f26093": "Nadie podrá emparejarse ya con este enlace.",
   "0e16aa889a58568c": "Ese enlace se usó, se revocó o ha caducado.",
   "084c575a3deafc62": "Esta conexión no tiene permiso para gestionar el acceso.",
+  "05eafb32f5469017": "Se revocó el acceso de todos los demás dispositivos",
   "c01765f188188dcf": "No se pudo crear la URL de emparejamiento.",
   "a7a358d271fd127f": "Genera un enlace de un solo uso que otro dispositivo puede usar para emparejarse con este backend como cliente autorizado.",
   "cd31ebcb15054d4a": "Etiqueta",

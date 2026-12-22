@@ -1,5 +1,6 @@
 import {
   type AccessClientSession,
+  canRevokeOtherClients,
   connectDeviceName,
   delegatableScopes,
   endpointDefaultPreferenceKey,
@@ -456,6 +457,7 @@ function ConnectionsSettingsContent({
       : null,
     m,
   );
+  const deviceKey = useAtomValue(authEnvironment.deviceKeyAtom);
   const revokePairingLink = useAtomCommand(authEnvironment.revokePairingLink, {
     reportFailure: false,
   });
@@ -1469,13 +1471,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                     environmentId={accessEnvironmentId}
                     delegatableScopes={delegatableScopes(accessSessionState.data)}
                     onPairingLinkCreated={handlePairingLinkCreated}
-                    clientSessions={
-                      canReadAccess &&
-                      authAccessChanges.error === null &&
-                      authAccessChanges.data?.type === "snapshot"
-                        ? desktopClientSessions
-                        : null
-                    }
+                    canRevokeOthers={canRevokeOtherClients(
+                      canReadAccess && authAccessChanges.error === null ? accessLists : null,
+                      deviceKey,
+                    )}
                     isRevokingOtherClients={isRevokingOtherDesktopClients}
                     onRevokeOtherClients={requestRevokeOtherClients}
                   />

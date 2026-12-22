@@ -50,7 +50,10 @@ export function useEnvironmentAccess(environmentId: EnvironmentId) {
     session,
     canRead,
     canWrite,
+    /** The server's own answer behind `lists`. */
+    snapshot: payload,
     lists,
+    deviceKey: useAtomValue(authEnvironment.deviceKeyAtom),
     error: changes.error,
     unavailable: accessUnavailableMessage(
       { connected, session, sessionFailed: sessionResult._tag === "Failure" },

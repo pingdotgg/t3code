@@ -314,9 +314,7 @@ function EnvironmentAccess({
             {access.canWrite ? (
               <RevokeRow
                 title={revoking === "others" ? m(msg("Revoking…")) : m(msg("Revoke others"))}
-                disabled={
-                  revoking !== null || !canRevokeOtherClients(lists?.clientSessions ?? null)
-                }
+                disabled={revoking !== null || !canRevokeOtherClients(lists, access.deviceKey)}
                 onPress={revokeOthers}
               />
             ) : null}

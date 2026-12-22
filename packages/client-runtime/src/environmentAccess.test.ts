@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { BearerConnectionProfile, type ConnectionRoute } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import {
+  canRevokeOtherClients,
   connectedPairingEndpoints,
   pairingShareOptions,
   resolveCurrentOriginPairingUrl,
@@ -37,6 +38,29 @@ describe("togglePairingScopeSelection", () => {
     },
   ] as const)("$label", ({ current, scope, checked, expected }) => {
     expect(togglePairingScopeSelection(current, scope, checked)).toEqual(expected);
+  });
+});
+
+describe("canRevokeOtherClients", () => {
+  const signedIn = (method: "dpop-access-token" | "bearer-access-token", ...keys: string[]) =>
+    ({
+      clientSessions: [{ current: true, method }],
+      connectDevices: keys.map((proofKeyThumbprint) => ({ proofKeyThumbprint })),
+    }) as unknown as Parameters<typeof canRevokeOtherClients>[0];
+
+  it.each([
+    ["only this device's approval", signedIn("dpop-access-token", "own"), "own", false],
+    ["another approved device", signedIn("dpop-access-token", "own", "other"), "own", true],
+    [
+      "an approval while this device's key is unknown",
+      signedIn("dpop-access-token", "own"),
+      null,
+      true,
+    ],
+    ["an approval the server does not spare", signedIn("bearer-access-token", "own"), "own", true],
+    ["nothing else", signedIn("bearer-access-token"), "own", false],
+  ] as const)("with %s", (_label, lists, deviceKey, expected) => {
+    expect(canRevokeOtherClients(lists, deviceKey)).toBe(expected);
   });
 });
 

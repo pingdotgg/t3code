@@ -1,6 +1,7 @@
 import { useFocusEffect, type StaticScreenProps } from "@react-navigation/native";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
+  createdPairingLinkEnded,
   delegatableScopes,
   matchingPairingScopePreset,
   pairingLinkUnavailableMessage,
@@ -13,11 +14,17 @@ import {
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { qrCodePath } from "@t3tools/client-runtime/qr-code-path";
 import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
+import { rereadAuthAccess } from "@t3tools/client-runtime/state/auth";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthAccessWriteScope, type AuthGrantScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  type AuthAccessSnapshot,
+  AuthAccessWriteScope,
+  type AuthGrantScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -34,6 +41,7 @@ import { ListToggleRow } from "../../../components/ui/ListToggleRow";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { useContentTopInset } from "../../../components/ui/useBarInset";
 import { copyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
+import { appAtomRegistry } from "../../../state/atom-registry";
 import { authEnvironment } from "../../../state/auth";
 import { readEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
@@ -47,6 +55,8 @@ interface CreatedLink {
   readonly id: string;
   readonly credential: string;
   readonly expiresAt: string;
+  /** See `createdPairingLinkEnded`. */
+  readonly staleSnapshot: AuthAccessSnapshot | null;
 }
 
 export function SettingsPairingLinkRouteScreen({
@@ -182,7 +192,17 @@ function usePairingLinkForm({
       const { id, credential, expiresAt } = result.value;
       setLabel("");
       setPicked(null);
-      onCreated({ id, credential, expiresAt: DateTime.formatIso(expiresAt) });
+      onCreated({
+        id,
+        credential,
+        expiresAt: DateTime.formatIso(expiresAt),
+        staleSnapshot: access.canRead
+          ? rereadAuthAccess(
+              appAtomRegistry,
+              authEnvironment.accessChanges({ environmentId, input: null }),
+            )
+          : null,
+      });
     } else if (!isAtomCommandInterrupted(result)) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
@@ -284,17 +304,12 @@ function SharePairingLink({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const { canRead, lists, error } = useEnvironmentAccess(environmentId);
+  const { canRead, snapshot, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, created.credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = selectPairingShareOption(options, optionId, null);
   const nowMs = toServerClock(environmentId, useVisibleSecondClock(true));
-  // The list can trail the reply that carried this link, so only its going away means it ended.
-  const listed = lists?.pairingLinks.some((link) => link.id === created.id) ?? false;
-  const [wasListed, setWasListed] = useState(false);
-  if (listed && !wasListed) setWasListed(true);
-  const hasEnded =
-    Date.parse(created.expiresAt) <= nowMs || (wasListed && lists !== null && !listed);
+  const hasEnded = createdPairingLinkEnded(created, snapshot, nowMs);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the credential when the server or the clock ends the link
   useEffect(() => {
     if (hasEnded) onEnded();

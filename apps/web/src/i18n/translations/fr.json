@@ -16736,6 +16736,7 @@
   "8dd67277f2d1cd24": "L’approbation des nouveaux appareils est désactivée : un appareil révoqué connecté à votre compte T3 Connect peut donc se reconnecter de lui-même.",
   "2a2edb6abfed5ac8": "Connectez cet environnement pour gérer qui peut y accéder.",
   "084c575a3deafc62": "Cette connexion n’est pas autorisée à gérer les accès.",
+  "05eafb32f5469017": "Accès révoqué pour tous les autres appareils",
   "9c1b99fcc371af0f": "Échec de la révocation des autres clients.",
   "316902c450bb7c62": "Impossible de révoquer les autres clients",
   "c769ccb88389d452": "Échec de l’activation du backend.",
