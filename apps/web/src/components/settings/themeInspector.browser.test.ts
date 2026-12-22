@@ -53,6 +53,57 @@ describe("inspectThemeRoleFromUtilitiesAtElement", () => {
     );
     expect(inspectThemeRoleFromUtilitiesAtElement(dom.target)?.role).toBe("sidebar");
   });
+
+  it("evaluates bare, bracket, negated, and chained aria-* state variants", () => {
+    const toggle = (attr: string) =>
+      `<button data-target ${attr} class="bg-card aria-pressed:bg-accent/60 not-aria-pressed:text-muted-foreground aria-pressed:hover:bg-primary"></button>`;
+    using pressed = mount(toggle('aria-pressed="true"'));
+    expect(inspectThemeRoleFromUtilitiesAtElement(pressed.target)?.role).toBe("accentSurface");
+
+    for (const attr of ['aria-pressed="false"', ""]) {
+      using inactive = mount(
+        `<button data-target ${attr} class="not-aria-pressed:bg-secondary aria-pressed:bg-accent/60"></button>`,
+      );
+      expect(inspectThemeRoleFromUtilitiesAtElement(inactive.target)?.role).toBe("secondary");
+    }
+
+    using currentPage = mount(
+      `<a data-target aria-current="page" class="bg-card aria-[current=page]:bg-accent"></a>`,
+    );
+    expect(inspectThemeRoleFromUtilitiesAtElement(currentPage.target)?.role).toBe("accentSurface");
+    using currentStep = mount(
+      `<a data-target aria-current="step" class="bg-card aria-[current=page]:bg-accent"></a>`,
+    );
+    expect(inspectThemeRoleFromUtilitiesAtElement(currentStep.target)?.role).toBe("surface");
+
+    using darkInvalid = mount(
+      `<div class="dark"><input data-target aria-invalid="true" class="border-border dark:aria-invalid:border-destructive/64" /></div>`,
+    );
+    expect(inspectThemeRoleFromUtilitiesAtElement(darkInvalid.target)?.role).toBe("error");
+    using lightInvalid = mount(
+      `<input data-target aria-invalid="true" class="border-border dark:aria-invalid:border-destructive/64" />`,
+    );
+    expect(inspectThemeRoleFromUtilitiesAtElement(lightInvalid.target)?.role).toBe("border");
+
+    using trailingHover = mount(
+      `<button data-target aria-pressed="true" class="bg-sidebar aria-pressed:hover:bg-primary"></button>`,
+    );
+    expect(inspectThemeRoleFromUtilitiesAtElement(trailingHover.target)?.role).toBe("sidebar");
+  });
+
+  it("maps bg-code to codeBackground before border or input utilities", () => {
+    using shell = mount(`<div data-target class="border border-border bg-code"></div>`);
+    expect(inspectThemeRoleFromUtilitiesAtElement(shell.target)).toEqual({
+      element: shell.target,
+      role: "codeBackground",
+    });
+
+    using editor = mount(`<div data-target class="border border-input bg-code"></div>`);
+    expect(inspectThemeRoleFromUtilitiesAtElement(editor.target)).toEqual({
+      element: editor.target,
+      role: "codeBackground",
+    });
+  });
 });
 
 describe("inspectThemeRoleAtElement", () => {

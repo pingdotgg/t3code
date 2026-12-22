@@ -154,7 +154,8 @@ import { PullRequestDiffStat, PullRequestMetaLine } from "./pullRequestPresentat
 import { PullRequestDiffUnavailableState } from "./PullRequestDiffUnavailableState";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
-import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes";
+import pullRequestCodeTabCss from "./pullRequestCodeTab.css?inline";
+import { markCutLineNotes } from "./cutLineNotes";
 import {
   nextPendingReviewCommentId,
   pullRequestReviewKey,
@@ -209,13 +210,6 @@ interface DiffSlice {
   readonly nextCursor: string | null;
   readonly omittedFileStats: ReadonlyArray<PullRequestOmittedFileStat>;
 }
-
-// Show host counts outside the shadow root; hunk totals are zero when hosts withhold hunks.
-const REPLACE_FILE_COUNTS_CSS = `
-[data-diffs-header] [data-additions-count],
-[data-diffs-header] [data-deletions-count] {
-  display: none !important;
-}`;
 
 const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 
@@ -2089,7 +2083,11 @@ function PullRequestCodeTab({
                 {[...orphanFiles].map(([path, threads]) => (
                   <div key={path}>
                     <SharedTooltipTrigger
-                      render={<p className="truncate px-3 text-xs text-muted-foreground">{path}</p>}
+                      render={
+                        <p dir="ltr" className="truncate px-3 text-xs text-muted-foreground">
+                          {path}
+                        </p>
+                      }
                       label={<TooltipPath>{path}</TooltipPath>}
                     />
                     <div className="mt-1 space-y-2">
@@ -2157,7 +2155,7 @@ function PullRequestCodeTab({
               renderHeaderPrefix={renderHeaderPrefix}
               renderHeaderMetadata={renderHeaderMetadata}
               renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}`}
+              unsafeCSSExtra={pullRequestCodeTabCss}
             />
           </FileViewedToggleContext>
         </div>

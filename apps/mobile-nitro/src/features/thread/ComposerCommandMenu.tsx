@@ -222,6 +222,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,
+      fuzzyBase: 100,
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
@@ -231,6 +232,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       prefixBase: 3,
       boundaryBase: 5,
       includesBase: 7,
+      fuzzyBase: 110,
     }),
     scoreQueryMatch({
       value: providerSkillSearchText(skill.shortDescription),
@@ -614,7 +616,11 @@ const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
 
 function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) {
   const { item, theme } = props;
-  if (item.type === "model") return <ProviderIcon driver={item.option.driver} size={16} />;
+  if (item.type === "model") {
+    return (
+      <ProviderIcon driver={item.option.driver} iconUrl={item.option.providerIconUrl} size={16} />
+    );
+  }
   if (item.type === "pull-request") {
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
