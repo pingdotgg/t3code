@@ -35,7 +35,17 @@ cannot, because the build replaces the dependencies they run on. Keep the Clerk 
 `.env.example` out of your `.env`: with them, Sanu Code shows a T3 Connect sign-in that cannot
 finish.
 
-To update, run `git pull` and `sn build`, then `sn update`. `sn update` quits Sanu Code, installs
+In the installed Mac app, choose **Sanu Code → Build Latest**. The app builds the fork’s
+`main` branch in a temporary folder, leaving your checkout and running threads alone. A private
+build reuses its bundled Markdown editor. Click the build item again to find the log.
+
+Choose **Restart Now**, **When Threads Finish**, or **Later**. Waiting includes queued local
+work and threads waiting for your input. You can choose **Cancel Scheduled Restart** from the
+same menu. **Restart & Update** reopens the prompt. Save your work first, including anything
+running in local terminals. Independent remote servers keep running.
+
+The menu requires the build tools above and `tmux`. It stages its build separately from
+`sn build`. To install a build from your checkout instead, run `sn build`, then `sn update`. `sn update` quits Sanu Code, installs
 the build, and opens the app again, so an agent in Sanu Code can run it as its last step; its turn
 ends when the app quits. It needs `tmux` (`brew install tmux`) and logs to
 `~/.sanucode/update.log`. The app is unsigned, so macOS may ask again for permissions such as

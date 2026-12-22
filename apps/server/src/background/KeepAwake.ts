@@ -12,6 +12,10 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  PENDING_BACKGROUND_WORK,
+  HAS_PROVIDER_WORK,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -157,31 +161,6 @@ class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExit
   }
 }
 
-// Background work `backgroundWorkHoldsCompletion` holds a thread for.
-const pendingBackgroundWork = (sql: SqlClient.SqlClient) => sql`
-      EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
-          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
-        WHERE (CASE WHEN json_valid(provider_thread.payload_json)
-               THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
-               ELSE 0 END)
-          -- Recovery skips deleted threads, so their pending tasks are never cleared.
-          AND NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_threads AS owner
-            WHERE owner.thread_id = provider_thread.thread_id AND owner.deleted_at IS NOT NULL
-          )
-          AND EXISTS (
-            SELECT 1 FROM json_each(
-              CASE WHEN json_valid(provider_thread.payload_json)
-              THEN provider_thread.payload_json ELSE '{}' END,
-              '$.pendingBackgroundTasks'
-            ) AS task
-            WHERE json_extract(task.value, '$.awaited') = 1
-              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
-          )
-      )
-`;
-
 // An active run, background work `backgroundWorkHoldsCompletion` holds a thread for, or a pull
 // request watch with checks running (or unanswered after a push). One waiting on a person must not
 // hold: it can stay open for days. Payload filters match their partial indexes; json_each throws on
@@ -197,7 +176,7 @@ export const hasActiveWork = Effect.gen(function* () {
         WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
           AND status IN ('preparing', 'starting', 'running')
       )
-      OR ${pendingBackgroundWork(sql)}
+      OR ${sql.literal(PENDING_BACKGROUND_WORK)}
       OR EXISTS (
         SELECT 1 FROM orchestration_v2_projection_threads AS thread
           INDEXED BY orchestration_v2_projection_threads_pull_requests_idx
@@ -228,13 +207,7 @@ export const hasActiveWork = Effect.gen(function* () {
 export const hasProviderWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
-    SELECT (
-      EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs
-        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
-      )
-      OR ${pendingBackgroundWork(sql)}
-    ) AS active
+    SELECT ${sql.literal(HAS_PROVIDER_WORK)} AS active
   `.pipe(NodeSqliteClient.readOnly);
   return rows[0]?.active === 1;
 });

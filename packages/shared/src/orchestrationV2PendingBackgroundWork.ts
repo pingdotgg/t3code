@@ -99,6 +99,40 @@ export function hasPendingBackgroundSubagent(
   );
 }
 
+// Background work `backgroundWorkHoldsCompletion` holds a thread for.
+export const PENDING_BACKGROUND_WORK = `
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+          INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+        WHERE (CASE WHEN json_valid(provider_thread.payload_json)
+               THEN json_array_length(provider_thread.payload_json, '$.pendingBackgroundTasks') > 0
+               ELSE 0 END)
+          -- Recovery skips deleted threads, so their pending tasks are never cleared.
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads AS owner
+            WHERE owner.thread_id = provider_thread.thread_id AND owner.deleted_at IS NOT NULL
+          )
+          AND EXISTS (
+            SELECT 1 FROM json_each(
+              CASE WHEN json_valid(provider_thread.payload_json)
+              THEN provider_thread.payload_json ELSE '{}' END,
+              '$.pendingBackgroundTasks'
+            ) AS task
+            WHERE json_extract(task.value, '$.awaited') = 1
+              OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task')
+          )
+      )
+`;
+
+// The Mac restart guard and provider updates must agree about work that would be lost.
+export const HAS_PROVIDER_WORK = `(
+      EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs
+        WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+      )
+      OR ${PENDING_BACKGROUND_WORK}
+    )`;
+
 export function backgroundWorkHoldsCompletion(
   tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {

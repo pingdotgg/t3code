@@ -1010,6 +1010,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/browser-secret/**/*",
   "!apps/desktop/prod-resources/browser-secret",
   "!apps/desktop/prod-resources/browser-secret/**/*",
+  "!apps/desktop/prod-resources/sanucode-update",
+  "!apps/desktop/prod-resources/sanucode-update/**/*",
   "!apps/desktop/prod-resources/apple-speech",
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/windows-server",
@@ -2942,7 +2944,12 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...DESKTOP_EXTRA_RESOURCES,
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac"
+        ? [
+            ...MAC_APPLE_SPEECH_EXTRA_RESOURCES,
+            { from: "apps/desktop/prod-resources/sanucode-update", to: "sanucode-update" },
+          ]
+        : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -4053,6 +4060,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         path.join(extensionDir, file),
       );
     }
+  }
+  if (options.platform === "mac") {
+    const updater = path.join(stageAppDir, "apps/desktop/prod-resources/sanucode-update");
+    yield* fs.makeDirectory(updater, { recursive: true });
+    yield* fs.copyFile(path.join(repoRoot, "scripts/sanucode"), path.join(updater, "sanucode"));
+    // Carry the opted-in module forward without needing the private checkout at update time.
+    const editor = (yield* Config.String("SANU_EDITOR_PATH").pipe(Config.withDefault(""))).trim();
+    if (editor) yield* fs.copyFile(editor, path.join(updater, "editor.js"));
   }
   if (options.platform === "mac" && options.target === "dmg") {
     yield* stageDesktopDmgBackground(

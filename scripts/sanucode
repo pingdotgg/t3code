@@ -12,11 +12,13 @@
 #   sanucode status    show the Linux service status
 set -eu
 
-repo=$(cd "$(dirname "$(realpath "$0")")/.." && pwd)
+script=$(realpath "$0")
+repo=$(cd "$(dirname "$script")/.." && pwd)
 home="$HOME/.sanucode"
 unit=sanucode.service
 app="/Applications/Sanu Code.app"
 staged="$repo/release/sanucode"
+menu_work=
 
 # SQLite removes the -wal file on a clean shutdown, so its presence means Sanu Code is open.
 require_quit() {
@@ -84,6 +86,36 @@ require_stopped_linux() {
   exit 1
 }
 
+# The installed app invokes its own copy. Never pull into or run scripts from an
+# active development branch. Keep the menu build separate from CLI test builds.
+case "${1:-}" in
+  menu-build | menu-update)
+    umask 077
+    export PATH="$HOME/.local/share/vite-plus/bin:$HOME/.vite-plus/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+    mkdir -p "$home"
+    staged="$home/menu-build"
+    if [ "$1" = menu-update ]; then
+      set -- update
+    else
+      /usr/bin/shlock -p "$$" -f "$home/menu-build.lock" || { echo "Another build is running." >>"$home/build.log"; exit 1; }
+      menu_work="$home/menu-build.work"
+      trap 'rm -rf "$menu_work"; rm -f "$home/menu-build.lock"' EXIT
+      exec >"$home/build.log" 2>&1
+      command -v tmux >/dev/null || { echo "Install tmux to restart Sanu Code."; exit 1; }
+      # An unclean quit can leave the last temporary checkout behind.
+      rm -rf "$menu_work"
+      mkdir "$menu_work"
+      repo="$menu_work/source"
+      export GIT_TERMINAL_PROMPT=0 VP_REMOTE_CACHE=off VP_REMOTE_CACHE_URL=""
+      unset SANU_EDITOR_PATH T3CODE_DESKTOP_SKIP_BUILD
+      editor="$(dirname "$script")/editor.js"
+      if [ -f "$editor" ]; then export SANU_EDITOR_PATH="$editor"; fi
+      git clone --depth 1 --single-branch --branch main https://github.com/batchema/sanucode.git "$repo"
+      set -- build
+    fi
+    ;;
+esac
+
 case "${1:-}" in
   help | -h | --help)
     sed -n '2,12s/^# //p' "$repo/scripts/sanucode"
@@ -107,6 +139,12 @@ case "${1:-}" in
       exit 1
     fi
     log="$home/update.log"
+    if [ "$staged" = "$home/menu-build" ]; then
+      exec >"$log" 2>&1
+      update_command=menu-update
+    else
+      update_command=update
+    fi
     mkdir -p "$home"
     if [ "${SANUCODE_UPDATE_DETACHED:-}" = 1 ]; then exec >"$log" 2>&1; fi
     set -- "$staged"/mac*/"Sanu Code.app"
@@ -122,7 +160,7 @@ case "${1:-}" in
       # Quitting the app ends what it started, including an agent running this command, so the
       # swap runs in tmux, whose server outlives the app. Its own server skips the user's config.
       tmux -L sanucode-update -f /dev/null new-session -d -s update \
-        -e SANUCODE_UPDATE_DETACHED=1 -- "$repo/scripts/sanucode" update || {
+        -e SANUCODE_UPDATE_DETACHED=1 -- /bin/sh "$script" "$update_command" || {
         echo "sanucode: could not start the update. If one is already running, wait for it." >&2
         exit 1
       }
@@ -161,6 +199,8 @@ case "${1:-}" in
     fi
     open "$app"
     rm -rf "$old" "$staged"
+    # A CLI install supersedes any build prepared by the previous app.
+    if [ "$update_command" = update ]; then rm -rf "$home/menu-build"; fi
     echo "Installed and opened $app."
     exit 0
     ;;
@@ -234,12 +274,32 @@ case "${1:-}" in
       echo "sanucode: build requires macOS or Linux." >&2
       exit 1
     fi
-    require_no_source_run
+    if [ -z "$menu_work" ]; then require_no_source_run; fi
 
     # Build beside the staged app, so sn update never installs an unfinished one.
     building="$staged.building"
-    rm -rf "$building"
-    vp env exec --node "$node_version" vp i
+    if [ -n "$menu_work" ]; then
+      building="$menu_work/output"
+      # APFS clones give a clean build independent copies of the installed workspace.
+      # Match pnpm's actual dependency snapshot, excluding the package manager header.
+      linked=$(realpath "$HOME/.local/bin/sanucode" 2>/dev/null || :)
+      source_dir=$(dirname "$(dirname "$linked")")
+      if [ -n "$linked" ] && cmp -s pnpm-lock.yaml "$source_dir/pnpm-lock.yaml" &&
+        sed '1,/^---$/d' pnpm-lock.yaml | cmp -s - "$source_dir/node_modules/.pnpm/lock.yaml"; then
+        echo "Reusing installed dependencies for the same lockfile."
+        for dir in . apps/desktop apps/server apps/web scripts oxlint-plugin-t3code packages/*; do
+          if [ -d "$source_dir/$dir/node_modules" ]; then
+            cp -cR "$source_dir/$dir/node_modules" "$dir/"
+          fi
+        done
+      else
+        echo "No matching installation in the linked checkout. Installing the dependencies pinned by main."
+        vp env exec --node "$node_version" vp i --frozen-lockfile
+      fi
+    else
+      rm -rf "$building"
+      vp env exec --node "$node_version" vp i
+    fi
     # Either one adds an update feed, and T3 Code's would replace Sanu Code with T3 Code.
     unset GITHUB_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
     vp env exec --node "$node_version" vp run dist:desktop:artifact \
@@ -253,7 +313,11 @@ case "${1:-}" in
     rm -rf "$staged"
     mv "$building" "$staged"
     echo
-    echo "Built Sanu Code. Run sn update to install it."
+    if [ -n "$menu_work" ]; then
+      echo "Built Sanu Code. Choose Restart & Update from the Sanu Code menu."
+    else
+      echo "Built Sanu Code. Run sn update to install it."
+    fi
     exit 0
     ;;
   import)

@@ -4,6 +4,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { waitForIdle } from "../updates/SanuCodeUpdate.ts";
 import * as Option from "effect/Option";
 
 import type { DesktopUpdateCheckResult, DesktopUpdateState } from "@t3tools/contracts";
@@ -88,6 +91,7 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
     isInstallActive: Effect.succeed(false),
     subscribe: Effect.die("unexpected subscribe"),
     emitState: Effect.void,
+    localBuildAvailable: false,
     disabledReason: Effect.succeedNone,
     configure: Effect.void,
     setChannel: () => Effect.die("unexpected setChannel"),
@@ -393,6 +397,25 @@ describe("DesktopApplicationMenu", () => {
       }
     }),
   );
+  it.effect("does not restart between turns or after cancellation during an idle check", () =>
+    Effect.gen(function* () {
+      const answers = [true, false, true, true];
+      const check = Effect.sync(() => answers.shift());
+      const waiting = yield* waitForIdle(check, () => true).pipe(Effect.forkChild);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(answers.length, 1);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(yield* Fiber.join(waiting), "idle");
+      assert.equal(yield* waitForIdle(check, () => true), "unknown");
+      let scheduled = true;
+      const cancel = Effect.sync(() => {
+        scheduled = false;
+        return true;
+      });
+      assert.equal(yield* waitForIdle(cancel, () => scheduled), "cancelled");
+    }),
+  );
+
   it.effect("tells the user which update the menu check found", () =>
     Effect.gen(function* () {
       const dialog = yield* checkForUpdatesFromMacMenu({

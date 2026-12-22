@@ -219,6 +219,7 @@ export class DesktopUpdates extends Context.Service<
       Scope.Scope
     >;
     readonly emitState: Effect.Effect<void>;
+    readonly localBuildAvailable: boolean;
     readonly disabledReason: Effect.Effect<Option.Option<string>>;
     readonly configure: Effect.Effect<void, never, Scope.Scope>;
     /** `minimumVersion` is a track switch's checked release; nothing older is offered after. */
@@ -1432,6 +1433,18 @@ export const make = Effect.gen(function* () {
   });
 
   return DesktopUpdates.of({
+    localBuildAvailable:
+      environment.platform === "darwin" &&
+      environment.isPackaged &&
+      !environment.isDevelopment &&
+      environment.resourcesPath === "/Applications/Sanu Code.app/Contents/Resources" &&
+      Option.isNone(environment.configuredT3Home) &&
+      policy.mode === "auto" &&
+      policy.message === null &&
+      policy.feedUrl === undefined &&
+      !config.disableAutoUpdate &&
+      !mockUpdates &&
+      Option.isNone(appUpdateYmlConfig),
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
     isInstallActive: activeUpdateAction.pipe(
