@@ -18,11 +18,8 @@ import {
 
 const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
 
-const hasRuleEntry = (rules: Readonly<Record<string, string>> | undefined) =>
-  rules !== undefined && Object.values(rules).some((account) => account !== undefined);
-
-const choosesLogin = (choice: HostAccountChoice) =>
-  choice.account !== undefined || hasRuleEntry(choice.owners) || hasRuleEntry(choice.repositories);
+const choosesLogin = ({ account, owners = {}, repositories = {} }: HostAccountChoice) =>
+  account !== undefined || Object.keys(owners).length > 0 || Object.keys(repositories).length > 0;
 
 /**
  * `GH_TOKEN` for an agent in a checkout whose repository Settings read as a chosen `gh` login,
@@ -73,11 +70,11 @@ export const make = Effect.gen(function* () {
       GitHubClient.settings,
       settings.value.sourceControlHosts[GitHubClient.definition.kind],
     );
-    const hasConfiguredChoice = Object.entries(hosts).some(
-      ([host, choice]) =>
-        GitHubCredentials.isGitHubDotCom(host.toLowerCase()) && choosesLogin(choice),
+    // Runs on every turn start: don't spawn git unless a chosen login could apply.
+    const mayApply = Object.entries(hosts).some(
+      ([host, choice]) => GitHubCredentials.isGitHubDotCom(host) && choosesLogin(choice),
     );
-    if (!hasConfiguredChoice) return NONE;
+    if (!mayApply) return NONE;
     const locator = yield* repositoryOf(cwd);
     if (locator === null || !GitHubCredentials.isGitHubDotCom(locator.host)) return NONE;
     const repository = `${locator.owner}/${locator.name}`;
