@@ -382,7 +382,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "theme",
     title: msg("Themes"),
     to: "/settings/appearance",
-    searchTerms: [msg("appearance colors palette custom import")],
+    searchTerms: [msg("Colors & themes"), msg("appearance colors palette custom import")],
     targetId: "appearance",
   },
   {
@@ -609,7 +609,10 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "open-threads-at-last-user-message",
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
-    searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+    searchTerms: [
+      msg("Opening threads"),
+      msg("scroll position anchor jump bottom end last message reply start reading"),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -713,6 +716,13 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+      msg("Speech provider"),
+      msg("Models"),
+      msg({ context: "text-to-speech model setting" })`Model`,
+      msg("Speed"),
+      msg("Skip code blocks"),
+      msg({ context: "noun, a sample of the voice" })`Preview`,
+      msg("Word timing"),
     ],
   },
   {
@@ -878,10 +888,33 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "notifications-only-when-needed",
+    title: msg("Only when a thread needs you"),
+    to: "/settings/general",
+    searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+  },
+  {
+    id: "host-request-notifications",
+    title: msg("T3 Connect join requests"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [msg("Notifications"), msg("Add machine")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification toast popup completion input approval failure")],
+  },
+  {
+    id: "telemetry",
+    title: msg("Telemetry"),
+    to: "/settings/general",
+    searchTerms: [
+      msg(
+        "privacy analytics usage data tracking opt out diagnostics crash reports off minimal full",
+      ),
+    ],
   },
   {
     id: "language",

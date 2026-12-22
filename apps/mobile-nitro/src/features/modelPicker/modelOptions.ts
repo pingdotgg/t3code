@@ -19,6 +19,7 @@ export type ModelOption = {
   readonly shortName: string;
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
@@ -31,6 +32,7 @@ export type ModelOption = {
 export type ProviderGroup = {
   readonly providerKey: string;
   readonly providerLabel: string;
+  readonly providerIconUrl: string | null;
   readonly driver: string;
   readonly models: ReadonlyArray<ModelOption>;
 };
@@ -160,6 +162,7 @@ function computeModelOptions(
           ) ?? model.name,
         providerKey: provider.instanceId,
         providerLabel,
+        providerIconUrl: provider.iconUrl ?? null,
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
@@ -182,6 +185,7 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
       groups.set(option.providerKey, {
         providerKey: option.providerKey,
         providerLabel: option.providerLabel,
+        providerIconUrl: option.providerIconUrl,
         driver: option.driver,
         models: [option],
       });
