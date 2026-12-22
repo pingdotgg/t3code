@@ -273,15 +273,56 @@ export function applyProviderInstanceMutation(
   if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
     return { ...settings, providerInstances };
   }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
+  // A new instance given the same id must not inherit anything that named the removed one.
+  const names = (selection: ModelSelection | null | undefined) =>
+    selection?.instanceId === mutation.instanceId;
   const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
-    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
-    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
-    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+    if (entry === undefined) continue;
+    const next = { ...entry };
+    if (next.providerInstances?.[mutation.instanceId] !== undefined) {
+      const { [mutation.instanceId]: _removed, ...others } = next.providerInstances;
+      next.providerInstances = others;
+    }
+    for (const key of PROJECT_MODEL_SELECTION_KEYS) {
+      if (names(next[key])) delete next[key];
+    }
+    projectSettingsOverrides[ProjectId.make(projectId)] = next;
   }
-  return { ...settings, providerInstances, projectSettingsOverrides };
+  const { [mutation.instanceId]: _preferences, ...providerModelPreferences } =
+    settings.providerModelPreferences ?? {};
+  const cleared = Object.fromEntries(
+    NULLABLE_MODEL_SELECTION_KEYS.flatMap((key) => (names(settings[key]) ? [[key, null]] : [])),
+  );
+  return {
+    ...settings,
+    ...cleared,
+    providerInstances,
+    projectSettingsOverrides,
+    favorites:
+      settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,
+    providerModelPreferences:
+      settings.providerModelPreferences === null ? null : providerModelPreferences,
+    textGenerationModelSelection: names(settings.textGenerationModelSelection)
+      ? DEFAULT_SERVER_SETTINGS.textGenerationModelSelection
+      : settings.textGenerationModelSelection,
+  };
 }
+
+const NULLABLE_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+] as const satisfies ReadonlyArray<keyof ServerSettings>;
+
+const PROJECT_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const satisfies ReadonlyArray<keyof ProjectSettingsOverrides>;
 
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [
@@ -521,16 +562,23 @@ const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServ
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
- * database, no write, no legacy migration. A missing or unreadable file reads as the defaults.
+ * database, no write, no legacy migration. Only a missing file is a first run and reads as the
+ * defaults. A file that exists but cannot be read or decoded may hold an opt-out, so it reads with
+ * opt-in behaviour off.
  */
 export const readServerSettingsFromDisk = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
-  const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  return managed.applyLocks(
-    Option.isNone(raw) ? managed.defaults : decodeSettingsFile(raw.value, managed).settings,
+  const settings = yield* fs.readFileString(settingsPath).pipe(
+    Effect.map((raw) => decodeSettingsFile(raw, managed).settings),
+    Effect.catch((error) =>
+      Effect.succeed(
+        error.reason._tag === "NotFound" ? managed.defaults : unreadableSettings(managed),
+      ),
+    ),
   );
+  return managed.applyLocks(settings);
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
 /** Why the server rejects the settings file on disk and runs on defaults, if it does. */
@@ -650,6 +698,23 @@ function readInstanceBinaryPaths(file: unknown): unknown {
   return { ...file, providerInstances };
 }
 
+/** The file may hold choices we cannot read, so opt-in behaviour stays off. */
+const unreadableSettings = (
+  managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
+): ServerSettings => ({
+  ...managed.defaults,
+  continueThreadsAfterServerUpdate: false,
+  usageHistoryRetentionDays: "unlimited",
+  requireConnectDeviceApproval: true,
+  enablePreviewTunnel: false,
+  enableAgentBrowserAccess: false,
+  defaultRuntimeMode: "approval-required",
+  sidebarAutoSettleAfterDays: null,
+  sidebarAutoSettleOnMerge: false,
+  promptSuggestionsEnabled: false,
+  telemetryTier: "off",
+});
+
 /**
  * A settings file as the server reads it: its settings, or the defaults when the file or its
  * legacy fields are rejected, with the cause. Pure, so the CLI reads files as the server does.
@@ -671,21 +736,7 @@ function decodeSettingsFile(
       ? legacy.cause
       : undefined;
   const settings: ServerSettings =
-    Exit.isSuccess(decoded) && failure === undefined
-      ? decoded.value
-      : // The file may hold choices we can no longer read, so opt-in behaviour stays off.
-        {
-          ...managed.defaults,
-          continueThreadsAfterServerUpdate: false,
-          usageHistoryRetentionDays: "unlimited",
-          requireConnectDeviceApproval: true,
-          enablePreviewTunnel: false,
-          enableAgentBrowserAccess: false,
-          defaultRuntimeMode: "approval-required",
-          sidebarAutoSettleAfterDays: null,
-          sidebarAutoSettleOnMerge: false,
-          promptSuggestionsEnabled: false,
-        };
+    Exit.isSuccess(decoded) && failure === undefined ? decoded.value : unreadableSettings(managed);
   return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
 }
 

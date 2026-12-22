@@ -395,7 +395,7 @@ minimumReleaseAgeExclude:
   - "@effect/tsgo-win32-arm64@0.76.2"
   - "@effect/tsgo-win32-x64@0.76.2"
   - "@effect/tsgo@0.76.2"
-  - "@anthropic-ai/claude-agent-sdk@0.3.321"
+  - "@anthropic-ai/claude-agent-sdk@0.3.326"
   - "@pierre/diffs@1.7.0-beta.4"
   - "@pierre/highlights@0.5.0"
   - "@cursor/sdk-darwin-arm64@1.5.5"
@@ -431,22 +431,23 @@ minimumReleaseAgeExclude:
   - "@clerk/expo@4.18.8"
   - "@clerk/react@6.22.1"
   - "@clerk/shared@4.53.3"
-  - "@generaltranslation/api@12.0.0-samsara.21"
-  - "@generaltranslation/auth@12.0.0-samsara.21"
-  - "@generaltranslation/compiler@12.0.0-samsara.21"
-  - "@generaltranslation/format@12.0.0-samsara.21"
-  - "@generaltranslation/icu@12.0.0-samsara.21"
-  - "@generaltranslation/python-extractor@12.0.0-samsara.21"
-  - "@generaltranslation/react-core@12.0.0-samsara.21"
-  - "@generaltranslation/supported-locales@12.0.0-samsara.21"
-  - "@generaltranslation/svelte-extractor@12.0.0-samsara.21"
-  - "@generaltranslation/vue-extractor@12.0.0-samsara.21"
-  - generaltranslation@12.0.0-samsara.21
-  - gt-i18n@12.0.0-samsara.21
-  - gt-react-native@12.0.0-samsara.21
-  - gt-react@12.0.0-samsara.21
-  - gt-remark@12.0.0-samsara.21
-  - gt@12.0.0-samsara.21
+  - "@generaltranslation/api@12.0.0"
+  - "@generaltranslation/auth@12.0.0"
+  - "@generaltranslation/compiler@12.0.0"
+  - "@generaltranslation/format@12.0.0"
+  - "@generaltranslation/icu@12.0.0"
+  - "@generaltranslation/python-extractor@12.0.0"
+  - "@generaltranslation/react-core@12.0.0"
+  - "@generaltranslation/supported-locales@12.0.0"
+  - "@generaltranslation/svelte-extractor@12.0.0"
+  - "@generaltranslation/vue-extractor@12.0.0"
+  - "@generaltranslation/web@12.0.0"
+  - generaltranslation@12.0.0
+  - gt-i18n@12.0.0
+  - gt-react-native@12.0.0
+  - gt-react@12.0.0
+  - gt-remark@12.0.0
+  - gt@12.0.0
   - nitro-hermes@0.6.1
   - nitro-hermes-darwin-arm64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
   - nitro-hermes-darwin-x64@0.0.0-g563b73fc868409b3b59ca77278b9fad963e507aa.bd8fa4c217e528a82
