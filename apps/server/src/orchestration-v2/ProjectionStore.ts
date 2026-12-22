@@ -2923,26 +2923,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     // query must filter on the same status list as the index of migration 060.
     const LIVE_NODES_INDEX = sql.literal("INDEXED BY orchestration_v2_projection_nodes_live_idx");
 
-    // An ended task whose completion was acknowledged, delivered or disposed, outside an active run.
-    const settledSubagent = (row: Statement.Fragment) => sql`(
-      ${row}.status IN ('completed', 'failed', 'cancelled', 'interrupted')
-      AND COALESCE(${row}.completion_delivery_state, '') IN ('acknowledged', 'delivered', 'disposed')
-      AND NOT EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_runs AS run
-          INDEXED BY orchestration_v2_projection_runs_run_status_idx
-        WHERE run.run_id = ${row}.run_id
-          AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
-      )
-    )`;
-
-    // The settled index holds every column the check reads, so the settled tasks are dropped
-    // there and their rows, each with a full prompt, stay unread.
+    // Tasks unsettled by their own state, plus any task belonging to a still-active run.
+    // The partial-index predicate must match migration 174.
     const unsettledSubagentRowids = (threadId: ThreadId) => sql`
       SELECT candidate.rowid
       FROM orchestration_v2_projection_subagents AS candidate
-        INDEXED BY orchestration_v2_projection_subagents_settled_idx
+        INDEXED BY orchestration_v2_projection_subagents_unsettled_idx
       WHERE candidate.thread_id = ${threadId}
-        AND NOT ${settledSubagent(sql`candidate`)}
+        AND NOT (
+          candidate.status IN ('completed', 'failed', 'cancelled', 'interrupted')
+          AND COALESCE(candidate.completion_delivery_state, '') IN ('acknowledged', 'delivered', 'disposed')
+        )
+      UNION ALL
+      SELECT candidate.rowid
+      FROM orchestration_v2_projection_runs AS run
+        INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+      CROSS JOIN orchestration_v2_projection_subagents AS candidate
+        INDEXED BY orchestration_v2_projection_subagents_thread_run_idx
+        ON candidate.thread_id = run.thread_id
+        AND candidate.run_id = run.run_id
+      WHERE run.thread_id = ${threadId}
+        AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
     `;
 
     // A todo list is never closed when its run ends, so a long thread holds an active one per
@@ -5997,7 +5998,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_subagents AS subagent
-            WHERE ${threadColumn(filter?.subagentIds ?? filter?.subagentChildThreadIds)} = ${threadId}
+            WHERE ${threadColumn(
+              filter?.subagentIds ??
+                filter?.subagentChildThreadIds ??
+                (filter?.omitSettledSubagents === undefined ? undefined : []),
+            )} = ${threadId}
               ${filter?.subagentStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.subagentStatuses)}))`}
               ${filter?.subagentIds === undefined ? sql`` : sql`AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentIds)}))`}
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
@@ -6022,9 +6027,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 filter?.omitSettledSubagents === true
                   ? sql`AND subagent.rowid IN (${unsettledSubagentRowids(threadId)})`
                   : filter?.omitSettledSubagents !== undefined
-                    ? sql`AND (
-                      subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.omitSettledSubagents.except)}))
-                      OR NOT ${settledSubagent(sql`subagent`)}
+                    ? sql`AND subagent.rowid IN (
+                      ${unsettledSubagentRowids(threadId)}
+                      UNION ALL
+                      SELECT rowid
+                      FROM orchestration_v2_projection_subagents
+                      WHERE subagent_id IN (SELECT value FROM json_each(${encodeIdList(filter.omitSettledSubagents.except)}))
                     )`
                     : sql``
               }

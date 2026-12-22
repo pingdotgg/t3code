@@ -1072,7 +1072,10 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         "checkpoints",
       ].map((name) => [name, `sqlite_autoindex_orchestration_v2_projection_${name}_1`] as const),
       ["subagents", "orchestration_v2_projection_subagents_child_thread_idx"],
-      ["subagents", "orchestration_v2_projection_subagents_settled_idx (thread_id=? AND status=?)"],
+      [
+        "subagents",
+        "orchestration_v2_projection_subagents_thread_run_idx (thread_id=? AND run_id=?)",
+      ],
       ["turn_items", "orchestration_v2_projection_turn_items_node_ordinal_idx"],
     ] as const) {
       const plans = yield* Effect.forEach(
@@ -1099,7 +1102,15 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
     for (const [table, seeks] of [
       ["turn_items", ["turn_items_thread_type_idx (thread_id=? AND type=?)"]],
       ["nodes", ["nodes_settled_leaf_idx (thread_id=? AND <expr>=?)"]],
-      ["subagents", ["USING COVERING INDEX orchestration_v2_projection_subagents_settled_idx"]],
+      [
+        "subagents",
+        [
+          "SEARCH subagent USING INTEGER PRIMARY KEY (rowid=?)",
+          "orchestration_v2_projection_subagents_unsettled_idx (thread_id=?)",
+          "orchestration_v2_projection_runs_thread_status_idx (thread_id=? AND status=?)",
+          "orchestration_v2_projection_subagents_thread_run_idx (thread_id=? AND run_id=?)",
+        ],
+      ],
       [
         "context_transfers",
         [
@@ -3031,8 +3042,9 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
         "SEARCH node USING INTEGER PRIMARY KEY",
         "SEARCH settled USING COVERING INDEX",
         "SEARCH settled_node USING COVERING INDEX",
-        "subagents_settled_idx (thread_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        "orchestration_v2_projection_subagents_unsettled_idx (thread_id=?)",
+        "orchestration_v2_projection_runs_thread_status_idx (thread_id=? AND status=?)",
+        "orchestration_v2_projection_subagents_thread_run_idx (thread_id=? AND run_id=?)",
       ],
     ],
     [
@@ -3040,7 +3052,9 @@ const commandReadsSkipSettledLeafNodes = Effect.gen(function* () {
       [
         "SEARCH orchestration_v2_projection_provider_threads USING INTEGER PRIMARY KEY",
         "provider_threads_session_idx (provider_session_id=?)",
-        "SEARCH run USING COVERING INDEX orchestration_v2_projection_runs_run_status_idx",
+        "orchestration_v2_projection_subagents_unsettled_idx (thread_id=?)",
+        "orchestration_v2_projection_runs_thread_status_idx (thread_id=? AND status=?)",
+        "orchestration_v2_projection_subagents_thread_run_idx (thread_id=? AND run_id=?)",
       ],
     ],
   ] as const) {
