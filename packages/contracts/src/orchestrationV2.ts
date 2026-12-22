@@ -3100,8 +3100,9 @@ export const OrchestrationV2ShellStreamItem = withCompactShellStreamItemWire(
 export type OrchestrationV2ShellStreamItem = typeof OrchestrationV2ShellStreamItem.Type;
 
 /**
- * What the socket would replay after a cursor, ending in a `cursor`, for a client whose socket is
- * still opening. Null when the server cannot replay from it; the socket then reloads as usual.
+ * What the socket would replay after a cursor, for a client whose socket is still opening. A
+ * replay ends in a `cursor`; a client that is already current gets an empty array. Null when the
+ * changes cannot be sent without the whole list, which the client then gets over its socket.
  */
 export const OrchestrationV2ShellChanges = Schema.Struct({
   changes: Schema.NullOr(Schema.Array(OrchestrationV2ShellStreamItem)),
