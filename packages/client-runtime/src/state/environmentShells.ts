@@ -221,14 +221,15 @@ function descriptorShellIdentity(
   return shellIdentity(descriptor, descriptor.capabilities);
 }
 
+/** Whether rows loaded as `left` can stand in for rows loaded as `right`. */
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
   return (
     left.serverVersion === right.serverVersion &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
     left.omitOlderSettled === right.omitOlderSettled &&
-    // Absent in caches from before the flag, whose rows can hold every idle step.
-    (left.omitIdleWorkflowSteps === true) === (right.omitIdleWorkflowSteps === true)
+    // Rows that still hold idle steps, as in caches from before the flag, only hold more.
+    (left.omitIdleWorkflowSteps !== true || right.omitIdleWorkflowSteps === true)
   );
 }
 

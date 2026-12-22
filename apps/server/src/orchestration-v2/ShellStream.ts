@@ -1219,10 +1219,14 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 /**
  * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
  * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
- * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ * parent after its child. A resumed stream knows only rows it sent, and trusts the root unless
+ * `mayOmitRoot` says the client's snapshot can have left it out; it asks once per root.
  */
 export const guardShellChains =
-  <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
+  <E2, R2, E3, R3>(
+    loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>,
+    mayOmitRoot: (rootThreadId: ThreadId) => Effect.Effect<boolean, E3, R3>,
+  ) =>
   <E, R>(stream: Stream.Stream<OrchestrationV2ShellStreamItem, E, R>) =>
     stream.pipe(
       Stream.mapAccumArrayEffect(
@@ -1250,14 +1254,19 @@ export const guardShellChains =
                 if (item.location !== "active") {
                   state.held.delete(thread.id);
                 } else {
-                  const missing = needsChain(thread)
+                  const { rootThreadId } = thread.lineage;
+                  let missing = needsChain(thread)
                     ? firstMissingAncestor(thread, state.held)
                     : undefined;
                   if (
-                    missing !== undefined &&
-                    !state.absent.has(missing) &&
-                    (state.complete || missing !== thread.lineage.rootThreadId)
+                    !state.complete &&
+                    missing === rootThreadId &&
+                    !(yield* mayOmitRoot(rootThreadId))
                   ) {
+                    state.held.set(rootThreadId, null);
+                    missing = undefined;
+                  }
+                  if (missing !== undefined && !state.absent.has(missing)) {
                     const snapshot = yield* loadSnapshot;
                     holdSnapshot(state, snapshot);
                     sent.push({ kind: "snapshot", snapshot });

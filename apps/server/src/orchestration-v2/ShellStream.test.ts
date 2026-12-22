@@ -258,18 +258,26 @@ describe("guardShellChains", () => {
   const run = (
     items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
     current: ReadonlyArray<OrchestrationV2ThreadShell> = [root, upper, middle, child, direct],
+    rootOmitted = false,
   ) =>
     Effect.gen(function* () {
       let loads = 0;
+      let rootReads = 0;
       const sent = yield* Stream.fromIterable(items).pipe(
         guardShellChains(
           Effect.sync(() => {
             loads++;
             return snapshotOf(120, current).snapshot;
           }),
+          () =>
+            Effect.sync(() => {
+              rootReads++;
+              return rootOmitted;
+            }),
         ),
         Stream.runCollect,
       );
+      expect(rootReads).toBeLessThanOrEqual(1);
       return {
         loads,
         sent: Array.from(sent, (item) =>
@@ -296,7 +304,15 @@ describe("guardShellChains", () => {
         loads: 0,
         sent: ["upper@3", "middle@4", "child@5"],
       });
-      expect(yield* run([updated(direct, 5)])).toEqual({ loads: 0, sent: ["direct@5"] });
+      expect(yield* run([updated(direct, 5), updated(direct, 6)])).toEqual({
+        loads: 0,
+        sent: ["direct@5", "direct@6"],
+      });
+      // The snapshot a client resumes from can have left out a root that is an idle workflow step.
+      expect(yield* run([updated(direct, 5), updated(direct, 121)], undefined, true)).toEqual({
+        loads: 1,
+        sent: ["snapshot@120", "direct@121"],
+      });
       // The live buffer moves an updated parent after its child. The snapshot covers both.
       expect(yield* run([updated(upper, 3), updated(child, 5), updated(middle, 6)])).toEqual({
         loads: 1,
@@ -332,7 +348,7 @@ describe("guardShellChains", () => {
     Effect.gen(function* () {
       const sent: Array<string> = [];
       const exit = yield* Stream.make(updated(direct, 3), updated(child, 4)).pipe(
-        guardShellChains(Effect.fail("snapshot failed")),
+        guardShellChains(Effect.fail("snapshot failed"), () => Effect.succeed(false)),
         Stream.runForEach((item) =>
           Effect.sync(() => sent.push(item.kind === "thread.updated" ? item.thread.id : item.kind)),
         ),
@@ -1380,6 +1396,7 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
               snapshotSequence: 2,
               threads: [root, middle, wakingChild],
             }),
+            () => Effect.succeed(false),
           ),
         );
 

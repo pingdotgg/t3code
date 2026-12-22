@@ -379,7 +379,7 @@ describe("Spec: Environment Shell Synchronization", () => {
     );
   });
 
-  it.effect("reloads a cache saved before idle workflow steps were left out", () => {
+  it.effect("resumes a cache saved before idle workflow steps were left out", () => {
     const relay = Shell.familyBox("env-cache-with-steps");
     const { omitIdleWorkflowSteps: _unknownThen, ...olderOrigin } = FAMILY_ORIGIN;
     return Story.make({
@@ -389,16 +389,12 @@ describe("Spec: Environment Shell Synchronization", () => {
       seedStorage: (storage) => Shell.seedCache(storage, relay, CACHED_SEQUENCE, olderOrigin),
     })(
       Shell.setClock(NOW),
-      Shell.open(relay, { transport: "relay", http: "snapshot" }),
+      Shell.open(relay, { transport: "relay", http: "resumable" }),
       Shell.acceptSub(relay, {
-        match: { afterSequence: HTTP_SEQUENCE, ...FAMILY_FLAGS },
-        without: ["httpSnapshotFallback"],
+        match: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true, ...FAMILY_FLAGS },
       }),
-      Shell.expectHttpQueries(relay, [{ ...FAMILY_FLAGS, resumeFrom: undefined }]),
       Shell.push(relay, Shell.synced()),
-      Shell.expectLive(relay, { sequence: HTTP_SEQUENCE }),
-      Story.advance("500 millis"),
-      Shell.expectDiskCache(relay, { sequence: HTTP_SEQUENCE, origin: FAMILY_FLAGS }),
+      Shell.expectLive(relay, { sequence: CACHED_SEQUENCE }),
     );
   });
 

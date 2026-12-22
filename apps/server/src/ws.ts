@@ -2157,6 +2157,13 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
                   projectEnrichment,
                 ),
               ),
+              // A workflow step is its own root, and the snapshot a resume starts from omits idle ones.
+              (rootThreadId) =>
+                input.omitIdleWorkflowSteps === true
+                  ? threadManagement
+                      .getThreadShell(rootThreadId)
+                      .pipe(Effect.map((root) => root?.lineage.workflowStep === true))
+                  : Effect.succeed(false),
             ),
           )
         : stream;

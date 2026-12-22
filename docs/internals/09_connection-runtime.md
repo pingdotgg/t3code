@@ -57,7 +57,8 @@ active connections stay manageable without extending the credential's lifetime.
   after each delta, so the shell stream sends a live child row only after every row its walk to a
   listed ancestor meets. Each row keeps its own event's sequence. When the stream cannot show that
   the client holds a chain (a dormant chain wakes, or a resumed stream has not sent it), it sends an
-  authoritative snapshot in place of the child. A resumed stream trusts only the root.
+  authoritative snapshot in place of the child. A resumed stream trusts only the root,
+  unless that is a workflow step.
 
 ## Machines that are often offline
 
