@@ -50,13 +50,10 @@ internal object T3StartupPrefetch {
 
   fun takeIfReady(url: String): String? {
     remember(url)
-    val entry = entries[url] ?: return null
-    if (isExpired(entry)) {
-      entries.remove(url, entry)
-      return null
-    }
-    if (!entry.response.isDone || !entries.remove(url, entry)) return null
-    return entry.response.getNow(null)
+    val entry =
+      entries[url]?.takeIf { isExpired(it) || it.response.isDone } ?: return null
+    val taken = entries.remove(url, entry) && !isExpired(entry)
+    return if (taken) entry.response.getNow(null) else null
   }
 
   fun take(url: String, callback: (String?) -> Unit) {
@@ -75,10 +72,10 @@ internal object T3StartupPrefetch {
   private fun remember(url: String) {
     val prefs = preferences ?: return
     if (SystemClock.elapsedRealtime() - startedAtMs > REMEMBER_WINDOW_MS) return
-    if (!url.startsWith("http://") && !url.startsWith("https://")) return
     synchronized(requested) {
-      if (requested.size >= MAX_URLS || !requested.add(url)) return
-      prefs.edit().putString(URLS_KEY, requested.joinToString("\n")).apply()
+      if (requested.size < MAX_URLS && requested.add(url)) {
+        prefs.edit().putString(URLS_KEY, requested.joinToString("\n")).apply()
+      }
     }
   }
 
