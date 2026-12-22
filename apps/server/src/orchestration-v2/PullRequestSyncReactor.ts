@@ -1001,7 +1001,11 @@ export const make = Effect.gen(function* () {
   // thread never shows as done in between.
   const reopenWatchedChecks = Effect.fn("PullRequestSyncReactor.reopenWatchedChecks")(
     function* (threadId: ThreadId, item: CommandExecution) {
-      if (isOrchestrationV2WorkActive(item.status) || !isPushCommand(item.input)) return;
+      // A command the user or an approval reviewer declined ends cancelled without having run.
+      if (isOrchestrationV2WorkActive(item.status) || item.toolNonExecutionKind === "declined") {
+        return;
+      }
+      if (!isPushCommand(item.input)) return;
       const threads = yield* projections.getThreadsWithPullRequests(threadId);
       const watching = threads.some((thread) =>
         thread.pullRequests?.some((link) => link.watch !== undefined),

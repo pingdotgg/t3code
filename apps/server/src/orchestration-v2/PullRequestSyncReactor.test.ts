@@ -367,6 +367,16 @@ function commandRan(
   );
 }
 
+/** The command as Codex reports one that was declined before it ran. */
+function declined(event: OrchestrationV2DomainEvent): OrchestrationV2DomainEvent {
+  return event.type === "turn-item.updated"
+    ? {
+        ...event,
+        payload: { ...event.payload, status: "cancelled", toolNonExecutionKind: "declined" },
+      }
+    : event;
+}
+
 /** A thread with an open pull request whose merge command marks the end of earlier events. */
 const MERGING_THREAD = ThreadId.make("merging");
 
@@ -1022,6 +1032,7 @@ describe("PullRequestSyncReactor", () => {
           commandRan(agentPush, "cd app && git -C . push --force-with-lease", undefined, "push"),
           commandRan(agentStack, '/bin/zsh -lc "gh stack submit --auto"', undefined, "stack"),
           commandRan(agentPush, "pwsh -Command 'function F { git push }'", undefined, "defined"),
+          declined(commandRan(agentPush, "pwsh -Command 'git push'", undefined, "declined")),
           commandRan(agentPush, "pwsh -NoProfile -Command 'git push'", undefined, "powershell"),
         ]);
         for (const [threadId, item] of [
