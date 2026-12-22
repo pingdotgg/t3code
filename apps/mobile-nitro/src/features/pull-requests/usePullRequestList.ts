@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/pull-requests";
 import {
   executeAtomQuery,
+  isAwaitingAnswer,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -347,7 +348,9 @@ export function usePullRequestList(
   const hasMore = sources.some(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
-  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
+  const waiting = sources.some(
+    ({ result }) => result._tag === "Initial" || isAwaitingAnswer(result),
+  );
 
   return {
     listing,
