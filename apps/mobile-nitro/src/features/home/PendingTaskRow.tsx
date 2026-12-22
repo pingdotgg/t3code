@@ -13,7 +13,7 @@ import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import { holdQueuedChat, removeQueuedChat, retryQueuedChat } from "../../state/threadOutbox.ts";
-import { environmentProjects } from "../../state/threads.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -155,12 +155,7 @@ export function PendingTaskRow(props: {
   const sidebarPane = props.sidebarPane === true;
   const rowStyles = themeRowStyles(theme);
   const tone = sidebarPane ? rowStyles.sidebarTone : rowStyles.screenTone;
-  const project = useAtomValue(
-    environmentProjects.projectAtom({
-      environmentId: task.environmentId,
-      projectId: task.projectId,
-    }),
-  );
+  const project = useAtomValue(projectAtomOrNone(task.environmentId, task.projectId));
   const isDraft = "draft" in task;
   const failed = !isDraft && task.failure !== undefined;
   const deleteLabel = isDraft

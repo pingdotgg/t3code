@@ -116,6 +116,46 @@ describe("resolveEnvironmentProjectMatch", () => {
     expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[1]);
     expect(isSameRepository(target[1]!, selected)).toBe(true);
   });
+
+  it("prefers the same title and unarchived root among multiple clones of the same repository", () => {
+    const selected = makeProject("t3code", "mac", {
+      title: "T3 Nightly",
+      repositoryKey: "github.com/t3tools/t3code",
+    });
+    const archived = {
+      ...makeProject("t3code-archived", "server", {
+        title: "T3 Nightly",
+        repositoryKey: "github.com/t3tools/t3code",
+      }),
+      archivedAt: "2026-07-02T00:00:00.000Z",
+    };
+    const subfolder = makeProject("t3code-sub", "server", {
+      title: "T3 Nightly",
+      workspaceRoot: "/work/t3code/apps/web",
+      repositoryKey: "github.com/t3tools/t3code",
+    });
+    const root = makeProject("t3code-root", "server", {
+      title: "T3 Nightly",
+      workspaceRoot: "/work/t3code",
+      repositoryKey: "github.com/t3tools/t3code",
+    });
+    const withRootPath = (project: EnvironmentProject) => ({
+      ...project,
+      repositoryIdentity: project.repositoryIdentity
+        ? { ...project.repositoryIdentity, rootPath: "/work/t3code" }
+        : null,
+    });
+    const target = [
+      archived,
+      makeProject("t3code-a", "server", {
+        title: "T3 Main",
+        repositoryKey: "github.com/t3tools/t3code",
+      }),
+      withRootPath(subfolder),
+      withRootPath(root),
+    ];
+    expect(resolveEnvironmentProjectMatch(target, selected)).toBe(target[3]);
+  });
 });
 
 describe("resolveDraftProjectSelection", () => {

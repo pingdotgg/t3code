@@ -27,7 +27,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  newChatMovesTriage,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -43,6 +48,7 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
+import { prepareTriage } from "../triage/useStartTriage.ts";
 import { useNewChatContext } from "./newChatContext.ts";
 
 /**
@@ -198,17 +204,40 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
-  const choose = (picked: EnvironmentProject) => {
+  const choose = async (picked: EnvironmentProject) => {
     const project = readNewThreadProject(picked);
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
-    });
+    let triagePrompt: string | null = null;
+    if (newChatMovesTriage(props.draft, environmentId, project.environmentId)) {
+      const request = new AbortController();
+      pendingScratchRef.current = request;
+      const triage = await prepareTriage(project.environmentId, request.signal);
+      if (request.signal.aborted || pendingScratchRef.current !== request) return;
+      pendingScratchRef.current = null;
+      if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
+      if (triage._tag === "Failure") {
+        if (!isAtomCommandInterrupted(triage)) {
+          alert(
+            mNow(msg("Could not switch machine")),
+            errorDisplayMessage(squashAtomCommandFailure(triage), mNow) ??
+              mNow(msg("The server could not prepare triage.")),
+          );
+        }
+        return;
+      }
+      triagePrompt = triage.value.prompt;
+    }
+    updateNewChat(
+      {
+        environmentId: project.environmentId,
+        projectId: project.id,
+        baseBranch: null,
+        repositories: null,
+      },
+      { fromEnvironmentId: environmentId, triagePrompt },
+    );
     navigation.goBack();
   };
   const startScratch = async () => {
@@ -223,17 +252,33 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     }
     const request = new AbortController();
     pendingScratchRef.current = request;
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      projectEnvironment.openScratch,
-      { environmentId, input: {} },
-      { reportFailure: false, signal: request.signal },
-    );
+    const triage = newChatMovesTriage(props.draft, environmentId, environmentId)
+      ? await prepareTriage(environmentId, request.signal)
+      : null;
+    const result =
+      triage?._tag === "Failure"
+        ? null
+        : await runAtomCommand(
+            appAtomRegistry,
+            projectEnvironment.openScratch,
+            { environmentId, input: {} },
+            { reportFailure: false, signal: request.signal },
+          );
     if (request.signal.aborted || pendingScratchRef.current !== request) return;
     pendingScratchRef.current = null;
     if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== props.draft) return;
-    if (result._tag === "Failure") {
-      if (!isAtomCommandInterrupted(result)) {
+    if (triage?._tag === "Failure") {
+      if (!isAtomCommandInterrupted(triage)) {
+        alert(
+          mNow(msg("Could not start without a project")),
+          errorDisplayMessage(squashAtomCommandFailure(triage), mNow) ??
+            mNow(msg("The server could not prepare triage.")),
+        );
+      }
+      return;
+    }
+    if (result === null || result._tag === "Failure") {
+      if (result !== null && !isAtomCommandInterrupted(result)) {
         alert(
           mNow(msg("Could not start without a project")),
           errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
@@ -242,13 +287,16 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
       }
       return;
     }
-    updateNewChat({
-      environmentId: result.value.environmentId,
-      projectId: result.value.id,
-      workspaceMode: "local",
-      baseBranch: null,
-      repositories: null,
-    });
+    updateNewChat(
+      {
+        environmentId: result.value.environmentId,
+        projectId: result.value.id,
+        workspaceMode: "local",
+        baseBranch: null,
+        repositories: null,
+      },
+      { fromEnvironmentId: environmentId, triagePrompt: triage?.value.prompt ?? null },
+    );
     navigation.goBack();
   };
 
@@ -341,7 +389,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                         )
                       : project.workspaceRoot
                   }
-                  onPress={() => choose(project)}
+                  onPress={() => void choose(project)}
                 />
               );
             })}

@@ -116,6 +116,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  draftRevisionAtom,
   flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
@@ -837,13 +838,17 @@ export const Composer = memo(function Composer(props: {
     const saved = readComposerDraft(draftKey).text;
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, draftKey]);
-  // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
+  // The native editor holds its own text, so it takes the other draft's when an edit opens or ends,
+  // or when a cross-environment move writes into the currently mounted key.
+  const draftRevision = useAtomValue(draftRevisionAtom(draftKey));
   const shownDraftKey = useRef(draftKey);
+  const shownDraftRevision = useRef(draftRevision);
   useLayoutEffect(() => {
-    if (shownDraftKey.current === draftKey) return;
+    if (shownDraftKey.current === draftKey && shownDraftRevision.current === draftRevision) return;
     shownDraftKey.current = draftKey;
+    shownDraftRevision.current = draftRevision;
     latestReplaceDraft.current(readComposerDraft(draftKey).text);
-  }, [draftKey]);
+  }, [draftKey, draftRevision]);
   const environmentId = props.threadRef.environmentId;
   const freshSession = useAtomValue(freshSessionAtom(composerKey));
   const sentOverSuggestionRunId = useAtomValue(sentOverSuggestionAtom(composerKey));

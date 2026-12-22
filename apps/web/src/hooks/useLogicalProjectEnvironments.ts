@@ -10,6 +10,7 @@ import {
 import type { EnvironmentOption } from "../components/BranchToolbar.logic";
 import {
   deriveLogicalProjectKeyFromSettings,
+  matchEnvironmentProject,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { useProjects } from "../state/entities";
@@ -60,12 +61,22 @@ export function useLogicalProjectEnvironments(
     }
   } else {
     const logicalKey = deriveLogicalProjectKeyFromSettings(activeProject, projectGroupingSettings);
-    const seen = new Set<string>();
+    const candidatesByEnvironment = new Map<EnvironmentId, EnvironmentProject[]>();
     for (const p of allProjects) {
-      if (seen.has(p.environmentId)) continue;
       if (deriveLogicalProjectKeyFromSettings(p, projectGroupingSettings) !== logicalKey) continue;
-      seen.add(p.environmentId);
-      pushEnvironment(p.environmentId, p.id);
+      const existing = candidatesByEnvironment.get(p.environmentId);
+      if (existing) {
+        existing.push(p);
+      } else {
+        candidatesByEnvironment.set(p.environmentId, [p]);
+      }
+    }
+    for (const [environmentId, candidates] of candidatesByEnvironment) {
+      const selected =
+        environmentId === activeProject.environmentId
+          ? activeProject
+          : (matchEnvironmentProject(candidates, activeProject) ?? candidates[0]!);
+      pushEnvironment(environmentId, selected.id);
     }
   }
   envs.sort((a, b) => {

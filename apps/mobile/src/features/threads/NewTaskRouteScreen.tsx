@@ -23,6 +23,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { replaceTriagePlaybookLink } from "@t3tools/shared/triagePrompt";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,13 +38,19 @@ import { useProjects, useServerConfigs } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
+import {
+  getComposerDraftSnapshot,
+  newTaskDraftMovesTriage,
+  retargetSavedNewTaskDraft,
+  setComposerDraftText,
+} from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
 import type { WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
 import { useIncomingShare } from "../sharing/IncomingShareProvider";
+import { usePrepareTriage } from "../triage/usePrepareTriage";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import {
   filterProjectScopes,
@@ -175,7 +182,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const m = useMessages();
   const projects = useProjects();
   const [searchText, setSearchText] = useState("");
-  const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
+  const { projectScopes, selectedEnvironmentId, setProject, draftKey } = useNewTaskFlow();
+  const prepareTriage = usePrepareTriage();
   const { state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
@@ -272,7 +280,26 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       : navigation.getParent();
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
-    if (routeDraftId === undefined && isDraftThreadRoute(threadRoute)) {
+    const choosesForOpenDraft = routeDraftId === undefined && isDraftThreadRoute(threadRoute);
+    const movedDraftKey = choosesForOpenDraft ? draftKey : (routeDraftId ?? null);
+    // The playbook and context files exist only on the machine that prepared them.
+    if (movedDraftKey !== null && newTaskDraftMovesTriage(movedDraftKey, project.environmentId)) {
+      const triage = await prepareTriage(project.environmentId);
+      if (signal?.aborted) return;
+      if (triage._tag === "Failure") {
+        if (!isAtomCommandInterrupted(triage)) {
+          Dialog.alert(
+            gt`Could not change project`,
+            errorDisplayMessage(squashAtomCommandFailure(triage), m) ??
+              m(msg("The server could not prepare triage.")),
+          );
+        }
+        return;
+      }
+      const { text } = getComposerDraftSnapshot(movedDraftKey);
+      setComposerDraftText(movedDraftKey, replaceTriagePlaybookLink(text, triage.value.prompt));
+    }
+    if (choosesForOpenDraft) {
       setProject(project);
       root?.goBack();
       return;
@@ -310,7 +337,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    const request = new AbortController();
+    pendingScratchRef.current = request;
+    void selectProject(readNewThreadProject(project), request.signal).finally(() => {
+      if (pendingScratchRef.current === request) pendingScratchRef.current = null;
+    });
   }
 
   async function startScratch(): Promise<void> {

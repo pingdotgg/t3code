@@ -5,6 +5,7 @@ import {
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
@@ -34,7 +35,9 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     session === null ||
     session.promotedTo != null ||
     (session.environmentId !== project.environmentId &&
-      pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0) ||
+      // Saved keys and a triage draft's playbook are files on the draft's own machine.
+      (pastedSecretReferenceFiles(draft?.prompt ?? "").length > 0 ||
+        isTriagePrompt(draft?.prompt ?? ""))) ||
     (!composerDraftHasUserContent(draft) &&
       countPreparingComposerImages(composerTargetKey(draftId)) === 0 &&
       !hasPendingKeys(composerTargetKey(draftId)) &&
