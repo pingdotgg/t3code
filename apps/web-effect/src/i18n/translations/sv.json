@@ -6376,6 +6376,7 @@
   "941b1f45b9de79b4": "Granska",
   "1b724aa461039271": "Neka",
   "24cb27df6ff1c9fc": "Godkänn",
+  "a45e9ac0fee48bf8": "Granska",
   "dde8a7d665e59257": "Ersätt utkast",
   "a480b18658a30b68": "Öppna länk",
   "c14ef1651db95d7f": "Öppna tråd",
@@ -8282,6 +8283,8 @@
   "ec88a8212d95fe67": "Visa inte det här igen",
   "9145a516edab8a43": "Inte nu",
   "087be4f220cd9c0d": "Aktiverar…",
+  "0a3aced20df43c2c": "Lägg till maskin i T3 Connect?",
+  "db97f5806fa2df30": "Rapporterat namn",
   "210d590fb44f6d5e": [
     "Rapporterat: ",
     {
@@ -13442,6 +13445,7 @@
   "3ac964c639e5b2de": "Tidsformat",
   "492e983fffbd2d95": "Trådaviseringar",
   "652e3e4292197762": "Bara när en tråd behöver dig",
+  "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "6a994710fa6038b8": "Aviseringar i appen",
   "34e6a30e96e3a25c": "Projektgruppering",
   "c1ad7ceaf68ebad5": "Projektordning",
@@ -14664,6 +14668,7 @@
   "b98758fde5f1896b": "Systemaviseringar när en tråd blir klar, misslyckas eller behöver indata eller godkännande. Gäller den här enheten medan T3 Code är öppen.",
   "c484a6192b725afd": "Godkännanden, frågor och fel. Avslutade turer förblir tysta.",
   "7a5d47719b0066d6": "Visa ett popup-meddelande när en annan tråd blir klar, misslyckas eller behöver indata eller godkännande medan appen har fokus.",
+  "e0c0ac6f0ac1f7f1": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "7eb6a626ea62a744": "Slå ihop matchande repon från olika miljöer.",
   "d3fcfd3978110b84": "Återställ projektgruppering till standard",
   "6db9e92d1b7ad468": "Ordningen på projekt i sidofältets projektväljare och kommandopaletten.",
