@@ -479,69 +479,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each(["codex"])(
-    "falls back to enabled instance %s after disabling the selection",
-    (fallbackId) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-          const serverConfig = yield* ServerConfig.ServerConfig;
-          const fileSystem = yield* FileSystem.FileSystem;
-          const writerId = ProviderInstanceId.make("writer");
-          const fallbackInstanceId = ProviderInstanceId.make(fallbackId);
-          const selection = { instanceId: writerId, model: "claude-sonnet-4-6" };
-          const providerInstances = {
-            [ProviderInstanceId.make("claudeAgent")]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: false,
-            },
-            [fallbackInstanceId]: {
-              driver: ProviderDriverKind.make("codex"),
-              enabled: true,
-              config: {},
-            },
-            [writerId]: {
-              driver: ProviderDriverKind.make("claudeAgent"),
-              enabled: true,
-              config: {},
-            },
-          };
+  it.effect("falls back to enabled instance codex after disabling the selection", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const writerId = ProviderInstanceId.make("writer");
+        const fallbackInstanceId = ProviderInstanceId.make("codex");
+        const selection = { instanceId: writerId, model: "claude-sonnet-4-6" };
+        const providerInstances = {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: false,
+          },
+          [fallbackInstanceId]: {
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            config: {},
+          },
+          [writerId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: {},
+          },
+        };
 
-          yield* serverSettings.updateSettings({
-            providerInstances,
-            textGenerationModelSelection: selection,
-          });
-          const changes = yield* serverSettings.subscribeChanges;
+        yield* serverSettings.updateSettings({
+          providerInstances,
+          textGenerationModelSelection: selection,
+        });
+        const changes = yield* serverSettings.subscribeChanges;
 
-          const next = yield* serverSettings.updateSettings({
-            providerInstances: {
-              ...providerInstances,
-              [writerId]: { ...providerInstances[writerId]!, enabled: false },
-            },
-          });
-          const fallbackSelection = {
-            instanceId: fallbackInstanceId,
-            model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
-          };
-          assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
-          assert.deepEqual(
-            (yield* serverSettings.getSettings).textGenerationModelSelection,
-            fallbackSelection,
-          );
-          const change = Option.getOrUndefined(yield* Stream.runHead(changes));
-          assert.deepEqual(change?.textGenerationModelSelection, fallbackSelection);
+        const next = yield* serverSettings.updateSettings({
+          providerInstances: {
+            ...providerInstances,
+            [writerId]: { ...providerInstances[writerId]!, enabled: false },
+          },
+        });
+        const fallbackSelection = {
+          instanceId: fallbackInstanceId,
+          model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
+        };
+        assert.deepEqual(next.textGenerationModelSelection, fallbackSelection);
+        assert.deepEqual(
+          (yield* serverSettings.getSettings).textGenerationModelSelection,
+          fallbackSelection,
+        );
+        const change = Option.getOrUndefined(yield* Stream.runHead(changes));
+        assert.deepEqual(change?.textGenerationModelSelection, fallbackSelection);
 
-          const persisted = yield* fileSystem
-            .readFileString(serverConfig.settingsPath)
-            .pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings))),
-            );
-          assert.deepEqual(persisted.textGenerationModelSelection, selection);
+        const persisted = yield* fileSystem
+          .readFileString(serverConfig.settingsPath)
+          .pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings))));
+        assert.deepEqual(persisted.textGenerationModelSelection, selection);
 
-          const restored = yield* serverSettings.updateSettings({ providerInstances });
-          assert.deepEqual(restored.textGenerationModelSelection, selection);
-        }),
-      ).pipe(Effect.provide(layerServerSettings())),
+        const restored = yield* serverSettings.updateSettings({ providerInstances });
+        assert.deepEqual(restored.textGenerationModelSelection, selection);
+      }),
+    ).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect("skips explicitly disabled default instances when choosing a fallback", () =>
