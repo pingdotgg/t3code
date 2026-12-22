@@ -2672,7 +2672,18 @@ const make = Effect.gen(function* () {
     persistDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {
-      const entry = yield* makeStashEntry(input);
+      // apps/web's stash names each mentioned thread's machine; a mention here leaves out its own.
+      const environmentId = yield* rpc.environmentId;
+      const context =
+        input.context === undefined
+          ? undefined
+          : {
+              ...input.context,
+              threadMentions: input.context.threadMentions.map((mention) =>
+                mention.environmentId === undefined ? { ...mention, environmentId } : mention,
+              ),
+            };
+      const entry = yield* makeStashEntry({ ...input, context });
       const current = yield* readStash;
       return yield* writeStash([entry, ...current].slice(0, MAX_STASH_ENTRIES));
     }),

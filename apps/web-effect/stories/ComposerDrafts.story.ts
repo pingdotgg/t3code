@@ -1292,3 +1292,19 @@ it.effect("a draft apps/web saved opens in this composer: its text, files and co
     ),
   ),
 );
+
+it.effect("a prompt stashed with a thread mention keeps it in the stash both apps read", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const mention = { threadId: ThreadId.make("thread-9"), title: "Fix the build" };
+    yield* api.saveStash({
+      text: "See this",
+      attachments: [],
+      context: { annotations: [], threadMentions: [mention], replyTo: null },
+    });
+    const [entry] = yield* api.listStash;
+    assert.deepStrictEqual(entry?.context?.threadMentions, [
+      { ...mention, environmentId: PRIMARY_ENVIRONMENT_ID },
+    ]);
+  }).pipe(Effect.provide(playComposer())),
+);
