@@ -31,8 +31,7 @@ export const assetEnvironment = createAssetEnvironmentAtoms(connectionAtomRuntim
 
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
-  createUrl: assetEnvironment.createUrl,
-  preparedConnection: environmentSession.preparedConnectionValueAtom,
+  runtime: connectionAtomRuntime,
 });
 
 function useAssetUrlQuery(environmentId: EnvironmentId | null, resource: AssetResource | null) {
@@ -64,13 +63,14 @@ export function useAssetUrlState(
 }
 
 /**
- * {@link useAssetUrlState} for an image shown in place: once resolved, the URL stays through a
- * dropped connection, so the loaded image stays on screen until the host refuses it.
+ * {@link useAssetUrlState} for a file shown in place: once resolved, the URL stays through a
+ * dropped connection, so what is on screen stays until the host refuses it. A failure while the
+ * environment is away says nothing about the file, so only `refused` means it cannot be had.
  */
-export function useImageAssetUrlState(
+export function useShownAssetUrl(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
-): AssetUrlState {
+): { readonly state: AssetUrlState; readonly refused: boolean } {
   const { state, waiting } = useAssetUrlQuery(environmentId, resource);
   const connectionPhase = useAtomValue(
     environmentId !== null
@@ -79,14 +79,18 @@ export function useImageAssetUrlState(
   );
   const key = JSON.stringify([environmentId, resource]);
   const [shown, setShown] = useState<ShownAssetUrl | null>(null);
-  const next = retainShownAssetUrl(
-    shown,
-    key,
-    state,
-    isAssetUrlRefused(state, connectionPhase, waiting),
-  );
+  const refused = isAssetUrlRefused(state, connectionPhase, waiting);
+  const next = retainShownAssetUrl(shown, key, state, refused);
   if (next !== shown) setShown(next);
-  return state._tag === "Success" ? state : (next?.state ?? state);
+  return { state: state._tag === "Success" ? state : (next?.state ?? state), refused };
+}
+
+/** {@link useShownAssetUrl} for an image, which draws its own failure. */
+export function useImageAssetUrlState(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+): AssetUrlState {
+  return useShownAssetUrl(environmentId, resource).state;
 }
 
 /**
