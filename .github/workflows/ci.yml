@@ -143,16 +143,16 @@ jobs:
         timeout-minutes: 5
         run: |
           failed=0
+          deadline=$((SECONDS + 280))
           for name in knip i18n html-render; do
-            for _ in $(seq 280); do
-              test -s "$RUNNER_TEMP/lint-bg/$name.status" && break
+            while (( SECONDS < deadline )) && ! test -s "$RUNNER_TEMP/lint-bg/$name.status"; do
               sleep 1
             done
             echo "::group::Background check: $name"
             test -f "$RUNNER_TEMP/lint-bg/$name.log" && cat "$RUNNER_TEMP/lint-bg/$name.log"
             echo "::endgroup::"
             if ! test -s "$RUNNER_TEMP/lint-bg/$name.status"; then
-              echo "::error::$name did not finish in 280s"
+              echo "::error::$name did not finish within the 280s deadline"
               failed=1
             else
               rc="$(cat "$RUNNER_TEMP/lint-bg/$name.status")"
