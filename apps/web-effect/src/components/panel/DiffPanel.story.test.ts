@@ -15,7 +15,7 @@ import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
 import { DiffPanelMessage, DiffPanelNoDeps, type DiffPanelProps } from "./DiffPanel.ts";
 import { SaveDiffSelection } from "./diffSelection.ts";
-import { DiffWhitespaceOverride } from "./diffSession.ts";
+import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
 import type { GitDiffPreview, ThreadDiffContext } from "./diffQueries.ts";
 
 const props = {
@@ -32,6 +32,7 @@ const props = {
 const start = (p: DiffPanelProps) =>
   Story.start(DiffPanelNoDeps, p)
     .shared(DiffWhitespaceOverride, null)
+    .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
     .keepPending("context")
     .keepPending("vcsStatus");
 
@@ -222,7 +223,7 @@ it("a tool call's diff shows the timeline's edit, opened, without a read", () =>
   const folds = s.model.collapsed;
   const jumpId = s.model.jump?.id ?? 0;
   const remembers = () =>
-    s.current.pending.filter((pending) => pending.command.name === "RememberDiffView");
+    s.current.pending.filter((pending) => pending.command.name === "DiffViewSession.set");
   for (const pending of remembers()) s.keepPending(pending.command);
   const remembered = remembers().length;
   s.send(DiffPanelMessage.RequestedRevealFile({ path: "src/a.ts", scope: "tool-call:item-1" }));

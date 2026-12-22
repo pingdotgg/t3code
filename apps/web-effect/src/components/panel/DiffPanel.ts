@@ -131,7 +131,12 @@ import {
   SaveDiffDefaultScope,
   SaveDiffSelection,
 } from "./diffSelection.ts";
-import { DiffWhitespaceOverride } from "./diffSession.ts";
+import {
+  DiffViewSession,
+  type DiffViewSessionState,
+  DiffWhitespaceOverride,
+  panelViewOf,
+} from "./diffSession.ts";
 import {
   closedTooltip,
   IconButton,
@@ -282,6 +287,11 @@ export const DiffPanelModel = Schema.Struct({
   gitRepositoryMenuOpen: Schema.Boolean,
   /** The file each scope was last scrolled to, kept for this tab like apps/web's. */
   anchors: Schema.Record(Schema.String, Schema.String),
+  /**
+   * `collapsed` and `anchors` are not taken over yet: the session's (`DiffViewSession`) stand in,
+   * as a component reads shared state only after `init`.
+   */
+  viewFromSession: Schema.Boolean,
   /** The tree's selected file: the one last picked there, or asked for by a reveal. */
   treeSelected: Schema.NullOr(Schema.String),
   /** The file the tree last jumped to; a new `id` scrolls the list to it again. */
@@ -1026,7 +1036,7 @@ class SaveDiffLayout extends Command.Service<SaveDiffLayout>()("t3/panel/SaveDif
   );
 }
 
-const threadKey = (props: DiffPanelProps) => props.threadId || props.cwd;
+const threadKey = (props: Pick<DiffPanelProps, "threadId" | "cwd">) => props.threadId || props.cwd;
 
 const refsArgs = (
   props: DiffPanelProps,
@@ -1080,29 +1090,25 @@ const persistSelection = (
         }),
       ];
 
-const DiffViewState = Schema.Struct({
-  collapsed: Schema.Record(Schema.String, Schema.Boolean),
-  anchors: Schema.Record(Schema.String, Schema.String),
-});
-type DiffViewState = typeof DiffViewState.Type;
+/** The session key of the panel's folds and anchors: its thread on its machine. */
+const panelViewKey = (props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">) =>
+  `${props.environmentId}:${threadKey(props)}`;
 
-// For the page's life only, as apps/web's session store keeps folds and scroll positions.
-const viewStates = new Map<string, DiffViewState>();
-
-const RememberDiffView = Command.make(
-  "RememberDiffView",
-  { args: { key: Schema.String, state: DiffViewState } },
-  ({ key, state }) =>
-    Effect.sync(() => {
-      viewStates.set(key, state);
-      return Component.noop;
-    }),
-);
+/** The model with its folds and anchors, the session's until it took them over. */
+const withView = <M extends Pick<DiffPanelModel, "collapsed" | "anchors" | "viewFromSession">>(
+  model: M,
+  reads: { readonly diffView: DiffViewSessionState },
+  props: Pick<DiffPanelProps, "environmentId" | "threadId" | "cwd">,
+): M =>
+  model.viewFromSession
+    ? { ...model, ...panelViewOf(reads.diffView, panelViewKey(props)), viewFromSession: false }
+    : model;
 
 const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collapsed" | "anchors">) =>
-  RememberDiffView.make({
-    key: threadKey(props),
-    state: { collapsed: model.collapsed, anchors: model.anchors },
+  DiffViewSession.set({
+    panelKey: panelViewKey(props),
+    collapsed: model.collapsed,
+    anchors: model.anchors,
   });
 
 /** apps/web's default selection: its latest turn falls back to the branch while it has none. */
@@ -1296,6 +1302,7 @@ export const DiffPanelNoDeps = Html.component({
   reads: {
     i18n: I18n,
     whitespace: DiffWhitespaceOverride,
+    diffView: DiffViewSession,
     // The thread composer's draft comments, drawn under their lines.
     reviewComments: { owner: DraftReviewComments, select: (_model, props) => reviewKeyOf(props) },
   },
@@ -1375,7 +1382,8 @@ export const DiffPanelNoDeps = Html.component({
     },
     images: {
       queryMany: DiffQueries.DiffImageUrlQuery,
-      args: ({ model, props, queries }) => {
+      args: ({ model: saved, props, queries, reads: shared }) => {
+        const model = withView(saved, shared, props);
         const diff = shownDiff(props, model, queries);
         if (diff === null || props.cwd.length === 0 || props.onScreen === false) return [];
         const reads = patchesByPath(queries.patches);
@@ -1409,7 +1417,7 @@ export const DiffPanelNoDeps = Html.component({
           ? []
           : patchArgs(
               props,
-              model,
+              withView(model, reads, props),
               shownDiff(props, model, queries),
               repositoriesOf(props, model, queries).gitCwd,
               ignoreWhitespaceOf(model, reads),
@@ -1439,8 +1447,7 @@ export const DiffPanelNoDeps = Html.component({
       ? restored.slice(RUN_SCOPE_PREFIX.length)
       : null;
     const scope = pendingRun === null ? restored : "branch";
-    const view = viewStates.get(threadKey($.props));
-    const anchors = view?.anchors ?? {};
+
     const step = $.set({
       diffRevision: $.props.workspaceRevision ?? null,
       scope,
@@ -1452,7 +1459,7 @@ export const DiffPanelNoDeps = Html.component({
       preferences: readPreferences(),
       diffLayout: DEFAULT_CLIENT_SETTINGS.diffLayout,
       filesCollapsed: DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed,
-      collapsed: view?.collapsed ?? {},
+      collapsed: {},
       collapsedFolders: {},
       copiedPath: null,
       error: null,
@@ -1477,9 +1484,11 @@ export const DiffPanelNoDeps = Html.component({
       repositoryMenuOpen: false,
       gitRepositoryPath: selection?.gitRepository ?? null,
       gitRepositoryMenuOpen: false,
-      anchors,
+      anchors: {},
+      viewFromSession: true,
       treeSelected: null,
-      jump: anchorJump({ anchors, jump: null }, scope),
+      // The session's anchor for the scope scrolls the list once the view reads it.
+      jump: null,
       tooltip: null,
       requestedPath: null,
       revealPending: false,
@@ -1505,7 +1514,7 @@ export const DiffPanelNoDeps = Html.component({
     },
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => {
-      const placed = placePendingRun({ ...$.model, turns });
+      const placed = placePendingRun(withView({ ...$.model, turns }, $.reads, $.props));
       const step = $.evolve(withTurnOnlyScope($, placed));
       // apps/web: a turn a revert discarded, with no turns left, goes back to the branch.
       if (turns.length === 0 && (placed.pendingRun !== null || placed.scope.startsWith("turn:"))) {
@@ -1533,9 +1542,10 @@ export const DiffPanelNoDeps = Html.component({
             commentDraft: null,
             repository: "",
             patchLimit: INITIAL_PATCH_COUNT,
-            jump: anchorJump($.model, `turn:${count}`),
+            jump: anchorJump(withView($.model, $.reads, $.props), `turn:${count}`),
           }),
-    ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
+    ObservedRepositories: ($) =>
+      $.evolve(withTurnOnlyScope($, withView($.model, $.reads, $.props))),
     // apps/web's canRefreshGitDiff: a commit never changes, a turn's diff is its checkpoint's.
     ChangedWorkspaceRevision: ($, { revision }) => {
       if (revision === $.model.diffRevision) return $;
@@ -1581,7 +1591,8 @@ export const DiffPanelNoDeps = Html.component({
       if (scope !== $.model.scope && !isToolCallScope(scope)) {
         return $.evolve(next).run(...remembered);
       }
-      const { model, commands } = revealRequested($.props, next, diffOf({ ...$, model: next }));
+      const viewed = withView(next, $.reads, $.props);
+      const { model, commands } = revealRequested($.props, viewed, diffOf({ ...$, model: viewed }));
       return $.evolve(model).run(...commands, ...remembered);
     },
     PickedScope: ($, { scope: picked, fromMenu }) => {
@@ -1606,7 +1617,7 @@ export const DiffPanelNoDeps = Html.component({
         commentDraft: null,
         repository: "",
         patchLimit: INITIAL_PATCH_COUNT,
-        jump: anchorJump($.model, scope),
+        jump: anchorJump(withView($.model, $.reads, $.props), scope),
       }).run(
         ...persistSelection($.props, { ...$.model, scope, repository: "", treeSelected: null }),
         ...(defaultScope === null ? [] : [SaveDiffDefaultScope.make({ scope: defaultScope })]),
@@ -1622,7 +1633,11 @@ export const DiffPanelNoDeps = Html.component({
       return git === null ? $ : $.evolve({ error: null }).run(RefreshDiff.make(git));
     },
     LoadedDiff: ($) => {
-      const shown = { ...$.model, shownSelection: selectionOf($.props, $.model) };
+      const shown = withView(
+        { ...$.model, shownSelection: selectionOf($.props, $.model) },
+        $.reads,
+        $.props,
+      );
       const revealed = revealRequested($.props, shown, diffOf({ ...$, model: shown }));
       return $.evolve(revealed.model).run(...revealed.commands);
     },
@@ -1701,10 +1716,11 @@ export const DiffPanelNoDeps = Html.component({
     ScrolledFiles: ($, { first, scrolling }) => {
       const { visible } = shownFiles($.model, diffOf($));
       const anchor = visible[first]?.id;
-      if (scrolling || anchor === undefined || $.model.anchors[$.model.scope] === anchor) return $;
-      const anchors = { ...$.model.anchors, [$.model.scope]: anchor };
-      return $.evolve({ anchors }).run(
-        persistView($.props, { collapsed: $.model.collapsed, anchors }),
+      const view = withView($.model, $.reads, $.props);
+      if (scrolling || anchor === undefined || view.anchors[view.scope] === anchor) return $;
+      const anchors = { ...view.anchors, [view.scope]: anchor };
+      return $.evolve({ collapsed: view.collapsed, anchors, viewFromSession: false }).run(
+        persistView($.props, { collapsed: view.collapsed, anchors }),
       );
     },
     PickedLayout: ($, { layout }) =>
@@ -1733,13 +1749,16 @@ export const DiffPanelNoDeps = Html.component({
       return $.evolve({ preferences }).run(treeWidthStore.save(width));
     },
     ToggledCollapseAll: ($) => {
-      const ids = activeFiles($.model, diffOf($)).map((file) => file.id);
-      const allCollapsed = ids.every((id) => isCollapsed($.model, id));
+      const view = withView($.model, $.reads, $.props);
+      const ids = activeFiles(view, diffOf($)).map((file) => file.id);
+      const allCollapsed = ids.every((id) => isCollapsed(view, id));
       const collapsed = {
-        ...$.model.collapsed,
+        ...view.collapsed,
         ...Object.fromEntries(ids.map((id) => [id, !allCollapsed])),
       };
-      return $.evolve({ collapsed }).run(persistView($.props, { ...$.model, collapsed }));
+      return $.evolve({ collapsed, anchors: view.anchors, viewFromSession: false }).run(
+        persistView($.props, { ...view, collapsed }),
+      );
     },
     ToggledFile: ($, { id }) => {
       const diff = diffOf($);
@@ -1749,8 +1768,11 @@ export const DiffPanelNoDeps = Html.component({
         diff?.lazy === true &&
         path !== undefined &&
         !hasPatch(patchesByPath($.queries.patches).get(path)?.status);
-      const collapsed = { ...$.model.collapsed, [id]: pending ? false : !isCollapsed($.model, id) };
-      return $.evolve({ collapsed }).run(persistView($.props, { ...$.model, collapsed }));
+      const view = withView($.model, $.reads, $.props);
+      const collapsed = { ...view.collapsed, [id]: pending ? false : !isCollapsed(view, id) };
+      return $.evolve({ collapsed, anchors: view.anchors, viewFromSession: false }).run(
+        persistView($.props, { ...view, collapsed }),
+      );
     },
     ToggledAllFolders: ($, { folded }) =>
       $.evolve({
@@ -1765,13 +1787,16 @@ export const DiffPanelNoDeps = Html.component({
     ToggledFolder: ($, { path }) =>
       $.evolve({ collapsedFolders: (prev) => ({ ...prev, [path]: !prev[path] }) }),
     PressedTreeFile: ($, { id, path }) => {
-      const collapsed = { ...$.model.collapsed, [id]: false };
+      const view = withView($.model, $.reads, $.props);
+      const collapsed = { ...view.collapsed, [id]: false };
       return $.evolve({
         collapsed,
+        anchors: view.anchors,
+        viewFromSession: false,
         treeSelected: path,
         jump: { key: id, id: ($.model.jump?.id ?? 0) + 1 },
       }).run(
-        persistView($.props, { ...$.model, collapsed }),
+        persistView($.props, { ...view, collapsed }),
         // apps/web: the file picked inside a turn's diff is what Cmd+Shift+C copies.
         ...(isTurnScope($.model.scope)
           ? persistSelection($.props, { ...$.model, treeSelected: path })
@@ -1979,8 +2004,14 @@ export const DiffPanelNoDeps = Html.component({
       ),
     ),
   ],
-  view: (h, model) => {
+  view: (h, saved) => {
     const props = h.props;
+    const model = withView(saved, h.reads, props);
+    // The session's anchor for the scope, until the panel keeps its own jump.
+    const jump =
+      saved.viewFromSession && saved.jump === null
+        ? (anchorJump({ anchors: model.anchors, jump: null }, model.scope) ?? null)
+        : saved.jump;
     const wrap = model.wrapOverride ?? model.wordWrap;
     const ignoreWhitespace = ignoreWhitespaceOf(model, h.reads);
     const m = messagesFor(h.reads.i18n.locale);
@@ -3250,13 +3281,13 @@ export const DiffPanelNoDeps = Html.component({
                         initialCount: 24,
                         overscan: 4,
                         dataset: model.scope,
-                        ...(model.jump === null
+                        ...(jump === null
                           ? {}
                           : {
                               scrollTo: {
-                                target: VirtualList.ScrollTarget.Key({ key: model.jump.key }),
+                                target: VirtualList.ScrollTarget.Key({ key: jump.key }),
                                 align: "start" as const,
-                                id: model.jump.id,
+                                id: jump.id,
                               },
                             }),
                       },

@@ -306,3 +306,41 @@ it.effect(
       ),
     ),
 );
+
+const foldedApp = () =>
+  diffApp({
+    branch: {
+      files: [
+        { path: "src/math.ts", hunks: hunk("clamp") },
+        { path: "src/usage.ts", hunks: hunk("usage") },
+      ],
+    },
+  });
+
+const toggle = (verb: "Expand" | "Collapse", path: string) =>
+  HtmlLocator.role("button", { name: `${verb} ${path}` });
+
+// Files start folded, as the client's default; the fold a reader sets is the session's.
+it.effect("a file unfolded by hand stays so when its Diff tab closes and opens again", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.click(toggle("Expand", "src/math.ts"));
+    yield* play.expect(toggle("Collapse", "src/math.ts")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close Diff" }));
+    yield* play.expect(region("src/math.ts")).toBeAbsent();
+    // Its last tab gone, the panel closed: it opens again on its launcher.
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));
+    yield* play.expect(toggle("Collapse", "src/math.ts")).toExist();
+    yield* play.expect(toggle("Expand", "src/usage.ts")).toExist();
+  }).pipe(Effect.provide(foldedApp())),
+);
+
+// Runs after the story above, which unfolded the same thread's file in an app of its own.
+it.effect("a fresh app starts with none of an earlier app's folds", () =>
+  Effect.gen(function* () {
+    const play = yield* openDiff;
+    yield* play.expect(region("src/math.ts")).toExist();
+    yield* play.expect(toggle("Expand", "src/math.ts")).toExist();
+  }).pipe(Effect.provide(foldedApp())),
+);

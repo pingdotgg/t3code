@@ -15,7 +15,7 @@ import {
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
 import { FocusCommentField, DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
-import { DiffWhitespaceOverride } from "./diffSession.ts";
+import { DiffViewSession, DiffWhitespaceOverride, EMPTY_DIFF_VIEW_SESSION } from "./diffSession.ts";
 import { buildFileReviewComment, type ReviewCommentContext } from "./reviewCommentContext.ts";
 
 const props = {
@@ -88,6 +88,7 @@ it.effect("comments sit under their lines, a gutter press drafts one there, and 
     const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
     s.shared(I18n, { locale: "en" })
       .shared(DiffWhitespaceOverride, null)
+      .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
       .shared(DraftReviewComments, [saved])
       .keepPending("context")
       .keepPending("vcsStatus")
@@ -136,6 +137,7 @@ it.effect(
       const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
       s.shared(I18n, { locale: "en" })
         .shared(DiffWhitespaceOverride, null)
+        .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
         .shared(DraftReviewComments, [comment("saved-rtl", 1, RTL_COMMENT_WITH_CODE)])
         .keepPending("context")
         .keepPending("vcsStatus")
@@ -163,6 +165,7 @@ it.effect(
       const s = yield* HtmlScene.make(DiffPanelNoDeps, props);
       s.shared(I18n, { locale: "en" })
         .shared(DiffWhitespaceOverride, null)
+        .shared(DiffViewSession, EMPTY_DIFF_VIEW_SESSION)
         .shared(DraftReviewComments, [saved])
         .keepPending("context")
         .keepPending("vcsStatus")
