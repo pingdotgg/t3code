@@ -5340,6 +5340,89 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["project", "directory"] as const)(
+    "starts a message after moving a failed worktree launch to a %s",
+    (type) =>
+      Effect.gen(function* () {
+        const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+        const projects = yield* ProjectService.ProjectService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const fs = yield* FileSystem.FileSystem;
+        const create = (name: string) =>
+          Effect.gen(function* () {
+            const projectId = ProjectId.make(`${type}-${name}`);
+            const workspaceRoot = yield* fs
+              .makeTempDirectoryScoped()
+              .pipe(Effect.flatMap(fs.realPath));
+            yield* projects.create({
+              commandId: CommandId.make(projectId),
+              projectId,
+              title: name,
+              workspaceRoot,
+            });
+            return { projectId, workspaceRoot };
+          });
+        const source = yield* create("source");
+        const destination = yield* create("destination");
+        const threadId = ThreadId.make(`move-failed-${type}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`${type}-create`),
+          threadId,
+          projectId: source.projectId,
+          title: "Build",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+          initialMessage: {
+            messageId: MessageId.make(`${type}-build`),
+            text: "Build",
+            attachments: [],
+            workspaceStrategy: { type: "worktree", baseRef: "main" },
+          },
+        });
+        const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+        yield* orchestrator.dispatch({
+          type: "prepared-run.fail",
+          commandId: CommandId.make(`${type}-fail`),
+          threadId,
+          runId,
+          failure: {
+            class: "validation_error",
+            message: "Checkout failed",
+            code: null,
+            retryable: false,
+          },
+        });
+        const moved = yield* workspace.moveWorkspace({
+          threadId,
+          target:
+            type === "project"
+              ? { type, projectId: destination.projectId }
+              : { type, path: destination.workspaceRoot },
+        });
+        assert.equal(moved.cwd, destination.workspaceRoot);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${type}-send`),
+          threadId,
+          messageId: MessageId.make(`${type}-continue`),
+          text: "Continue here",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(projection.runs[1]?.status, "starting");
+        assert.equal(projection.checkpointScopes.at(-1)?.cwd, moved.cwd);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
