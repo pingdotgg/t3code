@@ -1092,8 +1092,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         fontName = undefined;
       }
     }
+    const code = 0xf000 + value;
     const bullet =
-      state.listText && symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(0xf000 + value);
+      state.listText &&
+      (symbolCharacter(code) || (symbolFonts.has(state.font) && RTF_LIST_BULLETS.get(code)));
     if (bullet) emit(bullet);
     else if (value === 10 || value === 13) emit(String.fromCharCode(value));
     else if (fallback > 0) fallback--;

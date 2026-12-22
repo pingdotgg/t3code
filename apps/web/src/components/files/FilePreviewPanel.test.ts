@@ -230,8 +230,10 @@ describe("document preview contents", () => {
   it("keeps named Symbol markers distinct from named Wingdings markers", () => {
     const result = openRtf(
       bytes(
-        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}{\f6 Wingdings;}{\f8 Symbol;}}` +
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Calibri;}{\f6 Wingdings;}{\f8\fcharset2 Symbol;}}` +
           String.raw`{\listtext\pard\plain \f8 \u-3978\'3f\tab}Symbol\par` +
+          String.raw`{\listtext\pard\plain \f8 \u-3929\'3f\tab}Symbol unicode\par` +
+          String.raw`{\listtext\pard\plain \f8 \'a7\tab}Symbol byte\par` +
           String.raw`{\listtext\pard\plain \f6 \u-3978\'3f\tab}diamond\par` +
           String.raw`{\listtext\pard\plain \f6 \u-3880\'3f\tab}arrow\par` +
           String.raw`{\listtext\pard\plain \f6 \u-3844\'3f\tab}check\par}`,
@@ -239,7 +241,7 @@ describe("document preview contents", () => {
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
-      "<p data-rtf-whitespace>ϖ\tSymbol<br>❖\tdiamond<br>⮚\tarrow<br>✓\tcheck<br></p>",
+      "<p data-rtf-whitespace>ϖ\tSymbol<br>♣\tSymbol unicode<br>♣\tSymbol byte<br>❖\tdiamond<br>⮚\tarrow<br>✓\tcheck<br></p>",
     );
   });
 
