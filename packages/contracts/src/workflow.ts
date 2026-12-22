@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IssueRef } from "./issue.ts";
 import { PullRequestRef } from "./pullRequest.ts";
+import { ScheduledTaskWebhookSignature } from "./scheduledTask.ts";
 
 export const WorkflowRunStatus = Schema.Literals([
   "running",
@@ -117,11 +118,13 @@ export const WorkflowQuestion = Schema.Struct({
 });
 export type WorkflowQuestion = typeof WorkflowQuestion.Type;
 
-/** Where a workflow takes requests. `path` holds the hook's secret. */
+/** Where a workflow takes requests. `path` holds the hook's token; `secret` signs each body. */
 export const WorkflowHook = Schema.Struct({
   workflow: Schema.String,
   name: Schema.String,
   path: Schema.String,
+  signature: ScheduledTaskWebhookSignature,
+  secret: Schema.String,
 });
 export type WorkflowHook = typeof WorkflowHook.Type;
 

@@ -66,13 +66,26 @@ export class WorkflowHookBusyError extends Schema.TaggedError<WorkflowHookBusyEr
   }
 }
 
+/** `signature` is a body the hook's secret did not sign; `stale` is one first sent long ago. */
+export class WorkflowHookRefusedError extends Schema.TaggedError<WorkflowHookRefusedError>()(
+  "WorkflowHookRefusedError",
+  { hook: Schema.String, reason: Schema.Literals(["signature", "stale"]) },
+) {
+  override get message(): string {
+    return this.reason === "signature"
+      ? `The request to hook ${this.hook} has no valid signature.`
+      : `The request to hook ${this.hook} is too old to start a run.`;
+  }
+}
+
 export { WorkflowQuestion };
 
 export type WorkflowError =
   | WorkflowNotRegisteredError
   | WorkflowRunNotFoundError
   | WorkflowInputError
-  | WorkflowHookBusyError;
+  | WorkflowHookBusyError
+  | WorkflowHookRefusedError;
 
 export class Workflows extends Context.Service<
   Workflows,
@@ -182,6 +195,7 @@ export class Workflows extends Context.Service<
     readonly hooks: Effect.Effect<ReadonlyArray<WorkflowHook>, WorkflowInputError>;
     /**
      * Start the run a request to a hook asks for. Nothing, for a hook or token that is not known.
+     * `body` is the request's own bytes, which its signature covers.
      * `deliveryId` names the delivery when its carrier vouches for one, so its retry is one run.
      * A hook starts a bounded number of new runs a minute and is busy past that.
      */
@@ -189,6 +203,7 @@ export class Workflows extends Context.Service<
       readonly hookId: string;
       readonly token: string;
       readonly request: WebhookRequest;
+      readonly body: Uint8Array;
       readonly deliveryId?: string;
     }) => Effect.Effect<Option.Option<{ readonly runId: string }>, WorkflowError>;
     /** What workflows keep in the store under keys starting with `prefix`, for a person to see. */

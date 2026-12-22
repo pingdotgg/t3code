@@ -118,6 +118,7 @@ export const layer = HttpApiBuilder.group(
               query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
               body: new TextDecoder().decode(body.value),
             },
+            body: body.value,
             ...(relayDeliveryId ? { deliveryId: `relay:${relayDeliveryId}` } : {}),
           })
           .pipe(Effect.result);
@@ -131,6 +132,11 @@ export const layer = HttpApiBuilder.group(
           }
           if (started.failure._tag === "WorkflowHookBusyError") {
             return json(429, { error: "rate_limited" }, "rate_limited", { "retry-after": "60" });
+          }
+          if (started.failure._tag === "WorkflowHookRefusedError") {
+            return started.failure.reason === "signature"
+              ? json(401, { error: "invalid_signature" }, "rejected_signature")
+              : json(410, { error: "delivery_too_old" }, "expired");
           }
           yield* Effect.logWarning("Workflow hook delivery failed", { hookId: params.hookId });
           return json(500, { error: "internal_error" }, "error");

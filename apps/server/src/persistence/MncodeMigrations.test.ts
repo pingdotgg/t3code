@@ -102,6 +102,7 @@ describe("MncodeMigrations", () => {
             "mncode_stretch_budgets_live_delegates_idx",
             "mncode_stretch_budgets_paused_idx",
             "mncode_stretch_budgets_root_created_idx",
+            "mncode_webhook_bodies_accepted_idx",
             "mncode_workflow_mail_expires_idx",
             "mncode_workflow_signals_kept_idx",
             "mncode_workflow_steps_run_status_idx",
@@ -144,6 +145,7 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "WebhookSigning"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -164,6 +166,7 @@ describe("MncodeMigrations", () => {
           [10, "HotQueryIndexes"],
           [11, "ThreadContinuity"],
           [12, "ArchivedMessageSearch"],
+          [13, "WebhookSigning"],
         ],
       );
       const continuityTables = yield* sql<{ readonly name: string }>`

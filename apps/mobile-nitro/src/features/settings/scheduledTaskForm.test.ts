@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { DEFAULT_WEBHOOK_SIGNATURE } from "@t3tools/contracts";
 
 import { DEFAULT_SCHEDULE, scheduleDraftForTask, scheduleFromDraft } from "./scheduledTaskForm.ts";
 
@@ -15,10 +16,12 @@ describe("scheduleDraftForTask", () => {
       coalesceKey: "{{body.id}}",
       coalesceWindowSeconds: 3600,
     };
-    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, dedupe } });
+    const draft = scheduleDraftForTask({
+      schedule: { type: "webhook", signature: DEFAULT_WEBHOOK_SIGNATURE, dedupe },
+    });
     expect(scheduleFromDraft(draft)).toStrictEqual({
       type: "webhook",
-      signature: null,
+      signature: DEFAULT_WEBHOOK_SIGNATURE,
       maxDeliveryAgeMinutes: null,
     });
     expect(
@@ -28,7 +31,12 @@ describe("scheduleDraftForTask", () => {
         coalesceKey: " \t ",
         coalesceWindowSeconds: "",
       }),
-    ).toStrictEqual({ type: "webhook", signature: null, maxDeliveryAgeMinutes: null, dedupe: {} });
+    ).toStrictEqual({
+      type: "webhook",
+      signature: DEFAULT_WEBHOOK_SIGNATURE,
+      maxDeliveryAgeMinutes: null,
+      dedupe: {},
+    });
     expect(
       scheduleFromDraft({
         ...draft,
@@ -63,7 +71,9 @@ describe("scheduleDraftForTask", () => {
       { path: "headers.x-github-event", op: "equals", value: "pull_request" },
       { path: "body.label.name", op: "in", value: ["needs review", "agent:fix"] },
     ] as const;
-    const draft = scheduleDraftForTask({ schedule: { type: "webhook", signature: null, filters } });
+    const draft = scheduleDraftForTask({
+      schedule: { type: "webhook", signature: DEFAULT_WEBHOOK_SIGNATURE, filters },
+    });
     // Untouched rows are left out, so the server keeps whatever is stored now.
     expect(scheduleFromDraft(draft)).not.toHaveProperty("filters");
     expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
@@ -79,7 +89,7 @@ describe("scheduleDraftForTask", () => {
     const draft = scheduleDraftForTask({
       schedule: {
         type: "webhook",
-        signature: null,
+        signature: DEFAULT_WEBHOOK_SIGNATURE,
         filters: [{ path: "body.action.", op: "exists" }],
       },
     });

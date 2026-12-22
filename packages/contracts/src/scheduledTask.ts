@@ -89,6 +89,13 @@ export const ScheduledTaskWebhookSignature = Schema.Struct(
 ).annotate({ description: "HMAC-SHA256 check on the raw body." });
 export type ScheduledTaskWebhookSignature = typeof ScheduledTaskWebhookSignature.Type;
 
+/** How GitHub signs, which most senders with a secret of your choosing copy. */
+export const DEFAULT_WEBHOOK_SIGNATURE: ScheduledTaskWebhookSignature = {
+  header: "x-hub-signature-256",
+  encoding: "hex",
+  prefix: "sha256=",
+};
+
 /** Matches how long the relay holds a request for an offline environment. */
 export const MAX_WEBHOOK_DELIVERY_AGE_MINUTES = 24 * 60;
 
@@ -208,7 +215,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
       }),
     ),
   ).annotate({
-    description: "Omit for URL token only.",
+    description: "Required to enable the task. Omitted: keep stored.",
   }),
   maxDeliveryAgeMinutes: Schema.optional(Schema.NullOr(WebhookMaxDeliveryAgeMinutes)),
   dedupe: Schema.optional(ScheduledTaskWebhookDedupe),

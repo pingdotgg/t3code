@@ -45,6 +45,7 @@ import {
   webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
+  isWebhookSignatureIncomplete,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
   nextLocalHour,
@@ -243,7 +244,6 @@ const EMPTY_DRAFT: DraftState = {
   runtimeMode: "full-access",
   interactionMode: "default",
   gateScript: "",
-  signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
   signatureSecret: "",
   maxDeliveryAgeMinutes: "",
@@ -1825,13 +1825,7 @@ function ScheduledTaskEditorForm({
         reportFailure(error.title, error.description);
       return;
     }
-    if (
-      schedule.type === "webhook" &&
-      schedule.signature &&
-      (!schedule.signature.header ||
-        (!schedule.signature.secret &&
-          !(liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret)))
-    ) {
+    if (isWebhookSignatureIncomplete(schedule, liveTask)) {
       reportFailure(gt`Signing secret is required`, gt`Enter the signature header and secret.`);
       return;
     }
@@ -2382,24 +2376,18 @@ function ScheduledTaskEditorForm({
                     closes. Empty keys run normally.
                   </T>
                 </p>
-                <div className="flex items-center justify-between gap-4">
-                  <div className="min-w-0 space-y-1">
-                    <Label htmlFor="scheduled-task-signature">
-                      <T>Require signature</T>
+                <div className="space-y-2">
+                  <div className="space-y-1">
+                    <Label>
+                      <T>Signature</T>
                     </Label>
                     <p className="text-sm text-muted-foreground">
-                      <T>Reject requests without a valid HMAC-SHA256 signature of the body.</T>
+                      <T>
+                        Runs only requests signed with HMAC-SHA256 of the body. Each body runs once,
+                        so include an ID or a time in it.
+                      </T>
                     </p>
                   </div>
-                  <Switch
-                    id="scheduled-task-signature"
-                    checked={draft.signatureEnabled}
-                    onCheckedChange={(signatureEnabled) =>
-                      setDraft((current) => ({ ...current, signatureEnabled }))
-                    }
-                  />
-                </div>
-                {draft.signatureEnabled ? (
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label={gt`Header`} htmlFor="scheduled-task-signature-header">
                       <Input
@@ -2465,7 +2453,7 @@ function ScheduledTaskEditorForm({
                       />
                     </Field>
                   </div>
-                ) : null}
+                </div>
               </div>
             ) : draft.scheduleMode === "once" ? (
               <div className="flex items-center gap-2">

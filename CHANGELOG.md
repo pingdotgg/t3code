@@ -7,6 +7,10 @@ All notable changes to **mncode** are documented in this file.
 - **Control Plane:** pending decisions come first in a simpler page split into Inbox, Audit log, Usage, Agents and Memory. Each tab loads its data when you first open it.
 - **Delegation budget:** your own message now starts a fresh budget, including a message you send into a running turn. Messages from agents, schedules, automations and MCP apps do not.
 - **Approvals and memory:** approvals and notes report what actually happened, an expired approval leaves the inbox, and a note is saved even when its mirror file cannot be written.
+- **Webhooks need a signature (breaking):** a webhook task now needs a signing secret before it can be turned on, and tasks without one refuse requests until you add it. Workflow hooks get a secret too: run `mn workflow hooks` and set it on the sender. Each signed body runs once, so put an ID or a time in the body if two events could look the same. If a run could not start, the sender can retry for 24 hours.
+- **Webhook signatures on phones:** you can set the signature and secret in the mobile apps, and pausing a bot's webhook routine on a phone no longer removes its signature.
+- **Security contact:** report problems privately through this repository's advisory form. A new runbook covers a lost device or a leaked credential.
+- **Delegated work:** a finished subagent no longer shows its notification twice in the chat.
 - **Bots:** a slow bot lookup no longer hides a newer link, and the bot list shows that it is loading instead of claiming there are no bots (web and mobile).
 - **Pages stay still while they load:** the worst layout shift across 49 pages at phone and desktop widths went from 0.317 to 0.025 on a slow, uncached connection. Settings, Welcome, Continuity, Bots and Projects wait for the data they depend on instead of drawing a guess first.
 - **Faster first visit:** 11% fewer bytes (2.51 MB to 2.23 MB), from Brotli files made at build time and dialogs that load when opened.
