@@ -28,8 +28,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -1789,10 +1791,11 @@ const waitForTunnelForward = Effect.fn("ssh/tunnel.waitForTunnelForward")(functi
   );
 });
 
-// `ssh -v` logs this once the host accepts a key, then nothing until the key has signed.
-const HARDWARE_KEY_ACCEPTED = /^debug1: Server accepts key: .* (?:ED25519|ECDSA)-SK/u;
+// `ssh -v` logs these when waiting for a hardware key, then logs confirmation, failure, or auth progress.
+const HARDWARE_KEY_WAITING =
+  /^(?:debug1: Server accepts key: .* (?:ED25519|ECDSA)-SK|Confirm user presence for key )/u;
 const SSH_AUTH_PROGRESS =
-  /^(?:debug1: (?:Server accepts key|Offering public key|Authentications that can continue)|Authenticated to )/u;
+  /^(?:debug1: (?:Server accepts key|Offering public key|Authentications that can continue|Trying private key|Next authentication method)|Confirm user presence for key |User presence confirmed|sign_and_send_pubkey: signing failed|Authenticated to )/u;
 const SSH_VERBOSE_LINE =
   /^(?:debug1: |OpenSSH_|Authenticated to |Transferred: |Bytes per second: )/u;
 
@@ -1807,8 +1810,11 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly authOptions: SshAuth.SshAuthOptions;
   /** Forward through this live ControlMaster instead of signing in again. */
   readonly controlPath: string | null;
-  /** Receives whether a direct login is waiting for a hardware key to sign, as that changes. */
-  readonly hardwareKeyWaits?: Queue.Enqueue<boolean>;
+  /** Tracks whether a direct login is waiting for a hardware key to sign, as that changes. */
+  readonly hardwareKeyWaits?: {
+    readonly waiting: Ref.Ref<boolean>;
+    readonly changes: Queue.Enqueue<boolean>;
+  };
   readonly remoteServerKind: "external" | "managed" | null;
   readonly scope: Scope.Closeable;
 }): Effect.fn.Return<
@@ -1976,9 +1982,13 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
       if (!SSH_VERBOSE_LINE.test(line)) {
         stderrTail = `${stderrTail}${line}\n`.slice(-TUNNEL_STDERR_TAIL_CHARS);
       }
-      return input.hardwareKeyWaits !== undefined && SSH_AUTH_PROGRESS.test(line)
-        ? Queue.offer(input.hardwareKeyWaits, HARDWARE_KEY_ACCEPTED.test(line))
-        : Effect.void;
+      if (input.hardwareKeyWaits === undefined || !SSH_AUTH_PROGRESS.test(line)) {
+        return Effect.void;
+      }
+      const waiting = HARDWARE_KEY_WAITING.test(line);
+      return Ref.set(input.hardwareKeyWaits.waiting, waiting).pipe(
+        Effect.andThen(Queue.offer(input.hardwareKeyWaits.changes, waiting)),
+      );
     }),
     // Diagnostics are best-effort: a failed read must not hide the real exit.
     Effect.ignore,
@@ -2331,7 +2341,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const startTunnelAttempt = Effect.fn("ssh/tunnel.ensureTunnelEntry.create.attempt")(function* (
       controlPath: string | null,
       authOptions: SshAuth.SshAuthOptions,
-      hardwareKeyWaits?: Queue.Enqueue<boolean>,
+      hardwareKeyWaits?: {
+        readonly waiting: Ref.Ref<boolean>;
+        readonly changes: Queue.Enqueue<boolean>;
+      },
     ) {
       const attemptScope = yield* Scope.make("sequential");
       return yield* startSshTunnel({
@@ -2351,19 +2364,32 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     });
     const net = yield* NetService.NetService;
     // Completes only when a hardware key holds up the direct login and a live master can replace it.
-    const liveMasterAfterStall = Effect.fnUntraced(function* (
-      hardwareKeyWaits: Queue.Dequeue<boolean>,
-    ) {
-      yield* Stream.fromQueue(hardwareKeyWaits).pipe(
+    const liveMasterAfterStall = Effect.fnUntraced(function* (hardwareKeyWaits: {
+      readonly waiting: Ref.Ref<boolean>;
+      readonly changes: Queue.Dequeue<boolean>;
+    }) {
+      return yield* Stream.fromQueue(hardwareKeyWaits.changes).pipe(
         Stream.debounce(Duration.millis(SSH_TUNNEL_HARDWARE_KEY_WAIT_MS)),
         Stream.filter((waiting) => waiting),
+        Stream.mapEffect(() =>
+          Effect.gen(function* () {
+            const controlPath = yield* findLiveControlPath(input.resolvedTarget);
+            if (
+              controlPath === null ||
+              (yield* net.hasListenerOnHost(localPort, "127.0.0.1")) ||
+              !(yield* Ref.get(hardwareKeyWaits.waiting))
+            ) {
+              return null;
+            }
+            return { controlPath };
+          }),
+        ),
+        Stream.filter((found): found is { readonly controlPath: string } => found !== null),
         Stream.runHead,
+        Effect.flatMap((found) =>
+          Option.isSome(found) ? Effect.succeed(found.value) : Effect.never,
+        ),
       );
-      const controlPath = yield* findLiveControlPath(input.resolvedTarget);
-      if (controlPath === null || (yield* net.hasListenerOnHost(localPort, "127.0.0.1"))) {
-        return yield* Effect.never;
-      }
-      return { controlPath };
     });
     const tunnelEntry = yield* runWithSshAuth({
       key: input.key,
@@ -2372,7 +2398,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       // exiting and dies with it. But a fresh login can fail on a second factor or stall on a
       // hardware key that the signed-in master has already answered. A slow connection is no stall.
       operation: (authOptions) =>
-        Queue.unbounded<boolean>().pipe(
+        Effect.all({
+          waiting: Ref.make(false),
+          changes: Queue.unbounded<boolean>(),
+        }).pipe(
           Effect.flatMap((hardwareKeyWaits) =>
             Effect.raceFirst(
               startTunnelAttempt(null, authOptions, hardwareKeyWaits),

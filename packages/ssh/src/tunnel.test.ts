@@ -1082,6 +1082,149 @@ describe("ssh tunnel scripts", () => {
         }).pipe(Effect.provide(layer), Effect.scoped);
       }),
   );
+
+  const expectDirectKeptWithLiveMaster = (options: {
+    readonly initialStderr: string;
+    readonly nextStderr: string;
+    readonly checkExitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
+    readonly drive: (controls: {
+      readonly hardwareKeyAsked: Deferred.Deferred<void>;
+      readonly sendNextStderr: Deferred.Deferred<void>;
+      readonly nextStderrSeen: Deferred.Deferred<void>;
+      readonly markDirectReady: () => void;
+    }) => Effect.Effect<void>;
+  }) =>
+    Effect.gen(function* () {
+      const encoder = new TextEncoder();
+      const hardwareKeyAsked = yield* Deferred.make<void>();
+      const sendNextStderr = yield* Deferred.make<void>();
+      const nextStderrSeen = yield* Deferred.make<void>();
+      const events: Array<string> = [];
+      let directReady = false;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
+          }
+          if (args.includes("check")) {
+            return options.checkExitCode === undefined
+              ? makeSuccessfulProcess("")
+              : { ...makeSuccessfulProcess(""), exitCode: options.checkExitCode };
+          }
+          if (args.includes("cancel")) {
+            events.push("cancel");
+            return makeSuccessfulProcess("");
+          }
+          if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          if (!args.includes("ControlPath=none")) {
+            events.push("mux");
+            return makeRunningProcess(() => undefined);
+          }
+          events.push("direct");
+          return {
+            ...makeRunningProcess(() => undefined),
+            stderr: Stream.make(encoder.encode(options.initialStderr)).pipe(
+              Stream.concat(
+                Stream.fromEffect(
+                  Deferred.succeed(hardwareKeyAsked, undefined).pipe(
+                    Effect.andThen(Deferred.await(sendNextStderr)),
+                    Effect.as(encoder.encode(options.nextStderr)),
+                  ),
+                ),
+              ),
+              Stream.concat(
+                Stream.fromEffect(
+                  Deferred.succeed(nextStderrSeen, undefined).pipe(Effect.andThen(Effect.never)),
+                ),
+              ),
+            ),
+          };
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            hasListenerOnHost: () => Effect.sync(() => events.at(-1) === "mux" || directReady),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensure = yield* Effect.forkChild(manager.ensureEnvironment(target));
+        yield* options.drive({
+          hardwareKeyAsked,
+          sendNextStderr,
+          nextStderrSeen,
+          markDirectReady: () => {
+            directReady = true;
+          },
+        });
+        yield* Fiber.join(ensure);
+        assert.deepEqual(events, ["direct"]);
+        yield* manager.disconnectEnvironment(target);
+        assert.deepEqual(events, ["direct"]);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    });
+
+  it.effect(
+    "keeps the direct tunnel when hardware-key presence is confirmed before the stall timeout",
+    () =>
+      expectDirectKeptWithLiveMaster({
+        initialStderr:
+          "debug1: Server accepts key: id ED25519-SK SHA256:x authenticator agent\r\nConfirm user presence for key ED25519-SK SHA256:x\r\n",
+        nextStderr: "User presence confirmed\r\n",
+        drive: ({ hardwareKeyAsked, sendNextStderr, nextStderrSeen, markDirectReady }) =>
+          Effect.gen(function* () {
+            yield* Deferred.await(hardwareKeyAsked);
+            yield* TestClock.adjust(Duration.seconds(2));
+            yield* Deferred.succeed(sendNextStderr, undefined);
+            yield* Deferred.await(nextStderrSeen);
+            yield* TestClock.adjust(Duration.seconds(6));
+            markDirectReady();
+            yield* TestClock.adjust(Duration.millis(100));
+          }),
+      }),
+  );
+
+  it.effect(
+    "keeps the direct tunnel when auth progresses while the ControlMaster probe is running",
+    () =>
+      Effect.gen(function* () {
+        const checkStarted = yield* Deferred.make<void>();
+        const finishCheck = yield* Deferred.make<void>();
+        yield* expectDirectKeptWithLiveMaster({
+          initialStderr:
+            "debug1: Server accepts key: id ED25519-SK SHA256:x authenticator agent\r\n",
+          nextStderr: "debug1: Server accepts key: id ED25519 SHA256:y\r\n",
+          checkExitCode: Deferred.succeed(checkStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishCheck)),
+            Effect.as(ChildProcessSpawner.ExitCode(0)),
+          ),
+          drive: ({ hardwareKeyAsked, sendNextStderr, nextStderrSeen, markDirectReady }) =>
+            Effect.gen(function* () {
+              yield* Deferred.await(hardwareKeyAsked);
+              yield* TestClock.adjust(Duration.seconds(5));
+              yield* Deferred.await(checkStarted);
+              yield* Deferred.succeed(sendNextStderr, undefined);
+              yield* Deferred.await(nextStderrSeen);
+              yield* Deferred.succeed(finishCheck, undefined);
+              yield* TestClock.adjust(Duration.millis(100));
+              markDirectReady();
+              yield* TestClock.adjust(Duration.millis(100));
+            }),
+        });
+      }),
+  );
 });
 
 // On Linux kill -0 accepts a thread ID and kill <tid> signals its whole process,
