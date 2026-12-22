@@ -150,8 +150,7 @@ export function installHttp1FetchDispatcher(
   undici.setGlobalDispatcher(
     makeHttp1Dispatcher(
       undici,
-      { connect: { lookup } },
-      usesEnvProxy ? { proxyTls: { lookup } } : undefined,
+      usesEnvProxy ? { connect: { lookup }, proxyTls: { lookup } } : { connect: { lookup } },
     ),
   );
 }
