@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import {
+  agentActivityExpiresAt,
   isExpiredAgentActivityState,
   isTerminalPhase,
   MAX_ACTIVITY_ROWS,
@@ -254,19 +255,24 @@ function currentAggregateForJob(input: {
     isTerminalPhase(row) || isAttentionPhase(row.phase);
   // An unshown row that can alert, and that the device has not shown in that phase, may be a
   // transition from a slower clock; its own queued job carries the alert, and showing it here
-  // first would make that job look unchanged.
+  // first would make that job look unchanged. Dropped before the row limit so they free their slots.
   const currentCard =
     current === null
       ? null
-      : sanitizeAgentActivityAggregateState({
+      : {
           ...current,
-          activities: current.activities.filter(
-            (row) =>
-              shownKeys.has(rowKey(row)) ||
-              deliveredPhases.get(rowKey(row)) === row.phase ||
-              !canAlert(row),
-          ),
-        });
+          activities:
+            makeAggregateState({
+              activeStates: input.currentStates.filter(
+                (state) =>
+                  shownKeys.has(rowKey(state)) ||
+                  deliveredPhases.get(rowKey(state)) === state.phase ||
+                  !canAlert(state),
+              ),
+              terminalState: null,
+              nowMs,
+            })?.activities ?? [],
+        };
   // The sent card becomes the alert baseline, so it keeps the rows this job alerts for;
   // otherwise another queued job for the same transition would alert again.
   const alertRows = job.activities.filter((row) => canAlert(row) && liveKeys.has(rowKey(row)));
@@ -804,6 +810,29 @@ const make = Effect.gen(function* () {
     }
     deliveryTarget = currentTarget;
     const previousAggregate = parseAggregate(currentTarget.last_aggregate_json);
+    if (alert) {
+      const preferences = parsePreferences(currentTarget.preferences_json);
+      if (!preferences?.notificationsEnabled || !queuedAggregate) {
+        alert = null;
+      } else {
+        // Decided before the card: a superseded job is only sent for an alert that is still due.
+        const nextAggregate = {
+          ...queuedAggregate,
+          activities: queuedAggregate.activities.filter(
+            (row) => now.epochMilliseconds <= agentActivityExpiresAt(row),
+          ),
+        };
+        alert =
+          alertForAttentionTransition({ previousAggregate, nextAggregate, preferences }) ??
+          alertForNewlyTerminal({
+            previousAggregate,
+            nextAggregate,
+            preferences,
+            nowMs: now.epochMilliseconds,
+            includeUnobserved: true,
+          });
+      }
+    }
     if (queuedAggregate !== null) {
       aggregate = yield* resolveCurrentAggregate({
         userId: input.target.user_id,
@@ -818,25 +847,6 @@ const make = Effect.gen(function* () {
         });
         return staleJobResult({ deviceId: input.target.device_id, kind: input.kind });
       }
-    }
-    if (alert) {
-      const preferences = parsePreferences(currentTarget.preferences_json);
-      alert =
-        // The queued rows were just validated; the sent card may no longer show them.
-        !preferences?.notificationsEnabled || !aggregate || !queuedAggregate
-          ? null
-          : (alertForAttentionTransition({
-              previousAggregate,
-              nextAggregate: queuedAggregate,
-              preferences,
-            }) ??
-            alertForNewlyTerminal({
-              previousAggregate,
-              nextAggregate: queuedAggregate,
-              preferences,
-              nowMs: now.epochMilliseconds,
-              includeUnobserved: true,
-            }));
     }
     // A contentless end must not retire a card that newer work now owns. An
     // end for a device that turned Live Activities off still goes out.
