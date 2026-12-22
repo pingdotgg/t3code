@@ -5,9 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
-import * as FilesApiFixtures from "../../services/FilesApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import * as T3Rpc from "../../services/T3Rpc.ts";
-import * as T3RpcFixtures from "../../services/T3Rpc.test-fixtures.ts";
 import { finishClone, withDecodedBom } from "./AddProjectToMachineDialog.ts";
 
 it("a copied file keeps the UTF-8 byte-order mark its read decoded away", () => {
@@ -49,7 +48,7 @@ it.effect("retrying a failed clone waits for the new clone, as apps/web (#51655)
     const rpc = Layer.effect(
       T3Rpc.T3Rpc,
       Effect.map(T3Rpc.T3Rpc, (service) => ({ ...service, follow: (run) => run(client) })),
-    ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
+    ).pipe(Layer.provideMerge(makePlayApp()));
     const finish = (earlierStart: string | undefined, stopOnFailure: boolean) =>
       finishClone({
         projectId,
@@ -58,7 +57,7 @@ it.effect("retrying a failed clone waits for the new clone, as apps/web (#51655)
         reads: [],
         earlierStart,
         stopOnFailure,
-      }).pipe(Effect.provide([rpc, FilesApiFixtures.layerMemory]));
+      }).pipe(Effect.provide(rpc));
 
     assert.deepStrictEqual(yield* finish(earlier.startedAt, true), {
       _tag: "Copied",

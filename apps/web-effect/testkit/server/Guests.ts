@@ -91,7 +91,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
     withSession(url, () => new Response(null, { status: 204 })),
   );
   // The share's view and the thread's snapshot open the stream, as the server's do.
-  ctx.route(`${GUEST_ROUTE_PREFIX}/stream`, ({ url }) =>
+  const streams = ctx.route(`${GUEST_ROUTE_PREFIX}/stream`, ({ url }) =>
     withSession(url, (shareId) => {
       const projection = sharedThread(shareId)!;
       const view = guestShareView(
@@ -109,7 +109,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
       });
     }),
   );
-  ctx.route(GUEST_HISTORY_ROUTE, ({ url }) =>
+  const histories = ctx.route(GUEST_HISTORY_ROUTE, ({ url }) =>
     withSession(url, (shareId) =>
       threads.historyPage(sharedThread(shareId)!.thread.id, url.searchParams.get("cursor") ?? ""),
     ),
@@ -158,7 +158,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
     }),
   );
 
-  return { redeems, created };
+  return { redeems, created, streams, histories };
 };
 
 export type FakeGuests = ReturnType<typeof install>;

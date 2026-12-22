@@ -1,13 +1,14 @@
 import type { WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import { ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { FilesApi, layer } from "./FilesApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
-import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 
 const snapshot = (overrides: Record<string, unknown>) => ({
   threadId: "thread-1",
@@ -55,8 +56,11 @@ it.effect("a re-attach resumes after the last output drawn and appends what it m
         follow: <A, E>(run: (client: WsRpcProtocolClient) => Stream.Stream<A, E>) =>
           Stream.concat(run(client), run(client)),
       })),
-    ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
-    const files = yield* FilesApi.pipe(Effect.provide(layer.pipe(Layer.provide(rpc))));
+    ).pipe(Layer.provide(makePlayApp()));
+    const files = Context.get(
+      yield* Layer.build(Layer.fresh(layer).pipe(Layer.provide(rpc))),
+      FilesApi,
+    );
 
     const events = yield* Stream.runCollect(
       files.terminalAttach({
@@ -75,7 +79,7 @@ it.effect("a re-attach resumes after the last output drawn and appends what it m
       ["Reset", "Output", "Output"],
     );
     assert.deepInclude(events[2], { data: "a.ts\r\n" });
-  }),
+  }).pipe(Effect.scoped),
 );
 
 it.effect("a file URL is the environment's, as apps/web's resolveAssetUrl", () =>
@@ -93,8 +97,11 @@ it.effect("a file URL is the environment's, as apps/web's resolveAssetUrl", () =
         resolveUrl: (relativeUrl: string) =>
           Effect.succeed(new URL(relativeUrl, "https://build-box.example").href),
       })),
-    ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable));
-    const files = yield* FilesApi.pipe(Effect.provide(layer.pipe(Layer.provide(rpc))));
+    ).pipe(Layer.provide(makePlayApp()));
+    const files = Context.get(
+      yield* Layer.build(Layer.fresh(layer).pipe(Layer.provide(rpc))),
+      FilesApi,
+    );
 
     const url = yield* files.createFileUrl({
       threadId: ThreadId.make("thread-1"),
@@ -103,5 +110,5 @@ it.effect("a file URL is the environment's, as apps/web's resolveAssetUrl", () =
     });
 
     assert.strictEqual(url, "https://build-box.example/api/assets/signed/big.rtf");
-  }),
+  }).pipe(Effect.scoped),
 );

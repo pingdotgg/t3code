@@ -50,7 +50,9 @@ export const install = (ctx: ServerContext, options: ConnectionsOptions = {}) =>
     linked = linked.filter((link) => link.environmentId !== environmentId);
     return { removed };
   });
-  return { peerLinkNameReads, terminalCloses, links };
+  // A linked machine's threads followed through this one, held open with nothing to report.
+  const linkedThreadFollows = subscription(ctx.host, WS_METHODS.peerLinksSubscribeThread);
+  return { peerLinkNameReads, terminalCloses, links, linkedThreadFollows };
 };
 
 export type FakeConnections = ReturnType<typeof install>;
