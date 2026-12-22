@@ -31,10 +31,10 @@ import {
   LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
   type CachedDatabase,
   antigravityCacheBase,
-  antigravityDatabaseMtime,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  isNewerAntigravityDatabase,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -134,10 +134,7 @@ const make = Effect.gen(function* () {
         );
         for (const [canonical, entry] of databases) {
           const existing = cache.databases.get(canonical) ?? removedBySidecar?.get(canonical);
-          if (
-            existing === undefined ||
-            antigravityDatabaseMtime(entry) > antigravityDatabaseMtime(existing)
-          ) {
+          if (existing === undefined || isNewerAntigravityDatabase(entry, existing)) {
             cache.databases.set(canonical, entry);
             cache.dirty = true;
           }
@@ -156,7 +153,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     yield* Effect.gen(function* () {
-      const changes = base?.changes(cache.databases, legacyState !== undefined);
+      const changes = base?.changes(cache.databases, legacyState === "migrating");
       if (changes !== undefined) {
         yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
       } else {

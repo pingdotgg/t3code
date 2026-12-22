@@ -610,7 +610,7 @@ export function antigravityCacheBase(id: string, databases: Databases) {
     total += weight;
   }
   return {
-    changes(current: Databases, legacyPresent: boolean) {
+    changes(current: Databases, migrating: boolean) {
       const changed = new Map<string, CachedDatabase>();
       const removed: string[] = [];
       let rows = 0;
@@ -624,9 +624,9 @@ export function antigravityCacheBase(id: string, databases: Databases) {
         removed.push(canonical);
         rows += weight;
       }
-      // Keep removals replayable as long as v1 can be read again.
+      // Keep removals replayable if migration stops before deleting v1.
       if (
-        !(legacyPresent && removed.length > 0) &&
+        !(migrating && removed.length > 0) &&
         (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
       )
         return undefined;
@@ -993,12 +993,28 @@ interface StattedDb extends DiscoveredDb {
   readonly mtimeMs: number;
 }
 
-export function antigravityDatabaseMtime({ fingerprint }: CachedDatabase): number {
+function fingerprintPart(part: string) {
+  const [size, mtime, ctime] = part.split(":");
+  return { size: Number(size), mtime: Number(mtime), ctime: Number(ctime) };
+}
+
+function compareParts(
+  a: ReturnType<typeof fingerprintPart>,
+  b: ReturnType<typeof fingerprintPart>,
+) {
+  return a.mtime - b.mtime || a.ctime - b.ctime || a.size - b.size;
+}
+
+function newestPart({ fingerprint }: CachedDatabase) {
   const [main, wal] = fingerprint.split("/");
-  return Math.max(
-    Number(main?.split(":")[1]),
-    wal === "-" ? -Infinity : Number(wal?.split(":")[1]),
-  );
+  const database = fingerprintPart(main!);
+  if (wal === "-") return database;
+  const journal = fingerprintPart(wal!);
+  return compareParts(journal, database) > 0 ? journal : database;
+}
+
+export function isNewerAntigravityDatabase(candidate: CachedDatabase, existing: CachedDatabase) {
+  return compareParts(newestPart(candidate), newestPart(existing)) > 0;
 }
 
 async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<readonly StattedDb[]> {

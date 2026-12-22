@@ -21,6 +21,7 @@ import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+  antigravityCacheBase,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
   makeAntigravityUsageCache,
@@ -811,6 +812,43 @@ const persistenceFixture = Effect.gen(function* () {
   return { fs, dir, base, changes: `${base}.changes`, legacy, file, addStep, restart, initial };
 });
 
+it("compacts at a quarter of either candidate weight or database count", () => {
+  const row = [1000, 0, 0, 10, 0, 0, 0, 0, null, 246, 0, 2, []];
+  const large = { f: "10:20:20/-", m: [], c: [row, row] };
+  const small = { f: "10:20:20/-", n: true };
+  const { databases } = decodeAntigravityUsageCache({
+    version: 3,
+    strings: [""],
+    databases: { a: large, b: large, c: small, d: small, e: small, f: small, g: small, h: small },
+  });
+  const base = antigravityCacheBase("base", databases);
+  const changes = (...keys: string[]) => {
+    const current = new Map(databases);
+    for (const key of keys) current.set(key, { ...databases.get(key)!, fingerprint: "10:30:30/-" });
+    return base.changes(current, false);
+  };
+  assert.isDefined(changes("c"));
+  assert.isUndefined(changes("a"));
+  assert.isUndefined(changes("c", "d"));
+});
+
+it.effect("compacts expired entries even when the legacy file stays damaged", () =>
+  Effect.gen(function* () {
+    const { fs, dir, base, changes, legacy, file } = yield* persistenceFixture;
+    yield* fs.writeFileString(legacy, "{");
+    yield* Effect.gen(function* () {
+      yield* scanUsage(dir, 1001, false, "partial");
+      assert.isTrue(yield* fs.exists(changes));
+      yield* scanUsage(dir, 1003, false, "partial");
+    }).pipe(Effect.provide(AntigravityUsage.layer));
+    assert.isFalse(yield* fs.exists(changes));
+    const { databases } = decodeAntigravityUsageCache(JSON.parse(yield* fs.readFileString(base)));
+    assert.strictEqual(databases.size, 9);
+    assert.isFalse(databases.has(file("saved-0")));
+    assert.strictEqual(yield* fs.readFileString(legacy), "{");
+  }).pipe(Effect.provide(hostLayer)),
+);
+
 it.effect("migrates v3 history, persists cumulative updates and expirations, then compacts", () =>
   Effect.gen(function* () {
     const { fs, dir, base, changes, legacy, file, addStep, restart, initial } =
@@ -941,6 +979,29 @@ it.effect("keeps newer WAL history saved during a downgrade after a removal", ()
       merged.map((record) => record.dedupeKey),
       "antigravity:11:after-removal",
     );
+    assert.isFalse(yield* fs.exists(legacy));
+    assert.deepStrictEqual(yield* restart(), merged);
+  }).pipe(Effect.provide(hostLayer)),
+);
+
+it.effect("keeps downgrade updates with equal mtimes and a newer ctime or larger size", () =>
+  Effect.gen(function* () {
+    const { fs, base, legacy, file, restart } = yield* persistenceFixture;
+    const { version, strings, databases } = JSON.parse(yield* fs.readFileString(base));
+    databases[file("saved-0")].f = "10:20:20/5:20:21";
+    databases[file("saved-1")].f = "11:20:20/-";
+    databases[file("saved-2")].f = "10:20:20/12:19:22";
+    databases[file("saved-0")].c[0][3] = 50;
+    databases[file("saved-1")].c[0][3] = 60;
+    databases[file("saved-2")].c[0][3] = 70;
+    yield* fs.writeFileString(legacy, JSON.stringify({ version, strings, databases }));
+
+    const merged = yield* restart();
+    const tokens = (id: string) =>
+      merged.find((r) => r.sessionId === id)?.totals.uncachedInputTokens;
+    assert.strictEqual(tokens("saved-0"), 50);
+    assert.strictEqual(tokens("saved-1"), 60);
+    assert.strictEqual(tokens("saved-2"), 10);
     assert.isFalse(yield* fs.exists(legacy));
     assert.deepStrictEqual(yield* restart(), merged);
   }).pipe(Effect.provide(hostLayer)),
