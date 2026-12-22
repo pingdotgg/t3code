@@ -323,6 +323,8 @@ interface XmlNode {
   odfSpanHidden?: boolean;
   odfScript?: OdfScript;
   odfSymbol?: boolean;
+  /** A list item's ☐, ☑ or ☒ until its first paragraph takes it. */
+  odfTaskBullet?: string | undefined;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
   odfControl?: boolean;
@@ -1512,19 +1514,23 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
-      // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
-      const bullet = node.attrs["bullet-char"];
-      if (extension === ".odt" && bullet && /^[☐☑☒]$/u.test(bullet))
-        odfTextStyles.taskBullets.set(`${parent.attrs.name}\n${node.attrs.level}`, bullet);
-      if (
-        node.name === "p" &&
-        parent.name === "list-item" &&
-        parent.children.find((child) => typeof child !== "string" && child.name === "p") === node
-      ) {
-        const lists = stack.filter((ancestor) => ancestor.name === "list");
-        const style = lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
-        const task = odfTextStyles.taskBullets.get(`${style}\n${lists.length}`);
-        if (task) node.children.push(`${task} `);
+      if (extension === ".odt" && node.name.startsWith("list-level-style-")) {
+        // Writer keeps a Word task list's ☐ or ☒ in the list style's bullet, outside the item text.
+        const key = `${parent.attrs.name}\n${node.attrs.level}`;
+        const bullet = node.attrs["bullet-char"];
+        if (bullet && /^[☐☑☒]$/u.test(bullet)) odfTextStyles.taskBullets.set(key, bullet);
+        // An automatic style in content.xml replaces one of the same name in styles.xml.
+        else odfTextStyles.taskBullets.delete(key);
+      }
+      if (node.name === "list-item" && odfTextStyles.taskBullets.size > 0) {
+        // List levels restart in text boxes, table cells and notes.
+        const start = stack.findLastIndex(({ name }) => !/^list(?:-item|-header)?$/.test(name)) + 1;
+        const lists = stack.slice(start).filter(({ name }) => name === "list");
+        const style =
+          node.attrs["style-override"] ??
+          lists.findLast((list) => list.attrs["style-name"])?.attrs["style-name"];
+        const bullet = odfTextStyles.taskBullets.get(`${style}\n${lists.length}`);
+        if (bullet) node.odfTaskBullet = bullet;
       }
     }
     if (
@@ -1865,7 +1871,12 @@ function xml(
       const namespace = namespaceOf(tag.name, [...stack, node]);
       node.odfSlideNameField = namespace === ODF_TEXT_NS || namespace === ODF_LOEXT_NS;
     }
-    if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
+    let taskBullet: string | undefined;
+    if (odf && (node.name === "p" || node.name === "h")) {
+      collapseOdfWhitespace(node);
+      taskBullet = parent.odfTaskBullet;
+      if (taskBullet) parent.odfTaskBullet = undefined;
+    }
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.officeHiddenContent = true;
     const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
@@ -1932,6 +1943,7 @@ function xml(
       }
       return;
     }
+    if (taskBullet && hasVisibleText(node)) node.children.unshift(`${taskBullet} `);
     // Legacy form fields keep their shown value only in ffData. Word also caches a drop-down's choice
     // as result text, which then replaces the added one; a space typed after a check box replaces the
     // mark's own. A run can hold a whole field, so its parts are read in order.
