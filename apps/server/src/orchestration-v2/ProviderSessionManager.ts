@@ -15,7 +15,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
-  type OrchestrationV2Subagent,
+  OrchestrationV2Subagent,
   ProviderInstanceId,
   ProviderSessionId,
   type RunId,
@@ -132,6 +132,10 @@ const WORKING_RUN_STATUSES: ReadonlySet<string> = new Set([
   "running",
   "waiting",
 ]);
+
+const ACTIVE_SUBAGENT_STATUSES = OrchestrationV2Subagent.fields.status.literals.filter(
+  isOrchestrationV2WorkActive,
+);
 
 /** Matches planDelegatedCompletionDelivery: true while a delegated task's result still wakes the thread. */
 export const delegatedTaskWillWake = (records: {
@@ -791,12 +795,23 @@ export const layerWithOptions = (
                 yield* mcpSessions.set({
                   ...credential.config,
                   subagent,
-                  hasPendingWake: projectionStore
-                    .getThreadRecords(threadId, ["runs", "subagents"])
-                    .pipe(
-                      Effect.map(delegatedTaskWillWake),
-                      Effect.orElseSucceed(() => false),
-                    ),
+                  hasPendingWake: Effect.gen(function* () {
+                    const { subagents } = yield* projectionStore.getThreadRecords(
+                      threadId,
+                      ["subagents"],
+                      { subagentStatuses: ACTIVE_SUBAGENT_STATUSES },
+                    );
+                    const runIds = subagents.flatMap((task) =>
+                      task.origin === "app_owned" && task.runId !== null ? [task.runId] : [],
+                    );
+                    if (runIds.length === 0) return false;
+                    const { thread, runs } = yield* projectionStore.getThreadRecords(
+                      threadId,
+                      ["runs"],
+                      { runIds },
+                    );
+                    return delegatedTaskWillWake({ thread, runs, subagents });
+                  }).pipe(Effect.orElseSucceed(() => false)),
                 });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };

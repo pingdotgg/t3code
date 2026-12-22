@@ -5,6 +5,7 @@ import {
   CommandId,
   NodeId,
   ProjectId,
+  MessageId,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
@@ -86,6 +87,9 @@ function restartEffect(
   };
 }
 
+type ThreadRecordsReader =
+  ThreadManagementService.ThreadManagementService["Service"]["getThreadRecords"];
+
 function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
   readonly failFirstStart?: Ref.Ref<boolean>;
@@ -93,6 +97,7 @@ function layerExecutorFor(input: {
   readonly continueAfterRestart?: boolean;
   readonly interrupt?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["interrupt"];
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
   readonly respond?: RuntimeRequestService.RuntimeRequestServiceV2["Service"]["respond"];
 }) {
   const record = (event: string) => Ref.update(input.events, (events) => [...events, event]);
@@ -101,7 +106,7 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
-        steer: () => Effect.void,
+        steer: input.steer ?? (() => Effect.void),
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
@@ -408,6 +413,53 @@ it.effect("requeues a claim when a pre-execution worker check fails", () =>
     assert.equal(retry.workerId, workerId);
     assert.equal(retry.delayMs, 0);
     assert.include(retry.error, "simulated cancellation-state read failure");
+  }),
+);
+
+it.effect.each([
+  { name: "accepted", outcome: Effect.void },
+  {
+    name: "declined because the turn ended",
+    outcome: Effect.fail(
+      new ProviderTurnControlService.ProviderTurnControlError({
+        threadId,
+        operation: "steer",
+        providerTurnId,
+        turnCompleted: true,
+      }),
+    ),
+  },
+])("a steer $name never reads every run of the thread", ({ outcome }) =>
+  Effect.gen(function* () {
+    const reads: Array<Parameters<ThreadRecordsReader>> = [];
+    const layer = layerExecutorFor({
+      events: yield* Ref.make<ReadonlyArray<string>>([]),
+      steer: () => outcome,
+      threads: {
+        getThreadRecords: (...read) => {
+          reads.push(read);
+          return Effect.die("the read itself is enough");
+        },
+      },
+    });
+    yield* Effect.gen(function* () {
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
+      yield* Effect.exit(
+        executor.execute({
+          ...restartEffect(yield* DateTime.now, { type: "detach" }),
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: oldSessionId,
+            providerThreadId,
+            providerTurnId,
+            messageId: MessageId.make("message:steer"),
+          },
+        }),
+      );
+    }).pipe(Effect.provide(layer));
+    assert.lengthOf(reads, 1);
+    const [, fields, filter] = reads[0]!;
+    assert.isTrue(!fields.includes("runs") || filter?.runForMessageId !== undefined);
   }),
 );
 
