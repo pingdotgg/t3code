@@ -34,7 +34,12 @@ import {
   voiceGrantAtom,
   hasEnvironmentVoiceCapture,
 } from "../voice-input/voiceDestination";
-import { EnvironmentVoiceStatus, LocalModelChoice, VoiceStatusRow } from "./VoiceModelSection";
+import {
+  EnvironmentVoiceStatus,
+  LocalModelChoice,
+  ModelMemorySection,
+  VoiceStatusRow,
+} from "./VoiceModelSection";
 import { CloudVoiceChoice, CloudVoiceSheet } from "./CloudVoiceSection";
 import type { VoiceGrant } from "../voice-input/voiceGrantStorage";
 import {
@@ -211,6 +216,7 @@ function EnvironmentMethodSections({
           onSelect={() => saveDestination(id, t)}
         />
       </SettingsSection>
+      <ModelMemorySection environmentId={id} label={environment.label} />
       {cloudCapable ? (
         <SettingsSection title={t("Cloud provider")}>
           <CloudVoiceChoice

@@ -303,6 +303,56 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(hidden).toBeUndefined();
   });
 
+  it("toggles Suggest next prompt using promptSuggestionPreference on modern servers", async () => {
+    const modern = environment("local", "Local");
+    modern.serverConfig = {
+      ...modern.serverConfig,
+      promptSuggestionSettings: true,
+      settings: {
+        ...modern.serverConfig.settings,
+        promptSuggestionPreference: { enabled: true, source: "native" },
+      },
+    } as ReturnType<typeof environment>["serverConfig"] & {
+      promptSuggestionSettings: boolean;
+    };
+    mocks.targets = [modern];
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Suggest next prompt",
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      toggle!.click();
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: {
+        patch: { promptSuggestionPreference: { enabled: false, legacyModelEnabled: false } },
+      },
+    });
+  });
+
+  it("falls back to promptSuggestionsEnabled on legacy servers", async () => {
+    act(() => root.render(<SettingsThreadsRouteScreen />));
+
+    const toggle = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Suggest next prompt",
+    );
+    expect(toggle?.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      toggle!.click();
+    });
+
+    expect(mocks.updateSettings).toHaveBeenCalledWith({
+      environmentId: "local",
+      input: { patch: { promptSuggestionsEnabled: false } },
+    });
+  });
+
   it("hides thread groups when the machine does not support them", () => {
     act(() => root.render(<SettingsThreadsRouteScreen />));
 

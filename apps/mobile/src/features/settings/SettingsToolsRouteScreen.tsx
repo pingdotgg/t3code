@@ -47,6 +47,7 @@ import { McpSignInSheet } from "../threads/McpSignInSheet";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 /**
@@ -120,6 +121,9 @@ function EnvironmentTools(props: {
   const agentServersLockedReason = isManagedSettingPath(policy, "disabledAgentMcpServers")
     ? managed
     : undefined;
+  const gatewayLockedReason = isManagedSettingPath(policy, "mcpGatewayEnabled")
+    ? managed
+    : undefined;
   const update = useAtomCommand(serverEnvironment.updateSettings);
   const alertFailure = useFailureAlert();
   const startup: RenderStartup = (name, server) => {
@@ -150,6 +154,26 @@ function EnvironmentTools(props: {
 
   return (
     <>
+      <SettingsSection title={titled(gt`MCP gateway`)}>
+        <SettingsSwitchRow
+          icon="server.rack"
+          label={gt`MCP gateway`}
+          subtitle={
+            gatewayLockedReason ??
+            (props.projectScoped
+              ? gt`Environment-wide setting. Select All projects to change it.`
+              : gt`Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.`)
+          }
+          value={settings.mcpGatewayEnabled}
+          disabled={!canWriteSettings || props.projectScoped || gatewayLockedReason !== undefined}
+          onValueChange={(mcpGatewayEnabled) =>
+            void update({
+              environmentId,
+              input: { patch: { mcpGatewayEnabled } },
+            }).then(alertFailure)
+          }
+        />
+      </SettingsSection>
       <McpServerSection
         environmentId={environmentId}
         title={titled(gt`MCP servers`)}

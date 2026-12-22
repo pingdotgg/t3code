@@ -1,15 +1,19 @@
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope, codexMcpToolApprovalKey } from "@t3tools/contracts";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import {
   DEFAULT_SERVER_SETTINGS,
   effectiveBotName,
+  resolvePromptSuggestionPreference,
   type ResponseStreamingMode,
   type ServerSettings,
   type ServerSettingsPatch,
@@ -215,17 +219,43 @@ function planServerSettingsWrites(
   projectSelected: boolean,
   patch: ServerSettingsPatch,
 ) {
-  const capable = targets.filter((target) => supportsSharedSettingsSync(target.environment));
-  const others = targets.filter((target) => !supportsSharedSettingsSync(target.environment));
-  const othersPatch = Object.fromEntries(
-    Object.entries(patch).filter(([key]) => !AUTO_SETTLE_SETTING_KEYS.has(key)),
-  ) as ServerSettingsPatch;
-  return [
-    ...planMobileScopedSettingsPatch(capable, projectSelected, patch),
-    ...(Object.keys(othersPatch).length > 0
-      ? planMobileScopedSettingsPatch(others, projectSelected, othersPatch)
-      : []),
-  ];
+  const autoSettleSplit =
+    "sidebarAutoSettleOnMerge" in patch ||
+    "sidebarAutoSettleAfterDays" in patch ||
+    "autoResumeLimitedThreads" in patch ||
+    "snoozeLimitedThreads" in patch;
+  const promptSplit =
+    patch.promptSuggestionPreference !== undefined && patch.promptSuggestionsEnabled !== undefined;
+  if (!autoSettleSplit && !promptSplit) {
+    return planMobileScopedSettingsPatch(targets, projectSelected, patch);
+  }
+  return targets.flatMap((target) => {
+    const filtered = Object.fromEntries(
+      Object.entries(patch).filter(([key]) => {
+        if (AUTO_SETTLE_SETTING_KEYS.has(key) && !supportsSharedSettingsSync(target.environment)) {
+          return false;
+        }
+        if (
+          promptSplit &&
+          key === "promptSuggestionsEnabled" &&
+          target.environment.serverConfig.promptSuggestionSettings === true
+        ) {
+          return false;
+        }
+        if (
+          promptSplit &&
+          key === "promptSuggestionPreference" &&
+          target.environment.serverConfig.promptSuggestionSettings !== true
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    ) as ServerSettingsPatch;
+    return Object.keys(filtered).length > 0
+      ? planMobileScopedSettingsPatch([target], projectSelected, filtered)
+      : [];
+  });
 }
 
 export function SettingsThreadsRouteScreen() {
@@ -275,6 +305,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
   const displayTargets = pendingWrites > 0 && pendingTargets !== null ? pendingTargets : targets;
   const hasConnectedSelection = targets.length > 0;
   const reference = displayTargets[0] ?? null;
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const preferencesReady = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const showPredictedMessages =
+    preferencesReady && preferences.value.showPredictedMessages === true;
   const uniform = <K extends keyof ServerSettings>(key: K) =>
     uniformMobileSetting(displayTargets, key);
   const mergedCleanup = reference === null ? null : mergedWorktreeCleanupState(reference.settings);
@@ -379,6 +413,50 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         key as (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number],
       ));
 
+  const promptSuggestionEnabledFor = (target: ScopedMobileSettingsTarget) =>
+    target.environment.serverConfig.promptSuggestionSettings === true
+      ? resolvePromptSuggestionPreference(target.settings, showPredictedMessages).enabled
+      : target.settings.promptSuggestionsEnabled;
+  const promptSuggestionValue =
+    reference === null ||
+    displayTargets.some(
+      (target) => promptSuggestionEnabledFor(target) !== promptSuggestionEnabledFor(reference),
+    )
+      ? null
+      : promptSuggestionEnabledFor(reference);
+  const promptSuggestionManagedReason = displayTargets.some(
+    ({ environment }) => environment.serverConfig.promptSuggestionSettings === true,
+  )
+    ? (managed("promptSuggestionPreference") ?? managed("promptSuggestionsEnabled"))
+    : managed("promptSuggestionsEnabled");
+  const promptSuggestionSubtitle =
+    promptSuggestionManagedReason === undefined
+      ? gt`Show a suggestion in the empty composer after a turn. Tab uses it on web and desktop, double-tap on mobile. Configure its source in Chat settings.`
+      : gt`${{ subtitle: gt`Show a suggestion in the empty composer after a turn. Tab uses it on web and desktop, double-tap on mobile. Configure its source in Chat settings.` }} ${{ reason: promptSuggestionManagedReason }}`;
+  const promptSuggestionDisabled =
+    disabled ||
+    promptSuggestionManagedReason !== undefined ||
+    (!preferencesReady &&
+      displayTargets.some(
+        (target) =>
+          target.environment.serverConfig.promptSuggestionSettings === true &&
+          target.settings.promptSuggestionPreference === undefined,
+      ));
+  const writePromptSuggestion = (enabled: boolean) => {
+    const hasModern = targets.some(
+      ({ environment }) => environment.serverConfig.promptSuggestionSettings === true,
+    );
+    const hasLegacy = targets.some(
+      ({ environment }) => environment.serverConfig.promptSuggestionSettings !== true,
+    );
+    write({
+      ...(hasModern
+        ? { promptSuggestionPreference: { enabled, legacyModelEnabled: showPredictedMessages } }
+        : {}),
+      ...(hasLegacy ? { promptSuggestionsEnabled: enabled } : {}),
+    });
+  };
+
   return (
     <SettingsScreen title={m(PAGE_TITLES[props.page])} menus={[environmentMenu]}>
       <ScrollView
@@ -480,6 +558,18 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     />
                   ))}
                 </SettingsSection>
+                {projectSelected ? null : (
+                  <SettingsSection>
+                    <SettingsSwitchRow
+                      icon="text.bubble"
+                      label={gt`Suggest next prompt`}
+                      subtitle={promptSuggestionSubtitle}
+                      value={promptSuggestionValue}
+                      disabled={promptSuggestionDisabled}
+                      onValueChange={writePromptSuggestion}
+                    />
+                  </SettingsSection>
+                )}
                 <SettingsSection title={t("Preview browser")}>
                   <SettingsSwitchRow
                     icon="globe"
