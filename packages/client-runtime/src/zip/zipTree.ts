@@ -1,7 +1,4 @@
 import { foldSearchText } from "@t3tools/shared/path";
-import { msg } from "gt-react-native";
-
-import { m, type MessageResolver } from "../../i18n/messages";
 
 export interface ZipEntry {
   readonly path: string;
@@ -33,6 +30,9 @@ interface MutableNode {
 }
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+// An opened archive never changes its entries, so array and entry identity are enough as keys.
+const treeCache = new WeakMap<ReadonlyArray<ZipEntry>, ReadonlyArray<ZipTreeNode>>();
+const foldedPathCache = new WeakMap<ZipEntry, string>();
 
 function freeze(node: MutableNode): ZipTreeNode {
   let current = node;
@@ -63,6 +63,8 @@ function freeze(node: MutableNode): ZipTreeNode {
 }
 
 export function buildZipTree(entries: ReadonlyArray<ZipEntry>): ReadonlyArray<ZipTreeNode> {
+  const cached = treeCache.get(entries);
+  if (cached) return cached;
   const root: MutableNode = { path: "", name: "", entry: null, children: new Map() };
   for (const entry of entries) {
     const parts = entry.path.split("/").filter(Boolean);
@@ -73,7 +75,7 @@ export function buildZipTree(entries: ReadonlyArray<ZipEntry>): ReadonlyArray<Zi
       let child = current.children.get(key);
       if (!child) {
         child = {
-          path: parts.slice(0, index + 1).join("/"),
+          path: current.path ? `${current.path}/${part}` : part,
           name: part,
           entry: leaf ? entry : null,
           children: new Map(),
@@ -83,7 +85,18 @@ export function buildZipTree(entries: ReadonlyArray<ZipEntry>): ReadonlyArray<Zi
       current = child;
     });
   }
-  return freeze(root).children;
+  const tree = freeze(root).children;
+  treeCache.set(entries, tree);
+  return tree;
+}
+
+function foldedPath(entry: ZipEntry): string {
+  let folded = foldedPathCache.get(entry);
+  if (folded === undefined) {
+    folded = foldSearchText(entry.path);
+    foldedPathCache.set(entry, folded);
+  }
+  return folded;
 }
 
 function flatten(
@@ -94,20 +107,20 @@ function flatten(
   query: string,
 ): boolean {
   if (node.entry) {
-    if (query && !foldSearchText(node.entry.path).includes(query)) return false;
+    if (query && !foldedPath(node.entry).includes(query)) return false;
     output.push({ node, depth });
     return true;
   }
-  const children: ZipTreeRow[] = [];
+  const start = output.length;
+  output.push({ node, depth });
   let visible = !query;
   if (query || !collapsed.has(node.path)) {
     for (const child of node.children) {
-      if (flatten(children, child, depth + 1, collapsed, query)) visible = true;
+      if (flatten(output, child, depth + 1, collapsed, query)) visible = true;
     }
   }
-  if (!visible) return false;
-  output.push({ node, depth }, ...children);
-  return true;
+  if (!visible) output.length = start;
+  return visible;
 }
 
 export function flattenZipTree(
@@ -126,32 +139,4 @@ export function zipFolderLabel(label: string) {
   const name = parts.at(-1) ?? label;
   if (parts.length > 3) return { prefix: `${parts[0]}/…/${parts.at(-2)}/`, name };
   return { prefix: parts.length > 1 ? `${parts.slice(0, -1).join("/")}/` : "", name };
-}
-
-export function zipDownloadTimeLeft(
-  input: {
-    readonly receivedBytes: number;
-    readonly totalBytes: number;
-    readonly elapsedMs: number;
-  },
-  resolve: MessageResolver = m,
-) {
-  if (input.receivedBytes <= 0 || input.totalBytes <= input.receivedBytes || input.elapsedMs < 1000)
-    return null;
-  const seconds = Math.ceil(
-    ((input.totalBytes - input.receivedBytes) * input.elapsedMs) / input.receivedBytes / 1000,
-  );
-  return seconds < 60
-    ? resolve(
-        msg(
-          "{seconds, plural, one {About {seconds} second left} other {About {seconds} seconds left}}",
-          { seconds },
-        ),
-      )
-    : resolve(
-        msg(
-          "{minutes, plural, one {About {minutes} minute left} other {About {minutes} minutes left}}",
-          { minutes: Math.ceil(seconds / 60) },
-        ),
-      );
 }
