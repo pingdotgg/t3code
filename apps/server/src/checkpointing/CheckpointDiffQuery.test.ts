@@ -68,7 +68,6 @@ function layerFor(input: {
         }),
         Layer.mock(CheckpointStore.CheckpointStore)({
           diffCheckpoints: input.diffCheckpoints ?? (() => Effect.succeed("diff")),
-          hasCheckpointRef: () => Effect.succeed(false),
           listAuthoredPaths: () => Effect.succeed(input.authoredPaths ?? null),
         }),
       ),

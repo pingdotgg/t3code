@@ -21,7 +21,6 @@ import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
-  turnStartRef,
 } from "../orchestration-v2/CheckpointService.ts";
 import type { ProjectionCheckpointContext } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -429,18 +428,11 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      const startRef = turnStartRef(toCheckpoint.ref);
-      const hasStart =
-        input.fromTurnCount > 0 &&
-        input.toTurnCount === input.fromTurnCount + 1 &&
-        (yield* checkpointStore
-          .hasCheckpointRef({ cwd: toScope.cwd, checkpointRef: startRef })
-          .pipe(Effect.orElseSucceed(() => false)));
       const excludePaths = nested?.get(toScope.id);
       const diff = yield* patchBetween(
         {
           cwd: toScope.cwd,
-          fromCheckpointRef: hasStart ? startRef : fromCheckpointRef,
+          fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
           fallbackFromToHead: false,
           ignoreWhitespace,
