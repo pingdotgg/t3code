@@ -290,7 +290,7 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
         .slice(0, 50) ?? [];
     const fields = columns.map((name) => {
       const field = quote(name);
-      return `CASE WHEN typeof(${field}) = 'blob' THEN '[blob: ' || length(${field}) || CASE length(${field}) WHEN 1 THEN ' byte]' ELSE ' bytes]' END ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
+      return `CASE WHEN typeof(${field}) = 'blob' THEN length(${field}) ELSE substr(CAST(${field} AS TEXT), 1, 1024) END`;
     });
     const result = database.exec(
       `SELECT ${fields.join(",")} FROM ${quote(input.table)} LIMIT ${SQLITE_PAGE_SIZE} OFFSET ${input.page * SQLITE_PAGE_SIZE}`,
@@ -301,8 +301,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       page: input.page,
       columns,
       rows:
-        result?.values.map((row) => row.map((cell) => (cell === null ? "NULL" : String(cell)))) ??
-        [],
+        result?.values.map((row) =>
+          row.map((cell) =>
+            cell === null ? "NULL" : typeof cell === "number" ? { blob: cell } : String(cell),
+          ),
+        ) ?? [],
     });
     return;
   }

@@ -3299,6 +3299,26 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
         cutPoint,
       })?.lines(() => `n${next++}`);
     assert.lengthOf(tail(finished, "a0") ?? [], 5);
+    const answer = JSON.parse(finished.at(-1)!);
+    const usage = {
+      input_tokens: 2,
+      cache_creation_input_tokens: 900,
+      cache_read_input_tokens: 714_000,
+      output_tokens: 400,
+      service_tier: "standard",
+    };
+    const nearlyFull = encodeJsonString({ ...answer, message: { ...answer.message, usage } });
+    const copiedAnswer = tail([...finished.slice(0, -1), nearlyFull], "a0")?.at(-1);
+    assert.deepEqual(JSON.parse(copiedAnswer!).message, {
+      ...answer.message,
+      usage: {
+        input_tokens: 0,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        output_tokens: 0,
+        service_tier: "standard",
+      },
+    });
     assert.isUndefined(tail(finished.slice(0, 2), "a0", "a2"));
     const steers = ["first", "second"].map((prompt) =>
       encodeJsonString({

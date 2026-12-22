@@ -905,6 +905,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     inTable: false,
+    // A text box in a cell stays in that cell after its own \pard.
+    storyInTable: false,
     pageBreakBefore: false,
     bold: false,
     italic: false,
@@ -1223,9 +1225,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "v") (state.definedStyle ?? state).hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
-        state.inTable = word === "intbl";
+        state.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
-      } else if (word === "plain") {
+      } else if (word === "shptxt") state.storyInTable = state.inTable;
+      else if (word === "plain") {
         if (state.definedStyle) state.definedStyle.deleted = state.definedStyle.hiddenText = false;
         state = {
           ...state,
@@ -1266,7 +1269,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         if (hidden() || noteDepth !== undefined) state.skip = true;
         else {
           [noteDepth, noteParent, html] = [stack.length, html, ""];
-          state.inTable = false;
+          state.inTable = state.storyInTable = false;
         }
       } else if (word === "chftn" && !hidden()) {
         startParagraph();
