@@ -685,7 +685,7 @@ const isStale = (
  * `retryFailure` also refetches after a failed refresh whose previous answer is still fresh.
  */
 export const revalidateOnMount =
-  (staleTimeMs: number, retryFailure = false) =>
+  (staleTime: number | ((registry: AtomRegistry.AtomRegistry) => number), retryFailure = false) =>
   <A, E>(
     self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
   ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
@@ -693,7 +693,13 @@ export const revalidateOnMount =
       self,
       (get) => {
         const current = get(self);
-        if (Option.isNone(get.self()) && isStale(current, staleTimeMs, retryFailure)) {
+        const stale = (result: AsyncResult.AsyncResult<A, E>) =>
+          isStale(
+            result,
+            typeof staleTime === "number" ? staleTime : staleTime(get.registry),
+            retryFailure,
+          );
+        if (Option.isNone(get.self()) && stale(current)) {
           let active = true;
           get.addFinalizer(() => {
             active = false;
@@ -701,7 +707,7 @@ export const revalidateOnMount =
           // Deferred out of the build, which runs while React renders. A plain read drops this
           // node before the task runs, so only a mount refetches.
           get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
-            if (active && isStale(get.once(self), staleTimeMs, retryFailure)) get.refresh(self);
+            if (active && stale(get.once(self))) get.refresh(self);
           }, 0);
         }
         return current;

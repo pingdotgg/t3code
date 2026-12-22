@@ -187,6 +187,7 @@ export const definition = defineSourceControl({
     login.endsWith("[bot]")
       ? null
       : `https://${TANSTACK_SOURCE_HOST}/@${encodeURIComponent(login)}`,
+  updatedAtIgnoresComments: true,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
   isChangeRequestReference: (url) => parsePullRequestUrl(url) !== null,

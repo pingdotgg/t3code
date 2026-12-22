@@ -4,6 +4,7 @@ import {
   ProjectId,
   PullRequestOperationError,
   type PullRequestRef,
+  SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 
@@ -1369,6 +1370,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         refreshStream: "silent",
         ...revision("2026-12-01T00:00:00Z", 0),
         gate: "activity",
+        holdsDetail: true,
       }),
       PullRequests.openClient(),
       PullRequests.mount(ORIGIN_HOST, page, { load: "none" }),
@@ -1406,6 +1408,39 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       Story.settle(8),
       PullRequests.expectAtom("activity", { _tag: "Success", waiting: false }, { raw: true }),
       PullRequests.expectHostStats(ORIGIN_HOST, { activity: 4 }),
+    );
+  });
+
+  it.effect("[#62978] re-reads old comments on return only where no revision dates them", () => {
+    const page = (number: number) =>
+      [
+        { kind: "detail", as: `detail${number}`, input: { ...ROUTING_REF, number } },
+        { kind: "activity", as: `activity${number}`, input: { ...ROUTING_REF, number } },
+      ] as const;
+    const visit = (number: number) => [
+      PullRequests.mount(ORIGIN_HOST, page(number)),
+      Story.settle(8),
+      PullRequests.unmount([`detail${number}`, `activity${number}`]),
+    ];
+    const provider = (kind: string) =>
+      PullRequests.configureHost(ORIGIN_HOST, {
+        patchDetail: { provider: SourceControlProviderKind.make(kind) },
+      });
+    return Story.make({ name: "pr-undated-comments", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({ refreshStream: "silent", detail: makeDetail({ number: 1 }) }),
+      PullRequests.openClient(),
+      ...visit(7),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 1 }),
+      provider("azure-devops"),
+      ...visit(8),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 2 }),
+
+      PullRequests.advanceWallClock(90_000),
+      ...visit(8),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
+      provider("github"),
+      ...visit(7),
+      PullRequests.expectHostStats(ORIGIN_HOST, { activity: 3 }),
     );
   });
 

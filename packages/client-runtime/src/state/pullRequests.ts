@@ -1601,30 +1601,44 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       refreshTrigger: refRefreshTrigger,
     }),
   );
-  // The reader's idle TTL keeps the layers under it built, so the retry on mount sits above it.
-  // Only a failure is read again there: `observeRevision` knows when an answer is out of date.
-  const activityOnMount = Atom.family(
-    (reader: ReturnType<typeof activityReader>) =>
-      revalidateOnMount(Number.POSITIVE_INFINITY, true)(reader) as typeof reader,
-  );
-  const activity = (target: Parameters<typeof activityReader>[0]) =>
-    activityOnMount(activityReader(target));
   // Keyed by the comments' reader, so a revision is remembered for as long as they are.
   const seenRevisions = new WeakMap<
     AtomRegistry.AtomRegistry,
-    WeakMap<object, { readonly updatedAt: string; readonly answered: boolean }>
+    WeakMap<
+      object,
+      {
+        readonly updatedAt: string;
+        readonly answered: boolean;
+        /** Whether a new comment is known to move the revision. */
+        readonly datesComments: boolean;
+      }
+    >
   >();
+  // The reader's idle TTL keeps the layers under it built, so the check on mount sits above it.
+  // Age only matters where no revision tells that the comments are out of date.
+  const activityOnMount = Atom.family(
+    (reader: ReturnType<typeof activityReader>) =>
+      revalidateOnMount(
+        (registry) =>
+          seenRevisions.get(registry)?.get(reader)?.datesComments === true
+            ? Number.POSITIVE_INFINITY
+            : PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+        true,
+      )(reader) as typeof reader,
+  );
+  const activity = (target: Parameters<typeof activityReader>[0]) =>
+    activityOnMount(activityReader(target));
   /**
    * Reads loaded comments again when the pull request turns out to have moved on. Comments nobody
    * shows only turn stale, so a closed view reads them once when it returns. A server learns a
-   * revision from its own detail read, not from a list, so one first seen elsewhere (`answered`
-   * false) is read once more when detail confirms it.
+   * revision from its own detail read, not from a list, so one first seen elsewhere (without
+   * `detailProvider`) is read once more when detail confirms it.
    */
   const observeRevision = (
     registry: AtomRegistry.AtomRegistry,
     target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef },
     updatedAt: string,
-    answered = false,
+    detailProvider?: PullRequestDetail["provider"],
   ) => {
     const reader = activityReader({
       environmentId: target.environmentId,
@@ -1633,23 +1647,22 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     const seen = seenRevisions.get(registry) ?? new WeakMap();
     seenRevisions.set(registry, seen);
     const previous = seen.get(reader);
+    const answered = detailProvider !== undefined;
+    const datesComments =
+      detailProvider === undefined
+        ? previous?.datesComments === true
+        : sourceControlClients.get(detailProvider).updatedAtIgnoresComments !== true;
     if (previous === undefined) {
-      seen.set(reader, { updatedAt, answered: true });
-      // Comments loaded without the pull request, as by a link preview, have no revision to compare.
-      const held = Option.getOrUndefined(
-        registry.getNodes().get(reader)?.valueOption() ?? Option.none(),
-      ) as AsyncResult.AsyncResult<PullRequestActivity, unknown> | undefined;
-      if (
-        held?._tag === "Success" &&
-        // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
-        Date.now() - held.timestamp >= PULL_REQUEST_ACTIVITY_STALE_TIME_MS
-      )
-        refreshLoaded(registry, reader);
+      seen.set(reader, { updatedAt, answered: true, datesComments });
       return;
     }
     const newerBy = Date.parse(updatedAt) - Date.parse(previous.updatedAt);
-    if (newerBy < 0 || (newerBy === 0 && (previous.answered || !answered))) return;
-    seen.set(reader, { updatedAt, answered });
+    if (newerBy < 0 || (newerBy === 0 && (previous.answered || !answered))) {
+      if (previous.datesComments !== datesComments)
+        seen.set(reader, { ...previous, datesComments });
+      return;
+    }
+    seen.set(reader, { updatedAt, answered, datesComments });
     refreshLoaded(registry, reader);
   };
   const detailAnswerAtoms = Atom.family((_key: string) =>
@@ -1668,7 +1681,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: detailLabel,
         persistence: detailPersistence,
         tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+        // A lenient read answers with what the server holds, however old. That helps a view with
+        // nothing to show; one with an answer would keep an old title and miss new comments.
+        execute: (input, _emit, previous) =>
+          routedRequest(
+            WS_METHODS.pullRequestsDetail,
+            Option.isSome(previous) ? { ...input, allowStale: false } : input,
+          ),
         staleTimeMs: 60_000,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail
@@ -1686,7 +1705,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               if (typeof node !== "string")
                 detailObservers.get(node)?.(registry, target.environmentId, target.input, value);
             }
-            observeRevision(registry, target, value.updatedAt, true);
+            observeRevision(registry, target, value.updatedAt, value.provider);
           }).pipe(Effect.andThen(() => onAnswer.detail?.(target, value, registry) ?? Effect.void)),
       }),
       {

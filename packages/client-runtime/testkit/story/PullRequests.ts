@@ -333,6 +333,8 @@ const defaultHostConfig = (traceLabel: string) => {
     actionReply: ACTION_REPLY,
     gate: null as "activity" | "routing" | "routingIdentity" | "mutations" | "invalidation" | null,
     gateDetailOnRead: null as number | null,
+    /** Answers a lenient detail read with the previous answer, as the server does. */
+    holdsDetail: false,
     commentCount: 0,
     hold: null as "detail" | "summary" | "stack" | "checksAfterFirst" | null,
     incrementObservedAtOnRead: false,
@@ -402,6 +404,7 @@ const makeHostSim = (environmentId: EnvironmentId, traceLabel: string) =>
       refreshStream: undefined as RpcStreamRecorder<PullRequestRefreshSignalType> | undefined,
       linkedThreadStream: undefined as RpcStreamRecorder<number> | undefined,
       refreshSubOffset: 0,
+      heldDetail: undefined as PullRequestDetail | undefined,
       readLog: [] as Array<string>,
       counts: makeHostCounts(),
       reportedStates: yield* Queue.unbounded<unknown>(),
@@ -699,6 +702,7 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
       const payload = (request.payload ?? {}) as {
         readonly number?: number;
         readonly repository?: string;
+        readonly allowStale?: boolean;
       };
       recordRead("detail", "detail");
       if (cfg.crossRepo !== null && payload.repository === cfg.crossRepo.repository) {
@@ -736,7 +740,9 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
         }).pipe(Effect.ensuring(Deferred.succeed(gate.settled, undefined)));
         return;
       }
-      replyOk(socket, request.id, enc.detail(snapshot));
+      const held = cfg.holdsDetail && payload.allowStale !== false ? sim.heldDetail : undefined;
+      sim.heldDetail = snapshot;
+      replyOk(socket, request.id, enc.detail(held ?? snapshot));
     });
   });
 
@@ -1116,6 +1122,12 @@ const expectMapCounts = <K extends string | number>(
   parseKey: (k: string) => K,
 ) => {
   for (const [k, n] of Object.entries(expected)) expect(actual.get(parseKey(k)) ?? 0).toBe(n);
+};
+
+const advanceDateNow = (ms: number) => {
+  // oxlint-disable-next-line effecttsgo/global-date -- `AsyncResult` timestamps come from `Date.now`.
+  const now = Date.now() + ms;
+  return vi.spyOn(Date, "now").mockReturnValue(now);
 };
 
 export const PullRequests = {
@@ -1544,6 +1556,15 @@ export const PullRequests = {
   advanceFakeTimers(ms: number): StoryStep {
     return doStep(`advance fake timers by ${ms}ms`, () =>
       Effect.sync(() => void vi.advanceTimersByTime(ms)).pipe(Effect.andThen(Effect.yieldNow)),
+    );
+  },
+
+  advanceWallClock(ms: number): StoryStep {
+    return doStep(`advance the wall clock by ${ms}ms`, () =>
+      Effect.acquireRelease(
+        Effect.sync(() => advanceDateNow(ms)),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      ).pipe(Effect.asVoid),
     );
   },
 
