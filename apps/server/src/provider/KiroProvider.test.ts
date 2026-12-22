@@ -20,11 +20,10 @@ interface CliOutput {
 }
 
 function processHandle(output: CliOutput) {
-  const answered = Effect.void;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_002),
-    exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(output.code)),
-    exitStatus: Effect.as(answered, {
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(output.code)),
+    exitStatus: Effect.succeed({
       _tag: "Exited",
       code: ChildProcessSpawner.ExitCode(output.code),
     }),
@@ -32,12 +31,8 @@ function processHandle(output: CliOutput) {
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: Stream.unwrap(
-      Effect.as(
-        answered,
-        output.stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(output.stdout)),
-      ),
-    ),
+    stdout:
+      output.stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(output.stdout)),
     stderr: Stream.empty,
     all: Stream.empty,
     getInputFd: () => Sink.drain,
