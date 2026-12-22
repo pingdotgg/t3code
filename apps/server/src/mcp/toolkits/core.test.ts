@@ -1741,6 +1741,7 @@ it.effect.each([
 
 it.effect("replays an attachment send after the client loses the reply", () => {
   const receipts = new Set<string>();
+  const rejectedReceipts = new Set<string>();
   const runsByMessageId = new Map<
     string,
     { readonly id: RunId; readonly status: "queued"; readonly messageId: MessageId }
@@ -1819,12 +1820,23 @@ it.effect("replays an attachment send after the client loses the reply", () => {
 
     // A send dispatch rejected replays that rejection on a retry with the same key.
     rejectSends = true;
-    const refused = { ...fresh, clientRequestId: "refused" };
+    const refusedUpload = yield* call("t3_attachment_prepare_upload", { upload });
+    const { attachmentId: refusedId } = refusedUpload.structuredContent as {
+      readonly attachmentId: string;
+    };
+    yield* fs.writeFile(path.join(config.attachmentsDir, `${refusedId}.png`), new Uint8Array(4));
+    const refused = {
+      ...input,
+      clientRequestId: "refused",
+      attachments: [{ ...upload, id: refusedId }],
+    };
     const rejected = declaredFailure(yield* send(refused));
     expect(rejected).toMatchObject({
       code: "orchestration_error",
       message: "The original reason.",
     });
+    expect(declaredFailure(yield* send(refused))).toEqual(rejected);
+    expect((yield* call("t3_attachment_discard", { attachmentId: refusedId })).isError).toBe(false);
     expect(declaredFailure(yield* send(refused))).toEqual(rejected);
   }).pipe(
     Effect.provide(
@@ -1848,9 +1860,11 @@ it.effect("replays an attachment send after the client loses the reply", () => {
               } as never);
             },
             hasAcceptedReceipt: (commandId) => Effect.succeed(receipts.has(commandId)),
+            hasReceipt: (commandId) => Effect.succeed(rejectedReceipts.has(commandId)),
             sendToThread: (sendInput) =>
               Effect.suspend(() => {
-                if (rejectSends)
+                if (rejectSends) {
+                  rejectedReceipts.add(sendInput.commandId);
                   return Effect.fail(
                     new OrchestratorCommandPreviouslyRejectedError({
                       commandId: sendInput.commandId,
@@ -1858,6 +1872,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
                       detail: "The original reason.",
                     }),
                   );
+                }
                 sendCount += 1;
                 receipts.add(sendInput.commandId);
                 const message = { attachments: sendInput.attachments };
