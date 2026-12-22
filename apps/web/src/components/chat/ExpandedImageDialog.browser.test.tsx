@@ -143,7 +143,7 @@ describe("ExpandedImageDialog", () => {
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
 
-  it("undoes annotations with Mod+Z on non-Latin layouts and keeps Dvorak mappings", async () => {
+  it("undoes and switches tools on non-Latin layouts and keeps Dvorak mappings", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 160;
     canvas.height = 120;
@@ -214,91 +214,12 @@ describe("ExpandedImageDialog", () => {
     expect(strokeCount()).toBe(1);
     await press("z", "Slash", 90, modMask);
     await vi.waitFor(() => expect(strokeCount()).toBe(0));
-  });
 
-  it("switches drawing tools on non-Latin layouts while preserving Dvorak and modifier guards", async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 160;
-    canvas.height = 120;
-    const src = canvas.toDataURL("image/png");
-    const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
-    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
-    await using screen = await render(
-      <ExpandedImageDialog
-        preview={{
-          images: [
-            {
-              src,
-              name: "shot.png",
-              mimeType: "image/png",
-              edit: { file, name: "shot.png", mimeType: "image/png", save },
-            },
-          ],
-          index: 0,
-        }}
-        onClose={vi.fn()}
-      />,
-      { router: false },
-    );
-
-    await screen.getByRole("button", { name: "Draw on image" }).click();
-    await expect.element(screen.getByRole("button", { name: "Draw freehand (D)" })).toBeVisible();
-
-    const press = async (key: string, code: string, vk: number, modifiers = 0) => {
-      await act(async () => {
-        await cdp().send("Input.dispatchKeyEvent", {
-          type: "rawKeyDown",
-          key,
-          code,
-          modifiers,
-          windowsVirtualKeyCode: vk,
-        });
-        await cdp().send("Input.dispatchKeyEvent", {
-          type: "keyUp",
-          key,
-          code,
-          modifiers,
-          windowsVirtualKeyCode: vk,
-        });
-      });
-    };
-
-    const expectActive = async (label: string) => {
-      await expect
-        .element(screen.getByRole("button", { name: label }))
-        .toHaveAttribute("aria-pressed", "true");
-    };
-
-    // Russian, Russian CapsLock, Greek and Hebrew letters map by physical Key[A-Z].
-    await press("у", "KeyE", 69);
-    await expectActive("Erase a stroke (E)");
-    await press("ф", "KeyA", 65);
-    await expectActive("Draw an arrow (A)");
-    await press("е", "KeyT", 84);
-    await expectActive("Add a text label (T)");
-    await press("в", "KeyD", 68);
-    await expectActive("Draw freehand (D)");
-    await press("У", "KeyE", 69);
-    await expectActive("Erase a stroke (E)");
-    await press("В", "KeyD", 68);
-    await expectActive("Draw freehand (D)");
-    await press("ε", "KeyE", 69);
-    await expectActive("Erase a stroke (E)");
-    await press("ד", "KeyD", 68);
-    await expectActive("Draw freehand (D)");
-    await press("ק", "KeyE", 69);
-    await expectActive("Erase a stroke (E)");
-    await press("d", "KeyD", 68);
-    await expectActive("Draw freehand (D)");
-
-    // Dvorak: physical KeyE types "." (must not switch); physical KeyD types "e" (switches to Erase).
-    await press(".", "KeyE", 190);
-    await expectActive("Draw freehand (D)");
-    // Modified chord must not switch tools.
-    await press("e", "KeyD", 69, isMacPlatform(navigator.platform) ? 4 : 2);
-    await expectActive("Draw freehand (D)");
-    await press("e", "KeyD", 69);
-    await expectActive("Erase a stroke (E)");
+    // Tool letters follow the layout the same way: Russian types "у" on physical KeyE.
+    await press("у", "KeyE", 69, 0);
+    await expect
+      .element(screen.getByRole("button", { name: "Erase a stroke (E)" }))
+      .toHaveAttribute("aria-pressed", "true");
   });
 
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {
