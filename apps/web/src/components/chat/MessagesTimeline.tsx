@@ -372,6 +372,8 @@ interface MessagesTimelineProps {
   liveFollowEnabled: boolean;
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
+  /** Find closed or moved to another thread. */
+  onFindLeft?: () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
   onFooterGrow?: () => void;
   findOpen?: boolean;
@@ -488,6 +490,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onIsAtEndChange,
   liveFollowEnabled,
   onViewportAttach,
+  onFindLeft,
   onFooterGrow,
   hideEmptyPlaceholder = false,
   emptyPlaceholderInset,
@@ -1735,6 +1738,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   useThreadFindPositionReader({
     threadKey: listIdentityKey,
     navigate: navigateTimeline,
+    leaveFind: onFindLeft,
     timelineViewportElement,
     findFoldRunIds,
     timelineEntries,

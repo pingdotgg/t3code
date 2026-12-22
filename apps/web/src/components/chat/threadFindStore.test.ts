@@ -26,8 +26,10 @@ const threadKey = "env-1:thread-1";
 function setup() {
   closeThreadFind();
   const navigate = vi.fn();
+  const leaveFind = vi.fn();
   const readPosition = vi.fn(() => ({ entryId: "entry-9", occurrence: 1 }));
-  return { navigate, readPosition, timeline: { threadKey, navigate, readPosition } };
+  const timeline = { threadKey, navigate, leaveFind, readPosition };
+  return { navigate, leaveFind, readPosition, timeline };
 }
 
 describe("thread find store", () => {
@@ -55,10 +57,11 @@ describe("thread find store", () => {
   });
 
   it("reads the viewport of the thread's own timeline while a side chat timeline is mounted", () => {
-    const { navigate, readPosition, timeline } = setup();
+    const { navigate, leaveFind, readPosition, timeline } = setup();
     const sideChat = {
       threadKey: "env-1:side-chat",
       navigate: vi.fn(),
+      leaveFind: vi.fn(),
       readPosition: vi.fn(() => undefined),
     };
     const detachMain = attachThreadFindTimeline(timeline);
@@ -72,9 +75,15 @@ describe("thread find store", () => {
     expect(useThreadFindStore.getState().start).toEqual({ entryId: "entry-9", occurrence: 1 });
     expect(sideChat.readPosition).not.toHaveBeenCalled();
     openThreadFindOnQuery(threadKey, { query: "other" });
+    expect(leaveFind).not.toHaveBeenCalled();
     closeThreadFindIn(threadKey);
+    expect(leaveFind).toHaveBeenCalledTimes(1);
     openThreadFind(sideChat.threadKey);
     expect(useThreadFindStore.getState()).toMatchObject({ query: "side", seed: null });
+    // Find is in one chat at a time, so moving it back leaves the side chat.
+    openThreadFind(threadKey);
+    expect(sideChat.leaveFind).toHaveBeenCalledTimes(1);
+    expect(leaveFind).toHaveBeenCalledTimes(1);
     detachSideChat();
     detachMain();
   });
@@ -98,12 +107,16 @@ describe("thread find store", () => {
   });
 
   it("gives a thread in its own window a find the main window's leaves alone", () => {
-    setup();
+    const { leaveFind, timeline } = setup();
     const popoutWindow = {} as Window;
     const popoutKey = "env-1:thread-2";
+    const detach = attachThreadFindTimeline({ ...timeline, threadKey: popoutKey });
+    // The main window's find can still be on the thread when it moves to its own window.
+    openThreadFindOnQuery(popoutKey, { query: "before" });
     const popout = { key: popoutKey, threadRef: otherRef, window: popoutWindow } as ThreadPopout;
     useThreadPopoutStore.setState({ popouts: [popout] });
     openThreadFindOnQuery(threadKey, { query: "main" });
+    expect(leaveFind).not.toHaveBeenCalled();
     setThreadFindSelection(popoutKey, "selected");
     expect(threadFindStoreOf(popoutWindow).getState().threadKey).toBeNull();
     openThreadFind(popoutKey);
@@ -123,6 +136,7 @@ describe("thread find store", () => {
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
     expect(threadFindStoreOf(popoutWindow).getState().query).toBe("popout");
+    detach();
     useThreadPopoutStore.setState({ popouts: [] });
   });
 });

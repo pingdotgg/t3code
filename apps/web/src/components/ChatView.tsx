@@ -3339,11 +3339,6 @@ export default function ChatView(props: ChatViewProps) {
     if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
   });
 
-  const onThreadFindClosed = () => {
-    leaveFindMatch();
-    focusComposerStable();
-  };
-  const onThreadFindClosedStable = useStableCallback(onThreadFindClosed);
   const findStepRef = useChatShortcuts({
     enabled: activeThreadId !== null && !backgroundThread,
     embedded,
@@ -3357,7 +3352,7 @@ export default function ChatView(props: ChatViewProps) {
     branchToolbarRef,
     closeThreadFind: () => {
       if (activeThreadKey !== null) closeThreadFindIn(activeThreadKey);
-      onThreadFindClosed();
+      focusComposerStable();
     },
     commands: {
       ...terminalShortcuts,
@@ -4228,7 +4223,7 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
-            <ThreadFind stepRef={findStepRef} onClose={onThreadFindClosedStable} />
+            <ThreadFind stepRef={findStepRef} onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
               environmentId={activeThread.environmentId}
@@ -4367,6 +4362,7 @@ export default function ChatView(props: ChatViewProps) {
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
+                  onFindLeft={leaveFindMatch}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}

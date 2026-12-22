@@ -53,8 +53,19 @@ export const CLOSED_THREAD_FIND: ThreadFindState = {
   localSelection: null,
 };
 
+function createThreadFindStore() {
+  const store = create<ThreadFindState>(() => CLOSED_THREAD_FIND);
+  // Find closes, or moves to another thread, in many ways; all of them change the thread here.
+  store.subscribe(({ threadKey }, { threadKey: left }) => {
+    // A thread that has its own window since then has its own find there.
+    if (left !== null && left !== threadKey && findStoreFor(left) === store)
+      timelineFor(left)?.leaveFind?.();
+  });
+  return store;
+}
+
 /** The main window's find. */
-export const useThreadFindStore = create<ThreadFindState>(() => CLOSED_THREAD_FIND);
+export const useThreadFindStore = createThreadFindStore();
 
 // Each thread pop-out has its own find, so a search in one window leaves the others alone.
 const popoutFindStores = new WeakMap<Window, typeof useThreadFindStore>();
@@ -63,7 +74,7 @@ export function threadFindStoreOf(view: Window): typeof useThreadFindStore {
   if (view === globalThis.window) return useThreadFindStore;
   const existing = popoutFindStores.get(view);
   if (existing) return existing;
-  const store = create<ThreadFindState>(() => CLOSED_THREAD_FIND);
+  const store = createThreadFindStore();
   popoutFindStores.set(view, store);
   return store;
 }
@@ -81,6 +92,8 @@ interface ThreadFindTimeline {
   readonly readPosition: ThreadFindPositionReader;
   /** Opening find is manual navigation: it releases live follow. */
   readonly navigate: () => void;
+  /** Find closed or moved to another thread: the view is the reader's again. */
+  readonly leaveFind: (() => void) | undefined;
 }
 
 // One per mounted timeline, as a side chat shows its own beside the thread's.

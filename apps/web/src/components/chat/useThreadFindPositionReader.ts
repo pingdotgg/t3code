@@ -16,6 +16,7 @@ import { readThreadFindPosition } from "./threadFindPosition";
 export function useThreadFindPositionReader({
   threadKey,
   navigate,
+  leaveFind,
   timelineViewportElement,
   findFoldRunIds,
   timelineEntries,
@@ -29,6 +30,7 @@ export function useThreadFindPositionReader({
 }: {
   readonly threadKey: string;
   readonly navigate: () => void;
+  readonly leaveFind: (() => void) | undefined;
   readonly timelineViewportElement: HTMLDivElement | null;
   readonly findFoldRunIds: ReadonlyMap<string, RunId> | null;
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -99,12 +101,13 @@ export function useThreadFindPositionReader({
         contentInsetEndAdjustment,
       );
     };
-    return attachThreadFindTimeline({ threadKey, readPosition: read, navigate });
+    return attachThreadFindTimeline({ threadKey, readPosition: read, navigate, leaveFind });
   }, [
     contentInsetEndAdjustment,
     m,
     findFoldRunIds,
     isWorking,
+    leaveFind,
     navigate,
     threadKey,
     latestRun,

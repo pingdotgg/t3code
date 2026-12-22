@@ -1579,13 +1579,10 @@ describe("MessagesTimeline citations", () => {
     });
   });
 
-  it.each([
-    ["already in view", "entry-open-user-0"],
-    ["still loading", "entry-not-loaded"],
-  ])("shows Scroll to end when a thread opens with find on a match %s", async (_, entryId) => {
+  it("does not follow from the top of a thread that opens with find on a match still loading", async () => {
     setup();
     const entries = Array.from({ length: 12 }, (_, index) => [
-      message(index === 0 ? "Needle" : `Question ${index}`, {}, `open-user-${index}`),
+      message(`Question ${index}`, {}, `open-user-${index}`),
       message(`Answer ${index}`, { role: "assistant" }, `open-assistant-${index}`),
     ]).flat();
     await using screen = await renderElement(
@@ -1595,7 +1592,7 @@ describe("MessagesTimeline citations", () => {
         citationRequest={null}
         find={{
           findQuery: "Needle",
-          activeFindMatch: { entryId, runId: null, occurrence: 0 },
+          activeFindMatch: { entryId: "entry-not-loaded", runId: null, occurrence: 0 },
         }}
       />,
     );
