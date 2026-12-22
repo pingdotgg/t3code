@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../i18n/I18n.ts";
-import * as LayersFixtures from "../services/layers.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import {
   CustomSnoozeDialog,
   CustomSnoozeDialogEvents,
@@ -110,5 +110,5 @@ it.effect("reads a typed decimal comma in the app language", () =>
     yield* play.type(amount, "1,5");
     yield* play.blur(amount);
     yield* play.expect(amount).toHaveValue("1,5");
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
+  }).pipe(Effect.provide(makePlayApp({ url: "/" }))),
 );

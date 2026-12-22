@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import { PreviewComposerInbox } from "../components/preview/PreviewComposerInbox.ts";
 import { I18n } from "../i18n/I18n.ts";
 import * as Environments from "../services/Environments.ts";
-import * as LayersFixtures from "../services/layers.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { Button } from "./Button.ts";
 import { ImageLightbox, ImageLightboxRelay, ShowLightbox } from "./ImageLightbox.ts";
 
@@ -87,7 +87,7 @@ const openWith = (filesystem: boolean) =>
   }).pipe(
     Effect.provide(
       grants(filesystem).pipe(
-        Layer.provideMerge(LayersFixtures.makeTestWith({ url: "/" }, TestGlobalEvents.layer)),
+        Layer.provideMerge(Layer.merge(makePlayApp({ url: "/" }), TestGlobalEvents.layer)),
       ),
     ),
   );

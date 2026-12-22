@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../i18n/I18n.ts";
-import * as LayersFixtures from "../services/layers.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { Button } from "./Button.ts";
 import { ImageLightbox, ImageLightboxRelay, ShowLightbox } from "./ImageLightbox.ts";
 
@@ -59,7 +59,7 @@ const Preview = Html.component({ name: "Preview", model: Schema.Null, message: M
   .pipe(Component.provide(ShowLightbox.layer.pipe(Layer.provideMerge(ImageLightbox.layer))));
 
 // The relay reads host file access and mints asset URLs through the app's services.
-const testLayer = LayersFixtures.makeTestWith({ url: "/" }, TestGlobalEvents.layer);
+const testLayer = Layer.merge(makePlayApp({ url: "/" }), TestGlobalEvents.layer);
 
 it.effect("disables Draw on image when an editable image fails to load, as apps/web (#53795)", () =>
   Effect.gen(function* () {

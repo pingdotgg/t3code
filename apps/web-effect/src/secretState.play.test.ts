@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { PairingScreen } from "./components/PairingScreen.ts";
@@ -14,7 +15,7 @@ import {
 import { ProvidersSettingsModel } from "./components/settings/AgentsProvidersState.ts";
 import { restoreProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { SecretRequestCard } from "./components/thread/RequestCards.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { makePlayApp } from "../testkit/PlayApp.ts";
 import { underI18n } from "../testkit/I18n.ts";
 
 // Fake values only: the assertions look for them in what the Router writes to history.state.
@@ -97,7 +98,7 @@ it.effect(
       yield* play.expect(requestedSecret).toHaveValue("");
     }).pipe(
       Effect.provide(
-        LayersFixtures.makeTestWith({}, Router.memory({ routes: TestRoute, history })),
+        Router.memory({ routes: TestRoute, history }).pipe(Layer.provideMerge(makePlayApp())),
       ),
     );
   },

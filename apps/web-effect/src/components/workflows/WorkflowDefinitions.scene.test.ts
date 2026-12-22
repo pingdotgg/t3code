@@ -5,7 +5,8 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Effect from "effect/Effect";
 
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
-import * as WorkflowsApiFixtures from "../../services/WorkflowsApi.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
+import { defaultWorkflowsState } from "../../../testkit/fixtures/Workflows.ts";
 import { RenderEditableFile } from "../files/editableFile.ts";
 import {
   HoldUnload,
@@ -16,6 +17,8 @@ import {
 } from "./WorkflowDefinitions.ts";
 
 const NAME = "nightly-review.ts";
+
+const app = makePlayApp({ primary: { workflows: { state: defaultWorkflowsState } } });
 
 // TestHost runs no mounts: Pierre's editor is stood in for by the edits it reports.
 const edited = (contents: string) => ({ _tag: "Edited" as const, contents, lines: [] });
@@ -90,7 +93,7 @@ it.effect("the workflow editor saves what Pierre's editor reports, by Save and b
     );
     reload();
     s.expect(Locator.text("Saved and running")).toExist();
-  }).pipe(Effect.provide(WorkflowsApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(app)),
 );
 
 it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636)", () =>
@@ -102,5 +105,5 @@ it.effect("undoing the only edit to a CRLF workflow file leaves it clean (#46636
     edit("// Original notes\nexport default 1;\n");
     s.expect(Locator.text("Unsaved changes")).toBeAbsent();
     s.expect(HtmlLocator.role("button", { name: "Save" })).toBeDisabled();
-  }).pipe(Effect.provide(WorkflowsApiFixtures.layerMemory)),
+  }).pipe(Effect.provide(app)),
 );
