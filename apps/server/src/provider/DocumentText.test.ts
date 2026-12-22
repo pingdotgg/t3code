@@ -109,7 +109,7 @@ describe("DocumentText", () => {
         "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
@@ -131,6 +131,29 @@ describe("DocumentText", () => {
         Buffer.concat([...rtlZip.local, ...rtlZip.central, rtlZip.end]),
       );
       expect(yield* Effect.promise(() => extractDocumentText(rtlPath, ".docx"))).toBe("\uf061α\nβ");
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("keeps Word's Wingdings check boxes, ticks, arrows and faces in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "wingdings.docx");
+      const sym = (char: string) => `<w:r><w:sym w:font="Wingdings" w:char="${char}"/></w:r>`;
+      const run = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
+      const { local, central, end } = buildZip({
+        "word/document.xml":
+          '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+          // As LibreOffice saves them; Word's AutoCorrect turns --> and :) into the same symbols.
+          `<w:p>${run("Smoker: ")}${sym("f0fe")}${run(" Yes ")}${sym("f0a8")}${run(" No")}</w:p>` +
+          `<w:p>${run("Draft ")}${sym("F0E0")}${run(" Review ")}${sym("00FC")}${sym("F04A")}</w:p>` +
+          `<w:p>${["F0DF", "F0E7", "F0E8", "F0F3", "F04B", "F04C", "F06F", "F0FB", "F0FD"].map(sym).join("")}</w:p>` +
+          // A mark outside the list still adds nothing.
+          `<w:p>${run("a")}${sym("F061")}${run("b")}</w:p></w:body></w:document>`,
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(
+        "Smoker: ☑ Yes ☐ No\nDraft → Review ✓☺\n←⬅➡⬄😐☹☐✗☒\nab",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -229,7 +252,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
+      expect(sidecar).toBe(path + "-v35.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -1236,7 +1259,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v34.txt" : "-v27.txt");
+        const current = path + (word ? "-v35.txt" : "-v27.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1829,7 +1852,7 @@ describe("DocumentText", () => {
                   : item.ext === "xlsx"
                     ? path + "-v8.txt"
                     : item.ext === "docx"
-                      ? path + "-v34.txt"
+                      ? path + "-v35.txt"
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
@@ -2113,7 +2136,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v34.txt");
+        expect(docxSidecar).toBe(docxPath + "-v35.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
