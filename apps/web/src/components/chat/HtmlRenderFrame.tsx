@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
@@ -8,10 +8,11 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
+import { useOpenAssetUrlState } from "~/assets/openAssetUrl";
 
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -33,6 +34,31 @@ function rememberContentHeight(attachmentId: string, height: number) {
     const oldest = measuredContentHeights.keys().next().value;
     if (oldest !== undefined) measuredContentHeights.delete(oldest);
   }
+}
+
+function fullscreenSrc(url: string) {
+  const src = new URL(url, window.location.href);
+  src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
+  return src.href;
+}
+
+/** The full-screen page. One that a dropped connection left unfinished loads again afterwards. */
+function ExpandedHtmlRender(
+  props: Omit<ComponentProps<typeof HtmlRenderDialog>, "onComplete"> & {
+    readonly environmentId: EnvironmentId;
+    readonly resource: AssetResource;
+  },
+) {
+  const { environmentId, resource, ...dialog } = props;
+  const { assetUrl, reconnects } = useOpenAssetUrlState(environmentId, resource);
+  const [page, setPage] = useState({ src: props.src, reconnects });
+  const [completeSrc, setCompleteSrc] = useState<string | null>(null);
+  if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
+    setPage({ src: fullscreenSrc(assetUrl.url), reconnects });
+  }
+  return (
+    <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
+  );
 }
 
 export function HtmlRenderFrame(props: {
@@ -113,9 +139,7 @@ export function HtmlRenderFrame(props: {
                         ? src
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      const fullscreenUrl = new URL(url, window.location.href);
-                      fullscreenUrl.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
-                      setExpandedSrc(fullscreenUrl.href);
+                      setExpandedSrc(fullscreenSrc(url));
                     } else
                       toastManager.add({
                         type: "error",
@@ -136,7 +160,9 @@ export function HtmlRenderFrame(props: {
             </SharedTooltipTrigger>
           </div>
           {expandedSrc !== null ? (
-            <HtmlRenderDialog
+            <ExpandedHtmlRender
+              environmentId={props.environmentId}
+              resource={resource}
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
