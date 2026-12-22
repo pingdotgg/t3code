@@ -833,60 +833,61 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       ),
     ),
   );
-  const start = gate
-    .withPermit(
-      Effect.gen(function* () {
-        const current = yield* SubscriptionRef.get(state);
-        if (isRunning(current)) return current;
-        if (yield* reuseLocal()) return yield* SubscriptionRef.get(state);
-        const installedVersion = yield* keptInstall(managedVersion(current));
-        const release = selectManagedRelease(installedVersion, asset, upstream);
-        if (!release && installedVersion === null) {
-          return yield* installationError(
-            "start",
-            `OpenAI does not publish a Codex runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+  const startWhen = (wanted: (current: ProviderInstallState) => boolean) =>
+    gate
+      .withPermit(
+        Effect.gen(function* () {
+          const current = yield* SubscriptionRef.get(state);
+          if (isRunning(current) || !wanted(current)) return current;
+          if (yield* reuseLocal()) return yield* SubscriptionRef.get(state);
+          const installedVersion = yield* keptInstall(managedVersion(current));
+          const release = selectManagedRelease(installedVersion, asset, upstream);
+          if (!release && installedVersion === null) {
+            return yield* installationError(
+              "start",
+              `OpenAI does not publish a Codex runtime for ${platform}-${arch}. Use a supported remote environment or a custom executable.`,
+            );
+          }
+          const operationId = yield* random.uuidV4();
+          const next: ProviderInstallState = {
+            ...current,
+            operationId,
+            phase: release ? "downloading" : "verifying",
+            downloadedBytes: 0,
+            ...offer(installedVersion),
+            message: release ? "Downloading Codex." : "Checking Codex.",
+          };
+          yield* SubscriptionRef.set(state, next);
+          const work = (release ? install(release) : reverify()).pipe(
+            Effect.onError((cause) =>
+              SubscriptionRef.update(state, (value) => {
+                if (value.operationId !== operationId || value.phase === "succeeded") return value;
+                const error = Cause.findErrorOption(cause);
+                const cancelled = Cause.hasInterruptsOnly(cause);
+                return {
+                  ...value,
+                  phase: cancelled ? "cancelled" : "failed",
+                  message: cancelled
+                    ? "Installation cancelled. The previous runtime is unchanged."
+                    : Option.isSome(error)
+                      ? error.value.detail
+                      : "Could not finish the Codex installation. Check disk space and directory access.",
+                } satisfies ProviderInstallState;
+              }),
+            ),
+            Effect.ignoreCause,
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (running?.operationId === operationId) running = undefined;
+              }),
+            ),
           );
-        }
-        const operationId = yield* random.uuidV4();
-        const next: ProviderInstallState = {
-          ...current,
-          operationId,
-          phase: release ? "downloading" : "verifying",
-          downloadedBytes: 0,
-          ...offer(installedVersion),
-          message: release ? "Downloading Codex." : "Checking Codex.",
-        };
-        yield* SubscriptionRef.set(state, next);
-        const work = (release ? install(release) : reverify()).pipe(
-          Effect.onError((cause) =>
-            SubscriptionRef.update(state, (value) => {
-              if (value.operationId !== operationId || value.phase === "succeeded") return value;
-              const error = Cause.findErrorOption(cause);
-              const cancelled = Cause.hasInterruptsOnly(cause);
-              return {
-                ...value,
-                phase: cancelled ? "cancelled" : "failed",
-                message: cancelled
-                  ? "Installation cancelled. The previous runtime is unchanged."
-                  : Option.isSome(error)
-                    ? error.value.detail
-                    : "Could not finish the Codex installation. Check disk space and directory access.",
-              } satisfies ProviderInstallState;
-            }),
-          ),
-          Effect.ignoreCause,
-          Effect.ensuring(
-            Effect.sync(() => {
-              if (running?.operationId === operationId) running = undefined;
-            }),
-          ),
-        );
-        const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
-        running = { operationId, fiber };
-        return next;
-      }).pipe(Effect.uninterruptible),
-    )
-    .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
+          const fiber = yield* Effect.forkIn(Effect.interruptible(work), serviceScope);
+          running = { operationId, fiber };
+          return next;
+        }).pipe(Effect.uninterruptible),
+      )
+      .pipe(Effect.mapError(wrapFailure("start", "Could not start the Codex installation.")));
 
   const cancel = Effect.fn("CodexInstallation.cancel")(function* (operationId: string) {
     return yield* gate.withPermit(
@@ -1019,10 +1020,12 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
   const readState = readInstalled.pipe(Effect.andThen(SubscriptionRef.get(state)));
 
   const prepare = yield* Effect.gen(function* () {
-    const installed = managedVersion(yield* readState);
+    yield* readInstalled;
     // A supported older runtime still resolves, so a raised pin needs its own update.
-    if (asset && installed !== null && compareSemverVersions(installed, asset.version) < 0)
-      yield* start.pipe(Effect.ignore);
+    yield* startWhen((current) => {
+      const installed = managedVersion(current);
+      return !!asset && installed !== null && compareSemverVersions(installed, asset.version) < 0;
+    }).pipe(Effect.ignore);
     // A startup install prunes when it activates; pruning now could delete the release it is verifying.
     if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
   }).pipe(Effect.cached, Effect.map(Effect.uninterruptible));
@@ -1033,7 +1036,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     acquire,
     compatibility,
     prepare,
-    start: readInstalled.pipe(Effect.andThen(start)),
+    start: readInstalled.pipe(Effect.andThen(startWhen(() => true))),
     cancel,
     state: readState,
     changes: SubscriptionRef.changes(state),
