@@ -32,6 +32,10 @@ import {
 } from "@t3tools/provider-opencode/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { makeProviderReplayGate } from "@t3tools/provider-testing/replayGate";
+import {
+  backgroundWorkHoldsCompletion,
+  derivePendingBackgroundWork,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   htmlRenderFromToolItem,
@@ -49,6 +53,7 @@ import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { isLiveCallerShell } from "../../mcp/threadAccess.ts";
 import { openCode2ReplayAdapter } from "./OpenCode2Adapter.testkit.ts";
 
 const SESSION = "ses_f148ca2deffeJcwCnRQtb0YFNX";
@@ -1648,6 +1653,27 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           "completed",
         );
         assert.deepEqual(rosters().at(-1), ["call-background"]);
+        const pendingBackgroundTasks = derivePendingBackgroundWork({
+          latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
+          providerThreads: harness
+            .eventsOf("provider_thread.updated")
+            .map((e) => e.providerThread)
+            .filter((t) => t.id === thread.currentProviderThread().id)
+            .slice(-1),
+          turnItems: [],
+        });
+        assert.isTrue(backgroundWorkHoldsCompletion(pendingBackgroundTasks));
+        assert.isFalse(
+          isLiveCallerShell(
+            {
+              archivedAt: null,
+              activeRunId: null,
+              providerInstanceId: instanceId,
+              pendingBackgroundTasks,
+            },
+            instanceId,
+          ),
+        );
 
         const seen = new Set<unknown>(harness.events());
         if (outcome === "cancelled") {

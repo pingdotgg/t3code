@@ -994,6 +994,7 @@ export const make = Effect.gen(function* () {
           for (const task of providerThread.pendingBackgroundTasks ?? []) {
             // A subagent already recorded covers the shells it started.
             if (
+              task.reported === true ||
               cancelledBackgroundNativeIds.has(task.taskId) ||
               (task.parentTaskId !== undefined &&
                 cancelledBackgroundNativeIds.has(task.parentTaskId))

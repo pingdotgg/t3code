@@ -1969,6 +1969,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         : { childThreadId: call.child.subagent.appThread.id }),
     });
 
+    // Not a "subagent": that kind lets the provider act as a live caller, and this one has ended.
+    const reportedTask = (call: SubagentCall): OrchestrationV2PendingBackgroundTask => ({
+      taskId: call.nativeId,
+      kind: "background_task",
+      reported: true,
+      ...(call.title?.trim() ? { description: call.title.trim() } : {}),
+    });
+
     const undeliveredTasks = (state: ThreadState) =>
       [...state.reports.values()].flatMap((entry) =>
         state.stoppedChildren.has(entry.childId) ? [] : entry.tasks,
@@ -1986,8 +1994,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         .filter((call) => call.background)
         .map(subagentTask);
       // A report lists its calls before they settle one by one.
-      const running = new Set(roster.map((task) => task.taskId));
-      roster.push(...awaitingWake(state).filter((task) => !running.has(task.taskId)));
+      roster.push(
+        ...awaitingWake(state).filter(
+          (task) => !roster.some((running) => running.taskId === task.taskId),
+        ),
+      );
       for (const [taskId, shell] of shells) {
         if (shell.running && sessions.includes(shell.state)) {
           roster.push({
@@ -2028,6 +2039,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         current.every(
           (task, index) =>
             task.taskId === allTasks[index]?.taskId &&
+            task.kind === allTasks[index]?.kind &&
             task.description === allTasks[index]?.description &&
             task.awaited === allTasks[index]?.awaited &&
             task.needsUserAction === allTasks[index]?.needsUserAction &&
@@ -3603,7 +3615,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           childThreadId: call?.child?.subagent?.appThread.id,
           outcome,
         },
-        tasks: [...lost, ...calls].filter((each) => each.background).map(subagentTask),
+        tasks: [...lost, ...calls].filter((each) => each.background).map(reportedTask),
       });
       const status = state.stoppedChildren.has(childId)
         ? "interrupted"

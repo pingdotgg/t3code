@@ -1365,6 +1365,8 @@ const PendingBackgroundTaskFields = {
    * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** The work ended, and is listed only until the run that reads its result exists. */
+  reported: Schema.optional(Schema.Literal(true)),
   /**
    * Awaited work that ends only after a person acts outside the thread, such as opening a
    * sign-in link. The thread asks for input instead of showing Working; the wake stays automatic.

@@ -1180,6 +1180,88 @@ it.effect.each([
   }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+it.effect.each([
+  ["running", { taskId: "call-review", description: "Review", kind: "subagent" }],
+  [
+    "reported",
+    { taskId: "call-review", description: "Review", kind: "background_task", reported: true },
+  ],
+] as const)("cancels a settled run's listed subagent only while it runs: %s", ([state, task]) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread(`listed-subagent-${state}`);
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    const providerSessionId = ProviderSessionId.make(`session:${threadId}`);
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:session`),
+      type: "provider-session.attached",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "ready",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilities,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const settledRun = yield* createRun(threadId, "completed", { providerThreadId });
+    yield* projections.apply({
+      id: EventId.make(`event:${threadId}:roster`),
+      type: "provider-thread.updated",
+      threadId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver,
+        providerInstanceId,
+        providerSessionId,
+        nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        pendingBackgroundTasks: [task],
+      },
+    });
+
+    yield* recovery.reconcile("startup");
+
+    const effects = yield* sql<{ readonly effect_id: string }>`
+      SELECT effect_id FROM orchestration_v2_effect_outbox WHERE thread_id = ${threadId}
+    `;
+    const projection = yield* projections.getThreadProjection(threadId);
+    const running = state === "running";
+    assert.deepEqual(
+      effects,
+      running ? [{ effect_id: `effect:restart-continuation:${settledRun}` }] : [],
+    );
+    assert.deepEqual(
+      (projection.runs[0]?.restartCancelledBackgroundWork ?? []).map((work) => work.id),
+      running ? ["call-review"] : [],
+    );
+    assert.deepEqual(projection.providerThreads[0]?.pendingBackgroundTasks, []);
+  }).pipe(Effect.provide(layerRecoveryTest)),
+);
+
 it.effect("wakes a settled run whose native subagent ran on its own provider thread", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
