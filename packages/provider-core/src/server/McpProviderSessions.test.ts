@@ -94,7 +94,7 @@ it.effect("keeps one MCP sign-in action until every affected thread recovers", (
 );
 
 it.effect(
-  "keeps an unloaded thread's failure until another thread reports the server healthy",
+  "keeps an unloaded thread's failure until another thread reports on the same server",
   () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;
@@ -116,13 +116,14 @@ it.effect(
       };
       const updates = yield* sessions.startupFailureChanges.pipe(Stream.take(1), Stream.runCollect);
       assert.deepEqual(updates, [[{ ...row, signIn }]]);
-      // Unloading isn't recovery, but a loaded thread's sign-in is the one that can work.
+      // Unloading isn't recovery.
       yield* sessions.clear(a);
       assert.deepEqual(yield* sessions.startupFailures, [{ ...row, signIn }]);
       const signInB = { threadId: b, providerThreadId: ProviderThreadId.make("provider-b") };
       yield* sessions.reportStartup(b, instance, "docs", { canDisable: true, signIn: signInB });
       assert.deepEqual(yield* sessions.startupFailures, [{ ...row, signIn: signInB }]);
-      yield* sessions.reportStartup(b, instance, "docs", null);
+      // Signing b in must not bring back the unloaded thread's action.
+      yield* sessions.clearStartupFailures((entry) => entry.signIn === signInB);
       assert.deepEqual(yield* sessions.startupFailures, []);
 
       yield* sessions.reportStartup(b, instance, "docs", { canDisable: true });
@@ -130,7 +131,8 @@ it.effect(
       assert.deepEqual(yield* sessions.startupFailures, []);
       yield* sessions.reportStartup(b, instance, "docs", { canDisable: true });
       yield* sessions.clear(b);
-      yield* sessions.clearThreadStartupFailures(b);
+      yield* sessions.set(startupSession(a, "settings"));
+      yield* sessions.reportStartup(a, instance, "docs", null);
       assert.deepEqual(yield* sessions.startupFailures, []);
     }).pipe(Effect.provide(McpProviderSessions.layer)),
 );

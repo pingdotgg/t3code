@@ -458,12 +458,15 @@ it.effect("signs a gateway server in through T3, then reopens the idle agent thr
 it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the server in", () =>
   Effect.gen(function* () {
     for (const options of [{ enabled: false }, { enabled: true, t3CantSignIn: true }]) {
-      yield* withHarness(options, ({ service, calls }) =>
+      yield* withHarness(options, ({ service, calls, sessions }) =>
         Effect.gen(function* () {
+          yield* reportBoth(sessions);
+          yield* sessions.clear(otherThreadId);
           const started = yield* service.start(input);
           assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
           yield* service.complete({ ...input, callbackUrl });
           assert.deepStrictEqual(calls.native, ["start", "complete"]);
+          assert.deepStrictEqual(yield* sessions.startupFailures, []);
           assert.deepStrictEqual(calls.t3Completed, []);
           assert.strictEqual(calls.released(), 0);
         }),

@@ -96,20 +96,28 @@ const rowKey = ({
 
 // Settings has one row per server, but each agent thread can need its own sign-in.
 // Keep the latest action visible until it recovers, then show the next outstanding one.
-// A loaded thread's action goes first: without the gateway, an unloaded one can't sign in.
 function visibleStartupFailures(failures: ReadonlyArray<ThreadStartupFailure>) {
-  const rows = new Map<string, ThreadStartupFailure>();
-  for (const entry of failures) {
-    const key = rowKey(entry.failure);
-    const shown = rows.get(key);
-    if (
-      shown === undefined ||
-      (entry.failure.signIn && (!shown.failure.signIn || shown.idle || !entry.idle))
-    )
-      rows.set(key, entry);
+  const rows = new Map<string, StartupFailure>();
+  for (const { failure } of failures) {
+    const key = rowKey(failure);
+    if (failure.signIn || !rows.has(key)) rows.set(key, failure);
   }
-  return Array.from(rows.values(), ({ failure }) => failure);
+  return Array.from(rows.values());
 }
+
+// An idle thread's failure only keeps a row from vanishing. Once another thread's failure says
+// as much, it goes, so idle threads don't pile up or outlast the other thread's sign-in.
+const withoutCoveredIdle = (failures: ReadonlyArray<ThreadStartupFailure>) =>
+  failures.filter(
+    (entry) =>
+      !entry.idle ||
+      !failures.some(
+        (other) =>
+          other !== entry &&
+          (other.failure.signIn || !entry.failure.signIn) &&
+          rowKey(other.failure) === rowKey(entry.failure),
+      ),
+  );
 
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
@@ -129,11 +137,9 @@ export class McpProviderSessions extends Context.Service<
     readonly clearStartupFailures: (
       matches: (failure: StartupFailure, idle: boolean) => boolean,
     ) => Effect.Effect<void>;
-    /** The thread is gone for good, unlike one that unloaded. */
-    readonly clearThreadStartupFailures: (threadId: ThreadId) => Effect.Effect<void>;
     /**
      * The thread unloaded, but its credential may be reused by the shared process. Its failures
-     * stay until it opens again or another thread reports the server healthy.
+     * stay until it opens again or another thread reports on the same server.
      */
     readonly idleThreadStartupFailures: (
       threadId: ThreadId,
@@ -369,8 +375,10 @@ const make = Effect.gen(function* () {
     SubscriptionRef.updateSome(failures, (current) =>
       current.some((entry) => entry.threadId === threadId && !entry.idle)
         ? Option.some(
-            current.map((entry) =>
-              entry.threadId === threadId ? { ...entry, idle: true } : entry,
+            withoutCoveredIdle(
+              current.map((entry) =>
+                entry.threadId === threadId ? { ...entry, idle: true } : entry,
+              ),
             ),
           )
         : Option.none(),
@@ -386,6 +394,11 @@ const make = Effect.gen(function* () {
     ),
     startupFailureChanges: SubscriptionRef.changes(failures).pipe(
       Stream.map(visibleStartupFailures),
+      // Changes behind the visible rows send clients nothing.
+      Stream.changesWith(
+        (left, right) =>
+          left.length === right.length && left.every((failure, index) => failure === right[index]),
+      ),
     ),
     reportStartup: Effect.fn("McpProviderSessions.reportStartup")(
       function* (threadId, instanceId, name, status) {
@@ -423,19 +436,18 @@ const make = Effect.gen(function* () {
             previous.signIn?.providerThreadId === failure.signIn?.providerThreadId
           )
             return Option.none();
-          return Option.some([
-            ...current.filter((entry) => !matches(entry)),
-            { threadId, failure, idle: false },
-          ]);
+          return Option.some(
+            withoutCoveredIdle([
+              ...current.filter((entry) => !matches(entry)),
+              { threadId, failure, idle: false },
+            ]),
+          );
         });
       },
     ),
     clearStartupFailures: Effect.fn("McpProviderSessions.clearStartupFailures")(function (matches) {
       return clearFailures(({ failure, idle }) => matches(failure, idle));
     }),
-    clearThreadStartupFailures: Effect.fn("McpProviderSessions.clearThreadStartupFailures")(
-      clearThreadFailures,
-    ),
     idleThreadStartupFailures: Effect.fn("McpProviderSessions.idleThreadStartupFailures")(
       function* (threadId, credentialId) {
         if ((yield* Ref.get(store)).sessions.get(threadId)?.providerSessionId === credentialId) {

@@ -859,17 +859,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       // A removed or disabled server won't start again to report recovery.
       const changes = yield* settings.subscribeChanges;
       let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
-      // Neither will a deleted thread.
-      const orchestrator = yield* OrchestratorV2;
-      yield* orchestrator.streamReactorEvents("lifecycle").pipe(
-        Stream.runForEach((event) =>
-          event.type === "thread.deleted"
-            ? sessions.clearThreadStartupFailures(event.threadId)
-            : Effect.void,
-        ),
-        Effect.ignoreCause({ log: true }),
-        Effect.forkScoped,
-      );
       yield* changes.pipe(
         Stream.runForEach((current) => {
           const before = previous;
