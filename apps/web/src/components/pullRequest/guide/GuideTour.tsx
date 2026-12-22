@@ -6,6 +6,7 @@ import { createPullRequestDiffFileContentsLoader } from "~/lib/diffFileContents"
 import { isEditableFocused } from "~/lib/editableFocus";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { isInSideChatPane } from "~/lib/sideChatPane";
+import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -92,7 +93,7 @@ export function GuideTour({
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (isCommandPaletteOpen(view)) return;
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const key = event.key.toLowerCase();
+    const key = surfaceShortcutKey(event);
     if (key !== "j" && key !== "k") return;
     if (isEditableFocused(event.target) || isInSideChatPane(event.target)) return;
     const floatingLayer = isElementOfAnyWindow(event.target)
