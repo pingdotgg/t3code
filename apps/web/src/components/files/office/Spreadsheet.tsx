@@ -798,13 +798,15 @@ function SpreadsheetGrid(props: {
       const action = selectionKeyReducer(selection, event, limits);
       if (action.type !== "move") return;
       event.preventDefault();
+      const jump =
+        command && event.key !== "Enter" && event.key !== "PageDown" && event.key !== "PageUp";
       select(
         skipHidden(
           selection.focus,
-          settleMerges(selection, action.selection, layout.merges, layout.hidden, !command),
+          settleMerges(selection, action.selection, layout.merges, layout.hidden, !jump),
           layout.hidden,
           layout.merges,
-          command ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
+          jump ? { row: limits.rows - 1, col: limits.cols - 1 } : undefined,
         ),
       );
       reveal();
