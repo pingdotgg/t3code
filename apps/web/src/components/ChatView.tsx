@@ -212,7 +212,7 @@ import {
   type TimelineEntry,
 } from "../session-logic";
 import { type LegendListRef } from "@legendapp/list/react";
-import { useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
+import { useChangesPreviewRevision, useWorkspaceRevision } from "../hooks/useWorkspaceRevision";
 import { DEFAULT_INTERACTION_MODE, type ChatMessage } from "../types";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
@@ -2096,6 +2096,11 @@ export default function ChatView(props: ChatViewProps) {
       !threadRuntimeIsActive(serverThreadShell?.runtime),
     mutationId: workspaceMutationId,
   });
+  const changesPreviewRevision = useChangesPreviewRevision(
+    activeThreadKey,
+    workspaceRevision.revision,
+    phase === "running" && !diffOpen && !workspaceRevision.pending,
+  );
   // Keyed by environment and checkout so threads sharing a checkout do not resubscribe status.
   const gitStatusRevision =
     workspaceRevision.revision === null || gitStatusCwd === null
@@ -4065,7 +4070,7 @@ export default function ChatView(props: ChatViewProps) {
       keybindings={keybindings}
       previewScripts={activeProject ? activeProjectScripts : undefined}
       workspaceMutationId={filesMutationId}
-      workspaceRevision={workspaceRevision.revision}
+      workspaceRevision={changesPreviewRevision}
       getShortcutContext={getShortcutContextStable}
       onSendAnnotation={sendPreviewAnnotationStable}
       onCloseSurface={closeRightPanelSurface}
@@ -4815,7 +4820,7 @@ export default function ChatView(props: ChatViewProps) {
                     )
                   }
                   gitCwd={gitCwd}
-                  workspaceMutationId={workspaceRevision.revision}
+                  workspaceMutationId={changesPreviewRevision}
                   isGitRepo={isGitRepo}
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={workspaceLocked}
