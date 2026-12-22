@@ -1847,7 +1847,8 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           resolve: m,
           children: [
             AdvancedGroup(h, m(msg("Microphone")), "voice-input", [
-              DeviceRow(h, lock, {
+              // Refreshing the list changes no preference, so it works in a project scope too.
+              Settings.Row(h, {
                 id: "voice-microphone",
                 title: m(msg("Microphone")),
                 description: m(

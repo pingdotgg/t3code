@@ -487,6 +487,11 @@ it.effect(
           ),
         )
         .toExist();
+      // Refreshing the microphone list changes no preference.
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      const refresh = Locator.attr("aria-label", "Refresh microphones");
+      yield* play.expect(refresh).toExist();
+      yield* play.expect(locked(refresh)).toBeAbsent();
     }).pipe(Effect.provide(testLayer)),
 );
 
