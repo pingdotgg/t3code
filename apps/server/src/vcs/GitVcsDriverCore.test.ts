@@ -9974,6 +9974,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(context?.stagedPatch ?? "", "lib");
           yield* driver.commit(cwd, "Update lib", "", { stage: {} });
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD:lib"]), updated);
+
+          yield* git(cwd, ["config", "diff.submodule", "log"]);
+          const range = yield* driver.readRangeContext(cwd, "HEAD~1");
+          assert.include(range.diffSummary, "lib");
+          assert.include(range.diffPatch, `+Subproject commit ${updated}`);
         }),
       ),
     );
