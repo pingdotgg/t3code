@@ -1301,7 +1301,12 @@ export const make = Effect.gen(function* () {
     function* (cwd: string) {
       if (!detailedSubscribers.has(cwd)) return;
       if ((yield* getCachedStatus(cwd))?.remote) {
-        yield* refreshRemoteStatus(cwd, { refreshUpstream: false });
+        // Changes totals are local Git data, so they publish without waiting for the forge lookup.
+        // The remote refresh still rereads them last: the working tree can change during it.
+        yield* Effect.all(
+          [refreshLocalStatusCore(cwd), refreshRemoteStatus(cwd, { refreshUpstream: false })],
+          { concurrency: "unbounded", discard: true },
+        );
       } else {
         yield* refreshLocalStatusCore(cwd);
       }

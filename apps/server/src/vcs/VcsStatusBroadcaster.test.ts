@@ -1723,6 +1723,69 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
+  it.effect("a terminal stage updates Changes totals before the remote lookup finishes", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const lookupDone = yield* Deferred.make<void>();
+      const withInsertions = (insertions: number): VcsStatusLocalResult => ({
+        ...baseLocalStatus,
+        refName: "feature",
+        hasWorkingTreeChanges: true,
+        workingTree: {
+          files: [{ path: "lib.txt", insertions, deletions: 0 }],
+          insertions,
+          deletions: 0,
+        },
+      });
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, refName: "feature" },
+        currentRemoteStatus: remoteStatusWithPr,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const subscribed = yield* Deferred.make<void>();
+        const staged = yield* Deferred.make<void>();
+        const edited = yield* Deferred.make<void>();
+        let clientState: VcsStatusResult | null = null;
+        yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
+          Effect.gen(function* () {
+            clientState = applyGitStatusStreamEvent(clientState, event);
+            yield* Deferred.succeed(subscribed, undefined);
+            if (clientState.workingTree.insertions === 1)
+              yield* Deferred.succeed(staged, undefined);
+            if (clientState.workingTree.insertions === 2)
+              yield* Deferred.succeed(edited, undefined);
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(subscribed);
+
+        // `git add` in a terminal rewrites the index while the forge lookup is slow.
+        state.beforeRemoteStatus = Deferred.await(lookupDone);
+        state.currentLocalStatus = withInsertions(1);
+        yield* Queue.offer(events, { _tag: "Update", path: "index" });
+        yield* Deferred.await(staged);
+
+        // An unstaged edit during the lookup moves neither HEAD nor the index.
+        state.currentLocalStatus = withInsertions(2);
+        yield* Deferred.succeed(lookupDone, undefined);
+        yield* Deferred.await(edited);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
   it.effect("subscribers share one HEAD watch and branch check until the last leaves", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
