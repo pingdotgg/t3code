@@ -232,7 +232,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     enum DeliveryState: Equatable {
         case review(OfflineSend.PauseReason?)
         case sending, checking, sent, unconfirmed, retry
-        case rejected(OfflineSend.PauseReason?)
     }
 
     // Keep the message and its ID together on disk until the host confirms receipt.
@@ -246,7 +245,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let key = reply.key
         let attempt = reply.attempt
         switch state {
-        case .sent, .unconfirmed, .retry, .rejected:
+        case .sent, .unconfirmed, .retry:
             guard delivering.remove(attempt.messageID) != nil else { return false }
         case .review, .sending, .checking: break
         }
@@ -261,15 +260,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             value.pendingSend = attempt
         case .checking:
             guard value.pendingSend == attempt, delivering.insert(attempt.messageID).inserted else { return false }
-        case .retry, .rejected:
+        case .retry:
             guard value.pendingSend == attempt else { return false }
             value.pendingSend = nil
             value.queue[0].paused = true
-            // Only a definitive refusal consumes the ID. A lost response must reuse it.
-            if case .rejected(let reason) = state {
-                value.queue[0].attempt.messageID = UUID().uuidString
-                value.queue[0].pauseReason = reason
-            }
         case .unconfirmed, .sent:
             guard value.pendingSend == attempt else { return false }
             if state == .sent {
@@ -429,7 +423,7 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             return [check]
         }
         var items: [UIMenuElement] = []
-        if first.paused, !needsHostUpdate(first) {
+        if first.paused {
             let paused = first.launchDraft == nil && (parent as? ChatController)?.detail?.offlineRepliesPaused == true
             let retry = UIAction(title: String(localized: "Try again"), image: UIImage(systemName: "arrow.clockwise"),
                                  attributes: enabled && !paused ? [] : .disabled) { [weak self] _ in
@@ -462,11 +456,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         return items
     }
 
-    private func needsHostUpdate(_ send: OfflineSend) -> Bool {
-        guard catalogReady, let catalog else { return false }
-        return send.requiresHostUpdate(catalog)
-    }
-
     private func updateOfflineButton(problem: String?) {
         let title: String
         let symbol: String
@@ -475,7 +464,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             warning = first.paused || (draft.pendingSend != nil && !deliveringMessage)
             if deliveringMessage { title = String(localized: "Sending…") }
             else if draft.pendingSend != nil { title = String(localized: "Send unconfirmed · Check send") }
-            else if first.paused && needsHostUpdate(first) { title = String(localized: "Update the host to send queued messages.") }
             else if first.paused {
                 switch first.pauseReason {
                 case .checkout: title = String(localized: "Not sent · Checkout changed")
@@ -568,19 +556,6 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         draft = sending
         ComposerDrafts.removeUnused(previousFiles)
         return pending
-    }
-
-    // A definitive refusal is replayed by command ID. Keep the current draft
-    // and use a new ID on retry. An unknown delivery must keep its old ID.
-    func rejectedSend(_ pending: PendingSend) {
-        guard let target, draft.pendingSend == pending,
-              ComposerDrafts.readIfValid(target.id) == draft else { return }
-        var rejected = draft
-        rejected.pendingSend = nil
-        rejected.choiceSubmitted = nil
-        guard ComposerDrafts.commit([target.id: rejected]) else { return }
-        draft = rejected
-        ComposerDrafts.removeUnused(pending.message.attachments)
     }
 
     func checkSendBeforeMove(_ pending: PendingSend, on subscription: RPCSubscription) async throws -> Bool {
@@ -1752,14 +1727,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
             })
         }
         if let provider { sections.append(permissionMenu(for: provider)) }
-        if catalog?.supportsTargetedSteer == true {
-            let actions = ComposerFollowUp.allCases.map { action in
-                UIAction(title: action.title, state: preferences.followUp == action ? .on : .off) { _ in
-                    ChatInputPreferences.current.followUp = action
-                }
+        let followUps = ComposerFollowUp.allCases.map { action in
+            UIAction(title: action.title, state: preferences.followUp == action ? .on : .off) { _ in
+                ChatInputPreferences.current.followUp = action
             }
-            sections.append(UIMenu(title: String(localized: "Default follow-up"), options: .displayInline, children: actions))
         }
+        sections.append(UIMenu(title: String(localized: "Default follow-up"), options: .displayInline, children: followUps))
         return sections
     }
 
@@ -1971,19 +1944,11 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
         let provider = provider
         let cwd = cwd
         let subscription = activeSubscription
-        let sideCheckout: JSON?
-        do { sideCheckout = side ? try (parent as? ChatController)?.queueCheckout() : nil }
-        catch { self.error(error.localizedDescription); return }
         let delivery: MessageDelivery
         switch side ? nil : action {
-        case .steer:
-            guard let id = (parent as? ChatController)?.thread?.activeRunId else {
-                error(String(localized: "The turn changed. Check your follow-up before sending."))
-                return
-            }
-            delivery = .steer(runID: id)
+        case .steer: delivery = .steer
         case .queue: delivery = .queue
-        case nil: delivery = .start
+        case nil: delivery = .auto
         }
         guard validateReferences(in: (text, submitted.message.context)) else { return }
         sending.insert(target.id)
@@ -2002,12 +1967,12 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
                     text = commands.expandingSkill(in: text)
                 }
                 if side {
-                    guard let onSideChat, let sideCheckout else { throw WorkspaceError.unavailable }
+                    guard let onSideChat else { throw WorkspaceError.unavailable }
                     try validateSelection(selection)
                     let uploads = try await upload(submitted.attachments)
                     guard enabled, subscription == activeSubscription else { throw RPCSubscription.changed }
                     try await onSideChat(ComposerSubmission(text: text, attachments: uploads, selection: selection,
-                                                           checkout: sideCheckout, context: try submitted.message.uploadedContext(uploads)))
+                                                           context: try submitted.message.uploadedContext(uploads)))
                     try acknowledge(submitted.message, clearPending: false)
                 } else {
                     guard let onSubmit else { throw WorkspaceError.unavailable }
@@ -2136,22 +2101,8 @@ final class ComposerViewController: UIViewController, UITextViewDelegate, NSText
     }
 
     private func interrupt() {
-        guard canStop, stop.isEnabled, let chat = parent as? ChatController,
-              let run = chat.thread?.activeRunId else { return }
-        guard chat.stopIncludesOtherWork else { stopTurn(run); return }
-        let message = String(localized: "This can also stop background work and follow-ups in delegated threads, including on other machines.")
-        let alert = chat.paneConfirmation(title: String(localized: "Stop work in this thread?"),
-                                          message: chat.checkoutLabel + "\n" + message)
-        alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, identity = draftIdentity] _ in
-            guard let self, draftIdentity == identity else { return }
-            stopTurn(run)
-        })
-        chat.present(alert, animated: true)
-    }
-
-    private func stopTurn(_ run: String) {
         guard canStop, stop.isEnabled, let onInterrupt,
-              (parent as? ChatController)?.thread?.activeRunId == run else { return }
+              let run = (parent as? ChatController)?.thread?.activeRunId else { return }
         let id = target?.id
         stopping = true
         stop.isEnabled = false
@@ -2702,7 +2653,7 @@ extension ComposerViewController {
         guard draftKey == key, !sendBusy, draft.savedMessages?.contains(saved) == true else { return }
         if let id = saved.queuedRunID, let run = queuedRuns?.first(where: { $0["id"].string == id }),
            let item = queuedItems.first(where: { $0["runId"].string == id }), enabled, draft.queue.isEmpty,
-           activeSubscription != nil, catalogReady, catalog?.supportsQueuePreconditions == true {
+           activeSubscription != nil, catalogReady {
             editQueued(run: run, item: item, reviewing: saved)
         } else {
             presentEditReview(saved, key: key, queued: nil)
@@ -2715,7 +2666,7 @@ extension ComposerViewController {
             { [weak self, activeSubscription] in
                 guard let self, draftKey == key else { return }
                 guard let activeSubscription, self.activeSubscription == activeSubscription, enabled, !sendBusy,
-                      catalogReady, catalog?.supportsQueuePreconditions == true, draft.queue.isEmpty,
+                      catalogReady, draft.queue.isEmpty,
                       ComposerDrafts.readIfValid(key) == draft, isCurrent(edit) else {
                     error(String(localized: "The chat changed. Select the message again."))
                     return
@@ -2784,11 +2735,6 @@ extension ComposerViewController {
             error(RPCSubscription.changed.localizedDescription)
             return false
         }
-        guard catalog?.supportsQueuePreconditions == true else {
-            finishEdit(keepChanges: true, focusEditor: false)
-            error(String(localized: "Update the host to change queued messages."))
-            return false
-        }
         return true
     }
 
@@ -2846,13 +2792,8 @@ extension ComposerViewController {
                     if let problem { throw RPCError(problem) }
                     return
                 }
-                do {
-                    _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
-                    if self.target?.id == target.id, draft.edit == edit { finishEdit() }
-                } catch let failure as RPCError where failure.detail["rejected"] == true {
-                    if self.target?.id == target.id, draft.edit == edit { finishEdit(keepChanges: true, focusEditor: false) }
-                    await discardUploads()
-                }
+                _ = try await target.rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
+                if self.target?.id == target.id, draft.edit == edit { finishEdit() }
             } catch {
                 self.error(error.localizedDescription)
             }

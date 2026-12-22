@@ -5,7 +5,6 @@ struct ComposerSubmission: Sendable {
     let text: String
     let attachments: [JSON]
     let selection: ChatSelection
-    let checkout: JSON
     var context: JSON?
 }
 

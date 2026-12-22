@@ -312,12 +312,12 @@ extension ChatController {
               workspace.availableActions(for: self).contains(.files) else { return [] }
         let destination = checkoutLabel
         let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: cwd)
-        let checkout = thread.queueCheckout(in: cwd)
+        let checkout = thread.checkout(in: cwd)
         let id = thread.id
         // A directory search can finish after a switch, reconnect or checkout change.
         let current = { [weak self] () -> ChatController? in
             guard let self, let workspace = self.workspace, workspace.chat === self, workspace.socketID == socket,
-                  threadID == id, cwd.utf8.elementsEqual(files.cwd.utf8), self.thread?.queueCheckout(in: cwd) == checkout,
+                  threadID == id, cwd.utf8.elementsEqual(files.cwd.utf8), self.thread?.checkout(in: cwd) == checkout,
                   workspace.availableActions(for: self).contains(.files), isCurrent() else { return nil }
             return self
         }
@@ -465,21 +465,14 @@ extension ChatController {
     func startSideChat(from id: String, submission: ComposerSubmission) async throws {
         guard let commands = liveCommands, canCompose, threadID == id, workspace?.chat === self, isChatVisible
         else { throw RPCSubscription.changed }
-        guard try queueCheckout() == submission.checkout else {
-            throw ComposerProblem("The workspace changed. Check it before sending.")
-        }
         try composer.validateSelection(submission.selection)
         let newID = try await commands.fork(threadID: id, sideChat: true)
         guard let created = try await family(newID).first(where: { $0.id == newID }) else { throw WorkspaceError.unavailable }
         guard activeSubscription == commands.subscription, canCompose, threadID == id, workspace?.chat === self, isChatVisible
         else { throw RPCSubscription.changed }
-        let checkout = created.queueCheckout(in: created.worktreePath ?? project.workspaceRoot)
-        guard try queueCheckout() == submission.checkout, checkout == submission.checkout else {
-            throw ComposerProblem("The workspace changed. Check it before sending.")
-        }
         try composer.validateSelection(submission.selection)
         try await commands.send(thread: created, text: submission.text, selection: submission.selection,
-                                attachments: submission.attachments, context: submission.context, checkout: .guarded(checkout))
+                                attachments: submission.attachments, context: submission.context)
         if workspace?.chat === self, isChatVisible, threadID == id { workspace?.open(created, linked: true) }
     }
 
@@ -580,109 +573,8 @@ extension ChatController {
                     throw RPCError(String(localized: "The thread changed. Select \(title) again when the thread is idle."))
                 }
                 try composer.validateSelection(selection)
-                guard workspace?.catalogReady == true, let catalog = workspace?.catalog else { throw RPCSubscription.changed }
-                guard catalog.supportsGuardedReplies, catalog.supportsQueuePreconditions, catalog.supportsQueueCheckout else {
-                    throw RPCError(String(localized: "Update the host to resume this thread safely."))
-                }
-                // Resume releases the queue atomically. A separate queue.resume could undo a later Stop.
-                do {
-                    try await commands.resume(detail: latest, directory: directory, runID: target.runID, selection: selection)
-                } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                    showCheckoutChange(latest, .resume(latest.rewindRuns[target.runID]), directory: directory, on: subscription)
-                }
+                try await commands.resume(thread: latest.thread, runID: target.runID, selection: selection)
             }
-        }
-    }
-
-    enum CheckoutAction {
-        case send(JSON, active: JSON? = nil), queue(JSON?, active: JSON? = nil), resume(JSON?)
-
-        func original(in detail: ThreadDetail, directory: String) -> JSON {
-            let displayed = detail.thread.queueCheckout(in: directory)
-            let held = detail.queuedRuns.filter { $0["queueHeld"] == true }
-            let candidates: [JSON]
-            let fallback: JSON
-            switch self {
-            case let .send(submitted, active):
-                candidates = [active].compactMap { $0 }
-                fallback = submitted
-            case let .queue(run, active):
-                candidates = run == nil ? held : [run, active].compactMap { $0 }
-                fallback = displayed
-            case let .resume(run):
-                candidates = [run].compactMap { $0 } + held
-                fallback = displayed
-            }
-            // Steering must also match the checkout in which the active turn began.
-            return candidates.lazy.map { run in
-                run["expectedCheckout"] == .null ? run["resumeCheckout"] : run["expectedCheckout"]
-            }.first { $0["directory"].string != nil && $0 != fallback } ?? fallback
-        }
-    }
-
-    func showCheckoutChange(_ detail: ThreadDetail, _ action: CheckoutAction, directory: String, on subscription: RPCSubscription) {
-        let thread = detail.thread
-        guard workspace?.chat === self, isChatVisible, threadID == thread.id, activeSubscription == subscription else { return }
-        let title: String
-        let origin = action.original(in: detail, directory: directory)
-        let restore: String
-        switch action {
-        case .send:
-            title = String(localized: "Message not sent")
-            restore = String(localized: "Restore the original checkout, then try again.")
-        case .queue:
-            title = String(localized: "Queue paused")
-            restore = String(localized: "Restore the original checkout, then try again.")
-        case .resume:
-            title = String(localized: "Couldn’t resume this thread")
-            restore = String(localized: "Restore the original checkout, then tap Resume.")
-        }
-        let originalFolder = origin["directory"].string ?? directory
-        let originalBranch = origin["branch"].string
-        func canInspect(_ chat: ChatController) -> Bool {
-            chat.workspace?.chat === chat && chat.isChatVisible && chat.activeSubscription == subscription &&
-                chat.threadID == thread.id && chat.project.id == thread.projectId && chat.cwd.utf8.elementsEqual(directory.utf8) &&
-                chat.environment.permissions.contains("orchestration:read")
-        }
-        let folder = visibleApprovalText("\(machineName)\n\(originalFolder)")
-        let required = originalBranch.map { String(localized: "Requires branch \(visibleApprovalText($0))") }
-            ?? String(localized: "No saved branch")
-        let moved = directory.utf8.elementsEqual(originalFolder.utf8) ? nil : visibleApprovalText(directory)
-        let message = [folder, moved, restore].compactMap { $0 }.joined(separator: "\n\n")
-        let inspect = canInspect(self)
-        let canOpen = inspect && workspace?.availableActions(for: self).contains(.changes) == true
-        let alert = paneConfirmation(title: title + "\n" + required, message: message,
-                                     cancel: canOpen ? String(localized: "Cancel") : String(localized: "OK"))
-        if canOpen {
-            alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self] _ in
-                guard let self, canInspect(self), workspace?.availableActions(for: self).contains(.changes) == true else { return }
-                workspace?.runTool(.changes, from: self)
-            })
-        }
-        present(alert, animated: true)
-        guard inspect else { return }
-        // Thread metadata can change with the branch. Read Git independently of both snapshots.
-        Task { [weak self, weak alert, rpc, project] in
-            let status = try? await rpc.checkoutStatus(in: directory, project: project, worktreePath: thread.worktreePath,
-                                                       whileActive: subscription)
-            guard let self, let alert else { return }
-            let available = canInspect(self)
-            if canOpen { alert.actions.last?.isEnabled = available }
-            var current: String?
-            if available, let status {
-                if let branch = status["refName"].string {
-                    current = String(localized: "Current branch \(visibleApprovalText(branch))")
-                    if branch == originalBranch {
-                        alert.title = [title, current].compactMap { $0 }.joined(separator: "\n")
-                        let check = String(localized: "The host could not verify the original checkout. Check the folder and the branch before trying again.")
-                        alert.message = [folder, moved, check].compactMap { $0 }.joined(separator: "\n\n")
-                        return
-                    }
-                } else if let isRepo = status["isRepo"].bool {
-                    current = isRepo ? String(localized: "Detached HEAD") : String(localized: "No repository")
-                }
-            }
-            if let current { alert.title = [title, required, current].joined(separator: "\n") }
         }
     }
 
@@ -723,21 +615,14 @@ extension ChatController {
         guard canCompose, let commands = liveCommands, let detail else { return [] }
         let id = detail.thread.id
         let canStart = !workspaceMissing && !composer.isRewinding && detail.canStartQueuedRun
-        let displayedSequence = detail.sequence
-        let checkout = detail.thread.queueCheckout(in: cwd)
         var entries: [UIMenuElement] = []
         if let action = setupRetryAction() ?? resumeAction() {
             entries.append(action)
         } else if canStart, detail.resumableRunID == nil, composer.editingQueuedRunID == nil,
                   detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) {
             entries.append(UIAction(title: String(localized: "Resume queue"), image: UIImage(systemName: "play")) { [weak self, commands] _ in
-                self?.startQueue(commands, threadID: id, sequence: displayedSequence, checkout: checkout)
+                self?.startQueue(commands, threadID: id)
             })
-        }
-        let guarded = workspace?.catalogReady == true && workspace?.catalog?.supportsQueuePreconditions == true
-        if !guarded, workspace?.catalogReady == true {
-            entries.append(UIAction(title: String(localized: "Update the host to change queued messages."),
-                                    attributes: .disabled) { _ in })
         }
         for run in detail.queuedRuns {
             guard let runID = run["id"].string else { continue }
@@ -753,7 +638,7 @@ extension ChatController {
                 if !subtitle.isEmpty { menu.subtitle = subtitle }
                 return menu
             }
-            guard guarded, let item, let revision = QueuedMessageRevision(item) else {
+            guard let item else {
                 let copy = UIAction(title: String(localized: "Copy message"), image: UIImage(systemName: "doc.on.doc"),
                                     attributes: text.isEmpty ? .disabled : []) { _ in UIPasteboard.general.string = text }
                 entries.append(menu([copy]))
@@ -763,19 +648,17 @@ extension ChatController {
             // An action can arrive just as a remote edit dismisses the menu.
             let current = { [weak self] () throws -> ChatController in
                 guard let self, self.canCompose, self.threadID == id, self.activeSubscription == commands.subscription,
-                      self.workspace?.catalogReady == true, self.workspace?.catalog?.supportsQueuePreconditions == true,
                       self.detail?.containsQueued(run, item: item) == true else {
                     throw RPCError(String(localized: "The chat changed. Select the message again."))
                 }
                 return self
             }
             var actions: [UIMenuElement] = []
-            if canStart, composer.editingQueuedRunID == nil, workspace?.catalog?.supportsSingleQueuedStart == true {
+            if canStart, composer.editingQueuedRunID == nil {
                 actions.append(UIAction(title: String(localized: "Send now"), image: UIImage(systemName: "arrow.up.circle")) { [weak self] _ in
-                    self?.startQueue(commands, threadID: id, sequence: displayedSequence, checkout: checkout, run: run, item: item)
+                    self?.startQueue(commands, threadID: id, run: run, item: item)
                 })
-            } else if !editing, !workspaceMissing, let active = detail.thread.activeRunId, detail.canPromote(run),
-                      detail.activeCompactionCommand || run["guardQueuedStart"] != true || workspace?.catalog?.supportsGuardedSteer == true {
+            } else if !editing, !workspaceMissing, let active = detail.thread.activeRunId, detail.canPromote(run) {
                 let skips = detail.activeCompactionCommand
                 let title = skips ? String(localized: "Skip compaction and send") : String(localized: "Steer now")
                 actions.append(UIAction(title: title, image: UIImage(systemName: "arrow.turn.left.up")) { [weak self] _ in
@@ -785,14 +668,7 @@ extension ChatController {
                               fresh.activeCompactionCommand == skips, chat.composer.editingQueuedRunID != runID else {
                             throw RPCError(String(localized: "The chat changed. Select the message again."))
                         }
-                        guard skips || run["guardQueuedStart"] != true || chat.workspace?.catalog?.supportsGuardedSteer == true,
-                              let subscription = commands.subscription else { throw RPCSubscription.changed }
-                        do {
-                            try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active, revision: revision)
-                        } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                            chat.showCheckoutChange(fresh, .queue(run, active: skips ? nil : fresh.rewindRuns[active]),
-                                                    directory: chat.cwd, on: subscription)
-                        }
+                        try await commands.steerQueued(threadID: id, runID: runID, targetRunID: active)
                     }
                 })
             }
@@ -816,7 +692,7 @@ extension ChatController {
             actions.append(UIAction(title: String(localized: "Remove"), image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self, commands] _ in
                 self?.performAction {
                     _ = try current()
-                    try await commands.cancelQueued(threadID: id, runID: runID, revision: revision)
+                    try await commands.cancelQueued(threadID: id, runID: runID)
                 }
             })
             entries.append(menu(actions))
@@ -824,10 +700,10 @@ extension ChatController {
         return entries
     }
 
-    private func startQueue(_ commands: ChatCommands, threadID id: String, sequence: Int, checkout: JSON,
+    private func startQueue(_ commands: ChatCommands, threadID id: String,
                             run: JSON? = nil, item: JSON? = nil) {
         performAction { [weak self] in
-            guard let self, threadID == id, let subscription = activeSubscription, subscription == commands.subscription else { return }
+            guard let self, threadID == id, activeSubscription == commands.subscription else { return }
             let directory = cwd
             // The directory can be restored without a thread event. Only recheck a reported failure.
             if let row = workspace?.snapshot.threads.first(where: { $0.id == id }),
@@ -839,24 +715,14 @@ extension ChatController {
             let changed = RPCError(String(localized: "The chat changed. Select the message again."))
             guard canCompose, !workspaceMissing, !composer.isRewinding, threadID == id, activeSubscription == commands.subscription,
                   directory.utf8.elementsEqual(cwd.utf8), let detail, detail.canStartQueuedRun,
-                  checkout == detail.thread.queueCheckout(in: directory) else { throw changed }
-            guard workspace?.catalogReady == true, workspace?.catalog?.supportsQueuePreconditions == true,
-                  workspace?.catalog?.supportsQueueCheckout == true else {
-                throw RPCError(String(localized: "Update the host to change queued messages."))
-            }
-            do {
-                guard composer.editingQueuedRunID == nil else { throw changed }
-                if let run {
-                    guard let runID = run["id"].string, workspace?.catalog?.supportsSingleQueuedStart == true,
-                          detail.containsQueued(run, item: item), let revision = item.flatMap(QueuedMessageRevision.init) else { throw changed }
-                    try await commands.startQueued(threadID: id, runID: runID, revision: revision, checkout: checkout)
-                } else {
-                    guard detail.resumableRunID == nil, detail.sequence == sequence,
-                          detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
-                    try await commands.resumeQueue(threadID: id, sequence: sequence, checkout: checkout)
-                }
-            } catch let error as RPCError where error.detail["rejected"] == true && error.detail["reason"] == "checkout" {
-                showCheckoutChange(detail, .queue(run), directory: directory, on: subscription)
+                  composer.editingQueuedRunID == nil else { throw changed }
+            if let run {
+                guard let runID = run["id"].string, detail.containsQueued(run, item: item) else { throw changed }
+                try await commands.startQueued(threadID: id, runID: runID)
+            } else {
+                guard detail.resumableRunID == nil,
+                      detail.queuedRuns.contains(where: { $0["queueHeld"] == true }) else { throw changed }
+                try await commands.resumeQueue(threadID: id)
             }
         }
     }
@@ -985,8 +851,7 @@ extension ThreadDetail {
     func canPromote(_ run: JSON) -> Bool {
         // Skipping /compact starts a separate turn. Steering would bypass checks made at that start.
         if activeCompactionCommand { return true }
-        guard supportsSteer, run["expectedCheckout"] == .null,
-              run["freshContext"] != true, run["outputSchema"] == .null else { return false }
+        guard supportsSteer, run["freshContext"] != true, run["outputSchema"] == .null else { return false }
         guard let item = queuedItems.first(where: { $0["runId"] == run["id"] }),
               item["attachments"].array?.isEmpty != false, let text = item["text"].string else { return true }
         return SlashInput.commandName(in: text) == nil

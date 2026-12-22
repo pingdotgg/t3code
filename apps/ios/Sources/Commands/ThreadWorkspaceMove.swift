@@ -41,8 +41,7 @@ struct ThreadWorkspaceMove {
             guard let current = projects.first(where: { $0.id == selected.id }),
                   includes(current, scratchRoot: scratchRoot),
                   current.workspaceRoot.utf8.elementsEqual(selected.workspaceRoot.utf8) else { return nil }
-            destination = ["type": "project", "projectId": .string(selected.id),
-                           "expectedWorkspaceRoot": .string(selected.workspaceRoot)]
+            destination = ["type": "project", "projectId": .string(selected.id)]
         case .scratch:
             guard !scratch || recovery != nil, scratchRoot != nil else { return nil }
             destination = ["type": "scratch"]
@@ -51,11 +50,7 @@ struct ThreadWorkspaceMove {
                   projects.contains(where: { $0.id == thread.projectId && $0.raw["archivedAt"] == .null }) else { return nil }
             destination = ["type": usesProjectFolder ? "project-directory" : "directory", "path": .string(folder.path)]
         }
-        return [
-            "threadId": .string(thread.id), "target": destination,
-            "expectedSource": ["projectId": .string(thread.projectId), "workspaceRoot": .string(workspaceRoot),
-                               "worktreePath": thread.worktreePath.map(JSON.string) ?? .null]
-        ]
+        return ["threadId": .string(thread.id), "target": destination]
     }
 }
 

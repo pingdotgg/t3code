@@ -197,10 +197,10 @@ extension ComposerReference {
         }
     }
 
-    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil, file: String? = nil) -> Self? {
+    static func read(_ id: String, environmentID: String, value: ComposerDraft? = nil) -> Self? {
         let prefix = environmentID + "/"
         guard id.hasPrefix(prefix), let draft = value ?? ComposerDrafts.readIfValid(id),
-              file != nil || !draft.untouched else { return nil }
+              !draft.untouched else { return nil }
         guard let target = SidebarDraft.Target(path: id.dropFirst(prefix.count)) else { return nil }
         // A model preference can survive Send. Queued edits have their own /edit slot.
         if case .reply = target, draft.edit != nil || !draft.hasUnsentWork { return nil }
@@ -208,7 +208,7 @@ extension ComposerReference {
         let message = draft.queue.first?.attempt.message ?? (draft.hasContent ? draft.message : fallbackMessage)
         let text = message.text.prefix(120).trimmingCharacters(in: .whitespacesAndNewlines)
         let checkout = draft.workspace.map(NewWorkspacePicker.title(for:))
-        let fallback = message.attachments.first?.name ?? file ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
+        let fallback = message.attachments.first?.name ?? draft.choice?.model ?? checkout ?? String(localized: "Draft")
         let title = text.isEmpty ? fallback : text
         return Self(preview: SidebarDraft(id: id, target: target, title: title,
                                           checkout: checkout == title ? nil : checkout, queued: draft.waitingToSend), draft: draft)
@@ -335,7 +335,7 @@ extension WorkspaceController {
 
     // An inactive editor can own an otherwise empty slot. A fresh chat must not reuse it.
     fileprivate var reservedDraftIDs: Set<String> {
-        openDraftIDs.union(recentFiles.keys).union(retainedTools.compactMap {
+        openDraftIDs.union(retainedTools.compactMap {
             guard case .draft(let id) = $0.context?.target else { return nil }
             return id
         })

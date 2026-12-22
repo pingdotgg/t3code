@@ -1071,7 +1071,7 @@ extension SidebarViewController {
     }
 
     var canQueueTriage: Bool {
-        !canWrite && canDraft && !online && owner?.catalog?.supportsGuardedTriage != false
+        !canWrite && canDraft && !online
     }
 
     func canTriageOffline(_ thread: ThreadSummary) -> Bool {
@@ -1136,15 +1136,11 @@ extension SidebarViewController {
             }
             while !Task.isCancelled, let item = queued.first, owner.canOperate, owner.socketID == socket {
                 do {
-                    guard owner.catalog?.supportsGuardedTriage == true else {
-                        removeQueued(item, missed: .incompatible)
-                        continue
-                    }
-                    let latest = try await owner.data.versionedThread(item.threadID)
+                    let latest = try await owner.data.lookupThread(item.threadID)
                     guard !Task.isCancelled, owner.canOperate, owner.socketID == socket else { return }
                     guard queued.first == item else { continue }
-                    guard let command = item.command(for: latest.thread, sequence: latest.sequence),
-                          !visibleThreads([latest.thread]).isEmpty else {
+                    guard let command = item.command(for: latest),
+                          !visibleThreads([latest]).isEmpty else {
                         removeQueued(item, missed: .changed)
                         continue
                     }

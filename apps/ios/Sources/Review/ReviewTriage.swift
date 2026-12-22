@@ -86,9 +86,8 @@ struct ReviewWatch: Equatable {
         input["threadId"] = .string(threadID)
         input["commandId"] = .string(UUID().uuidString)
         input["watching"] = .bool(!watching)
-        // A late tap must not undo a Stop or cancel a replacement watch on another device.
-        if watching { input["expectedActiveWatch"] = startedAt }
-        else { input["expectedEndedWatch"] = endedWatch }
+        // A late tap must not undo a Stop on another device.
+        if !watching { input["expectedEndedWatch"] = endedWatch }
         return input
     }
 }

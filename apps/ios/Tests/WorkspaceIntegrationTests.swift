@@ -119,8 +119,7 @@ final class WorkspaceIntegrationTests: XCTestCase {
                 if !sentFollowUp, !replies.isEmpty {
                     XCTAssertEqual(replies, ["first fixture turn complete"])
                     sentFollowUp = true
-                    try await commands.send(thread: detail.thread, text: "Follow-up", selection: selection,
-                                            checkout: .guarded(detail.thread.queueCheckout(in: detail.thread.worktreePath ?? path)))
+                    try await commands.send(thread: detail.thread, text: "Follow-up", selection: selection)
                 } else if sentFollowUp, replies.count >= 2 {
                     XCTAssertEqual(replies, ["first fixture turn complete", "second fixture turn complete"])
                     XCTAssertEqual(detail.items.filter { $0.kind == .user }.map(\.text), ["First turn", "Follow-up"])
@@ -228,8 +227,7 @@ final class WorkspaceIntegrationTests: XCTestCase {
         let opened = try XCTUnwrap(workspace.open(child, linked: true))
         await resize(960, .regular)
         try await workspace.commands.send(thread: child, text: "Check this separately.",
-                                          selection: ChatSelection(instanceId: "devReplay", model: "multi-turn"),
-                                          checkout: .guarded(child.queueCheckout(in: opened.cwd)))
+                                          selection: ChatSelection(instanceId: "devReplay", model: "multi-turn"))
         let result = try await workspace.data.thread(childID).first { detail in
             !detail.isCached && (detail.thread.status == "failed" ||
                 (detail.thread.status == "completed" && detail.items.contains { $0.kind == .assistant }))

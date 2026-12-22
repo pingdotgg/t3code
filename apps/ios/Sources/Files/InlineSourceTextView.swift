@@ -41,7 +41,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     private var gutterWidth: CGFloat = 12
     var lineMargins: CGFloat { gutterWidth + textContainerInset.right + 2 * textContainer.lineFragmentPadding }
     private var gutterCover: UIView?
-    private weak var keys: SourceKeys?
     private var lastSize = CGSize.zero
     private var visibleCaret: (range: NSRange, distance: CGFloat)?
     private var followedSelection: (range: NSRange, atTop: Bool, distance: CGFloat?)?
@@ -97,20 +96,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
         }
     }
 
-    // Keep the keys in this column. A system input accessory spans both halves of the Duo.
-    func keyboardConstraint(in container: UIView) -> NSLayoutConstraint {
-        let row = SourceKeys(editor: self, container: container)
-        keys = row
-        return row.bottom
-    }
-
-    func updateKeyboard() {
-        keys?.update()
-        // UIKit can shrink the editor again after its last text layout when
-        // the keyboard moves to the cover. The saved line may only fit now.
-        finishAutomaticScroll()
-    }
-
     func revealSelectionOnLayout() {
         reading = nil
         pannedLink = false
@@ -152,7 +137,6 @@ final class InlineSourceTextView: AccessibleTextView, FindText, NSLayoutManagerD
     }
 
     override func find(_ sender: Any?) { searchBar?.open() }
-    override func findAndReplace(_ sender: Any?) { if isEditable { searchBar?.open(replacing: true) } }
     override func findNext(_ sender: Any?) { searchBar?.forward() }
     override func findPrevious(_ sender: Any?) { searchBar?.back() }
 

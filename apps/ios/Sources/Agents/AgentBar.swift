@@ -161,8 +161,7 @@ final class AgentBar: UIStackView {
             source.reportFailure(RPCSubscription.changed)
             return
         }
-        // Paged and archived children can be missing from the inbox. Resolve the turn
-        // before confirmation, then send that same ID even if the agent starts another.
+        // Paged and archived children can be missing from the inbox.
         if case .child(_, _, _, let id) = target {
             stopping.insert(target)
             refreshSheet()
@@ -201,9 +200,6 @@ final class AgentBar: UIStackView {
             let project = host.workspace?.project(child.projectId)?.title
             destination = visibleApprovalText([host.machineName, project, child.branch].compactMap { $0 }.joined(separator: " · "))
         } else { destination = host.checkoutLabel }
-        // A queued follow-up can be the latest run while an earlier run waits for input.
-        let childRun = child?.activeRunId ?? child?.raw["waitingRunId"].string
-            ?? (child?.status == "waiting" ? child?.raw["latestRunId"].string : nil)
         let title: String
         let message: String
         switch target {
@@ -220,13 +216,12 @@ final class AgentBar: UIStackView {
         let alert = source.paneConfirmation(title: title, message: destination + "\n" + visibleApprovalText(message))
         alert.addAction(UIAlertAction(title: String(localized: "Stop"), style: .destructive) { [weak self, weak source] _ in
             guard let self, let source, !stopping.contains(target),
-                  canStop(target, using: commands, from: source), let workspace = self.host?.workspace else { return }
+                  canStop(target, using: commands, from: source) else { return }
             stopping.insert(target)
-            let catalog = workspace.catalogReady ? workspace.catalog : nil
             refreshSheet()
             Task { [weak source] in
                 defer { self.stopping.remove(target); self.refreshSheet() }
-                do { try await target.send(using: commands, catalog: catalog, childRun: childRun) }
+                do { try await target.send(using: commands) }
                 catch {
                     guard let source else { return }
                     let failure = source.paneAlert(title: String(localized: "Couldn’t stop work"),

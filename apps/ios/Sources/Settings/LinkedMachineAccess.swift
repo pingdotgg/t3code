@@ -103,7 +103,7 @@ struct LinkedMachineAccess {
         guard target == other.target else { return false }
         switch target {
         case .link:
-            return ["grantId", "linkedAt", "access", "urls", "label"].allSatisfy { value[$0] == other.value[$0] }
+            return ["linkedAt", "access", "urls", "label"].allSatisfy { value[$0] == other.value[$0] }
         case .session:
             return ["issuedAt", "client", "permissions", "scopes"].allSatisfy { value[$0] == other.value[$0] }
         }
@@ -123,15 +123,9 @@ struct LinkedMachineAccess {
     func revoke(on rpc: RPCClient, host: String, source: RPCSubscription) async throws -> Outcome {
         switch target {
         case .link(let id):
-            var input: JSON = ["environmentId": .string(id)]
-            if let grant = value["grantId"].string {
-                input["expectedGrantId"] = .string(grant)
-            } else {
-                // Only hosts that listed the grant without an ID need a best-effort recheck.
-                let current = try await Self.list(on: rpc, host: host, source: source)
-                guard current.contains(where: matches) else { return .changed }
-            }
-            let reply = try await rpc.call("peerLinks.unlink", input, whileActive: source)
+            let current = try await Self.list(on: rpc, host: host, source: source)
+            guard current.contains(where: matches) else { return .changed }
+            let reply = try await rpc.call("peerLinks.unlink", ["environmentId": .string(id)], whileActive: source)
             guard let removed = reply["removed"].bool else { throw EnvironmentAuthError.invalidResponse }
             guard removed else { return .changed }
             return reply["endedThere"] == true ? .removed : .unconfirmedPeer

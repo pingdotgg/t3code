@@ -54,7 +54,7 @@ final class GitTextReader: OutputReaderController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        guard let diff, diff.liveSource != nil else { return }
+        guard let diff, diff.liveDirectory != nil else { return }
         if updated || diff.notLive { updateTitle() }
         diff.observe(self)
         if text.refreshControl == nil {

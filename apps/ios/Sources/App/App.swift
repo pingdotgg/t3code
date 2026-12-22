@@ -54,7 +54,6 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 // Carry the insertion point across the fold. Restoring focus later
                 // could interrupt a new selection in the other pane.
                 if let composer = input as? ComposerEditor, composer.isEditable { return }
-                if let editor = input as? InlineSourceTextView, editor.isEditable { return }
                 input.resignFirstResponder()
             })
         }

@@ -12,10 +12,10 @@ final class ScheduledTasksViewController: SettingsList {
     private(set) var zone: String?
     private var groups: [[JSON]] = []
     fileprivate private(set) var webhooks: [String: WebhookAddress] = [:]
-    // The settings list can close between Copy and Rotate. Keep only revisions in the machine session.
+    // The settings list can close between Copy and Rotate. Keep only hashes in the machine session.
     final class WebhookCopies {
-        fileprivate var needsCopy = Set<String>()
-        fileprivate var copied: (id: String, revision: String, changeCount: Int)?
+        fileprivate var needsCopy = Set<Int>()
+        fileprivate var copied: (id: String, url: Int, changeCount: Int)?
     }
     fileprivate let copies: WebhookCopies
     private var pending = Set<JSON>()
@@ -123,16 +123,16 @@ final class ScheduledTasksViewController: SettingsList {
     }
 
     private func updateWebhooks(_ addresses: [String: WebhookAddress]) {
-        copies.needsCopy.formIntersection(addresses.values.compactMap(\.revision))
+        copies.needsCopy.formIntersection(addresses.values.map(\.url.hashValue))
         for (id, hook) in addresses {
             if let previous = webhooks[id], previous.createdAt == hook.createdAt,
-               let revision = hook.revision, previous.url.lastPathComponent != hook.url.lastPathComponent {
-                copies.needsCopy.insert(revision)
+               previous.url.lastPathComponent != hook.url.lastPathComponent {
+                copies.needsCopy.insert(hook.url.hashValue)
             }
         }
-        if let copied = copies.copied, addresses[copied.id]?.revision != copied.revision {
+        if let copied = copies.copied, addresses[copied.id]?.url.hashValue != copied.url {
             // A reconnect can skip the snapshot that retired our copy. Never read clipboard contents.
-            if let revision = addresses[copied.id]?.revision { copies.needsCopy.insert(revision) }
+            if let hook = addresses[copied.id] { copies.needsCopy.insert(hook.url.hashValue) }
             if UIPasteboard.general.changeCount == copied.changeCount { UIPasteboard.general.items = [] }
             copies.copied = nil
         }
@@ -146,22 +146,18 @@ final class ScheduledTasksViewController: SettingsList {
                        options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(300)])
         let count = board.changeCount
         guard count != before else { return nil }
-        if let revision = hook.revision {
-            copies.needsCopy.remove(revision)
-            copies.copied = (hook.taskID, revision, count)
-        }
+        copies.needsCopy.remove(hook.url.hashValue)
+        copies.copied = (hook.taskID, hook.url.hashValue, count)
         return count
     }
 
     fileprivate func rotate(_ hook: WebhookAddress) async throws {
-        guard webhooks[hook.taskID] == hook, let revision = hook.revision else { throw RPCSubscription.changed }
+        guard webhooks[hook.taskID] == hook else { throw RPCSubscription.changed }
         do {
-            let input: JSON = ["id": .string(hook.taskID), "expectedRevision": .string(revision)]
-            let result = try await rpc.call("scheduledTasks.rotateWebhookToken", input, whileActive: hook.subscription)
+            let result = try await rpc.call("scheduledTasks.rotateWebhookToken", ["id": .string(hook.taskID)], whileActive: hook.subscription)
             guard let active = await rpc.connection, active.socketID == hook.subscription.socketID else { throw RPCSubscription.changed }
             guard let next = WebhookAddress(task: result["task"], environment: active.environment, subscription: hook.subscription),
                   next.taskID == hook.taskID, next.createdAt == hook.createdAt,
-                  let nextRevision = next.revision, nextRevision != revision,
                   next.url.lastPathComponent != hook.url.lastPathComponent else { throw EnvironmentAuthError.invalidResponse }
             // A newer subscription snapshot wins even if this reply arrives last.
             if webhooks[hook.taskID] == hook {
@@ -588,15 +584,12 @@ private final class ScheduledTaskViewController: SettingsList {
     }
 
     private func webhookActions(_ hook: WebhookAddress) -> [Row] {
-        let needsCopy = hook.revision.map(list.copies.needsCopy.contains) == true
+        let needsCopy = list.copies.needsCopy.contains(hook.url.hashValue)
         let copied = !needsCopy && copyNotice.map { $0.changeCount == UIPasteboard.general.changeCount } == true
         let title = needsCopy ? String(localized: "Copy new URL") : copied ? String(localized: "Copied") : String(localized: "Copy webhook URL")
         let symbol = needsCopy ? "exclamationmark.circle" : copied ? "checkmark.circle.fill" : "doc.on.doc"
         let copy = Row(title, detail: hook.origin, symbol: symbol, color: needsCopy ? .warningInk : .systemBlue) { [weak self] in
             self?.copyWebhook(hook)
-        }
-        guard hook.revision != nil else {
-            return [copy, Row(String(localized: "Update the host to rotate webhook URLs."), color: .secondaryLabel)]
         }
         let rotating = operation == .rotation
         let rotate = Row(rotating ? String(localized: "Rotating…") : String(localized: "Rotate URL"),

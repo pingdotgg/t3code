@@ -114,15 +114,14 @@ actor RPCClient: ReviewConnection {
         return try await callWithOrigin(method, payload).value
     }
 
-    func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil,
-                        savingOnce: FileEdits.Key? = nil) async throws -> RPCReply {
+    func callWithOrigin(_ method: String, _ payload: JSON, whileActive subscription: RPCSubscription? = nil) async throws -> RPCReply {
         // A stream can end and reopen on the same socket while a file uploads.
         if let subscription {
             guard connectedSocketID == subscription.socketID, requests[subscription.requestID] != nil else {
                 throw RPCSubscription.changed
             }
         }
-        let (_, stream) = try start(method, payload, isStream: false, savingOnce: savingOnce)
+        let (_, stream) = try start(method, payload, isStream: false)
         for try await result in stream {
             if case .reply(let reply) = result { return reply }
         }
@@ -153,12 +152,10 @@ actor RPCClient: ReviewConnection {
         })
     }
 
-    private func start(_ method: String, _ payload: JSON, isStream: Bool, savingOnce: FileEdits.Key? = nil) throws
+    private func start(_ method: String, _ payload: JSON, isStream: Bool) throws
         -> (Int, AsyncThrowingStream<RPCRequest.Delivery, Error>)
     {
         try Task.checkCancellation()
-        // A confirmation or local backup can outlive a change to the checkout setting.
-        if method == "projects.writeFile" { try FileEdits.checkWrite(payload, environment: environmentID, savingOnce: savingOnce) }
         guard status != .closed else { throw CancellationError() }
         nextID += 1
         let id = nextID

@@ -26,7 +26,7 @@ private struct WorktreeSetup {
     var running: Bool { phase == "running" }
     var failed: Bool { phase == "failed" || stages.contains { $0["status"] == "failed" } }
     var canStop: Bool {
-        running && attempt?.isEmpty == false && stages.first { $0["id"] == "agent" }?["status"] == "pending"
+        running && stages.first { $0["id"] == "agent" }?["status"] == "pending"
     }
 
     var title: String {
@@ -79,7 +79,7 @@ final class WorktreeSetupButton: UIButton {
     private struct Stop: Equatable {
         let scope: Scope
         let stream: RPCSubscription
-        let attempt: String
+        let attempt: String?
     }
 
     private weak var chat: ChatController?
@@ -190,11 +190,11 @@ final class WorktreeSetupButton: UIButton {
 
     private var stopTarget: Stop? {
         guard let chat, let workspace = chat.workspace, workspace.chat === chat, chat.isChatVisible,
-              chat.canCompose, workspace.canOperate, workspace.catalogReady, workspace.catalog?.supportsWorktreeSetupCancel == true,
+              chat.canCompose, workspace.canOperate, workspace.catalogReady,
               !chat.composer.isRewinding, let scope, scope == current, workspace.changingWorkspace != scope.thread,
               let detail = chat.detail, let id = Self.preparing(detail), id == preparingRun,
-              let stream, let setup, setup.canStop, let attempt = setup.attempt else { return nil }
-        return Stop(scope: scope, stream: stream, attempt: attempt)
+              let stream, let setup, setup.canStop else { return nil }
+        return Stop(scope: scope, stream: stream, attempt: setup.attempt)
     }
 
     // Keep a late setup cancellation from turning into a stop of the agent that just started.
@@ -203,9 +203,7 @@ final class WorktreeSetupButton: UIButton {
         if let target = stopTarget {
             confirm(target, from: chat)
         } else if stopping == nil {
-            let supported = chat.workspace?.catalog?.supportsWorktreeSetupCancel == true
-            chat.reportFailure(RPCError(supported ? String(localized: "Setup changed. Check its progress before stopping it.")
-                                                   : String(localized: "Update the host to stop worktree setup.")))
+            chat.reportFailure(RPCError(String(localized: "Setup changed. Check its progress before stopping it.")))
         }
         return true
     }
@@ -222,7 +220,7 @@ final class WorktreeSetupButton: UIButton {
                 stopping = target
                 display()
                 defer { if stopping == target { stopping = nil; display() } }
-                let input: JSON = ["threadId": .string(target.scope.thread), "expectedAttemptId": .string(target.attempt)]
+                let input: JSON = ["threadId": .string(target.scope.thread)]
                 let result = try await chat.rpc.call("worktreeSetup.cancel", input, whileActive: target.stream)
                 if result["cancelled"] != true, current == target.scope { throw changed }
             }
@@ -289,8 +287,6 @@ final class WorktreeSetupButton: UIButton {
             rows.append(.init(retry.title, symbol: "arrow.clockwise", color: .tintColor) { [weak page] in
                 page?.dismiss(animated: true) { retry.performWithSender(nil, target: nil) }
             })
-        } else if setup.canStop, chat?.canCompose == true, chat?.workspace?.catalog?.supportsWorktreeSetupCancel != true {
-            rows.append(.init(String(localized: "Update the host to stop worktree setup."), color: .secondaryLabel))
         }
         for stage in setup.stages {
             let (status, symbol): (String, String) = switch stage["status"] {

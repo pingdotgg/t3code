@@ -53,9 +53,8 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
         contentInsetAdjustmentBehavior = .never
         textContainerInset = .zero
         if frame.width == 0 { container.widthTracksTextView = true }
-        for change in [FileRecoveryButton.editorChanged, TerminalViewController.insertionChanged] {
-            NotificationCenter.default.addObserver(self, selector: #selector(updateInsertButtons), name: change, object: nil)
-        }
+        NotificationCenter.default.addObserver(self, selector: #selector(updateInsertButtons),
+                                               name: TerminalViewController.insertionChanged, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -153,16 +152,13 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     private func insertion(for button: UIButton) -> UIDeferredMenuElement {
         .uncached { [weak self, weak button] finish in
             guard let self, let button else { return finish([]) }
-            let action = SourceFileViewController.insertionAction(from: self) { [weak self, weak button] in
-                self?.code(for: button)?.source
-            }
             let terminal = code(for: button).flatMap { block in
                 ChatController.terminalInsertion(from: self, code: block.source) { [weak self, weak button] in
                     guard let self, window != nil, let source = code(for: button)?.source else { return false }
                     return source.utf8.elementsEqual(block.source.utf8)
                 }
             }
-            finish([action, terminal].compactMap { $0 })
+            finish([terminal].compactMap { $0 })
         }
     }
 
@@ -196,13 +192,12 @@ final class MarkdownTextView: AccessibleTextView, UIDragInteractionDelegate {
     }
 
     @objc private func updateInsertButtons() {
-        lazy var editor = SourceFileViewController.canInsert(from: self)
         lazy var terminal = ChatController.terminalTarget(from: self) != nil
         let width = MarkdownAccessory.insertWidth
         for (accessory, control) in controls {
             guard let handle = control.handle, !handle.isHidden, let cell = handle.superview,
                   control.button.frame.minX - handle.frame.maxX >= width,
-                  editor || (accessory.isCommand && terminal) else {
+                  accessory.isCommand, terminal else {
                 control.insert?.isHidden = true
                 continue
             }

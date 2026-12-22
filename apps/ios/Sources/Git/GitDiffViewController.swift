@@ -52,9 +52,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
     var revisionLabel: String?
     var versions: [GitFileVersion] = []
-    var comparesStaging = false
-    var onVersionMismatch: (() -> Void)?
-    var onCoverageChange: ((GitPatch.Coverage) -> Void)?
     struct Options: Sendable {
         var ignoreWhitespace = false
         var expanded = false
@@ -66,17 +63,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     private var canSelectLines: Bool { comments?.ranges ?? canQuote }
     var initialRow: ((GitPatch) -> Int?)?
     var workspace: WorkspaceFiles?
-    var liveSource: (directory: String, staged: Bool)?
-    var workingPath: String?
-    var isWorkingTree: Bool { liveSource?.staged == false }
-    var openStaged: (() -> Void)?
-    private var hasStagedChanges: Bool { liveTree?.staged == true }
+    var liveDirectory: String?
+    var isWorkingTree: Bool { liveDirectory != nil }
     private var liveTree: WorkspaceFiles.WorkingTree?
-    var liveBranch: String? { liveTree?.branch }
     private var subscription: Task<Void, Never>?
-    private var fileWatch: Task<Void, Never>?
     private var connection: Task<Void, Never>?
-    private var fileWatchStopped = false
     private(set) var notLive = false
     private var needsRefresh = false
     private let load: @Sendable (Options) async throws -> [GitPatch]
@@ -160,7 +151,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     deinit {
         subscription?.cancel()
-        fileWatch?.cancel()
         connection?.cancel()
         reviewTask?.cancel()
         task?.cancel()
@@ -192,7 +182,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         for name in GitLineCell.styleChanges {
             NotificationCenter.default.addObserver(self, selector: #selector(updateFonts), name: name, object: nil)
         }
-        if liveSource != nil {
+        if liveDirectory != nil {
             tableView.refreshControl = UIRefreshControl()
             tableView.refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
         } else { fetch() }
@@ -218,7 +208,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     // The formatted and text views share one subscription and the same file selection.
     func observe(_ reader: GitTextReader? = nil) {
         activeText = reader
-        guard let liveSource, subscription == nil else { return }
+        guard let liveDirectory, subscription == nil else { return }
         guard let workspace else { fetch(); return }
         if files.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         liveTree = nil
@@ -227,28 +217,11 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 guard !Task.isCancelled else { return }
                 if status != .connected {
                     self?.liveTree = nil
-                    self?.fileWatchStopped = self?.fileWatch != nil
                     self?.updateLiveStatus()
                 }
             }
         }
-        if !liveSource.staged, let path = workingPath {
-            fileWatch = Task { [weak self, rpc = workspace.rpc, cwd = workspace.cwd] in
-                let input: JSON = ["cwd": .string(cwd), "relativePath": .string(path)]
-                do {
-                    for try await _ in try await rpc.stream("subscribeProjectFile", input) {
-                        guard !Task.isCancelled, let self else { return }
-                        fileWatchStopped = false
-                        // If Git arrived first, a same-size edit could predate this first file event.
-                        if liveTree != nil { changed() }
-                    }
-                } catch { /* Keep the Git subscription and allow a manual retry. */ }
-                guard !Task.isCancelled, let self else { return }
-                fileWatchStopped = true
-                updateLiveStatus()
-            }
-        }
-        subscription = workspace.observeWorkingTree(in: liveSource.directory) { [weak self] tree in
+        subscription = workspace.observeWorkingTree(in: liveDirectory) { [weak self] tree in
             guard let self else { return }
             liveTree = tree
             if tree == nil { updateLiveStatus() }
@@ -257,8 +230,8 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     private func updateLiveStatus() {
-        guard liveSource != nil, workspace != nil else { return }
-        let stopped = liveTree == nil || fileWatchStopped
+        guard liveDirectory != nil, workspace != nil else { return }
+        let stopped = liveTree == nil
         guard notLive != stopped else { return }
         notLive = stopped
         navigationItem.title = stopped ? String(localized: "Not live") + " · " + (title ?? "") : title
@@ -278,13 +251,10 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         activeText = nil
         subscription?.cancel()
         subscription = nil
-        fileWatch?.cancel()
-        fileWatch = nil
         connection?.cancel()
         connection = nil
-        fileWatchStopped = false
         needsRefresh = false
-        if liveSource != nil, task != nil {
+        if liveDirectory != nil, task != nil {
             task?.cancel()
             task = nil
             tableView.isUserInteractionEnabled = true
@@ -315,14 +285,13 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     private func setDiffAction(_ item: UIBarButtonItem?) {
-        let owner: UIViewController = (parent as? GitCommitReview) ?? self
-        owner.navigationItem.rightBarButtonItem = item
+        navigationItem.rightBarButtonItem = item
         // A restored diff can finish loading after the navigation bar's last layout.
         (navigationController as? ThreadTools)?.updateCloseButton()
     }
 
     @objc func fetch() {
-        if notLive, workspace != nil, liveSource != nil {
+        if notLive, workspace != nil, liveDirectory != nil {
             let reader = activeText
             stopObserving(reader)
             observe(reader)
@@ -368,7 +337,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     guard previous.indices.contains(path.section),
                           previous[path.section].lines.indices.contains(path.row) else { return nil }
                     let file = previous[path.section]
-                    // The staged and working patches can have the same name.
                     let same = files.indices.contains(path.section) && files[path.section].path == file.path
                     guard let section = same ? path.section : files.firstIndex(where: { $0.path == file.path }),
                           let row = files[section].row(matching: file.lines[path.row], near: path.row) else { return nil }
@@ -380,7 +348,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 let following = columns.search?.following == true
                 highlights?.cancel()
                 self.files = files
-                if !files.isEmpty { onCoverageChange?(.preview(files)) }
                 columns.reset()
                 refreshComments()
                 tableView.reloadData()
@@ -404,14 +371,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 if files.isEmpty {
                     bookmark?.text = nil
                     var empty = UIContentUnavailableConfiguration.empty()
-                    if liveSource?.staged == true {
-                        empty.text = String(localized: "No staged changes")
-                        empty.secondaryText = (bookmark?.path ?? title).map(visibleApprovalText)
-                    } else { empty.text = String(localized: "No changes to show") }
-                    if hasStagedChanges, let openStaged {
-                        empty.button.title = String(localized: "Staged changes")
-                        empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }
-                    }
+                    empty.text = String(localized: "No changes to show")
                     contentUnavailableConfiguration = empty
                 } else {
                     contentUnavailableConfiguration = nil
@@ -437,10 +397,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                 tableView.reloadData()
                 setDiffAction(nil)
                 activeText?.unavailable(String(localized: "Could not load changes"), reason: error.localizedDescription)
-                if error is GitCommitFile.Changed, let onVersionMismatch {
-                    onVersionMismatch()
-                    return
-                }
                 var config = UIContentUnavailableConfiguration.empty()
                 config.text = String(localized: "Could not load changes")
                 config.secondaryText = error.localizedDescription
@@ -505,9 +461,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
                     self?.fetch()
                 })
         }
-        if hasStagedChanges, let openStaged {
-            actions.append(UIAction(title: String(localized: "Staged changes")) { _ in openStaged() })
-        }
         if !files.isEmpty, files.first?.isSource != true {
             actions.append(
                 UIMenu(title: String(localized: "Jump to change"), options: .displayInline, children: jumpActions()))
@@ -548,11 +501,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             }
             if !changes.isEmpty { return changes }
         }
-        return files.enumerated().map { jump(comparesStaging ? stagingLabel($0) : $1.path, $0, 0) }
-    }
-
-    private func stagingLabel(_ index: Int) -> String {
-        index == 0 ? String(localized: "Staged changes") : String(localized: "Working files")
+        return files.enumerated().map { jump($1.path, $0, 0) }
     }
 
     func numberOfSections(in tableView: UITableView) -> Int { files.count }
@@ -566,28 +515,15 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         return header
     }
 
-    private func stagingAction(for file: GitPatch) -> UIAction? {
-        guard !selectingLines, files.count == 1, file.previousPath == nil, let liveSource,
-              let bookmark, bookmark.page.live, bookmark.path.utf8.elementsEqual(file.path.utf8),
-              let git = navigationController?.viewControllers.reversed().first(where: { $0 is GitViewController }) as? GitViewController,
-              git.stagingSocket(for: bookmark, from: self) != nil else { return nil }
-        let title = liveSource.staged ? String(localized: "Unstage…")
-            : hasStagedChanges ? String(localized: "Staging…") : String(localized: "Stage…")
-        return UIAction(title: title, identifier: .init("git.staging")) { [weak self, weak git] action in
-            guard let self, let git, let sender = action.sender as? UIButton else { return }
-            git.reviewStaging(bookmark, from: self, sender: sender)
-        }
-    }
-
     private func configure(_ header: GitFileHeader, section: Int) {
         let file = files[section]
         let version = versions.first { $0.matches(file) }
         let action = file.textForLongLines != nil ? String(localized: "View as text") :
             version?.title ?? (canOpen(file) ? String(localized: "Open working file") : nil)
-        let revision = comparesStaging ? stagingLabel(section) : revisionLabel
+        let revision = revisionLabel
         header.display(file, revision: revision,
-                       openTitle: selectingLines ? nil : action, instruction: selectionPrompt, staging: stagingAction(for: file),
-                       showFullPath: parent is GitCommitReview, size: traitCollection.preferredContentSizeCategory) {
+                       openTitle: selectingLines ? nil : action, instruction: selectionPrompt,
+                       size: traitCollection.preferredContentSizeCategory) {
             [weak self, weak header] in
             guard let self, files.indices.contains(section) else { return }
             if files[section].canExpand {
@@ -635,7 +571,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
         let reader = textReader(text, lines: lines)
         reader.partial = partial
         let warning = partial ? String(localized: "Partial diff") :
-            (excerpt && liveSource != nil ? String(localized: "Not live") : nil)
+            (excerpt && liveDirectory != nil ? String(localized: "Not live") : nil)
         reader.title = [warning, revision, visibleApprovalText(title)].compactMap { $0 }.joined(separator: " · ")
         if let source = navigationController?.topViewController?.navigationItem {
             if #available(iOS 26, *) { reader.navigationItem.attributedSubtitle = source.attributedSubtitle }
@@ -650,7 +586,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             if let saved { reader.restore(saved) }
         }
         nav.pushViewController(reader, animated: saved == nil)
-        if !excerpt, !partial, files.count == 1, nav.topViewController === reader { onCoverageChange?(.opened) }
     }
 
     private func show(_ version: GitFileVersion, line: Int?) {
@@ -680,7 +615,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
     }
 
     private func canOpen(_ file: GitPatch) -> Bool {
-        !file.isSource && liveSource?.staged != true && !file.isDeleted && !file.path.isEmpty
+        !file.isSource && !file.isDeleted && !file.path.isEmpty
             && workspace?.environment.permissions.contains("filesystem:read") == true
     }
 
@@ -958,7 +893,7 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
             if line.shortened {
                 actions.insert(UIAction(title: String(localized: "Show full line"), image: UIImage(systemName: "text.alignleft")) { [weak self] _ in
                     guard let self, self.revision == revision else { return }
-                    let context = comparesStaging ? stagingLabel(indexPath.section) : revisionLabel
+                    let context = revisionLabel
                     showText(line.text, lines: [line], title: file.location(for: line), revision: context, excerpt: true)
                 }, at: 0)
             }
@@ -997,7 +932,6 @@ final class GitDiffViewController: UIViewController, UITableViewDataSource, UITa
 
 private final class GitFileHeader: UITableViewHeaderFooterView {
     private let button = UIButton(configuration: .plain())
-    private let stage = UIButton(configuration: .plain())
     private var open: (() -> Void)?
 
     override init(reuseIdentifier: String?) {
@@ -1007,24 +941,18 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         button.contentHorizontalAlignment = .leading
         button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         button.addAction(UIAction { [weak self] _ in self?.open?() }, for: .primaryActionTriggered)
-        stage.setContentHuggingPriority(.required, for: .horizontal)
-        stage.configuration?.titleLineBreakMode = .byWordWrapping
-        stage.accessibilityIdentifier = "diff.staging"
-        let actions = UIStackView(arrangedSubviews: [button, stage])
         // This toolbar stays pinned above the patch even with Find and the keyboard open.
-        actions.maximumContentSizeCategory = .extraExtraExtraLarge
-        actions.addInteraction(UILargeContentViewerInteraction())
+        button.maximumContentSizeCategory = .extraExtraExtraLarge
+        button.addInteraction(UILargeContentViewerInteraction())
         button.showsLargeContentViewer = true
-        stage.showsLargeContentViewer = true
-        actions.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(actions)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(button)
         NSLayoutConstraint.activate([
-            actions.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            actions.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            actions.topAnchor.constraint(equalTo: contentView.topAnchor),
-            actions.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            actions.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            stage.widthAnchor.constraint(lessThanOrEqualTo: actions.widthAnchor, multiplier: 0.45),
+            button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            button.topAnchor.constraint(equalTo: contentView.topAnchor),
+            button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
     }
 
@@ -1033,14 +961,7 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
     func loading() { button.configuration?.showsActivityIndicator = true }
 
     func display(_ file: GitPatch, revision: String?, openTitle: String?, instruction: String?,
-                 staging: UIAction?, showFullPath: Bool, size: UIContentSizeCategory, open: @escaping () -> Void) {
-        stage.removeAction(identifiedBy: .init("git.staging"), for: .primaryActionTriggered)
-        stage.isHidden = staging == nil
-        if let staging {
-            stage.configuration?.title = staging.title
-            stage.largeContentTitle = staging.title
-            stage.addAction(staging, for: .primaryActionTriggered)
-        }
+                 size: UIContentSizeCategory, open: @escaping () -> Void) {
         let canExpand = file.canExpand && instruction == nil
         let canOpen = openTitle != nil
         self.open = canOpen || canExpand ? open : nil
@@ -1050,15 +971,15 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
         let counts = file.isPartial || file.isSource ? nil : "+\(file.additions)  −\(file.deletions)"
         let action = canExpand ? String(localized: "Load more") : openTitle
         let warning = GitPatch.Coverage.preview([file]).warning
-        let name = showFullPath ? revision : previous + file.path
-        let actionOnly = canExpand && !showFullPath && size.isAccessibilityCategory
+        let name = previous + file.path
+        let actionOnly = canExpand && size.isAccessibilityCategory
         let heading = canExpand ? [action, actionOnly ? nil : name] : [name, counts]
         config.title = instruction ?? heading.compactMap { $0 }.joined(separator: "   ")
-        let context = showFullPath ? visibleApprovalText(file.path) : instruction == nil ? revision : file.path
+        let context = instruction == nil ? revision : file.path
         let detail = [warning, context, canExpand ? nil : action].compactMap { $0 }
         config.subtitle = detail.isEmpty ? nil : detail.joined(separator: " · ")
-        config.subtitleLineBreakMode = warning != nil || showFullPath ? .byWordWrapping : .byTruncatingMiddle
-        if instruction != nil || showFullPath || actionOnly { config.titleLineBreakMode = .byWordWrapping }
+        config.subtitleLineBreakMode = warning != nil ? .byWordWrapping : .byTruncatingMiddle
+        if instruction != nil || actionOnly { config.titleLineBreakMode = .byWordWrapping }
         else { config.titleLineBreakMode = canExpand ? .byTruncatingTail : .byTruncatingMiddle }
         if warning != nil {
             config.image = UIImage(systemName: "exclamationmark.triangle")
@@ -1070,7 +991,7 @@ private final class GitFileHeader: UITableViewHeaderFooterView {
             }
         } else if canOpen { config.image = UIImage(systemName: "arrow.up.forward.square") }
         config.imagePadding = 6
-        config.baseForegroundColor = action != nil ? .tintColor : instruction == nil && !showFullPath ? .secondaryLabel : .label
+        config.baseForegroundColor = action != nil ? .tintColor : instruction == nil ? .secondaryLabel : .label
         button.configuration = config
         button.isUserInteractionEnabled = action != nil
         if canExpand { button.accessibilityIdentifier = "diff.expand" }

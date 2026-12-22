@@ -277,57 +277,6 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     }
 
     @MainActor
-    func testReplyInsertionReopensTheEditorButRejectsAChangedSelectionOrClosedFile() async throws {
-        guard #available(iOS 26, *) else { throw XCTSkip("Inspector columns require iOS 26.") }
-        try await withDraft(permissions: ["orchestration:operate", "filesystem:read", "filesystem:write"]) { workspace, _, chat in
-            let environment = workspace.environment
-            let rpc = RPCClient(environmentID: environment.id)
-            await rpc.close()
-            let files = WorkspaceFiles(rpc: rpc, environment: environment, cwd: "/project")
-            let key = FileEdits.Key(environment: environment.id, cwd: files.cwd, path: "main.swift")
-            let original = "keep\r\nnext"
-            try await FileEdits.shared.save(.init(original: "", text: original), for: key)
-            let file = SourceFileViewController(files: files, path: "main.swift", line: nil, resumeEdit: true)
-            let opened = expectation(forNotification: FileRecoveryButton.editorChanged, object: file)
-            workspace.showTool(.files, from: chat) { file }
-            await fulfillment(of: [opened], timeout: 3)
-            let text = file.text
-            let reply = chat.timeline.scrollView
-            text.selectedRange = NSRange(location: 0, length: 0)
-            let action = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "one" })
-            let button = UIButton(primaryAction: action)
-            text.selectedRange = NSRange(location: 0, length: 4)
-            button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, original)
-            text.selectedRange = NSRange(location: 0, length: 0)
-            button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, "one\r\nkeep\r\nnext")
-            text.undoManager?.undo()
-            XCTAssertEqual(text.text, original)
-            await resize(workspace, .compact)
-            text.selectedRange = NSRange(location: 0, length: 4)
-            workspace.parkTool()
-            await layout(workspace)
-            XCTAssertNil(text.window)
-            let replace = try XCTUnwrap(SourceFileViewController.insertionAction(from: reply) { "two" })
-            UIButton(primaryAction: replace).sendActions(for: .primaryActionTriggered)
-            await layout(workspace)
-            XCTAssertNotNil(text.window)
-            XCTAssertEqual(text.text, "two\r\nnext")
-            text.undoManager?.undo()
-            XCTAssertEqual(text.text, original)
-            await resize(workspace, .regular)
-            workspace.closeTool(from: chat)
-            await layout(workspace)
-            text.selectedRange = NSRange(location: 0, length: 0)
-            button.sendActions(for: .primaryActionTriggered)
-            XCTAssertEqual(text.text, original)
-            await file.writing?.value
-            try await FileEdits.shared.remove(environment: environment.id)
-        }
-    }
-
-    @MainActor
     func testResizeKeepsTheSameDraftAndNavigationController() async throws {
         try await withDraft { workspace, nav, chat in
             await resize(workspace, .compact)

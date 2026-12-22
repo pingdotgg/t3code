@@ -103,13 +103,13 @@ final class SendRecoveryTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyAConfirmedRejectionGivesAnOfflineReplyANewID() throws {
+    func testRetryAfterALostReplyKeepsTheMessageID() throws {
         let environment = UUID().uuidString
         defer { ComposerDrafts.remove(environmentID: environment) }
         let selection = ChatSelection(instanceId: "mac", model: "swift")
         let message = ComposerDraft(text: "Check the patch").message
         let attempt = PendingSend(threadID: "t", workspace: nil, message: message)
-        var reply = OfflineSend(environmentID: environment, attempt: attempt, projectID: "p",
+        let reply = OfflineSend(environmentID: environment, attempt: attempt, projectID: "p",
                                 directory: "/work", branch: nil, selection: selection, previous: selection)
         var draft = ComposerDraft(text: "Keep typing")
         draft.queue = [reply]
@@ -120,18 +120,9 @@ final class SendRecoveryTests: XCTestCase {
         XCTAssertTrue(ComposerViewController.transition(reply, to: .retry))
         draft = try ComposerDrafts.read(reply.key)
         XCTAssertEqual(draft.queue.first?.attempt, attempt)
-        draft.queue[0].paused = false
-        ComposerDrafts.save(draft, for: reply.key)
-        XCTAssertTrue(ComposerViewController.transition(reply, to: .sending))
-        XCTAssertTrue(ComposerViewController.transition(reply, to: .rejected(.checkout)))
-        let saved = try ComposerDrafts.read(reply.key)
-        reply = try XCTUnwrap(saved.queue.first)
-        XCTAssertTrue(reply.paused)
-        XCTAssertEqual(reply.pauseReason, .checkout)
-        XCTAssertNotEqual(reply.attempt.messageID, attempt.messageID)
-        XCTAssertEqual(reply.attempt.message, message)
-        XCTAssertEqual(saved.text, draft.text)
-        XCTAssertNil(saved.pendingSend)
+        XCTAssertEqual(draft.queue.first?.paused, true)
+        XCTAssertEqual(draft.text, "Keep typing")
+        XCTAssertNil(draft.pendingSend)
     }
 
     @MainActor

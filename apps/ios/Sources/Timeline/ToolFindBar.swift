@@ -57,10 +57,6 @@ final class ToolFindBar: FindBar {
     private var revealResult = true
     var followsResult: Bool { !isHidden && revealResult && (searching != nil || (matches?.count ?? 0) > 0) }
     private var matchVisible = false
-    private var needsReveal: Bool { !revealResult && !matchVisible }
-    private var replacingAll: Task<Void, Never>?
-    var onReplacementError: ((String) -> Void)?
-    weak var replacementOwner: SourceFileViewController?
 
     init(text: any FindText) {
         self.text = text
@@ -70,30 +66,13 @@ final class ToolFindBar: FindBar {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit {
-        searching?.cancel()
-        replacingAll?.cancel()
-    }
+    deinit { searching?.cancel() }
 
-    func open(replacing: Bool = false) {
-        if replacing, text.isEditable, replacement == nil {
-            let row = SourceReplacement(replace: { [weak self] in self?.replace(all: false) },
-                                        replaceAll: { [weak self] in self?.confirmReplacement() })
-            row.field.delegate = self
-            row.field.addTarget(self, action: #selector(updateEditing), for: .editingChanged)
-            addSubview(row)
-            replacement = row
-        }
-        replacement?.isHidden = !replacing || !text.isEditable
-        updateEditing()
-        show()
-    }
+    func open() { show() }
 
     override func invalidateFoundResults() {
         searching?.cancel()
         searching = nil
-        replacingAll?.cancel()
-        replacingAll = nil
         matches = nil
         text.clearHighlight(keepPosition: true)
     }
@@ -104,13 +83,11 @@ final class ToolFindBar: FindBar {
         guard !isHidden else { return }
         revealResult = false
         matchVisible = false
-        updateButtons()
     }
 
     func matchVisibilityChanged(_ visible: Bool) {
         guard matchVisible != visible else { return }
         matchVisible = visible
-        updateButtons()
     }
 
     func search(keepingPosition: Bool, from offset: Int? = nil) {
@@ -120,11 +97,8 @@ final class ToolFindBar: FindBar {
         matches = nil
         let start = offset ?? text.searchOffset
         text.clearHighlight(keepPosition: false)
-        let undoing = keepingPosition && revealResult && text.undoManager?.isUndoing == true
-        revealResult = !keepingPosition || undoing
+        revealResult = !keepingPosition
         matchVisible = false
-        replacingAll?.cancel()
-        replacingAll = nil
         guard text.markedTextRange == nil, let query = searchQuery() else { updateResults(); return }
         let source = text.searchSource
         searching = Task { [weak self] in
@@ -133,9 +107,6 @@ final class ToolFindBar: FindBar {
             searching = nil
             matches = results
             current = index
-            // Only follow Undo when UIKit selected the restored match. Ordinary
-            // typing and Replace All must keep their insertion point.
-            if undoing, results.count > 0, results[index] != text.selectedRange { revealResult = false }
             updateResults()
         }
         updateResults()
@@ -148,71 +119,7 @@ final class ToolFindBar: FindBar {
         updateResults()
     }
 
-    @objc func updateEditing() {
-        replacingAll?.cancel()
-        replacingAll = nil
-        updateButtons()
-    }
-
-    private func updateButtons() {
-        guard let replacement, replacingAll == nil else { return }
-        let editable = text.isEditable && field.markedTextRange == nil && text.markedTextRange == nil
-        replacement.enable(editable ? matches?.count ?? 0 : 0, showFirst: needsReveal)
-    }
-
-    private func confirmReplacement() {
-        guard let replacementOwner, let replacement, let matches, matches.count > 0 else { return }
-        replacement.confirm(in: replacementOwner, query: matches.query, count: matches.count) { [weak self] value in
-            guard let self, self.matches?.query == matches.query, canApply(to: matches.source),
-                  field.text?.utf8.elementsEqual(matches.query.text.utf8) == true,
-                  (self.replacement?.field.text ?? "").utf8.elementsEqual(value.utf8) else { return }
-            replace(all: true)
-        }
-    }
-
-    private func replace(all: Bool) {
-        guard replacingAll == nil, let replacement, !replacement.isHidden, replacement.field.markedTextRange == nil,
-              let matches, matches.count > 0, text.isEditable else { return }
-        let value = replacement.field.text ?? ""
-        let selected = matches[current]
-        if !all {
-            // A scroll or Undo can leave the current match outside the pane.
-            if needsReveal {
-                revealResult = true
-                updateResults()
-                return
-            }
-            guard canApply(to: matches.source),
-                  let start = text.position(from: text.beginningOfDocument, offset: selected.location),
-                  let end = text.position(from: start, offset: selected.length),
-                  let range = text.textRange(from: start, to: end) else { return }
-            text.replace(range, withText: value)
-            search(keepingPosition: false, from: selected.location + value.utf16.count)
-            return
-        }
-        replacement.enable(0, showFirst: false)
-        replacingAll = Task { [weak self] in
-            let result = await matches.query.replacingAll(in: matches.source, with: value, current: selected)
-            guard let self, !Task.isCancelled else { return }
-            replacingAll = nil
-            updateButtons()
-            guard let result else {
-                onReplacementError?(String(localized: "This file would exceed the 1 MiB limit."))
-                return
-            }
-            guard canApply(to: matches.source) else { return }
-            (text as? InlineSourceTextView)?.replaceDocument(with: result.text, caret: result.position)
-        }
-    }
-
-    // An edit, Undo or a save can finish while the replacement is being prepared.
-    private func canApply(to original: String) -> Bool {
-        !isHidden && text.isEditable && text.markedTextRange == nil && field.markedTextRange == nil &&
-            replacement?.field.markedTextRange == nil && text.searchSource.utf8.elementsEqual(original.utf8)
-    }
-
     private func updateResults() {
-        updateButtons()
         var part: String?
         if let matches, matches.count > 0 {
             let result = matches[current]

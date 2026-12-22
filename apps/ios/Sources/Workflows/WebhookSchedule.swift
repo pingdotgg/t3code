@@ -5,7 +5,6 @@ struct WebhookAddress: Equatable {
     let taskID: String
     let createdAt: String
     let subscription: RPCSubscription
-    let revision: String?
     let url: URL
     let origin: String
     let reachability: String
@@ -40,7 +39,6 @@ struct WebhookAddress: Equatable {
         self.taskID = id
         self.createdAt = createdAt
         self.subscription = subscription
-        revision = endpoint["revision"].string?.wholeMatch(of: #/[0-9a-f]{64}/#).map { String($0.output) }
         url = address
         origin = String(base.absoluteString.dropLast())
     }

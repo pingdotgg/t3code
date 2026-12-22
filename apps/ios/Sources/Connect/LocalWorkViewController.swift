@@ -61,12 +61,6 @@ final class LocalWorkViewController: SettingsList {
                 let text = ([review.summary] + notes).filter { !$0.isEmpty }.joined(separator: "\n\n")
                 rows.append(textRow(text, label: String(localized: "Review"), on: target, owner: owner))
             }
-            for (cwd, path, key) in await FileEdits.shared.recoveryKeys(environment: target.id) {
-                rows.append(exportRow(path, detail: cwd, on: target) {
-                    guard let draft = try await FileEdits.shared.read(key) else { throw CocoaError(.fileReadNoSuchFile) }
-                    return draft.exportFiles(path: path)
-                })
-            }
             if !rows.isEmpty { groups.append(Section(owner, rows)) }
         }
         guard try await machines() == targets else { throw WorkspaceError.unavailable }
@@ -154,9 +148,7 @@ final class LocalWorkViewController: SettingsList {
                          on target: SavedEnvironment, owner: String) -> Row {
         let title = (preview ?? text).prefix(120).split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return exportRow(title.isEmpty ? label : title, detail: detail ?? label, on: target) {
-            let file = FileBackup(title: label, label: nil, bytes: Data(text.utf8))
-            let name = LocalAsset.filename(owner, mime: nil) + " - " + label + ".txt"
-            return [(file.filename(for: name), file.bytes)]
+            [(LocalAsset.filename(owner, mime: nil) + " - " + label + ".txt", Data(text.utf8))]
         }
     }
 

@@ -262,12 +262,11 @@ final class SidebarTests: XCTestCase {
         let wake = now.addingTimeInterval(3600)
         let item = try XCTUnwrap(QueuedTriage(.snooze(wake), thread: thread, now: now))
         let restored = try PropertyListDecoder().decode(QueuedTriage.self, from: PropertyListEncoder().encode(item))
-        let command = try XCTUnwrap(restored.command(for: thread, sequence: 32, now: now))
+        let command = try XCTUnwrap(restored.command(for: thread, now: now))
         XCTAssertEqual(command["commandId"].string, item.commandID)
-        XCTAssertEqual(command["ifUnchangedSinceSequence"].int, 32)
-        XCTAssertNil(restored.command(for: thread, sequence: 32, now: wake))
+        XCTAssertNil(restored.command(for: thread, now: wake))
         thread.raw["latestUserMessageAt"] = .string(now.ISO8601Format())
-        XCTAssertNil(restored.command(for: thread, sequence: 33, now: now))
+        XCTAssertNil(restored.command(for: thread, now: now))
     }
 
     func testBulkUndoSkipsUnchangedRowsAndRestoresPinBeforeSnooze() {

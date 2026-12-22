@@ -93,24 +93,13 @@ struct ProjectThreadDefaults: Equatable, Sendable {
     }
 
     static let didChange = Notification.Name("ProjectThreadDefaults.didChange")
-    let checksMachineDefaults: Bool
     let machine: [Field: JSON]
     let policy: JSON
-    let checked: Set<Field>
 
     init?(config: JSON) {
         let settings = config["settings"]
         guard config["environment"]["capabilities"]["projectSettingsOverrides"] == true,
               settings["projectSettingsFolded"] == true else { return nil }
-        let capabilities = config["environment"]["capabilities"]
-        checksMachineDefaults = capabilities["machineDefaultsPrecondition"] == true
-        if capabilities["projectSettingsPrecondition"] != true {
-            checked = []
-        } else if let keys = capabilities["projectSettingsPreconditionKeys"].array {
-            checked = Set(keys.compactMap { $0.string.flatMap(Field.init(rawValue:)) })
-        } else {
-            checked = [.permissions, .workspace, .replies, .remote, .submodules, .autoPull]
-        }
         let managed = config["managedPolicy"]
         policy = ["organization": managed["organization"], "lockedSettings": managed["lockedSettings"],
                   "maxRuntimeMode": managed["limits"]["maxRuntimeMode"]]
@@ -119,25 +108,22 @@ struct ProjectThreadDefaults: Equatable, Sendable {
 
     func allows(_ field: Field, projectID: String, permissions: Set<String>, entry: JSON) -> Bool {
         let rules = ServerPreferences(permissions: permissions, config: ["managedPolicy": policy])
-        guard checked.contains(field), rules.allows(field.rawValue), rules.allows("projectSettingsOverrides." + projectID + "." + field.rawValue),
+        guard rules.allows(field.rawValue), rules.allows("projectSettingsOverrides." + projectID + "." + field.rawValue),
               permissions.contains("orchestration:operate") else { return false }
         // A project server with a transport carries a command, even when echoed unchanged.
         return permissions.contains("providers:manage") ||
             entry["mcpServers"].object?.values.contains(where: { $0["transport"] != .null }) != true
     }
 
-    // Merge unrelated changes from the latest read. The host checks that snapshot before replacing the entry.
+    // Merge unrelated changes from the latest read.
     func patch(projectID: String, original: JSON, edits: [Field: JSON?], settings: JSON,
                permissions: Set<String>, allowedModes: Set<String>) throws -> JSON? {
         guard settings["projectSettingsFolded"] == true,
               let entries = settings["projectSettingsOverrides"].object else { throw Self.changed }
         let live = entries[projectID] ?? [:]
         guard var next = live.object else { throw Self.changed }
-        var inherited: [String: JSON] = [:]
         func checkDefault(_ field: Field) throws {
-            let key = field.rawValue
-            guard checked.contains(field), settings[key] == machine[field] else { throw Self.changed }
-            inherited[key] = settings[key]
+            guard settings[field.rawValue] == machine[field] else { throw Self.changed }
         }
         for (field, value) in edits {
             let key = field.rawValue
@@ -162,9 +148,7 @@ struct ProjectThreadDefaults: Equatable, Sendable {
         }
         guard next != live.object else { return nil }
         let replacement: JSON = next.isEmpty ? .null : .object(next)
-        return ["patch": ["projectSettingsOverrides": .object([projectID: replacement])],
-                "expectedProjectSettings": ["projectId": .string(projectID), "overrides": entries[projectID] ?? .null,
-                                            "inherited": .object(inherited)]]
+        return ["patch": ["projectSettingsOverrides": .object([projectID: replacement])]]
     }
 }
 
@@ -197,7 +181,6 @@ final class ProjectDefaultsPage: SettingsList {
     private var current: WorkspaceController? {
         guard let owner, owner.canOperate, owner.catalogReady, owner.configuration?.subscription == subscription,
               owner.configuration?.projectDefaults?.policy == defaults.policy,
-              owner.configuration?.projectDefaults?.checked == defaults.checked,
               owner.sessions == nil || owner.sessions?.active === owner,
               let live = owner.project(project.id), live.workspaceRoot.utf8.elementsEqual(project.workspaceRoot.utf8),
               live.raw["archivedAt"] == project.raw["archivedAt"] else { return nil }
@@ -298,8 +281,6 @@ final class ProjectDefaultsPage: SettingsList {
         let managed: String?
         if owner?.environment.permissions.contains("settings:write") != true {
             managed = String(localized: "Read only")
-        } else if defaults.checked.count < Field.allCases.count {
-            managed = String(localized: "Update T3 Code on \(visibleApprovalText(machine)) to edit project defaults.")
         } else {
             managed = defaults.policy["organization"].string.map { String(localized: "Some settings are managed by \($0).") }
         }
@@ -344,8 +325,6 @@ final class ProjectDefaultsPage: SettingsList {
                           edits.allSatisfy({ entry.object?[$0.key.rawValue] == $0.value }) else { throw ProjectThreadDefaults.changed }
                 }
                 if navigationController?.topViewController === self { navigationController?.popViewController(animated: true) }
-            } catch let error as RPCError where error.detail["operation"] == "project-settings-changed" {
-                failure(ProjectThreadDefaults.changed.localizedDescription)
             } catch { failure(error.localizedDescription) }
         }
     }

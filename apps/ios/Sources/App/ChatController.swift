@@ -77,48 +77,6 @@ final class ChatController: UIViewController {
         guard canWrite, let activeSubscription else { return nil }
         return ChatCommands(rpc: rpc, subscription: activeSubscription)
     }
-    private var sendWarning: OutputActions?
-
-    func queueCheckout() throws -> JSON {
-        // The thread can sync before this socket has advertised checkout checks.
-        guard let thread, let workspace, workspace.catalogReady, let catalog = workspace.catalog else {
-            throw RPCSubscription.changed
-        }
-        guard catalog.supportsDirectCheckout else {
-            throw ComposerProblem("Update T3 Code on \(visibleApprovalText(machineName)) to send safely.")
-        }
-        return thread.queueCheckout(in: cwd)
-    }
-
-    private func replyCheckout(for submission: DraftSubmission) throws -> MessageCheckout? {
-        if case .steer(let run) = submission.delivery,
-           thread?.activeRunId != run || workspace?.catalog?.supportsTargetedSteer != true {
-            throw ComposerProblem("The turn changed. Check your follow-up before sending.")
-        }
-        guard let thread else { return nil }
-        if let workspace, workspace.catalogReady, let catalog = workspace.catalog, !catalog.supportsDirectCheckout,
-           submission.delivery == .start, !submission.message.freshContext, !thread.isRunning,
-           thread.matchesModes(submission.selection), detail?.offlineRepliesPaused == false,
-           detail?.queuedRuns.isEmpty == true, composer.pendingSend == nil {
-            return .legacy(catalog.supportsQueueCheckout ? thread.queueCheckout(in: cwd) : nil)
-        }
-        return .guarded(try queueCheckout())
-    }
-
-    private func confirmLegacySend() async throws {
-        let warning = OutputActions(self)
-        sendWarning = warning
-        defer { sendWarning = nil }
-        do {
-            try await warning.confirm(
-                String(localized: "Send without checkout protection?"),
-                detail: String(localized: "Update T3 Code on \(visibleApprovalText(machineName)) to check the folder and branch. This message could run in a different checkout."),
-                action: String(localized: "Send Once"))
-        } catch is CancellationError {
-            throw ComposerProblem("Not sent · Review message")
-        }
-    }
-
     private var canOperate: Bool {
         guard let workspace, workspace.canOperate else { return false }
         if let thread { return activeSubscription != nil && workspace.changingWorkspace != thread.id }
@@ -127,16 +85,8 @@ final class ChatController: UIViewController {
     var canStopTurn: Bool {
         canDirectTurn && canOperate && thread?.archivedAt == nil && thread?.activeRunId != nil && detail?.isCached == false
     }
-    var stopIncludesOtherWork: Bool {
-        guard let detail else { return false }
-        if !detail.backgroundTasks.isEmpty || (detail.thread.raw["runningSubagentCount"].int ?? 0) > 0 { return true }
-        // A completed child can have a new follow-up, even on a different machine.
-        guard workspace?.catalogReady == true, workspace?.catalog?.supportsGuardedStop == true else { return false }
-        return detail.subagents.contains { $0["origin"] != "provider_native" && AgentThread($0) != nil }
-    }
     var canManageGoal: Bool { canOperate && canCompose && streamError == nil && connectionMessage == nil }
     private lazy var goal = ThreadGoalBar(chat: self)
-    private lazy var fileRecovery = FileRecoveryButton(chat: self)
     private lazy var workspaceRecovery = WorkspaceRecoveryButton(chat: self)
     private lazy var worktreeSetup = WorktreeSetupButton(chat: self)
     var workspaceMissing: Bool { !workspaceRecovery.isHidden }
@@ -233,7 +183,7 @@ final class ChatController: UIViewController {
     private var finding = false
     private var warning: HostPressure.Kind?
     private lazy var controls = ComposerStack(rows: [banner, stopNotice, worktreeSetup, guest, agents, queue, goal, draftActions, workspaceRecovery],
-                                              content: [fileRecovery, composer.view])
+                                              content: [composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
@@ -431,7 +381,6 @@ final class ChatController: UIViewController {
 
     func rememberFocus() {
         focusOnAppear = composer.hasFocus
-        (threadTools?.topViewController as? SourceFileViewController)?.rememberEditorFocus()
     }
 
     var showsFilesButton: Bool {
@@ -524,7 +473,6 @@ final class ChatController: UIViewController {
         guard workspace?.inboxDestination == nil else { return }
         if animated && isMovingToParent { fadeHeading(entering: true) }
         updatePressure()
-        fileRecovery.update()
         subscribeIfNeeded()
     }
 
@@ -629,7 +577,6 @@ final class ChatController: UIViewController {
     }
 
     func stop() {
-        sendWarning?.cancel()
         if isViewLoaded { worktreeSetup.detach() }
         timeline.detachReadingAloud()
         if subscription != nil { workspace?.rememberVisibleText(of: self) }
@@ -784,7 +731,7 @@ final class ChatController: UIViewController {
             guard let self, let thread, thread.id == threadID, let commands = liveCommands else { throw WorkspaceError.unavailable }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try composer.validateSelection(selection)
-            try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection, queueCheckout: queueCheckout())
+            try await commands.implementPlan(thread: thread, planID: planID, text: text, selection: selection)
             composer.setInteractionMode("default")
             timeline.followAfterSend()
         }
@@ -797,11 +744,9 @@ final class ChatController: UIViewController {
             try await startSideChat(from: threadID, submission: submission)
         }
         composer.onInterrupt = { [weak self] run in
-            guard let self, canStopTurn, let threadID, let commands = liveCommands, thread?.activeRunId == run,
-                  let workspace else { throw WorkspaceError.unavailable }
+            guard let self, canStopTurn, let threadID, let commands = liveCommands, thread?.activeRunId == run else { throw WorkspaceError.unavailable }
             if worktreeSetup.requestStopIfPreparing() { return }
-            let checked = workspace.catalogReady && workspace.catalog?.supportsGuardedStop == true
-            try await commands.stop(threadID: threadID, expectedActiveRunID: run, checked: checked)
+            try await commands.stop(threadID: threadID, runID: run)
         }
         composer.onSubmit = { [weak self] submission in
             guard let self else { throw WorkspaceError.unavailable }
@@ -813,8 +758,8 @@ final class ChatController: UIViewController {
         guard canCompose, canOperate else { throw WorkspaceError.readOnly }
         let commands = ChatCommands(rpc: rpc, subscription: activeSubscription)
         let original = thread
-        let destination = original?.queueCheckout(in: cwd)
-        let startsTurn = submission.delivery == .start && original?.isRunning == false
+        let destination = original?.checkout(in: cwd)
+        let startsTurn = submission.delivery == .auto && original?.isRunning == false
             && detail?.queuedRuns.isEmpty == true && composer.pendingSend == nil
         let readingAtSend = startsTurn ? timeline.bookmark : nil
         let attempt: PendingSend
@@ -832,13 +777,6 @@ final class ChatController: UIViewController {
                 return
             }
             try composer.validateSelection(submission.selection)
-            let checkout = try replyCheckout(for: submission)
-            if case .legacy? = checkout {
-                try await confirmLegacySend()
-                guard workspace?.chat === self, isChatVisible, canCompose, canOperate,
-                      activeSubscription == commands.subscription, composer.selection == submission.selection,
-                      try replyCheckout(for: submission) == checkout else { throw RPCSubscription.changed }
-            }
             let uploads = try await composer.upload(message.attachments)
             let context = try message.uploadedContext(uploads)
             guard activeSubscription == commands.subscription else { throw RPCSubscription.changed }
@@ -850,7 +788,7 @@ final class ChatController: UIViewController {
             guard canCompose, canOperate else { throw WorkspaceError.readOnly }
             guard !workspaceMissing else { throw RPCError(String(localized: "Missing folder")) }
             guard selectedWorkspace == submission.workspace, threadID == original?.id,
-                  thread?.queueCheckout(in: cwd) == destination else {
+                  thread?.checkout(in: cwd) == destination else {
                 throw ComposerProblem("The workspace changed. Check it before sending.")
             }
             guard thread?.runtimeMode == original?.runtimeMode, thread?.interactionMode == original?.interactionMode else {
@@ -863,22 +801,11 @@ final class ChatController: UIViewController {
                 try composer.validateLaunch(submission.selection)
             }
             try composer.validateSelection(submission.selection)
-            guard try replyCheckout(for: submission) == checkout else { throw RPCSubscription.changed }
             attempt = try composer.beginSend(message, threadID: threadID, workspace: target, selection: submission.selection)
-            if let thread, let checkout {
-                let active = submission.delivery == .queue ? nil : thread.activeRunId.flatMap { detail?.rewindRuns[$0] }
-                do {
-                    try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
-                        attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
-                        messageID: attempt.messageID, checkout: checkout)
-                } catch let error as RPCError where error.detail["rejected"] == true {
-                    composer.rejectedSend(attempt)
-                    guard error.detail["reason"] == "checkout" else { throw error }
-                    if let destination, let detail, let subscription = commands.subscription {
-                        showCheckoutChange(detail, .send(destination, active: active), directory: cwd, on: subscription)
-                    }
-                    throw ComposerProblem("Not sent · Review message")
-                }
+            if let thread {
+                try await commands.send(thread: thread, text: submission.text, selection: submission.selection,
+                    attachments: uploads, context: context, delivery: submission.delivery, freshContext: message.freshContext,
+                    messageID: attempt.messageID)
                 created = nil
             } else if let target {
                 updateDirectory()
@@ -921,8 +848,7 @@ final class ChatController: UIViewController {
                   let thread, thread.id == id, thread.archivedAt == nil else { throw WorkspaceError.readOnly }
             guard let selection = composer.selection else { throw WorkspaceError.noModel }
             try composer.validateSelection(selection)
-            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue,
-                                    checkout: .guarded(queueCheckout()))
+            try await commands.send(thread: thread, text: text, selection: selection, delivery: .queue)
             timeline.followAfterSend()
         }
     }
@@ -1365,14 +1291,12 @@ final class ChatController: UIViewController {
                         canSend: canDirectTurn && canOperate && thread?.archivedAt == nil && workspace?.catalogReady == true,
                         catalogReady: workspace?.catalogReady == true,
                         lockedProviderID: detail?.lockedProviderID,
-                        supportsSteer: thread?.activeRunId != nil && detail?.supportsSteer == true &&
-                            workspace?.catalog?.supportsTargetedSteer == true,
+                        supportsSteer: thread?.activeRunId != nil && detail?.supportsSteer == true,
                         redirectingApproval: prompts.redirectingApproval, runningModel: detail?.runningModel)
         updateWorkspaceTitle()
     }
 
     func updateWorkspaceTitle() {
-        fileRecovery.update()
         let newDraft = thread == nil && canCompose
         let missing = newDraft && workspace?.shellReady == true && workspace?.project(project.id)?.raw["archivedAt"] != .null
         start.isHidden = !newDraft || missing || project.isScratch(root: workspace?.catalog?.scratchWorkspaceRoot)

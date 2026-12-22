@@ -56,17 +56,11 @@ struct OfflineSend: Codable, Equatable, Sendable {
                     selection: self.selection, previous: selection, paused: paused)
     }
 
-    func requiresHostUpdate(_ catalog: ProviderCatalog) -> Bool {
-        if launchDraft == nil { return !catalog.supportsGuardedReplies || !catalog.supportsQueuePreconditions }
-        return attempt.workspace?["expectedBranch"].string != nil && !catalog.supportsRootBranchCheck
-    }
-
     func accepts(project: Project, catalog: ProviderCatalog) -> Bool {
         guard !paused, project.id == projectID, project.raw["archivedAt"] == .null,
               let provider = catalog.providers.first(where: { $0.id == selection.instanceId }),
               !provider.checkingModels, provider.allowsLaunch(selection) else { return false }
         if launchDraft != nil {
-            if requiresHostUpdate(catalog) { return false }
             return project.workspaceRoot.utf8.elementsEqual(directory.utf8) &&
                 !project.isScratch(root: catalog.scratchWorkspaceRoot) && !attempt.message.freshContext
         }
@@ -108,15 +102,7 @@ struct OfflineSend: Codable, Equatable, Sendable {
         let wire = message.wire
         let turn = ChatTurn(messageID: attempt.messageID, text: wire.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             selection: choice, attachments: attachments, context: try message.uploadedContext(attachments))
-        var command = turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
-        command["expectedThread"] = [
-            "directory": .string(directory),
-            "projectId": .string(thread.projectId), "branch": thread.branch.map(JSON.string) ?? .null,
-            "worktreePath": thread.worktreePath.map(JSON.string) ?? .null,
-            "runtimeMode": .string(thread.runtimeMode), "interactionMode": .string(thread.interactionMode),
-            "modelSelection": thread.modelSelection ?? .null
-        ]
-        return command
+        return turn.dispatch(threadID: thread.id, delivery: .queue, freshContext: message.freshContext)
     }
 }
 
@@ -250,7 +236,7 @@ extension WorkspaceController {
         func validate(_ detail: ThreadDetail) throws -> ChatSelection {
             try Task.checkCancellation()
             guard self.socketID == socketID, canOperate, catalogReady,
-                  let project = project(reply.projectID), let catalog, !reply.requiresHostUpdate(catalog),
+                  let project = project(reply.projectID), let catalog,
                   ComposerDrafts.readIfValid(reply.key)?.queue.first == reply else { throw WorkspaceError.unavailable }
             guard let choice = reply.resolvedSelection(detail, project: project, catalog: catalog.forProject(project)) else {
                 if detail.offlineRepliesPaused { throw OfflineSend.PauseReason.queuePaused }
@@ -279,16 +265,7 @@ extension WorkspaceController {
                 }
                 throw error
             }
-            // A queued reply must never update modes in separate, unguarded calls.
-            do {
-                _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
-            } catch let error as RPCError where error.detail["rejected"] == true &&
-                error.detail["commandId"].string == reply.attempt.messageID &&
-                error.detail["commandType"] == "message.dispatch" {
-                let reason = error.detail["reason"].string.flatMap(OfflineSend.PauseReason.init(rawValue:))
-                ComposerViewController.transition(reply, to: .rejected(reason))
-                return
-            }
+            _ = try await rpc.call("orchestration.dispatchCommand", payload, whileActive: subscription)
             ComposerViewController.transition(reply, to: .sent)
             return
         }

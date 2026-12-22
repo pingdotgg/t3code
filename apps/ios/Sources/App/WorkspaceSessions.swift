@@ -205,7 +205,6 @@ final class WorkspaceSessions {
     func finishDraft(_ id: String, sentTo thread: String? = nil) {
         guard let index = recentThreads.firstIndex(where: { $0.target == .draft(id) }) else { return }
         let draft = recentThreads.remove(at: index)
-        machine(draft.machine)?.recentFiles[id] = nil
         if let thread {
             let next = RecentChatID(machine: draft.machine, target: .thread(thread))
             if !recentThreads.contains(next) { recentThreads.insert(next, at: index) }
@@ -221,18 +220,15 @@ final class WorkspaceSessions {
               workspace.inboxDestination == nil else { return }
         let id = workspace.recentChatID
         guard recentThreads.first != id else { return }
-        // A new chat can have an edited file before it has a message.
         if let previous = recentThreads.first, case .draft(let key) = previous.target,
            machine(previous.machine)?.recentDraft(key) == nil {
             recentThreads.removeFirst()
-            machine(previous.machine)?.recentFiles[key] = nil
         }
         guard let id else { return }
         recentThreads.removeAll { $0 == id }
         recentThreads.insert(id, at: 0)
         if recentThreads.count > RecentChatID.limit {
-            let removed = recentThreads.removeLast()
-            if case .draft(let key) = removed.target { machine(removed.machine)?.recentFiles[key] = nil }
+            recentThreads.removeLast()
         }
         RecentChatID.save(recentThreads, to: defaults)
         workspace.refreshThreadHistory()

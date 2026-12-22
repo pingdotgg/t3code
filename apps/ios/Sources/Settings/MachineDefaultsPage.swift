@@ -51,8 +51,7 @@ final class MachineDefaultsPage: SettingsList {
     private func canWrite(_ field: Field, to item: Target) -> Bool {
         guard let machine = sessions?.machine(item.id), machine.catalogReady,
               let config = machine.configuration, config.subscription == item.subscription,
-              let defaults = config.projectDefaults, defaults.checksMachineDefaults,
-              defaults.checked.contains(field), defaults.machine[field] == item.before else { return false }
+              let defaults = config.projectDefaults, defaults.machine[field] == item.before else { return false }
         let rules = ServerPreferences(permissions: machine.environment.permissions, config: ["managedPolicy": defaults.policy])
         return rules.allows(field.rawValue)
     }
@@ -67,8 +66,7 @@ final class MachineDefaultsPage: SettingsList {
             let detail: String?
             if !available { detail = owner.connected ? String(localized: "Unavailable") : String(localized: "Offline") }
             else if let result = results[id] { detail = result }
-            else if owner.configuration?.projectDefaults?.checksMachineDefaults != true ||
-                    !owner.environment.permissions.contains("settings:write") { detail = String(localized: "Read only") }
+            else if !owner.environment.permissions.contains("settings:write") { detail = String(localized: "Read only") }
             else { detail = nil }
             let toggle: (Bool) -> Void = { [weak self] enabled in
                 guard let self, !saving else { return }
@@ -184,7 +182,6 @@ final class MachineDefaultsPage: SettingsList {
                     guard canWrite(field, to: item), let owner = sessions?.machine(item.id) else { throw RPCSubscription.changed }
                     let response = try await owner.rpc.call("server.updateSettings", [
                         "patch": .object([key: value]),
-                        "expectedMachineDefaults": .object([key: item.before]),
                     ], whileActive: item.subscription)
                     guard response[key] == value else { throw RPCSubscription.changed }
                     results[item.id] = String(localized: "Saved")

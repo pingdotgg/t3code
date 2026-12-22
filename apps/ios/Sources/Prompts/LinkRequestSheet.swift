@@ -145,8 +145,7 @@ enum LinkRequestAnswer {
     }
 
     static func choices(on source: WorkspaceController, excluding options: [JSON]) -> [Self] {
-        guard source.catalogReady, source.catalog?.supportsGuardedLink == true,
-              source.environment.permissions.contains("access:write"), let sessions = source.sessions else { return [] }
+        guard source.catalogReady, source.environment.permissions.contains("access:write"), let sessions = source.sessions else { return [] }
         let linked = Set(options.compactMap { $0["environmentId"].string })
         return sessions.machines.compactMap { machine in
             let saved = machine.environment
@@ -165,7 +164,7 @@ enum LinkRequestAnswer {
         guard let target, levels.contains(access), access != .read else { throw HandoffProblem.link }
         func check() throws {
             try validate()
-            guard source.catalogReady, source.catalog?.supportsGuardedLink == true,
+            guard source.catalogReady,
                   source.environment.permissions.contains("access:write"), source.environment.id != id,
                   source.sessions?.machine(id) === target, target.socketID == socket,
                   target.catalog?.supportsHandoff == true, access.canMint(on: target, at: origin) else {
@@ -177,7 +176,7 @@ enum LinkRequestAnswer {
             try check()
             let result = try await source.rpc.call("peerLinks.link", [
                 "url": .string(origin.absoluteString), "pairingCode": .string(code), "access": .string(access.rawValue),
-                "expectedEnvironmentId": .string(id), "expectedLabel": .string(label), "onlyIfUnlinked": true,
+                "expectedEnvironmentId": .string(id), "expectedLabel": .string(label),
             ], whileActive: subscription)
             guard result["environmentId"].string == id, result["access"].string == access.rawValue else {
                 throw HandoffProblem.link

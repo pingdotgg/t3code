@@ -85,7 +85,7 @@ enum AgentStop: Hashable, Sendable {
     case workflow(thread: String, id: String)
     case background(thread: String, run: String?, tasks: Set<String>)
 
-    func send(using commands: ChatCommands, catalog: ProviderCatalog?, childRun: String?) async throws {
+    func send(using commands: ChatCommands) async throws {
         func interrupt(_ thread: String, _ run: String, _ id: String) async throws {
             _ = try await commands.rpc.call("orchestration.dispatchCommand", [
                 "type": "subagent.stop", "commandId": .string(UUID().uuidString),
@@ -94,13 +94,9 @@ enum AgentStop: Hashable, Sendable {
         }
         switch self {
         case let .child(thread, run, id, child):
-            guard let catalog else { throw ComposerProblem("Reconnecting to the host. Try Stop again.") }
-            guard catalog.supportsDelegatedStop else {
-                throw ComposerProblem("Open the agent’s thread to stop its current turn. Update the host to stop it here.")
-            }
-            // The parent settles unbound work. The child must still be on this task and turn.
-            if let run { try await interrupt(thread, run, id) }
-            try await commands.stop(threadID: child, expectedActiveRunID: childRun, checked: true, taskID: id)
+            // The parent ends the task even when its child lost track of it. Older hosts reject this.
+            if let run { try? await interrupt(thread, run, id) }
+            try await commands.stop(threadID: child)
         case let .native(thread, run, id):
             try await interrupt(thread, run, id)
         case let .workflow(thread, id):
@@ -108,8 +104,7 @@ enum AgentStop: Hashable, Sendable {
                 "threadId": .string(thread), "subagentId": .string(id)
             ], whileActive: commands.subscription)
         case let .background(thread, run, _):
-            if run == nil, catalog == nil { throw ComposerProblem("Reconnecting to the host. Try Stop again.") }
-            try await commands.stop(threadID: thread, expectedActiveRunID: run, checked: catalog?.supportsGuardedStop == true)
+            try await commands.stop(threadID: thread, runID: run)
         }
     }
 }

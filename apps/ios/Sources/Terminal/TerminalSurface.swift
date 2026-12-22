@@ -28,10 +28,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
     var keys: UIView { keyboard.keys }
     private var sharedGrid: [Int] = []
     private let viewport = VTTerminalViewport()
-    let historyKey = UILabel()
     var visibleText: String { viewport.viewportText() ?? "" }
-    var reportedDirectory: String? { viewport.reportedDirectory }
-    var diagnosticText: String { viewport.viewportText(joinWrappedLines: true) ?? "" }
     var hasOutput: Bool { visibleText.contains { !$0.isWhitespace } }
     private let scroll = UIScrollView()
     private let keyboard = TerminalKeyboard()
@@ -50,25 +47,6 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         viewport.contentMode = .topLeft
         addSubview(viewport)
         viewport.onReply = { [weak self] in self?.onInput?($0, true) }
-        historyKey.isHidden = true
-        historyKey.text = String(localized: "History above line")
-        historyKey.textColor = .ink(light: 0x005882, dark: 0x64d2ff)
-        historyKey.textAlignment = .right
-        historyKey.alpha = 0
-        let divider = UIView(frame: CGRect(x: 0, y: 0, width: viewport.bounds.width, height: 1))
-        divider.autoresizingMask = .flexibleWidth
-        divider.backgroundColor = UIColor(rgb: 0x64d2ff)
-        divider.isHidden = true
-        divider.isUserInteractionEnabled = false
-        viewport.addSubview(divider)
-        viewport.onMarkerChange = { [weak historyKey] y in
-            // Hiding the key must not resize the shared grid as the divider scrolls out.
-            if divider.isHidden != (y == nil) {
-                divider.isHidden = y == nil
-                historyKey?.alpha = y == nil ? 0 : 1
-            }
-            if let y, divider.frame.minY != y - 1 { divider.frame.origin.y = y - 1 }
-        }
 
         // Ghostty owns scrollback. Let UIKit produce drag and deceleration deltas over a fixed grid.
         scroll.contentInsetAdjustmentBehavior = .never
@@ -141,7 +119,6 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
 
     func reset(history: String, size: JSON? = nil) -> Bool {
         keyboard.reset()
-        historyKey.isHidden = true
         viewport.reset()
         guard viewport.start() else { return false }
         viewport.applyTheme(foreground: "#F2F2F7", background: "#000000", config: "cursor-color = #64D2FF")
@@ -151,7 +128,6 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         }
         resize()
         replay(history)
-        if !history.isEmpty { historyKey.isHidden = !viewport.markCursorRow() }
         return true
     }
 
@@ -222,7 +198,7 @@ final class TerminalSurface: UIView, UIScrollViewDelegate, UIContextMenuInteract
         _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint
     ) -> UIContextMenuConfiguration? {
         let text = visibleText
-        let files = fileActions?(diagnosticText) ?? []
+        let files = fileActions?(visibleText) ?? []
         let attach = attachAction?(text)
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var actions = files

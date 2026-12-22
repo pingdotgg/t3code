@@ -3,10 +3,10 @@ import UIKit
 /// Request paths and counts first. Fetch the patch only for the file the user opens.
 final class GitReviewViewController: UITableViewController, UISearchResultsUpdating {
     enum Page: Codable, Sendable, Equatable {
-        case workingTree, staged, branch, commits
+        case workingTree, branch, commits
         case commit(String)
 
-        var live: Bool { self == .workingTree || self == .staged }
+        var live: Bool { self == .workingTree }
     }
 
     private enum Row: Sendable {
@@ -32,8 +32,6 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     private let quote: DiffReview.Checkout?
     private let branch: String?
     var workspace: WorkspaceFiles?
-    var openStaged: (() -> Void)?
-    private var hasStagedChanges = false
     private var allRows: [Row] = []
     private var rows: [Row] = []
     private(set) var task: Task<Void, Never>?
@@ -84,8 +82,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         guard let workspace else { refresh(); return }
         if allRows.isEmpty { contentUnavailableConfiguration = UIContentUnavailableConfiguration.loading() }
         subscription?.cancel()
-        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] tree in
-            self?.hasStagedChanges = tree?.staged == true
+        subscription = workspace.observeWorkingTree(in: cwd) { [weak self] _ in
             self?.needsRefresh = true
             self?.refreshIfNeeded()
         }
@@ -206,17 +203,13 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         var empty = UIContentUnavailableConfiguration.empty()
         if !query.isEmpty { empty.text = String(localized: "No matches") }
         else if page == .commits { empty.text = String(localized: "No commits to show") }
-        else { empty.text = page == .staged ? String(localized: "No staged changes") : String(localized: "No changes to show") }
+        else { empty.text = String(localized: "No changes to show") }
         empty.secondaryText = historyNote
-        if rows.isEmpty, query.isEmpty, folder == nil, hasStagedChanges, let openStaged {
-            empty.button.title = String(localized: "Staged changes")
-            empty.buttonProperties.primaryAction = UIAction { _ in openStaged() }
-        }
         contentUnavailableConfiguration = rows.isEmpty ? empty : nil
     }
 
     private nonisolated static func history(call: Call, cwd: String) async throws -> Listing {
-        let result = try await call("review.getBranchCommits", ["cwd": .string(cwd), "includeBaseHistory": true])
+        let result = try await call("review.getBranchCommits", ["cwd": .string(cwd)])
         let commits: [Row] = (result["commits"].array ?? []).compactMap {
             guard let sha = $0["sha"].string else { return nil }
             return .commit(sha, $0["subject"].string ?? sha, $0["committedAt"].workspaceDate)
@@ -224,8 +217,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         if result["truncated"] == true {
             return (commits, String(localized: "Showing the latest \(commits.count) commits."))
         }
-        let legacy = result["includesBaseHistory"] != true
-        return (commits, legacy ? String(localized: "Update the host to include earlier commits.") : nil)
+        return (commits, nil)
     }
 
     private nonisolated static func entries(call: (String, JSON) async throws -> JSON, cwd: String, page: Page,
@@ -252,49 +244,13 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
             kind = "commit"
             input["commitSha"] = .string(sha)
         case .workingTree: kind = "working-tree"
-        case .staged:
-            kind = "working-tree"
-            input["stagedOnly"] = true
         case .branch: kind = "branch-range"
         }
         if kind != "commit" { input["sourceKind"] = .string(kind) }
         let result = try await call("review.getDiffPreview", input)
         if let directory = result["cwd"].string, !directory.utf8.elementsEqual(cwd.utf8) { return nil }
         let sources = result["sources"].array?.filter { $0["kind"].string == kind } ?? []
-        if page == .staged { try checkStagedSource(sources) }
         return sources.count == 1 ? sources.first : nil
-    }
-
-    // Older hosts ignore the selector and return a working copy with the same kind.
-    private nonisolated static func checkStagedSource(_ sources: [JSON]) throws {
-        guard sources.count == 1, sources.first?["id"] == "staged", sources.first?["kind"] == "working-tree" else {
-            throw RPCError(String(localized: "Update the host to review staged changes."))
-        }
-    }
-
-    // Git status can collapse a new directory to one row. Never send that directory as
-    // a pathspec. A file created inside it after confirmation would also be staged.
-    nonisolated static func commitPaths(_ paths: [String], cwd: String, call: Call) async throws -> [String] {
-        let directories = Set(paths.filter { $0.hasSuffix("/") }.map { Data($0.utf8) })
-        guard !directories.isEmpty else { return paths }
-        let incomplete = RPCError(String(localized: "Couldn’t list all files. Refresh Changes and try again."))
-        guard let source = try await metadata(call: call, cwd: cwd, page: .workingTree),
-              source["truncated"] != true, let files = source["files"].array else { throw incomplete }
-        var expanded = Set<Data>()
-        var result = paths.filter { !$0.hasSuffix("/") }
-        for file in files {
-            guard let path = file["path"].string, !path.hasSuffix("/") else { throw incomplete }
-            for slash in path.utf8.indices where path.utf8[slash] == UInt8(ascii: "/") {
-                let folder = Data(path.utf8[...slash])
-                if directories.contains(folder) {
-                    expanded.insert(folder)
-                    result.append(path)
-                    break
-                }
-            }
-        }
-        guard expanded == directories else { throw incomplete }
-        return result
     }
 
     // Resolve the name against fresh metadata. A rename or a changed comparison
@@ -308,7 +264,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         guard let source = try await metadata(call: call, cwd: saved.directory, page: saved.page),
               source["truncated"] != true, let files = source["files"].array else { return nil }
         switch saved.page {
-        case .workingTree, .staged: break
+        case .workingTree: break
         case .branch:
             guard let base = saved.baseRef, source["baseRef"].string?.utf8.elementsEqual(base.utf8) == true,
                   source["headRef"].string?.utf8.elementsEqual(saved.branch.utf8) == true else { return nil }
@@ -388,10 +344,6 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     // Push the named diff immediately. Resolve renames while it slides into view.
     func workingTreeFile(_ path: String) -> GitDiffViewController {
         diff(path: path) { [call, cwd, page] in
-            // Staging lists a rename as two paths. No repository-wide lookup is needed.
-            if page == .staged {
-                return ["cwd": .string(cwd), "file": ["path": .string(path), "previousPath": .null, "sourceKind": "working-tree"]]
-            }
             let entries = try await Self.entries(call: call, cwd: cwd, page: page)
             var renamed: GitReviewFile?
             for case .file(let file) in entries {
@@ -412,14 +364,12 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 
     private func diff(path: String, baseRef: String? = nil, restoring saved: GitDiffBookmark? = nil,
                       resolve: @escaping @Sendable () async throws -> JSON?) -> GitDiffViewController {
-        let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call, page] filter in
+        let diff = GitDiffViewController(title: (path as NSString).lastPathComponent) { [call] filter in
             guard var request = try await resolve(), let filePath = request["file"]["path"].string else { return [] }
             try Task.checkCancellation()
-            if page == .staged { request["stagedOnly"] = true }
             request["ignoreWhitespace"] = .bool(filter.ignoreWhitespace)
             if filter.expanded { request["file"]["expandPatch"] = true }
             let result = try await call("review.getDiffPreview", request)
-            if page == .staged { try Self.checkStagedSource(result["sources"].array ?? []) }
             let sources = result["sources"].array?.filter { $0["kind"] == request["file"]["sourceKind"] } ?? []
             if let saved {
                 guard sources.count == 1, let source = sources.first,
@@ -432,12 +382,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
                 let patches = GitPatch.parse(text, fallback: filePath, partial: source["truncated"] == true,
                                              canExpand: !filter.expanded && source["canExpandPatch"] == true)
                 if let saved, patches.count != 1 || !patches[0].path.utf8.elementsEqual(saved.path.utf8) { return [] }
-                // A staged deletion can coexist with new files under a folder of the same name.
-                return page == .staged ? patches.filter { $0.path.utf8.elementsEqual(path.utf8) } : patches
+                return patches
             }
         }
         configure(diff)
-        if page == .workingTree { diff.workingPath = path }
         if let saved {
             diff.setBookmark(saved)
         } else if let branch, let workspace, page != .branch || baseRef != nil {
@@ -448,12 +396,10 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private func configure(_ diff: GitDiffViewController) {
-        if page.live { diff.liveSource = (cwd, page == .staged) }
-        diff.openStaged = openStaged
+        if page.live { diff.liveDirectory = cwd }
         diff.workspace = workspace
         switch page {
         case .workingTree: diff.revisionLabel = String(localized: "Uncommitted")
-        case .staged: diff.revisionLabel = String(localized: "Staged changes")
         case .branch: diff.revisionLabel = title
         case .commit(let sha): diff.revisionLabel = String(sha.prefix(8))
         case .commits: break
@@ -464,7 +410,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
         case .workingTree: sectionID = "git:working-tree"
         case .branch: sectionID = "git:branch-range"
         case .commit(let sha): sectionID = "git:commit:\(sha)"
-        case .commits, .staged: return
+        case .commits: return
         }
         diff.review = DiffReview(checkout: quote, sectionID: sectionID, title: title ?? "")
     }
@@ -473,7 +419,7 @@ final class GitReviewViewController: UITableViewController, UISearchResultsUpdat
 extension WorkspaceFiles {
     // Start the preview after the snapshot so a commit cannot slip between reading and subscribing.
     // Reconnect sends another snapshot, even if the line counts are unchanged.
-    typealias WorkingTree = (staged: Bool, branch: String?)
+    struct WorkingTree { let branch: String? }
 
     @MainActor func observeWorkingTree(in directory: String, refresh: @escaping @MainActor (WorkingTree?) -> Void) -> Task<Void, Never> {
         Task { [rpc] in
@@ -491,7 +437,7 @@ extension WorkspaceFiles {
                     guard snapshot || previous != state else { continue }
                     previous = state
                     // A detached checkout has a live snapshot without a branch name.
-                    refresh(local["isRepo"] == true ? (local["workingTree"]["stagedDigest"].string != nil, local["refName"].string) : nil)
+                    refresh(local["isRepo"] == true ? WorkingTree(branch: local["refName"].string) : nil)
                 }
             } catch { /* A rejected subscription and a clean close both stop live updates. */ }
             if !Task.isCancelled { refresh(nil) }

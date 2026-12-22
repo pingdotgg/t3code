@@ -8,21 +8,18 @@ final class GitReviewTests: XCTestCase, UINavigationControllerDelegate {
     @MainActor
     func testCommitExcludesTheUncheckedFileFromTheDraft() {
         let paths = ["Examples/Notes/Usage.md", "Examples/main.swift", "Examples2/Usage.md"]
-        let files = paths.enumerated().map { GitCommitFile(path: $1, version: String(repeating: String($0), count: 64)) }
+        let files = paths.compactMap { GitCommitFile(["path": .string($0)]) }
         let page = GitCommitViewController(
-            destination: "Build Mac · Alpine", branch: "retry-cap", files: files, action: .commit,
-            isDefault: false, canCreateBranch: true, draft: nil, submit: { _, _ in })
+            destination: "Build Mac · Alpine", branch: "retry-cap", files: files, operation: .commit,
+            isDefault: false, canCreateBranch: true, draft: nil, submit: { _ in })
         page.loadViewIfNeeded()
+        // Naming no files commits everything, including files that appear later.
+        XCTAssertNil(page.draft.filePaths)
         let last = IndexPath(row: paths.count, section: 1)
         page.tableView(page.tableView, didSelectRowAt: last)
-        XCTAssertEqual(page.draft.filePaths, ["reviewed": [
-            ["path": .string(paths[0]), "version": .string(String(repeating: "0", count: 64))],
-            ["path": .string(paths[1]), "version": .string(String(repeating: "1", count: 64))],
-        ]])
-        XCTAssertFalse(page.draft.allFilesListed)
+        XCTAssertEqual(page.draft.filePaths, [.string(paths[0]), .string(paths[1])])
         page.tableView(page.tableView, didSelectRowAt: last)
-        XCTAssertEqual(page.draft.files.map(\.path), paths)
-        XCTAssertTrue(page.draft.allFilesListed)
+        XCTAssertNil(page.draft.filePaths)
     }
 
     @MainActor

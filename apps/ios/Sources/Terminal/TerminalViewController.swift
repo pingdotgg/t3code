@@ -54,7 +54,7 @@ final class TerminalViewController: UIViewController {
     private let retry = UIButton(configuration: .plain())
     private lazy var notice = UIStackView(arrangedSubviews: [status, retry])
     private let branch = UILabel()
-    private lazy var context = UIStackView(arrangedSubviews: [branch, surface.historyKey])
+    private lazy var context = UIStackView(arrangedSubviews: [branch])
     // A system input accessory spans both panes. VoiceOver needs the keys outside the output element.
     private lazy var stack = UIStackView(arrangedSubviews: [notice, context, surface, surface.keys])
     private lazy var bottomLimit = stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor)
@@ -112,7 +112,7 @@ final class TerminalViewController: UIViewController {
         context.directionalLayoutMargins = .init(top: 2, leading: 2, bottom: 5, trailing: 2)
         branch.lineBreakMode = .byTruncatingMiddle
         branch.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        for label in [branch, surface.historyKey] {
+        for label in [branch] {
             label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(
                 for: .systemFont(ofSize: 13, weight: .medium), maximumPointSize: 18)
             label.adjustsFontForContentSizeCategory = true
@@ -593,7 +593,7 @@ final class TerminalViewController: UIViewController {
         guard firstEvent["type"] == "snapshot", firstEvent["snapshot"]["status"] == "running",
               let tab = attached?.tab, tab.id == id, selection == id, tab.cwd.utf8.elementsEqual(cwd.utf8),
               tab.worktreePath == worktreePath, view.window != nil, command == nil, let writer,
-              run.isCurrent(in: activeChat), let project = activeChat?.project, writer.subscription.socketID == run.socket else {
+              run.isCurrent(in: activeChat), writer.subscription.socketID == run.socket else {
             delivery = (id, tabLabel, .notSent)
             return
         }
@@ -601,54 +601,24 @@ final class TerminalViewController: UIViewController {
             show(String(localized: "This server cannot verify the terminal process. Copy the command instead."))
             return
         }
-        guard firstEvent["snapshot"]["supportsCheckoutWrites"].bool == true else {
-            show(String(localized: "This server can’t verify the checkout. Update it to run scripts."))
-            return
-        }
         delivery = (id, tabLabel, .sending)
-        Task { [weak self, rpc, cwd, worktreePath] in
+        Task { [weak self] in
             guard self?.writer === writer, run.isCurrent(in: self?.activeChat) else {
                 self?.delivery?.state = .notSent
                 return
             }
             do {
-                try await writer.writeScript(run.script, checkout: run.checkout)
+                try await writer.writeScript(run.script)
                 self?.delivery = nil
             } catch {
                 switch (error as? RPCError)?.detail["_tag"].string {
                 case "TerminalProcessChangedError", "TerminalNotRunningError", "TerminalSessionLookupError":
                     self?.delivery?.state = .notSent
-                case "TerminalCheckoutChangedError":
-                    self?.delivery?.state = .notSent
-                    // The host has already refused the write. This lookup only explains the refusal.
-                    guard self?.writer === writer else { return }
-                    let status = try? await rpc.checkoutStatus(in: cwd, project: project, worktreePath: worktreePath,
-                                                              whileActive: writer.subscription)
-                    guard let self, self.writer === writer, delivery?.id == id else { return }
-                    showCheckoutWarning(run, status: status)
                 default:
                     self?.delivery?.state = .unconfirmed
                 }
             }
         }
-    }
-
-    private func showCheckoutWarning(_ run: TerminalScriptRun, status: JSON?) {
-        let title = String(localized: "Script not sent")
-        let message = run.checkoutWarning(status)
-        guard let chat = activeChat, view.window != nil, presentedViewController == nil else {
-            show(title + "\n" + message)
-            return
-        }
-        let canOpen = chat.workspace?.availableActions(for: chat).contains(.changes) == true
-        let alert = paneConfirmation(title: title, message: message, cancel: canOpen ? String(localized: "Cancel") : String(localized: "OK"))
-        if canOpen {
-            alert.addAction(UIAlertAction(title: String(localized: "Open Changes"), style: .default) { [weak self, weak chat] _ in
-                guard let self, let chat, activeChat === chat, chat.checkoutSocket == run.socket else { return }
-                chat.workspace?.runTool(.changes, from: chat)
-            })
-        }
-        present(alert, animated: true)
     }
 
     private func sendSizeIfNeeded() {
@@ -764,7 +734,7 @@ final class TerminalViewController: UIViewController {
         var actions: [UIMenuElement] = [
             UIDeferredMenuElement.uncached { [weak self] done in
                 guard let self else { done([]); return }
-                var items = fileActions(in: surface.diagnosticText)
+                var items = fileActions(in: surface.visibleText)
                 if let action = attachAction(for: surface.visibleText) { items.append(action) }
                 done(items)
             },
@@ -910,7 +880,7 @@ final class TerminalViewController: UIViewController {
         let name = (terminalChat ?? bufferedChat)?.thread?.branch
         branch.text = name.map { String(localized: "Thread") + " · " + visibleApprovalText($0) }
         branch.isHidden = name == nil
-        context.isHidden = surface.alpha == 0 || (name == nil && surface.historyKey.isHidden)
+        context.isHidden = surface.alpha == 0 || name == nil
     }
 
     private func attachAction(for text: String) -> UIAction? {
@@ -942,8 +912,7 @@ final class TerminalViewController: UIViewController {
 
     private func fileActions(in text: String) -> [UIMenuElement] {
         guard let chat = terminalChat, let subscription = attached?.subscription else { return [] }
-        let folder = TerminalLocation.FolderHint(surface.reportedDirectory, in: cwd)
-        return chat.diagnosticActions(in: text, from: self, folderHint: folder) { [weak self, weak chat] in
+        return chat.diagnosticActions(in: text, from: self, folderHint: .unknown) { [weak self, weak chat] in
             guard let self, let chat else { return false }
             return terminalChat === chat && attached?.subscription == subscription
         }

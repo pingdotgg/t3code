@@ -35,7 +35,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     }
 
     func refreshAgentActivity() {
-        (topViewController as? SourceFileViewController)?.refreshAgentActivity()
         (topViewController as? GitViewController)?.refreshAgentActivity()
     }
 
@@ -104,13 +103,11 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         isVisible = true
-        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         isVisible = false
-        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
     func promote(from draft: ChatController) {
@@ -134,7 +131,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         }
         if selected == action && !replacing { return }
         if let selected, selected != action {
-            (topViewController as? SourceFileViewController)?.rememberEditorFocus()
             saved[selected] = viewControllers
         }
         let previous = selected == action ? viewControllers : saved.removeValue(forKey: action)
@@ -144,14 +140,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         } else {
             let root = make()
             let opened = (root as? FilesViewController)?.initialStack() ?? [root]
-            if action == .files, let previous,
-               let editor = previous.lastIndex(where: { ($0 as? SourceFileViewController)?.editingFileID != nil }) {
-                // Keep Back available to the last editor and its comparison. Replace later readers.
-                let end = Self.endOfVisit(in: previous, startingAt: editor)
-                next = Array(previous[..<end]) + (opened.count > 1 ? Array(opened.dropFirst()) : opened)
-            } else {
-                next = opened
-            }
+            next = opened
         }
         selected = action
         source?.viewIfLoaded?.setNeedsLayout()
@@ -162,90 +151,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     private func stack(_ action: WorkspaceAction) -> [UIViewController] {
         action == selected ? viewControllers : saved[action] ?? []
-    }
-
-    var draftFile: SourceFileViewController? {
-        let actions: [WorkspaceAction] = selected == .changes ? [.changes, .files] : [.files, .changes]
-        for action in actions {
-            for case let file as SourceFileViewController in stack(action).reversed() where file.hasFileDraft {
-                return file
-            }
-        }
-        return nil
-    }
-
-    private static func startsVisit(_ page: UIViewController) -> Bool {
-        page is FilesViewController || (page as? SourceFileViewController)?.startsFileVisit == true
-    }
-
-    private static func endOfVisit(in pages: [UIViewController], startingAt start: Int) -> Int {
-        pages[(start + 1)...].firstIndex { startsVisit($0) } ?? pages.endIndex
-    }
-
-    var visibleEditorID: String? {
-        guard isVisible, viewIfLoaded?.window != nil else { return nil }
-        let page = viewControllers.last { Self.startsVisit($0) }
-        return (page as? SourceFileViewController)?.editingFileID
-    }
-
-    // Move the editor together with its comparison, confirmation and preview pages.
-    // Their actions still refer to the same editor, including its selection and Undo.
-    private func takeEditor(_ editor: SourceFileViewController, from owner: ThreadTools, action: WorkspaceAction,
-                            replacingReader: Bool) -> Bool {
-        let sameStack = owner === self && selected == action
-        var pages = owner.stack(action)
-        if sameStack && replacingReader { pages.removeLast() }
-        guard let start = pages.firstIndex(of: editor) else { return false }
-        let end = Self.endOfVisit(in: pages, startingAt: start)
-        if sameStack, !replacingReader, end == pages.endIndex { return true }
-        let moving = Array(pages[start..<end])
-        pages.removeSubrange(start..<end)
-        if sameStack {
-            setViewControllers(pages + moving, animated: false)
-        } else {
-            guard !pages.isEmpty else { return false }
-            if owner.selected == action { owner.setViewControllers(pages, animated: false) }
-            else { owner.saved[action] = pages }
-            setViewControllers(Array(viewControllers.dropLast()) + moving, animated: false)
-        }
-        return true
-    }
-
-    func resume(_ editor: SourceFileViewController, replacing reader: SourceFileViewController) -> Bool {
-        guard let workspace, let chat = activeSource, context?.directory.utf8.elementsEqual(chat.cwd.utf8) == true,
-              topViewController === reader, reader.viewIfLoaded?.window != nil, presentedViewController == nil else { return false }
-        for owner in workspace.retainedTools where owner === self || owner.viewIfLoaded?.window == nil {
-            guard owner.presentedViewController == nil, let directory = owner.context?.directory,
-                  context?.directory.utf8.elementsEqual(directory.utf8) == true else { continue }
-            for action in [WorkspaceAction.files, .changes] where owner.stack(action).contains(editor) {
-                return takeEditor(editor, from: owner, action: action, replacingReader: true)
-            }
-        }
-        return false
-    }
-
-    func tool(containing editor: SourceFileViewController) -> WorkspaceAction? {
-        Self.tools.first { stack($0).contains(editor) }
-    }
-
-    func revealEditor(_ editor: SourceFileViewController, from chat: ChatController) -> Bool {
-        guard source === chat, let workspace, workspace.chat === chat,
-              context == Context(target: .init(chat), directory: chat.cwd),
-              let action = tool(containing: editor) else { return false }
-        workspace.showTool(action, from: chat) { editor }
-        return takeEditor(editor, from: self, action: action, replacingReader: false)
-    }
-
-    func resumeEditor(path: String, from chat: ChatController) -> Bool {
-        guard source === chat, let workspace, workspace.chat === chat,
-              context == Context(target: .init(chat), directory: chat.cwd) else { return false }
-        // Files and Changes can both own an editor. Reopening the draft loses its Undo stack.
-        for action in Self.tools {
-            guard let editor = stack(action).compactMap({ $0 as? SourceFileViewController })
-                .first(where: { $0.resumeIfEditing(path: path, cwd: chat.cwd) }) else { continue }
-            return revealEditor(editor, from: chat)
-        }
-        return false
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -267,7 +172,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func updateCloseButton() {
         guard let page = topViewController,
-              page is SourceFileViewController || page is FileComparisonViewController || page is GitDiffViewController,
+              page is SourceFileViewController || page is GitDiffViewController,
               let window = viewIfLoaded?.window, let close = page.navigationItem.leftBarButtonItem,
               close.accessibilityIdentifier == "tools.close" else { return }
         // Keep Close in the file or diff menu when Back already takes a slot.
@@ -334,11 +239,8 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         guard let page, page.viewIfLoaded?.window != nil, let tools = page.navigationController as? ThreadTools,
               tools.topViewController === page, let chat = tools.activeSource else { return }
         if let pane = tools.parent as? ToolPane, pane.showsThread {
-            if let editor = page as? SourceFileViewController { editor.switchToChat() }
-            else {
-                page.view.endEditing(true)
-                pane.showThread()
-            }
+            page.view.endEditing(true)
+            pane.showThread()
         } else { chat.focusComposerIfVisible() }
     }
 
@@ -395,25 +297,20 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
             detail = file.fileSubtitle
         case let folder as FilesViewController:
             let project = checkoutName(rpc: folder.files.rpc, directory: folder.files.cwd)
-            detail = folder.watchStopped ? String(localized: "Not live") + " · " + project : project
+            detail = project
         case let terminal as TerminalViewController:
             detail = terminal.projectTitle
             terminal.updateContext()
         case let tool as TimelineToolController: detail = tool.statusText
         case let git as GitViewController: detail = git.repositoryName
         default:
-            let files = (page as? FileCopyViewController)?.files
-                ?? (page as? GitReviewViewController)?.workspace
+            let files = (page as? GitReviewViewController)?.workspace
                 ?? (page as? GitDiffViewController)?.workspace
                 ?? (page as? GitTextReader)?.workspace
             detail = files.map { checkoutName(rpc: $0.rpc, directory: $0.cwd) }
         }
         let update = (page as? GitTextReader)?.updateNotice
         let location = [machine, update, detail].compactMap { $0 }.joined(separator: " · ")
-        if let copy = page as? FileCopyViewController {
-            copy.updateLocation(location)
-            return
-        }
         if #available(iOS 26, *) {
             page.navigationItem.setMachineSubtitle(machine, in: location)
         } else if page is TerminalViewController || page is TimelineToolController || (detail != nil && !(page is SourceFileViewController)) {
@@ -438,7 +335,7 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         item.backButtonDisplayMode = .minimal
         // A pushed preview or picker already has Back. A link opened directly from chat needs Close.
         if !root, page is LocalPreviewViewController || page is AssetViewer || page is ArchiveViewController || page is GitTextReader ||
-            page is GitRepositoryPicker || page is FileCopyViewController || page is SettingsList || page is ReviewDetailViewController { return }
+            page is GitRepositoryPicker || page is SettingsList || page is ReviewDetailViewController { return }
         guard item.leftBarButtonItem?.accessibilityIdentifier != "tools.close" else { return }
         let action = UIAction(title: String(localized: "Close"), image: UIImage(systemName: "xmark")) {
             [weak page] _ in (page?.navigationController as? ThreadTools)?.close()
@@ -456,7 +353,6 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         if activeSource != nil { workspace?.rememberTool() }
-        NotificationCenter.default.post(name: FileRecoveryButton.editorChanged, object: self)
     }
 
     override func didReceiveMemoryWarning() {

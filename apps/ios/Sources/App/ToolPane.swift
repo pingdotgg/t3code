@@ -63,9 +63,7 @@ final class ToolReturnGesture: UIPanGestureRecognizer, UIGestureRecognizerDelega
                       workspace.chat === source, let tools, source.threadTools === tools,
                       workspace.ownsInspector(tools) else { return }
                 guard position == .end else { columns.showTool(); return }
-                if let file = tools.topViewController as? SourceFileViewController, file.isTyping {
-                    file.switchToChat()
-                } else { pane.showThread() }
+                pane.showThread()
             }
             animator.pauseAnimation()
         case .changed:

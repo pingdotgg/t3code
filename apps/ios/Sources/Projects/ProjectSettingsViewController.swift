@@ -347,7 +347,6 @@ struct ProjectTrackers {
         }
     }
 
-    let revision: String?
     let multiple: Bool
     let entries: [Account]
     let bindings: [String: Link]
@@ -357,10 +356,8 @@ struct ProjectTrackers {
     init(_ list: JSON, projectID: String? = nil, multiple: Bool) throws {
         guard let first = list["trackers"].array, let links = list["bindings"].object,
               list["accounts"] == .null || list["accounts"].array != nil,
-              list["accountBindings"] == .null || list["accountBindings"].object != nil,
-              list["revision"] == .null || list["revision"].string?.isEmpty == false else { throw ProjectThreadDefaults.changed }
+              list["accountBindings"] == .null || list["accountBindings"].object != nil else { throw ProjectThreadDefaults.changed }
         self.multiple = multiple
-        revision = list["revision"].string
         var bound = try links.mapValues { try Link($0, added: false) }
         for (id, binding) in list["accountBindings"].object ?? [:] {
             guard multiple, bound[id] == nil else { throw ProjectThreadDefaults.changed }
@@ -401,14 +398,12 @@ struct ProjectTrackers {
         return saved.scopes.filter { !kept.contains($0) }
     }
 
-    // Older hosts have no revision. Keep the binding and account checks on both paths.
     func request(projectID: String, checking live: Self) throws -> JSON {
-        guard saved != pick, live.saved == saved, live.revision == revision else { throw ProjectThreadDefaults.changed }
+        guard saved != pick, live.saved == saved else { throw ProjectThreadDefaults.changed }
         for key in [saved?.account, pick?.account].compactMap({ $0 }) {
             guard let previous = account(key), previous == live.account(key) else { throw ProjectThreadDefaults.changed }
         }
         var request: JSON = ["projectId": .string(projectID), "binding": .null]
-        if let revision { request["expectedRevision"] = .string(revision) }
         if let pick {
             let original = saved?.account == pick.account ? saved?.scopes ?? [] : []
             guard let first = pick.scopes.first, let target = account(pick.account), pick.scopes.count <= 251,
@@ -577,10 +572,7 @@ final class ProjectTrackersPage: SettingsList {
         guard writable else { throw ProjectThreadDefaults.changed }
         _ = try await owner.rpc.call("issueTrackers.bindProject", input, whileActive: access.subscription)
         let result = try await read()
-        guard result.saved == change.pick,
-              change.revision == nil || (result.revision != nil && result.revision != change.revision) else {
-            throw ProjectThreadDefaults.changed
-        }
+        guard result.saved == change.pick else { throw ProjectThreadDefaults.changed }
         if let key = result.saved?.account, result.account(key) != change.account(key) { throw ProjectThreadDefaults.changed }
         return result
     }

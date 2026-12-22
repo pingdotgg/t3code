@@ -214,7 +214,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     private weak var parkedTool: ThreadTools?
     // Keep a few editors and their Undo history without retaining whole conversations.
     private var recentTools: [(project: String, tools: ThreadTools)] = []
-    var recentFiles: [String: RecentFile] = [:]
     var visibleRecentThreads = Set<RecentChatID>()
     let webhookCopies = ScheduledTasksViewController.WebhookCopies()
     let mcpSignIns = MCPSignIns()
@@ -246,7 +245,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func resumeTool() {
-        ((inspector ?? parkedTool)?.topViewController as? SourceFileViewController)?.resumeFromChat()
         if let columns { columns.showTool() }
         else if let parkedTool, parkedTool.source === chat { presentInspector(parkedTool) }
     }
@@ -290,8 +288,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func showThreadList() {
-        let file = chat?.threadTools?.topViewController as? SourceFileViewController
-        file?.rememberEditorFocus(openingSidebar: !isCollapsed)
         view.endEditing(true)
         if isCollapsed, hasInspector { parkTool() }
         show(.primary)
@@ -299,10 +295,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func splitViewController(_ svc: UISplitViewController, willChangeTo mode: DisplayMode) {
         updateSidebarAccessibility(mode)
-        // Closing the sidebar overlay can skip the column visibility callbacks.
-        if mode == .secondaryOnly {
-            (chat?.threadTools?.topViewController as? SourceFileViewController)?.sidebarDismissed()
-        }
     }
 
     var sidebarCoversChat: Bool { !isCollapsed && displayMode == .oneOverSecondary }
@@ -399,7 +391,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
         commands = ChatCommands(rpc: rpc)
         super.init(style: .doubleColumn)
-        NotificationCenter.default.addObserver(self, selector: #selector(fileDraftChanged(_:)), name: FileEdits.didChange, object: nil)
         delegate = self
         primaryBackgroundStyle = .sidebar
         preferredDisplayMode = .oneBesideSecondary
@@ -794,10 +785,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         if case .draft(let id) = target, recentDraft(id) == nil { return }
         recentTools.removeAll { $0.tools.context?.target == target }
         recentTools.insert((page.project.id, tools), at: 0)
-        if recentTools.count > 3 {
-            let evicted = recentTools.removeLast()
-            rememberFile(in: evicted.tools, project: evicted.project)
-        }
+        if recentTools.count > 3 { recentTools.removeLast() }
         page.threadTools = nil
         page.git = nil
         // A first send can complete after navigation. Keep its weak source for promotion.
@@ -829,10 +817,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let target = RecentChatID.Target(controller)
         let previous = recentTools.firstIndex { $0.tools.context?.target == target }
             .map { recentTools.remove(at: $0) }
-        let file = controller.thread == nil ? recentFiles.removeValue(forKey: controller.draftID) : nil
         // UIKit can run viewDidAppear before the returning inspector is attached.
         if let previous { controller.focusOnAppear = previous.tools.returnToComposer }
-        else if file != nil { controller.focusOnAppear = false }
         // Linked pages below the destination stay on UIKit's Back stack and keep their own tools.
         var removing = !linked
         for page in openChats {
@@ -854,7 +840,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         showing(controller)
         if !linked || !visible { revealChat() }
         // showing() refreshes the project root. Check it before reattaching an editor or terminal.
-        if controller.thread == nil, previous != nil || file != nil { controller.loadViewIfNeeded() }
+        if controller.thread == nil, previous != nil { controller.loadViewIfNeeded() }
         if let previous, chat === controller, controller.threadTools == nil,
            previous.tools.viewIfLoaded?.window == nil, controller.thread?.archivedAt == nil,
            previous.project == controller.project.id, controller.thread == nil || controller.thread?.projectId == previous.project,
@@ -864,10 +850,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             controller.threadTools = previous.tools
             controller.git = previous.tools.git
             parkReturningTools(controller)
-        } else if let file, chat === controller, controller.threadTools == nil,
-                  controller.project.raw["archivedAt"] == .null, controller.project.id == file.project,
-                  file.context == .init(target: target, directory: controller.cwd) {
-            resumeEditor(path: file.path, from: controller)
         }
         if canShowInspector, !linked, let parkedTool, parkedTool.source === controller {
             presentInspector(parkedTool)
@@ -1284,13 +1266,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         }
     }
 
-    // Keep a destination only. FileEdits owns the draft and selection. The host
-    // must still have the same running terminal before it can show any output.
+    // Keep a destination only. The host must still have the same running terminal before it can show any output.
     private struct ToolBookmark: Codable {
         enum Page: Codable {
             case terminal(TerminalRestoration)
             case output(TimelineToolController.Bookmark)
-            case source(directory: String, path: String, line: Int?, dirty: Bool, scroll: SourceScroll?)
+            case source(directory: String, path: String, line: Int?, scroll: SourceScroll?)
             case diff(GitDiffBookmark)
             case files, changes
         }
@@ -1330,18 +1311,16 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         case let output as TimelineToolController:
             page = output.bookmark.map(ToolBookmark.Page.output)
         case let file as SourceFileViewController:
-            page = file.restorationLocation.map {
-                let location = file.readingLocation
-                return .source(directory: $0.directory, path: $0.path, line: location.line,
-                               dirty: file.hasFileDraft, scroll: location.scroll)
-            }
+            let (directory, path) = file.restorationLocation
+            let location = file.readingLocation
+            page = .source(directory: directory, path: path, line: location.line, scroll: location.scroll)
         case let diff as GitDiffViewController: page = diff.restorationLocation.map(ToolBookmark.Page.diff)
         case let reader as GitTextReader: page = reader.restorationLocation.map(ToolBookmark.Page.diff)
         case is FilesViewController: page = .files
         case is GitViewController: page = .changes
         default: page = nil
         }
-        let bookmark = page.map { ToolBookmark(threadID: thread.id, checkout: thread.queueCheckout(in: chat.cwd), page: $0) }
+        let bookmark = page.map { ToolBookmark(threadID: thread.id, checkout: thread.checkout(in: chat.cwd), page: $0) }
         saveTool(bookmark, for: thread.id)
     }
 
@@ -1351,7 +1330,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         guard !hasInspector || waitingTools != nil, chat.threadTools == nil, saved.threadID == thread.id,
               savedThreadID == thread.id, thread.archivedAt == nil, thread.projectId == chat.project.id,
               changingWorkspace != thread.id, chat.project.raw["archivedAt"] == .null,
-              saved.checkout == thread.queueCheckout(in: chat.cwd),
+              saved.checkout == thread.checkout(in: chat.cwd),
               saved.checkout["directory"].string?.utf8.elementsEqual(chat.cwd.utf8) == true,
               presentedViewController == nil else { pendingTool = nil; return }
         let actions = availableActions(for: chat)
@@ -1360,7 +1339,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // Both a diff and its source file can belong to a sibling worktree.
         let directory: String
         switch saved.page {
-        case .source(let folder, _, _, _, _): directory = folder
+        case .source(let folder, _, _, _): directory = folder
         case .diff(let diff): directory = diff.directory
         default: directory = cwd
         }
@@ -1408,15 +1387,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             chat.openOutput(item, restoring: output)
         case .terminal(let terminal) where actions.contains(.terminal) && environment.permissions.contains("terminal:read"):
             chat.terminal(restoring: terminal)
-        case .source(let directory, let path, let line, let dirty, let scroll) where actions.contains(.files):
-            let edit = dirty && environment.permissions.contains("filesystem:write")
-            if edit, directory.utf8.elementsEqual(cwd.utf8) {
-                resumeEditor(path: path, from: chat)
-                return
-            }
+        case .source(let directory, let path, let line, let scroll) where actions.contains(.files):
             showTool(.files, from: chat, replacing: true) {
                 let browser = FilesViewController(rpc: rpc, environment: environment, cwd: cwd)
-                browser.prepareSource(in: directory, path: path, line: line, edit: edit, scroll: scroll)
+                browser.prepareSource(in: directory, path: path, line: line, scroll: scroll)
                 return browser
             }
         case .diff(let diff) where actions.contains(.changes) && actions.contains(.files):
@@ -1469,11 +1443,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         lastReview = nil
         lastUsage = nil
         recentText.removeAll()
-        for item in recentTools { rememberFile(in: item.tools, project: item.project) }
         recentTools.removeAll()
         parkedTool = nil
         for page in openChats where page.threadTools !== inspector && page.threadTools?.viewIfLoaded?.window == nil {
-            if let tools = page.threadTools { rememberFile(in: tools, project: page.project.id) }
             page.threadTools = nil
             page.git = nil
             page.viewIfLoaded?.setNeedsLayout()
@@ -1569,7 +1541,6 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         lastUsage = nil
         recentText.removeAll()
         recentTools.removeAll()
-        recentFiles.removeAll()
         sidebar.stop()
         if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()

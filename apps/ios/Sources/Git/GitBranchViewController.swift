@@ -6,7 +6,6 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     private let destination: String
     private let projectRoot: String?
     private let currentBranch: String?
-    private let startingPoint: JSON?
     private let isRepo: Bool
     private let select: (GitBranchChoice) -> Void
     private var atRepositoryRoot = false
@@ -17,13 +16,12 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
 
     init(
         rpc: RPCClient, cwd: String, destination: String, projectRoot: String?, currentBranch: String?,
-        startingPoint: JSON?, isRepo: Bool,
+        isRepo: Bool,
         select: @escaping (GitBranchChoice) -> Void
     ) {
         self.isRepo = isRepo
         self.projectRoot = projectRoot
         self.currentBranch = currentBranch
-        self.startingPoint = startingPoint
         self.rpc = rpc
         self.cwd = cwd
         self.destination = destination
@@ -194,10 +192,7 @@ final class GitBranchViewController: UITableViewController, UISearchResultsUpdat
     }
 
     private var checkout: String {
-        let name = currentBranch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
-        if let revision = startingPoint?["head"].string { return name + " · " + revision.prefix(8) }
-        if startingPoint != nil { return name }
-        return name + "\n" + String(localized: "Commit ID unavailable. A branch or commit change could go undetected.")
+        currentBranch.map(visibleApprovalText) ?? String(localized: "Detached HEAD")
     }
 
     private func confirm(_ branch: String) {

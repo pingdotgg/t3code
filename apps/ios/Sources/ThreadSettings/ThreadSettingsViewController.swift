@@ -4,7 +4,6 @@ final class ThreadSettingsViewController: SettingsList {
     private let rpc: RPCClient
     private let environment: SavedEnvironment
     private let supportsAutoSettle: Bool
-    private let supportsToolPreconditions: Bool
     private var preferences: ThreadPreferences
     private var knownTags: [String]
     private var pending: ThreadPreferences.Pending?
@@ -23,7 +22,6 @@ final class ThreadSettingsViewController: SettingsList {
         self.rpc = rpc
         self.environment = environment
         supportsAutoSettle = catalog?.supportsThreadAutoSettle == true
-        supportsToolPreconditions = catalog?.supportsToolPreconditions == true
         preferences = ThreadPreferences(thread)
         knownTags = preferences.tags
         super.init(style: .insetGrouped)
@@ -157,7 +155,7 @@ final class ThreadSettingsViewController: SettingsList {
 
     private func rebuildTools() {
         guard let tools else { return }
-        let canReset = toolList != nil && supportsToolPreconditions && writable && !preferences.running && !preferences.reflects(.resetTools)
+        let canReset = toolList != nil && writable && !preferences.running && !preferences.reflects(.resetTools)
         resetTools.isEnabled = pending == nil
         tools.navigationItem.rightBarButtonItem = canReset ? resetTools : nil
         // Keep menu construction and wire decoding out of the search field’s keystroke path.
@@ -188,7 +186,7 @@ final class ThreadSettingsViewController: SettingsList {
         }
         guard let toolList else { return [Section(nil, [Row(String(localized: "Loading tools…"))])] }
         let overrides = pending?.command.object?["toolOverrides"] ?? preferences.overrides
-        let canChange = supportsToolPreconditions && editable && !preferences.running
+        let canChange = editable && !preferences.running
         var list: [Section] = []
         for kind in ThreadTool.Kind.allCases {
             let matches = ThreadTool.list(toolList, overrides: overrides, kind: kind)
@@ -201,7 +199,6 @@ final class ThreadSettingsViewController: SettingsList {
         }
         let note: String
         if !writable { note = String(localized: "This thread is read only.") }
-        else if !supportsToolPreconditions { note = String(localized: "Update the host to change tools.") }
         else if preferences.running { note = String(localized: "Wait for this turn to finish before changing tools.") }
         else { note = String(localized: "Changes apply to the next turn in this thread.") }
         list.insert(Section(nil, [], footer: note), at: 0)

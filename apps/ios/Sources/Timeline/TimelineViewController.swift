@@ -1512,7 +1512,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu }
         }
         let code = cell?.code(at: point, in: collectionView)
-        let editor = code.flatMap { source in SourceFileViewController.insertionAction(from: collectionView) { source } }
         let terminal = code.flatMap { ChatController.terminalInsertion(from: collectionView, code: $0) }
         let selectable = row.body(in: items) != nil && header(for: row)?.disclosure != .collapsed
         let spokenStart = canReadAloud && item.kind == .assistant ? cell?.wordStart(at: point, in: collectionView) : nil
@@ -1525,7 +1524,6 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
                 })
             }
             if let code {
-                if let editor { actions.append(editor) }
                 if let terminal { actions.append(terminal) }
                 actions.append(UIAction(title: String(localized: "Copy code"), image: UIImage(systemName: "chevron.left.forwardslash.chevron.right")) { _ in
                     UIPasteboard.general.string = code

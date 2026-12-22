@@ -74,11 +74,6 @@ final class ChatColumns: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func display(trailingWidth: CGFloat?, previewChat: Bool = false) {
-        // Scrolling chat for reference leaves the insertion point in the file.
-        if width != nil, trailingWidth == nil,
-           (inspector.topViewController as? SourceFileViewController)?.isTyping == true {
-            prefersChat = false
-        }
         width = trailingWidth
         let wasPreviewing = isPreviewingChat
         isPreviewingChat = previewChat

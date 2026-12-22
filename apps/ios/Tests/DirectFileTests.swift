@@ -11,9 +11,9 @@ final class DirectFileTests: XCTestCase {
         defer { workspace.stop() }
         let tools = ThreadTools(workspace: workspace)
         let context = ThreadTools.Context(target: .thread("one"), directory: "/project")
-        func select(_ path: String, resume: Bool = false) -> FilesViewController {
+        func select(_ path: String) -> FilesViewController {
             let files = FilesViewController(rpc: workspace.rpc, environment: environment, cwd: context.directory)
-            files.open(path: path, line: 7, resumeEdit: resume)
+            files.open(path: path, line: 7)
             tools.select(.files, context: context, replacing: true) { files }
             return files
         }
@@ -25,8 +25,5 @@ final class DirectFileTests: XCTestCase {
 
         let preview = select("draft.png")
         XCTAssertTrue(tools.topViewController === preview)
-        let resumed = select("draft.png", resume: true)
-        XCTAssertTrue(tools.topViewController is SourceFileViewController)
-        XCTAssertTrue(tools.viewControllers.first === resumed)
     }
 }

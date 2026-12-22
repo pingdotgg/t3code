@@ -79,21 +79,21 @@ struct WorkspaceFiles {
         return result.isEmpty || Self.isAbsolute(result) ? relative : result
     }
 
-    @MainActor fileprivate func destination(path: String, line: Int?, column: DiagnosticColumn? = nil, resumeEdit: Bool) -> Destination {
+    @MainActor fileprivate func destination(path: String, line: Int?, column: DiagnosticColumn? = nil) -> Destination {
         let relative = relativePath(path)
         let ext = (relative as NSString).pathExtension.lowercased()
-        if !resumeEdit, !LocalAsset.typeScriptExtensions.contains(ext), let type = UTType(filenameExtension: ext),
+        if !LocalAsset.typeScriptExtensions.contains(ext), let type = UTType(filenameExtension: ext),
             [.image, .audiovisualContent, .pdf, .archive].contains(where: type.conforms(to:))
         {
             return .preview(relative)
         }
-        return .reader(SourceFileViewController(files: self, path: relative, line: line, column: column, resumeEdit: resumeEdit))
+        return .reader(SourceFileViewController(files: self, path: relative, line: line, column: column))
     }
 
-    @MainActor func open(path: String, line: Int?, resumeEdit: Bool = false, from source: UIViewController) {
-        if !resumeEdit, let reader = source as? SourceFileViewController,
+    @MainActor func open(path: String, line: Int?, from source: UIViewController) {
+        if let reader = source as? SourceFileViewController,
            reader.follow(path, line: line, column: nil, in: self) { return }
-        open(destination(path: path, line: line, resumeEdit: resumeEdit), from: source)
+        open(destination(path: path, line: line), from: source)
     }
 
     @MainActor fileprivate func open(_ destination: Destination, from source: UIViewController) {
@@ -145,20 +145,6 @@ final class FileActionList: SettingsList {
 }
 
 final class FilesViewController: UITableViewController, UISearchBarDelegate {
-    private static let created = Notification.Name("FilesViewController.created")
-
-    static func didCreateFile(in files: WorkspaceFiles, directory: String) {
-        NotificationCenter.default.post(name: created, object: files, userInfo: ["directory": directory])
-    }
-
-    @objc private func fileCreated(_ note: Notification) {
-        guard let source = note.object as? WorkspaceFiles, source.rpc === files.rpc,
-              source.cwd.utf8.elementsEqual(files.cwd.utf8) else { return }
-        if search.text?.isEmpty == false { refresh() }
-        else if watch == nil, viewIfLoaded?.window != nil,
-                (note.userInfo?["directory"] as? String)?.utf8.elementsEqual(directory.utf8) == true { folderChanged() }
-    }
-
     let files: WorkspaceFiles
     private let directory: String
     private let search = UISearchBar()
@@ -169,15 +155,6 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     private var showsPaths = false
     private var truncated = false
     private var request: Task<Void, Never>?
-    private var watch: Task<Void, Never>?
-    private(set) var watchStopped = false {
-        didSet {
-            if watchStopped != oldValue { (navigationController as? ThreadTools)?.updateMachineSubtitle(self) }
-        }
-    }
-    private var needsListing = false
-    private var editsRequest: Task<Void, Never>?
-    private var unsaved: [String] = []
     private var emptyState: UIContentUnavailableConfiguration?
     private var pending: WorkspaceFiles.Destination?
     private var appeared = false
@@ -203,11 +180,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit {
-        request?.cancel()
-        editsRequest?.cancel()
-        watch?.cancel()
-    }
+    deinit { request?.cancel() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -219,12 +192,6 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
             showMessage(String(localized: "File access is disabled"), symbol: "lock")
             return
         }
-        if directory.isEmpty {
-            for name in [FileEdits.didChange, UIApplication.protectedDataDidBecomeAvailableNotification] {
-                NotificationCenter.default.addObserver(self, selector: #selector(loadEdits), name: name, object: nil)
-            }
-        }
-        NotificationCenter.default.addObserver(self, selector: #selector(fileCreated(_:)), name: Self.created, object: nil)
         search.searchBarStyle = .minimal
         search.placeholder = String(localized: "Search workspace")
         search.autocapitalizationType = .none
@@ -262,66 +229,10 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         else if !appeared, files.environment.permissions.contains("filesystem:read") { load(debounce: false) }
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        stopWatching()
-    }
-
-    private func stopWatching() {
-        watch?.cancel()
-        watch = nil
-        needsListing = false
-    }
-
     private func showFolder() {
         guard files.environment.permissions.contains("filesystem:read") else { return }
-        stopWatching()
-        request?.cancel()
-        request = nil
-        guard enclosingWorkspace?.catalog?.supportsDirectoryWatch == true else {
-            watchStopped = true
-            load(debounce: false)
-            return
-        }
-        loadEdits()
-        if entries.isEmpty { emptyState = .loading(); reload() }
-        // Each connection sends its first version after the host has attached the watch.
-        watch = Task { [weak self, files, directory] in
-            if await files.rpc.connectedSocketID == nil, !Task.isCancelled { self?.folderChanged() }
-            let input: JSON = ["cwd": .string(files.cwd), "relativePath": .string(directory.isEmpty ? "." : directory), "directory": true]
-            var received = false
-            do {
-                for try await version in try await files.rpc.stream("subscribeProjectFile", input) {
-                    guard !Task.isCancelled else { return }
-                    self?.watchStopped = version.string == nil
-                    received = true
-                    self?.folderChanged()
-                }
-            } catch { /* Keep ordinary folder reads available on hosts without a watch. */ }
-            guard !Task.isCancelled else { return }
-            self?.watch = nil
-            self?.watchStopped = true
-            if !received { self?.folderChanged() }
-        }
+        load(debounce: false)
     }
-
-    private func folderChanged() {
-        needsListing = true
-        listWhenIdle()
-    }
-
-    private func listWhenIdle() {
-        guard needsListing, request == nil, !tableView.isDragging, !tableView.isDecelerating,
-              search.text?.isEmpty != false else { return }
-        needsListing = false
-        load(debounce: false, automatic: true)
-    }
-
-    override func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate { listWhenIdle() }
-    }
-
-    override func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { listWhenIdle() }
 
     func initialStack() -> [UIViewController] {
         // A reader can start above Files. A modal preview needs Files on screen first.
@@ -355,11 +266,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         if searchText.isEmpty && !searchBar.searchTextField.isFirstResponder { layoutSearch(editing: false) }
         if searchText.isEmpty { showFolder() }
-        else {
-            stopWatching()
-            watchStopped = false
-            load(debounce: true)
-        }
+        else { load(debounce: true) }
     }
     func searchBarSearchButtonClicked(_ searchBar: UISearchBar) { searchBar.resignFirstResponder() }
 
@@ -370,35 +277,17 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     }
 
     @objc private func refresh() {
-        if search.text?.isEmpty != false, watch == nil || watchStopped { showFolder() }
-        else { load(debounce: false) }
-    }
-
-    @objc private func loadEdits() {
-        guard directory.isEmpty else { return }
-        editsRequest?.cancel()
-        guard search.text?.isEmpty != false else {
-            if !unsaved.isEmpty { unsaved = []; reload() }
-            return
-        }
-        editsRequest = Task { [weak self, files] in
-            let paths = await FileEdits.shared.paths(environment: files.environment.id, cwd: files.cwd)
-            guard let self, !Task.isCancelled,
-                  !unsaved.elementsEqual(paths, by: { $0.utf8.elementsEqual($1.utf8) }) else { return }
-            unsaved = paths
-            reload()
-        }
+        load(debounce: false)
     }
 
     private func reload() {
-        contentUnavailableConfiguration = unsaved.isEmpty ? emptyState : nil
+        contentUnavailableConfiguration = emptyState
         tableView.reloadData()
     }
 
-    private func load(debounce: Bool, automatic: Bool = false) {
+    private func load(debounce: Bool) {
         request?.cancel()
         request = nil
-        if !automatic { loadEdits() }
         let contents = scope.selectedSegmentIndex == 1
         let raw = search.text ?? ""
         let query = contents ? raw : raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -410,20 +299,13 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         if entries.isEmpty { emptyState = .loading(); reload() }
         request = Task { [weak self, files, directory] in
             defer {
-                if !Task.isCancelled {
-                    self?.request = nil
-                    self?.listWhenIdle()
-                }
+                if !Task.isCancelled { self?.request = nil }
             }
             do {
                 if debounce && !query.isEmpty { try await Task.sleep(for: .milliseconds(180)) }
                 let page = try await files.list(directory: directory, query: query, contents: contents)
                 guard let self, !Task.isCancelled else { return }
                 refreshControl?.endRefreshing()
-                if automatic, tableView.isDragging || tableView.isDecelerating {
-                    needsListing = true
-                    return
-                }
                 if page.entries.isEmpty {
                     if query.isEmpty {
                         showMessage(String(localized: "Empty folder"), symbol: "folder")
@@ -433,7 +315,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                     return
                 }
                 let anchor = tableView.readingRow.flatMap { index, y -> (String, CGFloat)? in
-                    guard query.isEmpty, !self.showsPaths, !self.showsEdits(index.section),
+                    guard query.isEmpty, !self.showsPaths,
                           self.entries.indices.contains(index.row) else { return nil }
                     return (self.entries[index.row].path, y)
                 }
@@ -444,7 +326,7 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
                 showsPaths = !query.isEmpty
                 reload()
                 if let (path, y) = anchor, let row = entries.firstIndex(where: { $0.path.utf8.elementsEqual(path.utf8) }) {
-                    tableView.restoreReadingRow(IndexPath(row: row, section: unsaved.isEmpty ? 0 : 1), at: y)
+                    tableView.restoreReadingRow(IndexPath(row: row, section: 0), at: y)
                 } else if debounce || clearedSearch {
                     tableView.setContentOffset(CGPoint(x: 0, y: -tableView.adjustedContentInset.top), animated: false)
                 }
@@ -471,44 +353,17 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         reload()
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { unsaved.isEmpty ? 1 : 2 }
-
-    private func showsEdits(_ section: Int) -> Bool { section == 0 && !unsaved.isEmpty }
-
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        showsEdits(section) ? unsaved.count : entries.count
-    }
-
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard !unsaved.isEmpty else { return nil }
-        return showsEdits(section) ? String(localized: "Drafts and recovery copies") : String(localized: "Files")
-    }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { entries.count }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        guard !showsEdits(section) else { return nil }
-        if !unsaved.isEmpty, let title = emptyState?.text {
-            return [title, emptyState?.secondaryText].compactMap { $0 }.joined(separator: "\n")
-        }
-        return truncated ? String(localized: "Only the first results are shown. Refine your search to see more.") : nil
+        truncated ? String(localized: "Only the first results are shown. Refine your search to see more.") : nil
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "file", for: indexPath)
         var row = cell.defaultContentConfiguration()
         cell.backgroundColor = .appBackground
-        if showsEdits(indexPath.section) {
-            let path = unsaved[indexPath.row]
-            row.text = path
-            row.textProperties.lineBreakMode = .byTruncatingMiddle
-            row.textProperties.numberOfLines = 1
-            row.image = UIImage(systemName: "square.and.pencil")
-            cell.contentConfiguration = row
-            cell.accessibilityLabel = String(localized: "Resume editing \(path)")
-            cell.accessoryType = .disclosureIndicator
-            return cell
-        }
         let entry = entries[indexPath.row]
-        cell.accessibilityLabel = nil
         let path = entry.path as NSString
         row.text = path.lastPathComponent
         row.textProperties.numberOfLines = 1
@@ -533,49 +388,17 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
         _ tableView: UITableView, contextMenuConfigurationForRowAt indexPath: IndexPath,
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
-        let path = showsEdits(indexPath.section) ? unsaved[indexPath.row] : entries[indexPath.row].path
-        let key = FileEdits.Key(environment: files.environment.id, cwd: files.cwd, path: path)
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+        let path = entries[indexPath.row].path
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
             UIMenu(children: [
                 UIAction(title: String(localized: "Copy Path"), image: UIImage(systemName: "doc.on.doc")) { _ in
                     UIPasteboard.general.string = path
-                },
-                UIDeferredMenuElement.uncached { [weak self] finish in
-                    Task { @MainActor in
-                        let versions = await FileEdits.shared.versions(key)
-                        finish(versions.map { version in
-                            UIAction(title: String(localized: "Save all copies to Files"),
-                                     subtitle: version.path + " · " + version.cwd,
-                                     image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
-                                self?.export(version.key, path: path)
-                            }
-                        })
-                    }
                 }
             ])
         }
     }
 
-    private func export(_ key: FileEdits.Key, path: String) {
-        performAction { [weak self] in
-            guard let draft = try await FileEdits.shared.read(key) else { throw CocoaError(.fileReadNoSuchFile) }
-            guard let self, viewIfLoaded?.window != nil else { return }
-            try await OutputActions(self).save(draft.exportFiles(path: path)) { message in
-                guard self.viewIfLoaded?.window != nil else { return }
-                let alert = self.paneAlert(title: message, message: nil)
-                alert.addAction(UIAlertAction(title: String(localized: "OK"), style: .default))
-                self.present(alert, animated: true)
-            }
-        }
-    }
-
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        if showsEdits(indexPath.section) {
-            let path = unsaved[indexPath.row]
-            tableView.deselectRow(at: indexPath, animated: true)
-            open(path: path, resumeEdit: true)
-            return
-        }
         let entry = entries[indexPath.row]
         if entry.folder {
             navigationController?.pushViewController(
@@ -587,14 +410,14 @@ final class FilesViewController: UITableViewController, UISearchBarDelegate {
     }
 
     // Files still browses the thread's own checkout even when restoring a sibling file.
-    func prepareSource(in directory: String, path: String, line: Int?, edit: Bool, scroll: SourceScroll? = nil) {
+    func prepareSource(in directory: String, path: String, line: Int?, scroll: SourceScroll? = nil) {
         let root = WorkspaceFiles(rpc: files.rpc, environment: files.environment, cwd: directory)
-        pending = .reader(SourceFileViewController(files: root, path: path, line: line, resumeEdit: edit, scroll: scroll))
+        pending = .reader(SourceFileViewController(files: root, path: path, line: line, scroll: scroll))
     }
 
-    func open(path: String, line: Int? = nil, column: DiagnosticColumn? = nil, resumeEdit: Bool = false) {
+    func open(path: String, line: Int? = nil, column: DiagnosticColumn? = nil) {
         guard files.environment.permissions.contains("filesystem:read") else { return }
-        let destination = files.destination(path: path, line: line, column: column, resumeEdit: resumeEdit)
+        let destination = files.destination(path: path, line: line, column: column)
         guard appeared, let source = navigationController?.topViewController, source.viewIfLoaded?.window != nil else {
             pending = destination
             return

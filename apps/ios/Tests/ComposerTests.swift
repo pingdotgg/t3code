@@ -397,7 +397,6 @@ final class ComposerTests: XCTestCase {
         let upload: JSON = ["id": "pending", "name": "new.png"]
         let replacement = ChatSelection(instanceId: "two", model: "beta")
         let changed = try edit.command(threadID: "thread", text: "", choice: replacement, uploads: [upload])
-        XCTAssertEqual(changed["expectedMessage"], ["id": item["id"], "updatedAt": item["updatedAt"]])
         XCTAssertEqual(changed["attachments"], .array([kept, upload]))
         XCTAssertEqual(changed["text"], .string(ChatTurn.attachmentPrompt))
         XCTAssertEqual(changed["modelSelection"], replacement.modelSelection)
@@ -496,7 +495,6 @@ final class ComposerTests: XCTestCase {
         let upload: JSON = ["id": "local", "name": "new.txt"]
         let command = try revised.command(threadID: "example", text: replacement.message.wire.text, choice: replacement.choice,
                                           uploads: [upload], references: replacement.message.context)
-        XCTAssertEqual(command["expectedMessage"]["updatedAt"], item["updatedAt"])
         XCTAssertEqual(command["attachments"], [item["attachments"][0], upload])
         XCTAssertEqual(command["modelSelection"], choice.modelSelection)
         XCTAssertTrue(recovered.takeSavedMessage(saved, discard: false, current: current))

@@ -220,40 +220,21 @@ struct ProviderCatalog: Equatable, Sendable {
     let webhookTasksAllowed: Bool
     let maxFileUploadBytes: Int?
     let supportsTriage: Bool
-    let supportsGuardedTriage: Bool
-    let supportsGuardedReplies: Bool
     let supportsCommandOutput: Bool
-    let supportsRootBranchCheck: Bool
-    let supportsQueuePreconditions: Bool
-    let supportsSingleQueuedStart: Bool
-    let supportsQueueCheckout: Bool
-    let supportsDirectCheckout: Bool
-    let supportsGuardedSteer: Bool
-    let supportsTargetedSteer: Bool
     let supportsThreadWorkspaceMoves: Bool
     let supportsProjectFromScratch: Bool
-    let supportsWorktreeSetupCancel: Bool
     let supportsForceStop: Bool
-    let supportsGuardedStop: Bool
-    let supportsDelegatedStop: Bool
     let supportsIssueTrackers: Bool
     let supportsIssueTrackerAccounts: Bool
     let supportsIssueLinkedThreads: Bool
     let supportsThreadPullRequestWatch: Bool
     let supportsFreshContext: Bool
     let supportsHandoff: Bool
-    let supportsGuardedLink: Bool
     let supportsPeerLinkPairingCodes: Bool
     let secretSources: [SecretSource]
     let hiddenThreadTags: Set<String>
     let snoozePresets: [JSON]?
     let supportsThreadAutoSettle: Bool
-    let supportsToolPreconditions: Bool
-    let supportsCommitFileVersions: Bool
-    let supportsGuardedPull: Bool
-    let supportsCheckedPush: Bool
-    let supportsCheckedStaging: Bool
-    let supportsDirectoryWatch: Bool
     let favorites: [JSON]
     private let workspaceMode: String?
     private let useRemoteBase: Bool
@@ -268,42 +249,20 @@ struct ProviderCatalog: Equatable, Sendable {
         let capabilities = config["environment"]["capabilities"]
         maxFileUploadBytes = capabilities["fileAttachments"]["maxUploadBytes"].int
         supportsTriage = capabilities["triage"].bool == true
-        supportsGuardedTriage = capabilities["threadTriagePrecondition"].bool == true
-        supportsGuardedReplies = capabilities["messageDispatchPrecondition"].bool == true &&
-            capabilities["messageCheckoutPrecondition"].bool == true
         supportsCommandOutput = capabilities["commandOutputStreaming"].bool == true
-        supportsRootBranchCheck = capabilities["rootBranchPrecondition"].bool == true
-        supportsQueuePreconditions = capabilities["queuePreconditions"].bool == true
-        supportsSingleQueuedStart = capabilities["singleQueuedStart"].bool == true
-        supportsQueueCheckout = capabilities["queueCheckoutPreconditions"].bool == true
-        supportsDirectCheckout = capabilities["directCheckoutPreconditions"].bool == true
-        supportsGuardedSteer = capabilities["queuedSteerCheckout"].bool == true
-        supportsTargetedSteer = capabilities["targetedSteer"].bool == true
-        supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true &&
-            capabilities["threadWorkspaceMovePreconditions"].bool == true
+        supportsThreadWorkspaceMoves = capabilities["threadWorkspaceMoves"].bool == true
         supportsProjectFromScratch = capabilities["threadProjectFromScratch"].bool == true
-        supportsWorktreeSetupCancel = capabilities["worktreeSetupCancelPrecondition"].bool == true
         supportsForceStop = capabilities["threadForceStop"].bool == true
-        supportsGuardedStop = capabilities["threadStopPrecondition"] == true
-        supportsDelegatedStop = capabilities["delegatedStopPrecondition"] == true
         supportsIssueTrackers = capabilities["issues"] == true
         supportsIssueTrackerAccounts = capabilities["issueTrackerAccounts"] == true
         supportsIssueLinkedThreads = capabilities["issueLinkedThreads"].bool == true
-        supportsThreadPullRequestWatch = capabilities["threadPullRequestWatch"].bool == true &&
-            capabilities["threadPullRequestWatchPreconditions"].bool == true
+        supportsThreadPullRequestWatch = capabilities["threadPullRequestWatch"].bool == true
         supportsFreshContext = capabilities["freshContext"].bool == true
         hiddenThreadTags = SidebarTags.hiddenTags(settings: settings)
         snoozePresets = settings["snoozePresets"].array
         supportsThreadAutoSettle = capabilities["threadAutoSettleOptOut"].bool == true
-        supportsToolPreconditions = capabilities["threadToolOverridePreconditions"].bool == true
-        supportsCommitFileVersions = capabilities["commitFileVersions"].bool == true
-        supportsGuardedPull = capabilities["branchGuardedPull"] == true
-        supportsCheckedPush = capabilities["checkedPush"] == true
-        supportsCheckedStaging = capabilities["checkedStaging"] == true
-        supportsDirectoryWatch = capabilities["directoryWatch"].bool == true
         supportsHandoff = capabilities["peerLinks"].bool == true &&
             settings["linkedEnvironmentsEnabled"].bool == true
-        supportsGuardedLink = capabilities["peerLinkCreatePrecondition"].bool == true
         supportsPeerLinkPairingCodes = capabilities["peerLinkPairingCodes"].bool == true
         secretSources = SecretSource.configured(in: config)
         favorites = settings["favorites"].array ?? []

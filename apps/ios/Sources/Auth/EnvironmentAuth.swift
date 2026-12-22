@@ -432,7 +432,6 @@ actor EnvironmentAuth {
         RecentChatID.remove(machine: id)
         UserDefaults.standard.removeObject(forKey: "openThread/" + id)
         try await SavedPages.remove(id)
-        try await FileEdits.shared.remove(environment: id)
         try await purge
         if !removedDrafts { throw ComposerProblem("Couldn’t save") }
     }

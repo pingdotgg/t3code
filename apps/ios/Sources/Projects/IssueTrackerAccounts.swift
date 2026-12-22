@@ -116,10 +116,10 @@ extension ProjectTrackers {
 
     // Only the token is secret. The host describes the other fields and returns their saved values.
     func credentialRequest(_ account: Account, adding: Bool, token: String?, fields: [String], checking live: Self) throws -> JSON {
-        guard let revision, live.revision == revision, entries.contains(account), live.entries.contains(account),
+        guard entries.contains(account), live.entries.contains(account),
               linked(account.key) == live.linked(account.key), !adding || (canAdd(account) && live.canAdd(account))
         else { throw ProjectThreadDefaults.changed }
-        var request: JSON = ["tracker": .string(account.key.tracker), "expectedRevision": .string(revision), "token": .null]
+        var request: JSON = ["tracker": .string(account.key.tracker), "token": .null]
         if adding { request["addAccount"] = true }
         else if let id = account.key.accountID { request["accountId"] = .string(id) }
         guard let token else {
@@ -142,7 +142,7 @@ extension ProjectTrackers {
     func verify(_ reply: JSON, account: Account, adding: Bool, disconnect: Bool, fields: [String], result: Self) throws {
         let received = try Account(reply, added: adding || account.key.accountID != nil)
         let key = received.key
-        guard result.revision != nil, result.revision != revision, received.host == account.host, key.tracker == account.key.tracker,
+        guard received.host == account.host, key.tracker == account.key.tracker,
               adding ? !entries.contains(where: { $0.key == key }) : key == account.key else { throw ProjectThreadDefaults.changed }
         let fresh = result.entries.first { $0.key == key }
         if disconnect {
@@ -209,9 +209,8 @@ final class IssueTrackerAccountsPage: SettingsList {
             sections = [Section(nil, [header], footer: warning), Section(nil, [loading ? Row(String(localized: "Loading…")) : retry])]
             return
         }
-        let edit = access.writable && directory.revision != nil
-        let note = !access.writable ? String(localized: "Read only") :
-            directory.revision == nil ? String(localized: "Update T3 Code on this machine.") : nil
+        let edit = access.writable
+        let note = access.writable ? nil : String(localized: "Read only")
         var result = [Section(nil, [header], footer: note)]
         for first in directory.entries where first.key.accountID == nil {
             var rows = directory.entries.filter { $0.key.tracker == first.key.tracker }.map { item in
@@ -257,7 +256,7 @@ final class IssueTrackerAccountsPage: SettingsList {
     }
 
     private func edit(_ account: ProjectTrackers.Account, adding: Bool = false) {
-        guard access.writable, let directory, directory.revision != nil, directory.entries.contains(account),
+        guard access.writable, let directory, directory.entries.contains(account),
               !adding || directory.canAdd(account) else { return }
         let form = IssueTrackerEditor(access: access, directory: directory, account: account, adding: adding) { [weak self] confirmed in
             self?.directory = confirmed

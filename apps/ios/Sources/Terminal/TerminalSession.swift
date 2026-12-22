@@ -383,10 +383,9 @@ final class TerminalWriter {
     deinit { task?.cancel() }
 
     // The first input in a new script terminal is a single guarded write. Never split or replay it.
-    func writeScript(_ script: TerminalScript, checkout: JSON) async throws {
+    func writeScript(_ script: TerminalScript) async throws {
         guard checksProcess, let text = script.input else { throw RPCSubscription.changed }
         var request = target
-        request["expectedCheckout"] = checkout
         request["data"] = .string(text)
         _ = try await rpc.call("terminal.write", request, whileActive: subscription)
     }

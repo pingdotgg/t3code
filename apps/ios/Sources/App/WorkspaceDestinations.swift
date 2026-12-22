@@ -113,41 +113,10 @@ extension WorkspaceController {
         return RecentChatID(machine: environment.id, target: .init(chat))
     }
 
-    // Keep only a route after dropping a stack. The file store owns the text and caret.
-    struct RecentFile {
-        let id = UUID()
-        let project: String
-        let context: ThreadTools.Context
-        let path: String
-    }
-
-    func rememberFile(in tools: ThreadTools, project: String) {
-        guard let context = tools.context, case .draft(let id) = context.target,
-              sessions?.recentThreads.contains(.init(machine: environment.id, target: context.target)) == true,
-              let draft = ComposerDrafts.readIfValid(id), !draft.hasUnsentWork,
-              let path = tools.draftFile?.draftFileKey?.path(in: environment.id, cwd: context.directory) else { return }
-        recentFiles[id] = RecentFile(project: project, context: context, path: path)
-    }
-
-    @objc func fileDraftChanged(_ note: Notification) {
-        guard !recentFiles.isEmpty, let removed = note.object as? FileEdits.Key else { return }
-        recentFiles = recentFiles.filter { _, file in
-            removed.path(in: environment.id, cwd: file.context.directory)?.utf8.elementsEqual(file.path.utf8) != true
-        }
-    }
-
     func recentDraft(_ id: String) -> SavedDraft? {
         guard let draft = ComposerDrafts.readIfValid(id) else { return nil }
-        let tools = retainedTools.first { $0.context?.target == .draft(id) }
-        let saved = tools == nil ? recentFiles[id] : nil
-        let projectID = tools.flatMap { retainedProject(for: $0) } ?? saved?.project
-        var file: String?
-        if let projectID, let project = project(projectID), let context = tools?.context ?? saved?.context,
-           context == .init(target: .draft(id), directory: draft.workspace?["worktreePath"].string ?? project.workspaceRoot) {
-            file = tools?.draftFile?.recentFilePath ?? saved?.path
-        }
-        guard draft.hasUnsentWork || file != nil else { return nil }
-        return SavedDraft.read(id, environmentID: environment.id, value: draft, file: file)
+        guard draft.hasUnsentWork else { return nil }
+        return SavedDraft.read(id, environmentID: environment.id, value: draft)
     }
 
     // Only show the clock once a saved ID resolves to a visible, openable thread.
@@ -204,7 +173,7 @@ extension WorkspaceController {
         return project
     }
 
-    private func recentThreads(_ ids: [RecentChatID], includeHidden: Bool = false) -> [RecentChat] {
+    private func recentThreads(_ ids: [RecentChatID]) -> [RecentChat] {
         var rows: [RecentChatID: RecentChat] = [:]
         for (host, group) in Dictionary(grouping: ids, by: \.machine) {
             guard let machine = sessions?.machine(host), machine.receivedShell,
@@ -221,7 +190,7 @@ extension WorkspaceController {
                           shell.projects.contains(where: { $0.id == projectID && $0.raw["archivedAt"] == .null }) else { continue }
                     let context = ThreadTools.Context(target: id.target, directory: draft.worktreePath ?? project.workspaceRoot)
                     let tools = machine.retainedTools.first { $0.context == context }
-                    let owner = tools?.recentID ?? machine.recentFiles[key]?.id
+                    let owner = tools?.recentID
                     rows[id] = RecentChat(id: id, content: .draft(draft.preview, owner),
                                           project: project, context: context)
                 }
@@ -233,7 +202,7 @@ extension WorkspaceController {
             } else {
                 matches = shell.threads.filter { wanted.contains($0.id) }
             }
-            for thread in includeHidden ? matches : machine.sidebar.visibleThreads(matches) {
+            for thread in machine.sidebar.visibleThreads(matches) {
                 guard let project = machine.availableProject(for: thread, in: shell) else { continue }
                 let id = RecentChatID(machine: host, target: .thread(thread.id))
                 rows[id] = RecentChat(id: id, content: .thread(thread), project: project,
@@ -265,7 +234,7 @@ extension WorkspaceController {
                 status = offline ? String(localized: "Offline") : thread.sidebarState(at: Date()).appearance.label
                 checkout = thread.branch ?? folder
                 let tools = machine.retainedTools.first { $0.context == row.context }
-                draft = machine.sidebar.hasReplyDraft(thread.id) || tools?.draftFile != nil
+                draft = machine.sidebar.hasReplyDraft(thread.id)
                 let file = tools?.viewControllers.last { $0 is SourceFileViewController || $0 is FilesViewController }
                 path = (file as? SourceFileViewController)?.recentFilePath
                 symbol = tools?.selected?.label.symbol ?? "bubble.left"
@@ -356,60 +325,6 @@ extension WorkspaceController {
 
     func showPalette() {
         presentPalette(from: chat)
-    }
-
-    // A parent checkout can see a nested project's draft. Leave the editor, its
-    // comparison and its save destination together in the conversation that owns it.
-    func offerEditorThread(_ editor: SourceFileViewController, from reader: SourceFileViewController) -> Bool {
-        guard let source = reader.navigationController as? ThreadTools, let fileID = editor.editingFileID,
-              let owner = retainedTools.first(where: { $0 !== source && $0.tool(containing: editor) != nil }),
-              let context = owner.context,
-              let project = retainedProject(for: owner), reader.presentedViewController == nil else { return false }
-        let id = RecentChatID(machine: environment.id, target: context.target)
-        func destination() -> RecentChat.Content? {
-            guard sessions?.active?.visibleWorkspace === self, sessions?.machine(environment.id) === self, source.activeSource != nil,
-                  source.topViewController === reader, reader.viewIfLoaded?.window != nil,
-                  editor.editingFileID == fileID, owner.tool(containing: editor) != nil,
-                  owner.viewIfLoaded?.window == nil, owner.presentedViewController == nil,
-                  owner.context == context, retainedProject(for: owner) == project,
-                  let row = recentThreads([id], includeHidden: true).first,
-                  row.context == context, row.project.id == project else { return nil }
-            return row.content
-        }
-        guard let row = destination() else { return false }
-        // Tags filter discovery, but an existing editor can still return to its owner.
-        let title: String?
-        switch row {
-        case .thread(let thread):
-            title = sidebar.visibleThreads([thread]).isEmpty ? nil :
-                (thread.title.isEmpty ? String(localized: "Untitled thread") : thread.title)
-        case .draft(let draft, _):
-            title = draft.title == editor.recentFilePath ? String(localized: "Draft") : draft.title
-        }
-        let folder = context.directory.split { $0 == "/" || $0 == "\\" }.last.map(String.init) ?? context.directory
-        let detail = [title, "\(source.machineName(for: environment)) · \(folder)", editor.recentFilePath]
-            .compactMap { $0 }.joined(separator: "\n")
-        let alert = reader.paneConfirmation(title: String(localized: "This file is already open for editing."),
-                                      message: detail)
-        alert.addAction(UIAlertAction(title: String(localized: "Open thread"), style: .default) { [weak alert] _ in
-            let resume = {
-                guard let current = destination(), current.matches(row) else {
-                    self.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
-                    return
-                }
-                self.showRecent(current)
-                guard let chat = self.chat, chat.threadTools === owner,
-                      owner.revealEditor(editor, from: chat) else {
-                    self.reportFailure(RPCError(String(localized: "This thread is no longer available.")))
-                    return
-                }
-            }
-            if let transition = alert?.transitionCoordinator,
-               transition.animate(alongsideTransition: nil, completion: { _ in resume() }) { return }
-            DispatchQueue.main.async(execute: resume)
-        })
-        reader.present(alert, animated: true)
-        return true
     }
 
     private func presentPalette(from source: ChatController?, restoring: (query: String, error: Error)? = nil) {
