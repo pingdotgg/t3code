@@ -4,6 +4,7 @@ import { expect, it } from "vite-plus/test";
 import {
   agentTaskText,
   isAgentFinished,
+  isThreadWaiting,
   resolveAgentRole,
   selectAgentTreeKept,
 } from "./agentTree.logic";
@@ -19,6 +20,7 @@ it("prefers the delegated role, then spawning, then the first role the title nam
   expect(role("Fix review comments")).toBe("worker");
   expect(role(agentTaskText("/root/wind_review"))).toBe("reviewer");
   expect(role("Batch warning regression tests")).toBe("tester");
+  expect(role("Scout the auth code")).toBe("researcher");
   expect(role("Bronze Helmet Art")).toBe("worker");
   expect(agentTaskText(review)).toBe("Fix nothing.");
 });
@@ -63,4 +65,15 @@ it("counts completed and settled resumable agents as finished", () => {
   expect(isAgentFinished({ status: "idle", completedAt: "2026-01-01" })).toBe(true);
   expect(isAgentFinished({ status: "idle", completedAt: null })).toBe(false);
   expect(isAgentFinished({ status: "failed", completedAt: "2026-01-01" })).toBe(false);
+});
+
+it("reads an agent on background work as waiting, unless it failed", () => {
+  const thread = {
+    status: "completed" as const,
+    activityRunStatus: null,
+    pendingBackgroundTasks: [{ taskId: "t", kind: "subagent" as const }],
+  };
+  expect(isThreadWaiting(thread)).toBe(true);
+  expect(isThreadWaiting({ ...thread, status: "failed" })).toBe(false);
+  expect(isThreadWaiting({ ...thread, pendingBackgroundTasks: [] })).toBe(false);
 });

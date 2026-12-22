@@ -1,5 +1,6 @@
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 export type AgentRole =
   | "orchestrator"
@@ -25,7 +26,7 @@ const TITLE_ROLES: ReadonlyArray<readonly [AgentRole, RegExp]> = [
   ["worker", /\b(?:implement|fix|repair|build|refactor|(?:add|write|update|create)\b)/i],
   ["reviewer", /\b(?:review|audit|critic|verdict)/i],
   ["tester", /\b(?:tests?|testing|tester|qa|regressions?|verify|verification)\b/i],
-  ["researcher", /\b(?:research|explor|investigat|analy[sz]|(?:find|search)\b)/i],
+  ["researcher", /\b(?:research|scout|explor|investigat|analy[sz]|(?:find|search)\b)/i],
   ["designer", /\bdesign/i],
   ["planner", /\b(?:plan|planner|planning|architect\w*)\b/i],
 ];
@@ -63,14 +64,37 @@ export function isAgentFinished(agent: {
   return agent.status === "completed" || (agent.status === "idle" && agent.completedAt !== null);
 }
 
+/** Alive but not working: on background work, subagents included, or on another thread. */
+export function isThreadWaiting(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "status" | "activityRunStatus" | "blockedOnThreadWait" | "pendingBackgroundTasks"
+  >,
+): boolean {
+  if (thread.status === "failed") return false;
+  return (
+    thread.activityRunStatus === "waiting" ||
+    (thread.activityRunStatus === "running" && thread.blockedOnThreadWait === true) ||
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+  );
+}
+
 /**
- * Threads whose card stays out of "Finished": the viewed one, running or failed ones, and every
+ * Threads whose card stays out of "Finished": the viewed one, running, waiting or failed ones, and every
  * ancestor of those, so the tree never tucks them away with a finished parent.
  */
 export function selectAgentTreeKept(
   viewedThreadId: ThreadId,
   threads: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "status" | "activityRunStatus">
+    Pick<
+      OrchestrationV2ThreadShell,
+      | "id"
+      | "lineage"
+      | "status"
+      | "activityRunStatus"
+      | "blockedOnThreadWait"
+      | "pendingBackgroundTasks"
+    >
   >,
 ): ReadonlyArray<ThreadId> {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
@@ -83,8 +107,10 @@ export function selectAgentTreeKept(
     }
   };
   keep(viewedThreadId);
-  for (const { id, status, activityRunStatus } of threads) {
-    if (activityRunStatus != null || status === "queued" || status === "failed") keep(id);
+  for (const thread of threads) {
+    const { id, status, activityRunStatus } = thread;
+    const live = activityRunStatus != null || status === "queued" || status === "failed";
+    if (live || isThreadWaiting(thread)) keep(id);
   }
   return [...kept];
 }

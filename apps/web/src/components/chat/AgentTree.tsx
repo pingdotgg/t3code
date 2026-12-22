@@ -33,6 +33,7 @@ import { AgentElapsed } from "./AgentElapsed";
 import {
   agentTaskText,
   isAgentFinished,
+  isThreadWaiting,
   resolveAgentRole,
   type AgentRole,
 } from "./agentTree.logic";
@@ -207,6 +208,11 @@ function AgentNode(props: {
         ])
       : [];
   const agent = reconciled ?? props.agent;
+  // The record settles when the agent's turn ends, even while it still waits on something.
+  const waiting =
+    props.agent.id === record.id &&
+    ((record.parked === true && agent.status === "idle") ||
+      (shell !== null && isThreadWaiting(shell.source)));
   const spawns =
     threadId !== null && context.spawners.includes(threadId) && !ancestors.includes(threadId);
   const task = agentTaskText(props.agent.workflowName ?? shell?.title ?? props.agent.title);
@@ -221,7 +227,7 @@ function AgentNode(props: {
           spawnedAgents: spawns || members.length > 0,
         })}
         task={task}
-        status={isAgentFinished(agent) ? "completed" : agent.status}
+        status={waiting ? "waiting" : isAgentFinished(agent) ? "completed" : agent.status}
         driver={record.driver}
         providerInstanceId={record.providerInstanceId}
         elapsed={agent.startedAt === null ? null : <AgentElapsed agent={agent} compact />}
@@ -280,6 +286,7 @@ function SpawnedAgents(props: {
     <AgentBranches
       items={records}
       finished={(record) =>
+        record.parked !== true &&
         projectedSubagentsToRuntime([record]).every((agent) => isTuckedAway(props.context, agent))
       }
     >
@@ -345,7 +352,11 @@ export function AgentTree({ threadRef }: { threadRef: ScopedThreadRef }) {
             threadId={rootId}
             role="orchestrator"
             task={root?.title ?? projection.thread.title}
-            status={root?.source.activityRunStatus ?? root?.source.status ?? null}
+            status={
+              root && isThreadWaiting(root.source)
+                ? "waiting"
+                : (root?.source.activityRunStatus ?? root?.source.status ?? null)
+            }
             providerInstanceId={projection.thread.providerInstanceId}
           />
           <SpawnedAgents context={context} threadId={rootId} ancestors={[rootId]} />
