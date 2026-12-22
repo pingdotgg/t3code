@@ -472,7 +472,6 @@ export function startAutoPlacementMigration(): () => void {
 }
 
 const REBALANCE_CHECK_MS = 60_000;
-const BUSY_THREAD_PAUSE_MS = 10 * 60_000;
 
 /**
  * Moves working Auto threads, one at a time, off a machine that stays overloaded while another has
@@ -514,18 +513,13 @@ export function startAutoPlacementRebalance(): () => void {
       weights,
       overloadedSince: watch.since,
       lastTryFrom,
+      busySince,
       now,
     });
     if (move === null || cloning) return;
-    const busyAt = (thread: EnvironmentThreadShell) =>
-      busySince.get(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))) ?? 0;
-    // Threads not tried yet come first, or a few busy ones would keep the rest waiting.
-    const candidates = move.threads
-      .filter((thread) => now - busyAt(thread) >= BUSY_THREAD_PAUSE_MS)
-      .toSorted((left, right) => busyAt(left) - busyAt(right));
-    for (const thread of candidates) {
-      // Set before trying: a move that cannot start is not worth asking for again every minute.
-      lastTryFrom.set(thread.environmentId, now);
+    // Set before trying: a move that cannot start is not worth asking for again every minute.
+    lastTryFrom.set(move.threads[0]!.environmentId, now);
+    for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
       const listed = await listMoveTargets(ref);
       if (!listed.ok) continue;
