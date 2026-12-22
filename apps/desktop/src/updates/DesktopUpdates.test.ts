@@ -179,6 +179,51 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect(
+    "an install whose archive is gone waits out a running check and downloads again",
+    () => {
+      const checkStarted = Deferred.makeUnsafe<void>();
+      const releaseCheck = Deferred.makeUnsafe<void>();
+      let checks = 0;
+      const harness = makeHarness({
+        env: { APPIMAGE: "/opt/AgentVela.AppImage" },
+        fetchManifest: (baseUrl) =>
+          Effect.gen(function* () {
+            checks += 1;
+            if (checks === 2) {
+              yield* Deferred.succeed(checkStarted, undefined);
+              yield* Deferred.await(releaseCheck);
+            }
+            return {
+              manifest: makeSampleManifest(),
+              matchedManifestUrl: `${baseUrl}/latest/download/release-manifest.json`,
+            };
+          }),
+      });
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* updates.check("manual");
+          yield* updates.download;
+          const env = yield* DesktopEnvironment.DesktopEnvironment;
+          harness.deletedFiles.add(`${env.stateDir}/updates/1.2.4/AgentVela-1.2.4-x86_64.AppImage`);
+
+          const check = yield* updates.check("poll").pipe(Effect.forkChild);
+          yield* Deferred.await(checkStarted);
+          const install = yield* updates.install.pipe(Effect.forkChild);
+          yield* flushCallbacks;
+          yield* Deferred.succeed(releaseCheck, undefined);
+          yield* Fiber.join(check);
+
+          assert.isTrue((yield* Fiber.join(install)).accepted);
+          assert.equal(harness.downloadCount(), 2);
+          assert.equal(harness.installCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
     "replaces downloaded build when a newer stable release is published before install",
     () => {
       let manifestVersion = "1.2.4";

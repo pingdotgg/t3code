@@ -811,23 +811,26 @@ const make = Effect.gen(function* () {
         artifactOpt.value.asset.size,
       ))
     ) {
-      const cleared = yield* stateMutex.withPermits(1)(
+      const admission = yield* admitAfterCheck(
         Effect.gen(function* () {
-          if (Option.isSome(yield* Ref.get(activeUpdateActionRef))) {
-            return false;
-          }
           const current = yield* Ref.get(updateStateRef);
           if (current.downloadedVersion !== retained.downloadedVersion) {
-            return false;
+            return "refused" as const;
+          }
+          const activeAction = yield* Ref.get(activeUpdateActionRef);
+          if (Option.isSome(activeAction)) {
+            return activeAction.value === "check"
+              ? ("wait-for-check" as const)
+              : ("refused" as const);
           }
           const nextState = reduceDesktopUpdateStateOnDownloadLost(current);
           yield* Ref.set(updateStateRef, nextState);
           yield* PubSub.publish(stateChanges, nextState);
           yield* Ref.set(downloadedArtifactRef, Option.none());
-          return true;
+          return "admitted" as const;
         }),
       );
-      if (!cleared) {
+      if (admission === "refused") {
         return {
           accepted: false,
           completed: false,
