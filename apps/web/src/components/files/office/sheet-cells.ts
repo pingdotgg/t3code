@@ -8,9 +8,12 @@ import {
   type Selection,
 } from "@betteroffice/xlsx/headless";
 
-/** Signed numeric display text can bypass TSV formula escaping for a known numeric cell. */
+/**
+ * Whether a numeric cell's signed text can skip TSV formula escaping. The file chooses the text, so
+ * calls, DDE links, other sheets and cell references such as "-A1" stay escaped.
+ */
 export function isSignedNumberDisplay(text: string): boolean {
-  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
+  return /^[-+]/.test(text) && !/[(|!]|(?<![\d.,])[a-z]+\$?\d/i.test(text);
 }
 
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */
