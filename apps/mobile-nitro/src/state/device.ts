@@ -1,9 +1,8 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -72,7 +71,7 @@ export function useDeviceHubAccess(environmentId: EnvironmentId, hostId: string,
   const atom = deviceHubAccessAtom(environmentId)(viewer);
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
-  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  const failure = result._tag === "Failure" ? squashFailure(result.cause) : null;
   const error =
     failure === null
       ? null

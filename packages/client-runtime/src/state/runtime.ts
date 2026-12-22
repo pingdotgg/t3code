@@ -1,5 +1,6 @@
 import { mSource, msg, type M } from "gt-i18n";
 import { errorDisplayMessage, translatableMessage } from "../errors/translatable.ts";
+import { squashFailure } from "../errors/squashFailure.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { followStreamInEnvironment } from "./environmentStreams.ts";
@@ -427,7 +428,7 @@ export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, u
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
-  const squashed = Cause.squash(result.cause);
+  const squashed = squashFailure(result.cause);
   // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
   return typeof squashed === "string" ? new Error(squashed) : squashed;
 }

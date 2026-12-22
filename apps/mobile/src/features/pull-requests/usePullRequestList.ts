@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -12,7 +12,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDiffStat, PullRequestListInput } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { type M, getMessages, msg, useMessages } from "gt-react-native";
@@ -344,7 +343,7 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     () =>
       sources.flatMap(({ target, result }) => {
         if (result._tag !== "Failure") return [];
-        const cause = Cause.squash(result.cause);
+        const cause = squashFailure(result.cause);
         return [
           {
             environmentId: target.environmentId,

@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import {
@@ -34,7 +34,6 @@ import type {
   VcsListRefsResult,
   VcsRef,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -319,7 +318,7 @@ export function usePaginatedBranches(target: VcsRefTarget, providedResolve?: Mes
   const error =
     failed?._tag === "Failure"
       ? (() => {
-          const cause = Cause.squash(failed.cause);
+          const cause = squashFailure(failed.cause);
           return (
             (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
             resolve(msg("Failed to load refs."))

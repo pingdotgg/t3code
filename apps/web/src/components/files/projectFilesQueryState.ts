@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import {
@@ -8,7 +8,6 @@ import {
   type ProjectReadFileResult,
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -220,7 +219,7 @@ export function clearProjectFileQueryData(
 }
 
 function failureCause<A>(result: AsyncResult.AsyncResult<A, unknown>): unknown {
-  return result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  return result._tag === "Failure" ? squashFailure(result.cause) : null;
 }
 
 function errorMessage(cause: unknown, resolve: MessageResolver): string | null {

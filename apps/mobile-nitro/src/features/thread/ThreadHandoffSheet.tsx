@@ -1,12 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -45,7 +44,7 @@ export function ThreadHandoffSheet() {
   const targetsData = AsyncResult.getOrElse(targets, () => null);
   const targetsError =
     targets._tag === "Failure"
-      ? (errorDisplayMessage(Cause.squash(targets.cause), m) ??
+      ? (errorDisplayMessage(squashFailure(targets.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId>();

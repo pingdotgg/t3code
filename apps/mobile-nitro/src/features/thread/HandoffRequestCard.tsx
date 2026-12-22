@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
@@ -24,7 +24,6 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type ProjectId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
@@ -132,7 +131,7 @@ function PendingHandoffRequest(props: {
   const targetsData = AsyncResult.getOrElse(targetsResult, () => null);
   const targetsError =
     targetsResult._tag === "Failure"
-      ? (errorDisplayMessage(Cause.squash(targetsResult.cause), m) ??
+      ? (errorDisplayMessage(squashFailure(targetsResult.cause), m) ??
         m(msg("Could not load linked machines.")))
       : null;
   const [picked, setPicked] = useState<EnvironmentId | null>(null);

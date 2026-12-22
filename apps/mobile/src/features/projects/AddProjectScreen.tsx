@@ -1,4 +1,8 @@
-import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  squashFailure,
+  type MarkedText,
+} from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import * as Dialog from "../../components/ui/Dialog";
@@ -1059,7 +1063,7 @@ export function AddProjectRepositoryScreen(props: {
     setIsSubmitting(false);
     if (!isActiveRoute(navigation, originRoute)) return;
     if (AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause), m));
+      setError(errorMessage(squashFailure(result.cause), m));
     } else {
       const repository = result.value;
       navigation.dispatch(

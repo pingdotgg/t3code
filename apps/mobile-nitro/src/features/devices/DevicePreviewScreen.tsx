@@ -18,6 +18,7 @@ import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { deviceEnvironment, useDeviceHubAccess } from "../../state/device.ts";
+import { formatQueryError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -72,8 +73,7 @@ export function DevicePreviewScreen(props?: { readonly inspector?: DevicePreview
   const stateResult = useAtomValue(stateAtom);
   const refreshState = useAtomRefresh(stateAtom);
   const stateData = AsyncResult.getOrElse(stateResult, () => null);
-  const stateError =
-    stateResult._tag === "Failure" ? String(Cause.squash(stateResult.cause)) : null;
+  const stateError = stateResult._tag === "Failure" ? formatQueryError(stateResult.cause, m) : null;
 
   const previews = threadDevicePreviews(stateData, threadId);
   const preview = selectedThreadDevicePreview(previews, selectedKey);

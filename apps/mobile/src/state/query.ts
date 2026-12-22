@@ -1,3 +1,4 @@
+import { squashFailure } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -44,7 +45,7 @@ export function useEnvironmentQuery<A, E>(
     data: AsyncResult.getOrElse(result, () => null),
     // Data may be structurally shared; only a settled success proves a new response.
     successResult: result._tag === "Success" && !result.waiting ? result : null,
-    failure: result._tag === "Failure" ? Cause.squash(result.cause) : null,
+    failure: result._tag === "Failure" ? squashFailure(result.cause) : null,
     error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null,
     isPending: atom !== null && result.waiting,
     isSuccess: result._tag === "Success",

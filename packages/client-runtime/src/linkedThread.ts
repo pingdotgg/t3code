@@ -17,6 +17,7 @@ import * as Stream from "effect/Stream";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { errorDisplayMessage } from "./errors/translatable.ts";
 import { subscriptionRetryDelay } from "./rpc/client.ts";
 import {
   deriveRunlessWorkStartedAt,
@@ -155,7 +156,7 @@ export function linkedThreadFailure(
     return {
       title: resolve(msg`Could not read this thread through ${{ via }}`),
       detail:
-        serverMessage ||
+        errorDisplayMessage(error, resolve) ??
         resolve(msg`${{ via }} may need an update before it can read linked threads.`),
       retryable: true,
     };

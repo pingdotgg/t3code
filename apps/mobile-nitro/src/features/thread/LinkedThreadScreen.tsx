@@ -1,3 +1,4 @@
+import { squashFailure } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   isLinkedThreadWorking,
@@ -11,7 +12,6 @@ import {
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
@@ -146,7 +146,7 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
   const live = useAtomValue(peerLinkEnvironment.threadView(viewTarget));
   const retry = useAtomRefresh(peerLinkEnvironment.threadView(viewTarget));
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(viewTarget));
-  const error = (live._tag === "Failure" ? Cause.squash(live.cause) : null) ?? view?.error ?? null;
+  const error = (live._tag === "Failure" ? squashFailure(live.cause) : null) ?? view?.error ?? null;
   const failure =
     error === null ? null : linkedThreadFailure(error, { via, label: target.label }, m);
   const projection = view?.thread.projection ?? null;

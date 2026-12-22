@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Equal from "effect/Equal";
@@ -27,10 +27,7 @@ export function formatEnvironmentQueryError(
   cause: Cause.Cause<unknown>,
   resolve: MessageResolver,
 ): string {
-  if (Cause.hasInterruptsOnly(cause)) {
-    return resolve(msg("The connection dropped before this finished."));
-  }
-  const error = Cause.squash(cause);
+  const error = squashFailure(cause);
   return (
     (error instanceof Error ? errorDisplayMessage(error, resolve) : null) ??
     resolve(msg("The environment request failed."))

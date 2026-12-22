@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { createPreviewEnvironmentAtoms } from "@t3tools/client-runtime/state/preview";
@@ -13,7 +13,6 @@ import {
   type PreviewSessionSnapshot,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -248,7 +247,7 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   const refresh = useAtomRefresh(atom);
   const m = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+  const failure = result._tag === "Failure" ? squashFailure(result.cause) : null;
   const error =
     failure === null
       ? null

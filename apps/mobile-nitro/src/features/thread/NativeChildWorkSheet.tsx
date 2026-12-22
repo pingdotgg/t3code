@@ -1,7 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashFailure } from "@t3tools/client-runtime/errors";
 import type { OrchestrationV2NativeChildWork } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useState } from "react";
@@ -36,7 +35,7 @@ export function NativeChildWorkSheet() {
   const data = AsyncResult.getOrElse(result, () => null);
   const error =
     result._tag === "Failure"
-      ? (errorDisplayMessage(Cause.squash(result.cause), m) ??
+      ? (errorDisplayMessage(squashFailure(result.cause), m) ??
         m(msg("Could not load subagent work.")))
       : null;
   const pending = AsyncResult.isInitial(result) || result.waiting;
