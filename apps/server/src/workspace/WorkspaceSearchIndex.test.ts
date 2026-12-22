@@ -634,8 +634,17 @@ it.live("finds escapes, tabs and repeated spaces as typed", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-escapes-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      ['text.split("\\n")', "C:\\temp\\new", "key\tvalue", "col1  col2", "col1 col2"].join("\n"),
+      [
+        'text.split("\\n")',
+        "C:\\temp\\new",
+        "key\tvalue",
+        "col1  col2",
+        "col1 col2",
+        "*.ts  glob",
+      ].join("\n"),
     );
+    yield* fileSystem.makeDirectory(path.join(cwd, "École"));
+    yield* fileSystem.writeFileString(path.join(cwd, "École/a.md"), "in  folder");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const lines = (query: string, options: { useRegex?: boolean; caseSensitive?: boolean } = {}) =>
       searchIndex
@@ -654,6 +663,8 @@ it.live("finds escapes, tabs and repeated spaces as typed", () =>
     expect(yield* lines("C:\\temp\\new")).toEqual([2]);
     expect(yield* lines("key\tvalue")).toEqual([3]);
     expect(yield* lines("col1  col2")).toEqual([4]);
+    expect(yield* lines("\\*.ts  glob")).toEqual([6]);
+    expect(yield* lines("École/ in  folder", { caseSensitive: true })).toEqual([1]);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 

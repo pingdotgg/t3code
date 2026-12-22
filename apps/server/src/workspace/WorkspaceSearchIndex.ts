@@ -424,9 +424,11 @@ function buildFffLiteralRegex(query: string, caseSensitive: boolean): string {
   let result = "";
   let index = 0;
   let runStart = -1;
+  const foldFilter = (filter: string) => (caseSensitive ? filter : filter.toLowerCase());
 
   const flushRun = (end: number) => {
-    const raw = query.slice(runStart, end);
+    // Plain mode drops the backslash that keeps a word like `\*.ts` from being a filter.
+    const raw = query.slice(runStart, end).replace(/(?<!\P{White_Space})\\(?=[*!/])/gu, "");
     const literal = caseSensitive ? escapeRegExp(raw) : foldCaseForLiteralSearch(raw);
     const encoded = escapeFffLineBreaks(literal).replace(/\p{White_Space}/gu, (character) => {
       const codePoint = character.codePointAt(0)!;
@@ -446,13 +448,13 @@ function buildFffLiteralRegex(query: string, caseSensitive: boolean): string {
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
     if (isPlainGrepFilterWord(word, wordCount)) {
-      // Lowercased as in plain mode: fff matches path globs and non-ASCII exclusions by case.
+      // Cased as in plain mode: fff matches path globs and non-ASCII folders by case.
       if (runStart >= 0) {
         const separatorStart = wordStart - 1;
         flushRun(separatorStart);
-        result += query.slice(separatorStart, wordEnd).toLowerCase();
+        result += foldFilter(query.slice(separatorStart, wordEnd));
       } else {
-        result += query.slice(index, wordEnd).toLowerCase();
+        result += foldFilter(query.slice(index, wordEnd));
       }
       index = wordEnd;
       continue;
