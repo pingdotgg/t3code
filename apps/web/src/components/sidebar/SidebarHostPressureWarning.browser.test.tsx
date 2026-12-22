@@ -21,6 +21,8 @@ const state = vi.hoisted(() => ({
   hostPressureAtom: Symbol("hostPressureAtom"),
   shell: null as object | null,
   openHandoff: vi.fn(),
+  canOperate: true,
+  startCleanup: vi.fn(),
 }));
 vi.mock("../../state/presentation", () => ({
   environmentPresentations: { presentationsAtom: state.presentationsAtom },
@@ -54,6 +56,24 @@ vi.mock("../../state/threadHandoff", async () => {
   const { Atom } = await import("effect/reactivity");
   const canMove = Atom.make(true);
   return { canMoveThreadsAtom: () => canMove, openThreadHandoffDialog: state.openHandoff };
+});
+vi.mock("../../state/session", async (original) => ({
+  ...(await original<typeof import("../../state/session")>()),
+  useEnvironmentScope: () => state.canOperate,
+}));
+vi.mock("../ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../../state/diskCleanup", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    startDiskCleanup: {
+      label: "disk-cleanup",
+      run: (_registry: unknown, input: { readonly environmentId: string }) =>
+        Effect.sync(() => {
+          state.startCleanup(input);
+          return { environmentId: input.environmentId, threadId: "disk-cleanup-1" };
+        }),
+    },
+  };
 });
 vi.mock("../chat/useForceStopThread", () => ({
   useForceStopThread: () => ({
@@ -166,5 +186,28 @@ describe("SidebarHostPressureWarning", () => {
     await expect
       .element(page.getByRole("button", { name: "Move", exact: true }))
       .not.toBeInTheDocument();
+  });
+
+  it("offers a cleanup agent only for a full disk, and only with permission", async () => {
+    using _scope = { [Symbol.dispose]: () => (state.canOperate = true) };
+    setup({ cups: { memory: "severe" }, tower: { disk: "severe" } });
+    state.canOperate = false;
+    await using screen = await render(<SidebarProvider>{warning}</SidebarProvider>);
+    const trigger = screen.getByRole("button", { name: "2 machines need attention" });
+    const fix = page.getByRole("button", { name: /^Fix with an agent/ });
+    await trigger.click();
+    await expect.element(page.getByText("tower", { exact: true })).toBeVisible();
+    await expect.element(fix).not.toBeInTheDocument();
+
+    state.canOperate = true;
+    await screen.rerender(<SidebarProvider key="operator">{warning}</SidebarProvider>);
+    await trigger.click();
+    await expect.element(fix).toHaveAccessibleName("Fix with an agent on tower");
+    await fix.click();
+    await vi.waitFor(() =>
+      expect(state.startCleanup.mock.calls).toEqual([
+        [{ environmentId: "tower", creationSource: "web" }],
+      ]),
+    );
   });
 });

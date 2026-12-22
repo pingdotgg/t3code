@@ -66,6 +66,13 @@ one notice covers them all. On Linux the warning names the agents using the most
 memory or CPU, and you can force stop one there to free the machine for the
 rest. Their threads also show a warning icon in the thread list.
 
+When a machine is almost out of disk space, **Fix with an agent** starts an agent
+there with that machine's default model and permission mode, and opens the chat. The
+agent may delete rebuildable caches, build output, and worktrees with no uncommitted
+or unpushed work. It is told to ask before it deletes anything else, but in
+[Full access](./permission-modes.md) T3 Code does not enforce that. If a cleanup is
+already running on the machine, the button opens it.
+
 You can hide the notice until the problem clears, for an hour, or until tomorrow
 (on mobile, swipe the pill away to hide it until the problem clears). Hiding
 lasts only on that device, and a different problem always shows. A notice hidden

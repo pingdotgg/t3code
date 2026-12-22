@@ -11,9 +11,15 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  DISK_CLEANUP_FAILED_TITLE,
+  DISK_CLEANUP_LABEL,
+  diskCleanupFailureMessage,
+} from "@t3tools/client-runtime/state/disk-cleanup";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
   type HostPressure,
@@ -30,6 +36,8 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
+import { startDiskCleanup } from "../../state/diskCleanup.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
@@ -40,9 +48,11 @@ import {
   savePreferences,
 } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
@@ -292,6 +302,12 @@ function SingleMachineDetails(props: {
           </Text>
         </View>
       ))}
+      {props.entry.kinds.includes("disk") ? (
+        <DiskCleanupButton
+          environmentId={props.entry.environmentId}
+          onOpenThread={props.onOpenThread}
+        />
+      ) : null}
       <AgentRows entry={props.entry} onOpenThread={props.onOpenThread} />
     </>
   );
@@ -338,10 +354,51 @@ function MachinesDetails(props: {
               {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
             </Text>
           ) : null}
+          {entry.kinds.includes("disk") ? (
+            <DiskCleanupButton
+              environmentId={entry.environmentId}
+              onOpenThread={props.onOpenThread}
+            />
+          ) : null}
           <AgentRows entry={entry} onOpenThread={props.onOpenThread} />
         </View>
       ))}
     </>
+  );
+}
+
+/** Starts a cleanup agent on the machine, or opens the one already at work there. */
+function DiskCleanupButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly onOpenThread: OpenThread;
+}) {
+  const m = useMessages();
+  const canStart = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const [starting, setStarting] = useState(false);
+  if (!canStart) return null;
+  const run = async () => {
+    const page = appAtomRegistry.get(activeNavigationRouteAtom);
+    setStarting(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      startDiskCleanup,
+      { environmentId: props.environmentId, creationSource: "mobile" },
+      { reportFailure: false },
+    );
+    setStarting(false);
+    if (result._tag === "Failure") {
+      alert(mNow(DISK_CLEANUP_FAILED_TITLE), diskCleanupFailureMessage(result, mNow));
+      return;
+    }
+    // The user went elsewhere while it started; the chat waits in the thread list.
+    if (appAtomRegistry.get(activeNavigationRouteAtom) === page) props.onOpenThread(result.value);
+  };
+  return (
+    <Button
+      label={m(starting ? msg("Starting…") : DISK_CLEANUP_LABEL)}
+      disabled={starting}
+      onPress={() => void run()}
+    />
   );
 }
 

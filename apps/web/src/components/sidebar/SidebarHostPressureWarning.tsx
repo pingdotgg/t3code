@@ -1,5 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  DISK_CLEANUP_FAILED_TITLE,
+  DISK_CLEANUP_LABEL,
+  diskCleanupFailureMessage,
+  diskCleanupLabelFor,
+} from "@t3tools/client-runtime/state/disk-cleanup";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import {
   canHideHostPressureUntilClear,
@@ -13,6 +19,7 @@ import {
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
   type HostPressure,
@@ -21,16 +28,19 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { CalendarClockIcon, CircleCheckIcon, ClockIcon, TriangleAlertIcon } from "lucide-react";
-import { memo, useId } from "react";
+import { memo, useId, useRef, useState } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatBytes } from "../../lib/formatBytes";
+import { startDiskCleanup } from "../../state/diskCleanup";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
+import { useEnvironmentScope } from "../../state/session";
 import { canMoveThreadsAtom, openThreadHandoffDialog } from "../../state/threadHandoff";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { useForceStopThread } from "../chat/useForceStopThread";
@@ -38,6 +48,8 @@ import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverClose, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
+import { toastManager } from "../ui/toast";
+import { stackedThreadToast } from "../ui/toastHelpers";
 
 type GT = ReturnType<typeof useGT>;
 type Strained = {
@@ -53,6 +65,9 @@ const DISMISSALS_KEY = "t3code:host-pressure-dismissals";
 export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarning() {
   const m = useMessages();
   const dismissLabelId = useId();
+  // Not `open` state: it would outlive a notice that clears, and the next one would open by itself.
+  const popoverActions = useRef<{ close: () => void; unmount: () => void } | null>(null);
+  const closePopover = () => popoverActions.current?.close();
   const configs = useServerConfigs();
   const pressures = useAtomValue(environmentHostPressureAtom);
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
@@ -81,7 +96,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
     <SidebarMenuItem className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0 @max-[14.5rem]:[[data-sidebar-update]+&]:-ms-0.5">
-      <Popover>
+      <Popover actionsRef={popoverActions}>
         <SharedTooltipTrigger
           render={
             <PopoverTrigger
@@ -103,7 +118,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
         </SharedTooltipTrigger>
         <PopoverPopup side="top" align="end" padding="compact" width="md">
           {only === null ? (
-            <MachinesDetails strained={strained} />
+            <MachinesDetails strained={strained} onCleanupStarted={closePopover} />
           ) : (
             <>
               <KindExplanations
@@ -111,6 +126,13 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
                 pressure={only.pressure}
                 machineName={only.label}
               />
+              {only.kinds.includes("disk") ? (
+                <DiskCleanupButton
+                  environmentId={only.environmentId}
+                  machineName={null}
+                  onStarted={closePopover}
+                />
+              ) : null}
               <AgentList environmentId={only.environmentId} pressure={only.pressure} />
             </>
           )}
@@ -170,7 +192,10 @@ function KindExplanations(props: {
 }
 
 /** Each problem is explained once; each machine then lists its own problems and agents. */
-function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) {
+function MachinesDetails(props: {
+  readonly strained: ReadonlyArray<Strained>;
+  readonly onCleanupStarted: () => void;
+}) {
   const m = useMessages();
   const kinds = HOST_PRESSURE_KINDS.filter((kind) =>
     props.strained.some((entry) => entry.kinds.includes(kind)),
@@ -193,10 +218,73 @@ function MachinesDetails(props: { readonly strained: ReadonlyArray<Strained> }) 
               {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
             </p>
           ) : null}
+          {entry.kinds.includes("disk") ? (
+            <DiskCleanupButton
+              environmentId={entry.environmentId}
+              machineName={entry.label}
+              onStarted={props.onCleanupStarted}
+            />
+          ) : null}
           <AgentList environmentId={entry.environmentId} pressure={entry.pressure} />
         </section>
       ))}
     </>
+  );
+}
+
+/** Starts a cleanup agent on the machine, or opens the one already at work there. */
+function DiskCleanupButton(props: {
+  readonly environmentId: EnvironmentId;
+  /** Named only when several machines show, to tell their buttons apart. */
+  readonly machineName: string | null;
+  readonly onStarted: () => void;
+}) {
+  const m = useMessages();
+  const navigate = useNavigate();
+  const canStart = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const start = useAtomCommand(startDiskCleanup, { reportFailure: false });
+  const [starting, setStarting] = useState(false);
+  if (!canStart) return null;
+  const run = async () => {
+    const page = window.location.href;
+    setStarting(true);
+    const result = await start({ environmentId: props.environmentId, creationSource: "web" });
+    setStarting(false);
+    if (result._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(DISK_CLEANUP_FAILED_TITLE),
+          description: diskCleanupFailureMessage(result, m),
+          timeout: 0,
+        }),
+      );
+      return;
+    }
+    // The user went elsewhere while it started; the chat waits in the thread list.
+    if (window.location.href !== page) return;
+    props.onStarted();
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(result.value),
+    });
+  };
+  return (
+    <div className="mt-2">
+      <Button
+        variant="outline"
+        size="compact"
+        disabled={starting}
+        aria-label={
+          props.machineName === null || starting
+            ? undefined
+            : m(diskCleanupLabelFor(props.machineName))
+        }
+        onClick={() => void run()}
+      >
+        {m(starting ? msg("Starting…") : DISK_CLEANUP_LABEL)}
+      </Button>
+    </div>
   );
 }
 

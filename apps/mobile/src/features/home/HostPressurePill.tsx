@@ -11,9 +11,16 @@ import {
   macOSMemoryMessage,
   shownHostPressureKinds,
 } from "@t3tools/client-runtime/host-pressure-dismissals";
+import {
+  DISK_CLEANUP_FAILED_TITLE,
+  DISK_CLEANUP_LABEL,
+  diskCleanupFailureMessage,
+  diskCleanupLabelFor,
+} from "@t3tools/client-runtime/state/disk-cleanup";
 import { hostReportsMoveBlockers, threadCanMoveNow } from "@t3tools/client-runtime/state/peerLinks";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   type EnvironmentId,
   HOST_PRESSURE_KINDS,
   type HostPressure,
@@ -29,15 +36,19 @@ import { createContext, use, useState } from "react";
 import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { Toast } from "../../components/ui/Toast";
 import { useNowMinuteMs } from "../../lib/clock";
+import { startDiskCleanup } from "../../state/diskCleanup";
 import { useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { environmentPresentations } from "../../state/presentation";
+import { useEnvironmentScope } from "../../state/session";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { watchShownPage } from "../threads/threadForkNavigation";
 import { hostPressureAgentUsage } from "./hostPressureAgentUsage";
 
 export type OpenThread = (target: {
@@ -221,6 +232,13 @@ function SingleMachineDetails(props: {
           </AppText>
         </View>
       ))}
+      {props.entry.kinds.includes("disk") ? (
+        <DiskCleanupButton
+          environmentId={props.entry.environmentId}
+          machineName={null}
+          onOpenThread={props.onOpenThread}
+        />
+      ) : null}
       <AgentRows entry={props.entry} onOpenThread={props.onOpenThread} />
     </>
   );
@@ -266,10 +284,55 @@ function MachinesDetails(props: {
               {m(macOSMemoryMessage(entry.pressure.macOSMemory, formatBytes))}
             </AppText>
           ) : null}
+          {entry.kinds.includes("disk") ? (
+            <DiskCleanupButton
+              environmentId={entry.environmentId}
+              machineName={entry.label}
+              onOpenThread={props.onOpenThread}
+            />
+          ) : null}
           <AgentRows entry={entry} onOpenThread={props.onOpenThread} />
         </View>
       ))}
     </>
+  );
+}
+
+/** Starts a cleanup agent on the machine, or opens the one already at work there. */
+function DiskCleanupButton(props: {
+  readonly environmentId: EnvironmentId;
+  /** Named only when several machines show, to tell their buttons apart. */
+  readonly machineName: string | null;
+  readonly onOpenThread: OpenThread;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const canStart = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
+  const start = useAtomCommand(startDiskCleanup, { reportFailure: false });
+  const [starting, setStarting] = useState(false);
+  if (!canStart) return null;
+  const run = async () => {
+    const stillOnPage = watchShownPage();
+    setStarting(true);
+    const result = await start({ environmentId: props.environmentId, creationSource: "mobile" });
+    setStarting(false);
+    if (result._tag === "Failure") {
+      Dialog.alert(m(DISK_CLEANUP_FAILED_TITLE), diskCleanupFailureMessage(result, m));
+      return;
+    }
+    // The user went elsewhere while it started; the chat waits in the thread list.
+    if (stillOnPage()) props.onOpenThread(result.value);
+  };
+  const label = starting ? gt`Starting…` : m(DISK_CLEANUP_LABEL);
+  return (
+    <Button
+      label={label}
+      accessibilityLabel={
+        props.machineName === null || starting ? label : m(diskCleanupLabelFor(props.machineName))
+      }
+      loading={starting}
+      onPress={() => void run()}
+    />
   );
 }
 
