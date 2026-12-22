@@ -18,25 +18,92 @@ type TaskListPressHandler = (event: {
 const harness = vi.hoisted(() => ({
   segments: [] as Array<{
     readonly markdown: string;
+    readonly containerStyle: Record<string, unknown> | undefined;
     readonly onTaskListItemPress: TaskListPressHandler | undefined;
+    readonly onLayout:
+      | ((event: {
+          readonly nativeEvent: {
+            readonly layout: { readonly width: number; readonly height: number };
+          };
+        }) => void)
+      | undefined;
+    readonly highlights:
+      | ReadonlyArray<{ readonly start: number; readonly end: number; readonly color: string }>
+      | undefined;
+    readonly onRenderedTextChange:
+      | ((event: {
+          readonly text: string;
+          readonly blocks: ReadonlyArray<{
+            readonly start: number;
+            readonly end: number;
+            readonly kind: "text" | "code" | "table";
+          }>;
+        }) => void)
+      | undefined;
+    readonly onHighlightLayout:
+      | ((event: {
+          readonly highlights: ReadonlyArray<{
+            readonly index: number;
+            readonly x: number;
+            readonly y: number;
+            readonly width: number;
+            readonly height: number;
+          }>;
+        }) => void)
+      | undefined;
   }>,
 }));
 
 vi.mock("react-native-enriched-markdown", () => ({
   EnrichedMarkdownText: (props: {
     readonly markdown: string;
+    readonly containerStyle?: Record<string, unknown>;
     readonly onTaskListItemPress?: TaskListPressHandler;
+    readonly onLayout?: (event: {
+      readonly nativeEvent: {
+        readonly layout: { readonly width: number; readonly height: number };
+      };
+    }) => void;
+    readonly highlights?: ReadonlyArray<{
+      readonly start: number;
+      readonly end: number;
+      readonly color: string;
+    }>;
+    readonly onRenderedTextChange?: (event: {
+      readonly text: string;
+      readonly blocks: ReadonlyArray<{
+        readonly start: number;
+        readonly end: number;
+        readonly kind: "text" | "code" | "table";
+      }>;
+    }) => void;
+    readonly onHighlightLayout?: (event: {
+      readonly highlights: ReadonlyArray<{
+        readonly index: number;
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      }>;
+    }) => void;
   }) => {
     harness.segments.push({
       markdown: props.markdown,
+      containerStyle: props.containerStyle,
       onTaskListItemPress: props.onTaskListItemPress,
+      onLayout: props.onLayout,
+      highlights: props.highlights,
+      onRenderedTextChange: props.onRenderedTextChange,
+      onHighlightLayout: props.onHighlightLayout,
     });
     return <div data-enriched="" data-markdown={props.markdown} />;
   },
 }));
 
 vi.mock("react-native", () => ({
-  Platform: { OS: "ios" },
+  Platform: {
+    OS: process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios",
+  },
   Share: { share: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
   useWindowDimensions: () => ({ fontScale: 1, width: 390, height: 844 }),
@@ -67,7 +134,12 @@ vi.mock("./selectionCopyComposerContext", () => ({
   writeCopiedSelectionComposerContext: vi.fn(),
 }));
 
-import { MobileEnrichedMarkdownText } from "./EnrichedMarkdownText";
+import {
+  INITIAL_ANDROID_HEIGHT_FLOOR,
+  MobileEnrichedMarkdownText,
+  reduceAndroidHeightFloor,
+  resolveAndroidTailHighlightRange,
+} from "./EnrichedMarkdownText";
 
 const textStyle: NativeMarkdownTextStyle = {
   color: "#000",
@@ -109,7 +181,7 @@ const documentOrder = (container: HTMLElement) =>
 const imageMargins = (container: HTMLElement) =>
   [...container.querySelectorAll<HTMLElement>("div[data-style]")]
     .map((element) => JSON.parse(element.dataset.style ?? "null") as Record<string, unknown>)
-    .filter((style) => style !== null && "marginTop" in style && !("flexShrink" in style))
+    .filter((style) => style !== null && "marginTop" in style)
     .map(({ marginTop, marginBottom }) => ({ marginTop, marginBottom }));
 
 beforeEach(() => {
@@ -265,6 +337,219 @@ it("offsets a task list after a standalone image by the document-wide index", as
       checked: true,
       text: "第三步",
     });
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("selects the last non-empty paragraph or trailing block for Android height probing", () => {
+  const prose = "第一段\n\n验证结果：全绿。\n\n";
+  expect(
+    resolveAndroidTailHighlightRange(prose, [{ start: 0, end: prose.length, kind: "text" }]),
+  ).toEqual({
+    start: prose.indexOf("验证结果"),
+    end: prose.indexOf("全绿。") + "全绿。".length,
+  });
+
+  const withCode = "说明\nconst x = 1;";
+  expect(
+    resolveAndroidTailHighlightRange(withCode, [
+      { start: 0, end: 2, kind: "text" },
+      { start: 3, end: withCode.length, kind: "code" },
+    ]),
+  ).toEqual({ start: 3, end: withCode.length });
+
+  expect(
+    resolveAndroidTailHighlightRange("\n  \n", [{ start: 0, end: 4, kind: "text" }]),
+  ).toBeNull();
+});
+
+it("tracks Android height overflow, resize, shrink, and reset without latching stale bounds", () => {
+  const portraitMarkdown = "第一段\n\n验证结果：全绿。";
+  const portraitText = "第一段\n验证结果：全绿。";
+
+  // Overflow: StaticLayout measured 240dp while AppCompatTextView reached 266dp.
+  let state = reduceAndroidHeightFloor(INITIAL_ANDROID_HEIGHT_FLOOR, {
+    kind: "layout",
+    width: 360,
+    height: 240,
+    markdown: portraitMarkdown,
+  });
+  state = reduceAndroidHeightFloor(state, {
+    kind: "renderedText",
+    text: portraitText,
+    blocks: [{ start: 0, end: portraitText.length, kind: "text" }],
+    markdown: portraitMarkdown,
+  });
+  expect(state.tailRange).toEqual({
+    start: portraitText.indexOf("验证结果"),
+    end: portraitText.length,
+  });
+  state = reduceAndroidHeightFloor(state, {
+    kind: "highlightLayout",
+    renderedBottom: 266,
+    markdown: portraitMarkdown,
+  });
+  expect(state.minHeight).toBe(266);
+
+  // Relayout at the raised height stays stable instead of oscillating.
+  state = reduceAndroidHeightFloor(state, {
+    kind: "layout",
+    width: 360,
+    height: 266,
+    markdown: portraitMarkdown,
+  });
+  expect(state.minHeight).toBe(266);
+
+  // Rotation / pane widen drops the floor to the new rendered bottom once native reports it.
+  state = reduceAndroidHeightFloor(state, {
+    kind: "layout",
+    width: 720,
+    height: 266,
+    markdown: portraitMarkdown,
+  });
+  expect(state.minHeight).toBe(266);
+  state = reduceAndroidHeightFloor(state, {
+    kind: "highlightLayout",
+    renderedBottom: 120,
+    markdown: portraitMarkdown,
+  });
+  expect(state.minHeight).toBe(120);
+
+  // Empty rendered text clears the floor.
+  state = reduceAndroidHeightFloor(state, {
+    kind: "renderedText",
+    text: "",
+    blocks: [],
+    markdown: "",
+  });
+  expect(state.minHeight).toBeUndefined();
+
+  // Non-overflowing message must not falsely latch minHeight when width widens or text shrinks
+  // before a fresh onHighlightLayout arrives.
+  let clean = reduceAndroidHeightFloor(INITIAL_ANDROID_HEIGHT_FLOOR, {
+    kind: "layout",
+    width: 360,
+    height: 240,
+    markdown: portraitMarkdown,
+  });
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "renderedText",
+    text: portraitText,
+    blocks: [{ start: 0, end: portraitText.length, kind: "text" }],
+    markdown: portraitMarkdown,
+  });
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "highlightLayout",
+    renderedBottom: 240,
+    markdown: portraitMarkdown,
+  });
+  expect(clean.minHeight).toBeUndefined();
+
+  // Landscape onLayout arrives before onHighlightLayout: stale 240 must not latch over 120.
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "layout",
+    width: 720,
+    height: 120,
+    markdown: portraitMarkdown,
+  });
+  expect(clean.minHeight).toBeUndefined();
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "highlightLayout",
+    renderedBottom: 120,
+    markdown: portraitMarkdown,
+  });
+  expect(clean.minHeight).toBeUndefined();
+
+  // Shorter markdown's onLayout arrives before onRenderedTextChange: stale 120 must not latch over 40.
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "layout",
+    width: 720,
+    height: 40,
+    markdown: "简短",
+  });
+  expect(clean.minHeight).toBeUndefined();
+  // Late highlightLayout from the previous markdown is ignored.
+  clean = reduceAndroidHeightFloor(clean, {
+    kind: "highlightLayout",
+    renderedBottom: 120,
+    markdown: "简短",
+  });
+  expect(clean.minHeight).toBeUndefined();
+});
+
+it("defers Android overflow probing while streaming, reserves height once settled, and stays inert on iOS", async () => {
+  const isAndroid = process.env.T3_MOBILE_TEST_PLATFORM === "android";
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MobileEnrichedMarkdownText
+          markdown={"第一段\n\n验证结果：全绿。"}
+          streaming
+          textStyle={textStyle}
+        />,
+      ),
+    );
+    const streamingSegment = harness.segments.at(-1)!;
+    if (!isAndroid) {
+      expect(streamingSegment.onRenderedTextChange).toBeUndefined();
+      expect(streamingSegment.onHighlightLayout).toBeUndefined();
+      expect(streamingSegment.highlights).toBeUndefined();
+      expect(streamingSegment.onLayout).toBeUndefined();
+      return;
+    }
+
+    // While streaming, keep onLayout warm but do not enable bridge-heavy text/highlight probing.
+    expect(streamingSegment.onLayout).toBeTypeOf("function");
+    expect(streamingSegment.onRenderedTextChange).toBeUndefined();
+    expect(streamingSegment.onHighlightLayout).toBeUndefined();
+    expect(streamingSegment.highlights).toBeUndefined();
+
+    await act(async () => {
+      streamingSegment.onLayout?.({ nativeEvent: { layout: { width: 360, height: 240 } } });
+    });
+
+    // Once streaming stops, native emits onRenderedTextChange for the final markdown and height
+    // probing uses the layout height already captured during streaming.
+    await act(async () =>
+      root.render(
+        <MobileEnrichedMarkdownText
+          markdown={"第一段\n\n验证结果：全绿。"}
+          streaming={false}
+          textStyle={textStyle}
+        />,
+      ),
+    );
+    const settled = harness.segments.at(-1)!;
+    expect(settled.onRenderedTextChange).toBeTypeOf("function");
+
+    const renderedText = "第一段\n验证结果：全绿。";
+    await act(async () => {
+      settled.onRenderedTextChange?.({
+        text: renderedText,
+        blocks: [{ start: 0, end: renderedText.length, kind: "text" }],
+      });
+    });
+
+    const probed = harness.segments.at(-1)!;
+    expect(probed.highlights).toEqual([
+      {
+        start: renderedText.indexOf("验证结果"),
+        end: renderedText.length,
+        color: "transparent",
+        borderRadius: 0,
+        padding: 0,
+      },
+    ]);
+
+    await act(async () => {
+      probed.onHighlightLayout?.({
+        highlights: [{ index: 0, x: 0, y: 242, width: 300, height: 23.4 }],
+      });
+    });
+    expect(harness.segments.at(-1)?.containerStyle?.minHeight).toBe(266);
   } finally {
     await act(async () => root.unmount());
   }

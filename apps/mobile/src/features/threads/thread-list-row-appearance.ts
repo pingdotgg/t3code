@@ -16,7 +16,6 @@ export interface ThreadRowIconSizing {
   readonly metaIconSize: number;
   readonly statusIconSize: number;
   readonly providerIconSize: number;
-  readonly earlierProviderIconSize: number;
   readonly trailingBadgeIconSize: number;
   readonly sectionChevronSize: number;
   readonly leadingGap: number;
@@ -53,7 +52,6 @@ export function getThreadListRowIconSizing(input: ThreadRowIconSizingInput): Thr
     metaIconSize: 12,
     statusIconSize: 13,
     providerIconSize: 14,
-    earlierProviderIconSize: 12,
     trailingBadgeIconSize: 11,
     sectionChevronSize: 10,
     leadingGap: 8,

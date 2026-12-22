@@ -61,7 +61,6 @@ export function getThreadListRowIconSizing(input: ThreadRowIconSizingInput): Thr
     metaIconSize,
     statusIconSize: metaIconSize,
     providerIconSize: metaIconSize,
-    earlierProviderIconSize: metaIconSize,
     trailingBadgeIconSize: metaIconSize,
     sectionChevronSize: metaIconSize,
     leadingGap: ANDROID_ROW_LEADING_GAP,

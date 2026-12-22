@@ -1586,6 +1586,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly citeFormulas?: boolean | undefined;
+  readonly streaming?: boolean | undefined;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
 }) {
   const gt = useGT();
@@ -1671,6 +1672,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         skills={props.skills}
         models={models}
         citeFormulas={props.citeFormulas}
+        streaming={props.streaming}
       />
       {quoteChoices.length > 0 && props.onCiteAssistantText ? (
         <Sheet title={gt`Choose quote source`} onClose={() => setQuoteSelection(null)}>
@@ -1710,6 +1712,7 @@ function AssistantMarkdownBlocks(props: {
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
   readonly citeFormulas?: boolean | undefined;
+  readonly streaming?: boolean | undefined;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
 }) {
@@ -1775,6 +1778,7 @@ function AssistantMarkdownBlocks(props: {
           {...props.linkHandlers}
           renderImage={props.renderImage}
           onCiteFormula={props.citeFormulas ? onCiteText : undefined}
+          streaming={props.streaming}
         />
       );
     });
@@ -3077,6 +3081,7 @@ function renderFeedEntry(
               renderImage={props.renderMarkdownImage}
               skills={props.skills}
               citeFormulas={!message.streaming}
+              streaming={message.streaming}
             />
           </MarkdownImageAvailableWidthContext>
         ) : null}
