@@ -55,8 +55,6 @@ const CHECKOUT_REFRESH_RETRY = Schedule.exponential(Duration.seconds(1)).pipe(
     Effect.succeed(Duration.min(duration, Duration.seconds(30))),
   ),
 );
-// A remote read answered from cache finishes well inside this, and then reads local status once.
-const SLOW_REMOTE_READ = Duration.millis(250);
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
 const GIT_INIT_PROBE_INTERVAL = Duration.millis(100);
 const GIT_INIT_PROBE_RETRY = 50;
@@ -1299,21 +1297,17 @@ export const make = Effect.gen(function* () {
     yield* publishBranch(cwd, { refName, isRepo }, observation);
   });
 
-  const reconcileCheckedOutRef = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRef")(
-    function* (cwd: string, readRemote: boolean) {
-      if (!detailedSubscribers.has(cwd)) return;
-      if (!readRemote) return yield* refreshLocalStatusCore(cwd);
-      // Changes totals are local Git data, so a slow forge lookup must not hold them back.
-      // The remote refresh still rereads them last: the working tree can change during it.
-      const earlyLocal = yield* Effect.sleep(SLOW_REMOTE_READ).pipe(
-        Effect.andThen(refreshLocalStatusCore(cwd)),
-        Effect.ignore,
-        Effect.forkChild,
-      );
-      yield* refreshRemoteStatus(cwd, { refreshUpstream: false }).pipe(
-        Effect.ensuring(Fiber.interrupt(earlyLocal)),
-      );
-    },
+  // The forge lookup can be slow and nothing in it changes Changes totals, so it reads no local
+  // status: the stage before it already published them for this event.
+  const reconcileCheckedOutRemote = Effect.fn("VcsStatusBroadcaster.reconcileCheckedOutRemote")(
+    (cwd: string) =>
+      withRemoteWriteLock(
+        cwd,
+        Effect.gen(function* () {
+          const { remote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
+          yield* updateCachedRemoteStatus(cwd, remote, { publish: true });
+        }),
+      ),
   );
 
   const retryCheckedOutRef = <E>(cwd: string, refresh: Effect.Effect<unknown, E>) =>
@@ -1403,6 +1397,8 @@ export const make = Effect.gen(function* () {
       );
       if (common && common !== headReftable && (yield* isDir(common))) reftableDirs.push(common);
     }
+    // Survives events the buffers drop, until a remote read starts for the latest one.
+    let remoteReadOwed = false;
     const readyDirs = new Set<string>();
     const markReady = (dir: string) => {
       readyDirs.add(dir);
@@ -1484,17 +1480,26 @@ export const make = Effect.gen(function* () {
             ),
           ),
         Stream.mapEffect(() => retryCheckedOutRef(cwd, publishCheckedOutRef(cwd))),
-        // Detailed status waits behind its own reads; the branch keeps up on the stage above.
+        // Each read below waits only for its own kind, so the branch keeps up with local totals
+        // and local totals keep up with the remote lookup.
         Stream.buffer({ capacity: 1, strategy: "sliding" }),
-        // Decided once per event: on a branch switch the early local read clears the cached remote,
-        // and a retry must still read the new branch's remote.
-        Stream.runForEach(() =>
-          getCachedStatus(cwd).pipe(
-            Effect.flatMap((cached) =>
-              retryCheckedOutRef(cwd, reconcileCheckedOutRef(cwd, Boolean(cached?.remote))),
-            ),
+        Stream.mapEffect(() =>
+          retryCheckedOutRef(
+            cwd,
+            Effect.gen(function* () {
+              if (!detailedSubscribers.has(cwd)) return;
+              // Noted first: on a branch switch the local read clears the cached remote.
+              if ((yield* getCachedStatus(cwd))?.remote) remoteReadOwed = true;
+              yield* refreshLocalStatusCore(cwd);
+            }),
           ),
         ),
+        Stream.buffer({ capacity: 1, strategy: "sliding" }),
+        Stream.runForEach(() => {
+          if (!remoteReadOwed || !detailedSubscribers.has(cwd)) return Effect.void;
+          remoteReadOwed = false;
+          return retryCheckedOutRef(cwd, reconcileCheckedOutRemote(cwd));
+        }),
       );
   });
 

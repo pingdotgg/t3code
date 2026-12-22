@@ -1723,10 +1723,9 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
-  it.effect("a terminal stage updates Changes totals before a slow remote lookup finishes", () =>
+  it.effect("terminal stages update Changes totals while the remote lookup is still running", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
-      const lookupStarted = yield* Deferred.make<void>();
       const lookupDone = yield* Deferred.make<void>();
       const withInsertions = (insertions: number): VcsStatusLocalResult => ({
         ...baseLocalStatus,
@@ -1758,7 +1757,8 @@ describe("VcsStatusBroadcaster", () => {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         yield* broadcaster.getStatus({ cwd: "/repo" });
         const subscribed = yield* Deferred.make<void>();
-        const totals = [1, 2, 3].map(() => Deferred.makeUnsafe<void>());
+        const totals = [1, 2].map(() => Deferred.makeUnsafe<void>());
+        const remoteRead = yield* Deferred.make<void>();
         let clientState: VcsStatusResult | null = null;
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
@@ -1766,40 +1766,33 @@ describe("VcsStatusBroadcaster", () => {
             yield* Deferred.succeed(subscribed, undefined);
             const reached = totals[clientState.workingTree.insertions - 1];
             if (reached) yield* Deferred.succeed(reached, undefined);
+            if (clientState.aheadCount === 1) yield* Deferred.succeed(remoteRead, undefined);
           }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
-        const awaitTotal = (insertions: number) => Deferred.await(totals[insertions - 1]!);
 
-        // `git add` in a terminal rewrites the index. A fast lookup reads local status once.
+        // `git add a` then `git add b` in a terminal, both before the forge answers.
         const callsBeforeStage = state.localStatusCalls;
+        state.beforeRemoteStatus = Deferred.await(lookupDone);
         state.currentLocalStatus = withInsertions(1);
         yield* Queue.offer(events, { _tag: "Update", path: "index" });
-        yield* awaitTotal(1);
-        assert.strictEqual(state.localStatusCalls, callsBeforeStage + 1);
-
-        state.beforeRemoteStatus = Deferred.succeed(lookupStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(lookupDone)),
-        );
+        yield* Deferred.await(totals[0]!);
         state.currentLocalStatus = withInsertions(2);
         yield* Queue.offer(events, { _tag: "Update", path: "index" });
-        yield* Deferred.await(lookupStarted);
-        yield* TestClock.adjust(Duration.millis(250));
-        yield* awaitTotal(2);
+        yield* Deferred.await(totals[1]!);
 
-        // An unstaged edit during the lookup moves neither HEAD nor the index.
-        state.currentLocalStatus = withInsertions(3);
+        // The remote read that follows rereads no local status.
+        state.currentRemoteStatus = { ...remoteStatusWithPr, aheadCount: 1 };
         yield* Deferred.succeed(lookupDone, undefined);
-        yield* awaitTotal(3);
+        yield* Deferred.await(remoteRead);
+        assert.strictEqual(state.localStatusCalls, callsBeforeStage + 2);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );
 
-  it.effect("a retried checkout refresh still reads the new branch's remote", () =>
+  it.effect("a checkout whose remote read fails still gets the new branch's remote on retry", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
-      const lookupStarted = yield* Deferred.make<void>();
-      const lookupDone = yield* Deferred.make<void>();
       const failed = yield* Deferred.make<void>();
       const state: Parameters<typeof layerTestFor>[0] = {
         currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
@@ -1817,44 +1810,45 @@ describe("VcsStatusBroadcaster", () => {
           watch: (_target, options) =>
             Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
         }),
-        failLocalStatus: false,
-        onLocalStatusFailure: Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
       };
 
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         yield* broadcaster.getStatus({ cwd: "/repo" });
         const subscribed = yield* Deferred.make<void>();
-        const remoteCleared = yield* Deferred.make<void>();
         const remoteRead = yield* Deferred.make<void>();
-        let clientState: VcsStatusResult | null = null;
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
-            clientState = applyGitStatusStreamEvent(clientState, event);
             yield* Deferred.succeed(subscribed, undefined);
-            if (event._tag !== "remoteUpdated") return;
-            if (event.remote === null) yield* Deferred.succeed(remoteCleared, undefined);
-            else if (event.remote.pr) yield* Deferred.succeed(remoteRead, undefined);
+            if (event._tag === "remoteUpdated" && event.remote?.pr) {
+              yield* Deferred.succeed(remoteRead, undefined);
+            }
           }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
 
-        // `git switch feature` in a terminal, with a slow lookup so the early local read runs.
-        state.beforeRemoteStatus = Deferred.succeed(lookupStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(lookupDone)),
+        // `git switch feature` in a terminal. The local read clears main's cached remote, and
+        // the first read of the new branch's remote fails.
+        let lookups = 0;
+        state.beforeRemoteStatus = Effect.suspend(() =>
+          lookups++ > 0
+            ? Effect.void
+            : Deferred.succeed(failed, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new GitManagerError({
+                      operation: "VcsStatusBroadcaster.test",
+                      cwd: "/repo",
+                      detail: "forge unreachable",
+                    }),
+                  ),
+                ),
+              ),
         );
         state.currentLocalStatus = { ...baseLocalStatus, refName: "feature" };
         state.currentRemoteStatus = remoteStatusWithPr;
         yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
-        yield* Deferred.await(lookupStarted);
-        yield* TestClock.adjust(Duration.millis(250));
-        yield* Deferred.await(remoteCleared);
-
-        // Another Git command holds index.lock when the lookup ends, then lets go.
-        state.failLocalStatus = true;
-        yield* Deferred.succeed(lookupDone, undefined);
         yield* Deferred.await(failed);
-        state.failLocalStatus = false;
         yield* TestClock.adjust(Duration.seconds(1));
         yield* Deferred.await(remoteRead);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
