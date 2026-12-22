@@ -36,6 +36,7 @@ import {
   threadPullRequestPanelTarget,
   visibleBody,
   latestPullRequestReviewOutcomes,
+  leadingUnfinishedCheck,
   mergePullRequestThreadComments,
   orderPullRequestComments,
   pullRequestCheckoutCommand,
@@ -1355,5 +1356,25 @@ describe("pullRequestLinkSubject", () => {
       commits: [],
     });
     expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
+  });
+});
+
+describe("the check a checks summary names first", () => {
+  const check = (status: PullRequestCheck["status"], waiting?: boolean): PullRequestCheck => ({
+    name: `${status}${waiting === true ? "-waiting" : ""}`,
+    status,
+    description: null,
+    url: null,
+    ...(waiting === undefined ? {} : { waiting }),
+  });
+
+  it("prefers action-required over running over waiting, whatever their order", () => {
+    const waiting = check("pending", true);
+    const running = check("pending");
+    const actionRequired = check("action-required");
+    expect(leadingUnfinishedCheck([waiting, running, actionRequired])).toBe(actionRequired);
+    expect(leadingUnfinishedCheck([waiting, running])).toBe(running);
+    expect(leadingUnfinishedCheck([waiting])).toBe(waiting);
+    expect(leadingUnfinishedCheck([check("success"), check("failure")])).toBeUndefined();
   });
 });

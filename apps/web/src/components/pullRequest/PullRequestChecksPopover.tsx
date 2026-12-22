@@ -19,7 +19,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { toastManager } from "../ui/toast";
-import { areChecksOnlyWaiting, groupPullRequestChecks } from "./pullRequestDetail.logic";
+import { groupPullRequestChecks, leadingUnfinishedCheck } from "./pullRequestDetail.logic";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksCountLabel,
@@ -181,6 +181,10 @@ export function PullRequestChecksPopover({
     variant === "count" && checks !== undefined
       ? pullRequestChecksCountLabel(checks, resolve)
       : null;
+  const leading =
+    checksState === "pending" && !stale && checks !== undefined
+      ? leadingUnfinishedCheck(checks)
+      : undefined;
   return (
     <Popover
       onOpenChange={(open, details) => {
@@ -220,11 +224,8 @@ export function PullRequestChecksPopover({
         }
         onClick={(event) => event.stopPropagation()}
       >
-        {checksState === "pending" &&
-        !stale &&
-        checks !== undefined &&
-        areChecksOnlyWaiting(checks) ? (
-          <PullRequestCheckStatusIcon status="pending" waiting />
+        {leading !== undefined ? (
+          <PullRequestCheckStatusIcon status={leading.status} waiting={leading.waiting === true} />
         ) : (
           <presentation.Icon
             aria-hidden

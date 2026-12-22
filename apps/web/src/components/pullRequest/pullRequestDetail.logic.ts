@@ -333,11 +333,14 @@ export function isRunningCheck(check: Pick<PullRequestCheck, "status" | "waiting
   return check.status === "pending" && check.waiting !== true;
 }
 
-/** Some checks wait to start; none is running or needs action. */
-export function areChecksOnlyWaiting(checks: ReadonlyArray<PullRequestCheck>): boolean {
+/** The check the summary names first: one needing action, then running, then waiting. */
+export function leadingUnfinishedCheck(
+  checks: ReadonlyArray<PullRequestCheck>,
+): PullRequestCheck | undefined {
   return (
-    checks.some(isWaitingCheck) &&
-    !checks.some((check) => isRunningCheck(check) || check.status === "action-required")
+    checks.find((check) => check.status === "action-required") ??
+    checks.find(isRunningCheck) ??
+    checks.find(isWaitingCheck)
   );
 }
 

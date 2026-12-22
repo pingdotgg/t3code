@@ -18,6 +18,7 @@ import {
   CircleSlashIcon,
   CircleXIcon,
   OctagonXIcon,
+  ShieldAlertIcon,
   UserCheckIcon,
   UserRoundIcon,
   UserRoundXIcon,
@@ -236,8 +237,8 @@ const CHECK_STATUS_PRESENTATION = {
   },
   "action-required": {
     label: msg("Awaiting action"),
-    Icon: CircleDotIcon,
-    toneClassName: "text-amber-600 dark:text-amber-400/90",
+    Icon: ShieldAlertIcon,
+    toneClassName: "text-warning-foreground",
   },
   success: {
     label: msg({ context: "check status" })`Passed`,
