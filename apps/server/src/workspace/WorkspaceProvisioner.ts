@@ -578,6 +578,9 @@ export const layer = Layer.effect(
                         {
                           submodules: "none",
                           fastCheckout: settings?.fastWorktreeCheckout ?? false,
+                          ...(item.carryCheckoutRoot !== undefined
+                            ? { refreshIndexBeforeReturning: true }
+                            : {}),
                           ...(state.generatedBranchName === undefined
                             ? {}
                             : { generatedBranchName: state.generatedBranchName }),

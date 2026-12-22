@@ -1465,6 +1465,7 @@ export const make = Effect.gen(function* () {
         ...(yield* readWorktreeCreationSettings),
         ...options,
         submodules,
+        ...(carriedChanges !== null ? { refreshIndexBeforeReturning: true } : {}),
       });
       if (carriedChanges !== null) {
         yield* applyCarriedCheckoutChanges({
