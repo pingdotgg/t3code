@@ -105,6 +105,7 @@ describe("handoff budget", () => {
       delivery: {
         nativeThreadId: "native:target",
         status: "injected",
+        runId: RunId.make("run:retry"),
         itemIds: [messages[0]!.itemId],
       },
     });
@@ -113,6 +114,7 @@ describe("handoff budget", () => {
     assert.deepEqual(projected.delivery, {
       nativeThreadId: "native:target",
       status: "injected",
+      runId: RunId.make("run:retry"),
       itemIds: [],
     });
     assert.equal(decodeHandoff(projected).id, handoff.id);
