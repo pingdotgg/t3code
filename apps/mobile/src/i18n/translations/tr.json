@@ -62,7 +62,7 @@
   "32fc3d65c651252d": "Eylemi onayla",
   "ee4d104c54e60bd3": "Ajanlar",
   "a3a757da09429992": "Arka plan çalışması",
-  "ee013911cb499b1e": "Pull request'ler bağlandı",
+  "ee013911cb499b1e": "Bağlı pull request'ler",
   "ee6c5844f9bfa854": "Misafirle paylaş",
   "338147cdb95ab166": "Başka bir makinede devam et",
   "73ec94623d406aa9": "Proje olmadan devam et",
@@ -172,8 +172,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " ilgi bekliyor"],
-        "other": [["count"], " ilgi bekliyor"]
+        "one": [["count"], " dikkat gerektiriyor"],
+        "other": [["count"], " dikkat gerektiriyor"]
       }
     ]
   ],
@@ -1755,9 +1755,9 @@
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "change request'i",
+        "mr": "merge request'i",
+        "other": "pull request'i"
       }
     ],
     " yeniden aç"
@@ -1801,7 +1801,7 @@
         "other": "pull request"
       }
     ],
-    " değişiklikleri birleştirilmeden kapatılsın mı?"
+    ", değişiklikleri birleştirilmeden kapatılsın mı?"
   ],
   "353cf4b9aaab5043": "Soru sor",
   "fff08167428f5fd4": [
@@ -2362,7 +2362,7 @@
   ],
   "819a868b666b7c22": "Bu cihazdan kaldırılsın mı?",
   "76f6f402837b10f8": [["name"], " ile bu cihazdaki önbelleğe alınmış konuşmalarını unutun."],
-  "c90db88f9421b5ae": [["account"], " aç"],
+  "c90db88f9421b5ae": [["account"], " hesabını aç"],
   "27e712cc626ee211": [
     ["name"],
     " ile bu cihazdaki önbelleğe alınmış konuşmalarını unutun. Kayıtlı tutmak için bunun yerine kapatın."
@@ -2659,7 +2659,7 @@
   "a24d19fb446705f6": "Kullanılabilir model yok",
   "cc10e21581cfcf1b": "Geçersiz süre sınırı",
   "7e3fe38a53ce718a": ["1 ile ", ["max"], " arasında tam sayı dakika girin veya boş bırakın."],
-  "5e234c337a1af33b": "Bir kez burada kullanılamıyor",
+  "5e234c337a1af33b": "“Bir kez” seçeneği burada kullanılamıyor",
   "68c10cbbb0399ed2": [
     "Bu ortamda daha eski bir ",
     ["product"],
@@ -2978,7 +2978,7 @@
   "5db0520e5047df6e": "dal adlandırma",
   "99bb2928628f0d6e": "dal öneki",
   "e1bf0806ee9ffbe2": "alt modüller",
-  "8256c42ae74786f2": "uzaktan başlat",
+  "8256c42ae74786f2": "uzak daldan başlat",
   "d4f8c09b90b099fd": "güncellemeler",
   "d35062d3bf8aee3b": "sağlayıcı güncellemeleri",
   "231fe0fdc5cf87a1": "yeniden başlat",
@@ -3041,7 +3041,7 @@
     " istekleri uygulamanın daha yüksek hız sınırını kullanır."
   ],
   "052f42fe57914893": "Bir organizasyona yükle",
-  "e3a01750ea5d09a5": [["code"], " girin"],
+  "e3a01750ea5d09a5": [["code"], " kodunu girin"],
   "f3cd1ab45268f350": "çekme istekleri ve içerikler için okuma ve yazma erişimi",
   "ec874032cb3e8997": [
     "Buraya kaydedilen token, ",
@@ -3554,9 +3554,9 @@
   "1dababaacd5f2de7": "Bu proje için pull request'ler kullanılamıyor.",
   "0da821c9ea7d44c7": "Eşleşen pull request yok.",
   "134dda79db45a126": "Kimliği kopyala",
-  "3511278d5dd9baa7": "temponun önünde",
-  "0917c826a5fdee5a": "tempoda",
-  "6cd96f5df77bdddd": "temponun altında",
+  "3511278d5dd9baa7": "beklenenden hızlı",
+  "0917c826a5fdee5a": "beklenen hızda",
+  "6cd96f5df77bdddd": "beklenenden yavaş",
   "0d005f86cce397b6": "Bu sağlayıcı şu anda limitleri bildirmiyor.",
   "809a44f7d19a7a67": "Kullanımı yönet",
   "6742616f8bdf1698": [["title"], " çatalı"],
@@ -3690,7 +3690,7 @@
   "79439ef13d052933": "Sıra duraklatıldı",
   "9df6e76c54408bf3": "Sırayı sürdür",
   "5ac735f4140f3a07": ["Kuyruktaki mesaj gönderilemedi. ", ["reason"]],
-  "6d49600afc9dede2": "Bu sırada bekleyen mesaj yok.",
+  "6d49600afc9dede2": "Bu kuyrukta bekleyen mesaj yok.",
   "509a461bc24d0107": "Ekler",
   "7ac271fd763812bc": "Kuyruktaki mesaj",
   "202218c66cf95127": "T3 Code tarafından gönderildi",
@@ -4001,7 +4001,7 @@
   "ed41217140d59b44": "Sıfırlanana kadar ertele",
   "d168aa43f84324d6": "Projeyi ve temel dalı kontrol et",
   "246f4ced8ab2303e": "Temel dalı getir",
-  "3086508951da85a5": "Dosyaları çıkar",
+  "3086508951da85a5": "Dosyaları checkout et",
   "fcf990eb937638a9": "Alt modülleri başlat",
   "42b05b340a956216": "Kurulum betiğini çalıştır",
   "aeeabf2cdf4cabc9": "Ajanı başlat",
@@ -7628,8 +7628,8 @@
   "fd16edb8e14be650": "Relay T3 Chat bağlantı isteği zaman aşımına uğradı.",
   "3757a7e7e6614061": "Relay T3 Chat bağlantısını kaldırma zaman aşımına uğradı.",
   "3972e190f347696f": "Relay URL'si güvenli, mutlak bir HTTPS kaynağı olmalıdır.",
-  "ea5ada135b0ccf17": "Relay DPoP erişim belirteci değiştirilemedi.",
-  "737d3906ffff5cc6": "Relay DPoP erişim belirteci değiştirilemedi:",
+  "ea5ada135b0ccf17": "Relay DPoP erişim belirteci takası yapılamadı.",
+  "737d3906ffff5cc6": "Relay DPoP erişim belirteci takası yapılamadı:",
   "db4b483af318c526": "Relay tarafından yönetilen ortamlar listelenemedi.",
   "d2b5993ea9857052": "Relay tarafından yönetilen ortamlar listelenemedi:",
   "8b9f85308d36e202": "Relay istemci cihazları listelenemedi.",
@@ -11559,7 +11559,7 @@
   "e9ad5923798dfaa4": "Dosya gezginini gizle",
   "73d50a16866a58a6": "Dosya gezginini göster",
   "9888330e39630ded": "Dosyalar açılıyor...",
-  "db0ba6dfd35ed1db": "Seçim tamamlandı",
+  "db0ba6dfd35ed1db": "Seçimi bitir",
   "1215afca9f8fa0a9": "PDF'yi aç",
   "19a9b9806761347e": "Yenile",
   "3def8ad09982590d": "Bu dosya yolu geçersiz.",
@@ -13618,12 +13618,12 @@
       "i": 1,
       "v": "v"
     },
-    " · başlatıldı",
-    " ",
+    " · ",
     {
       "i": 2,
       "v": "v"
-    }
+    },
+    " başlatıldı"
   ],
   "4706e84535c91ec9": [
     "sizin tarafınızdan,",
@@ -13689,12 +13689,11 @@
   "d818bb7d6e141dec": "Konuşmalar",
   "266afba0a5935799": "PR'lar",
   "d25bb6870d32fe56": [
-    "Başlatıldı",
-    " ",
     {
       "i": 1,
       "v": "v"
-    }
+    },
+    " başlatıldı"
   ],
   "4c968027a95196eb": "Rehber seçenekleri",
   "cfe4a7be59986805": ["Durak ", ["position"], ": ", ["title"]],
@@ -13904,7 +13903,7 @@
   ],
   "c2cb29128044e0d2": "Yeni grup",
   "2cec26b48868bb17": "Oluştur",
-  "24f4b84c739c460f": [["name"], " grubunu dağıt?"],
+  "24f4b84c739c460f": [["name"], " grubu dağıtılsın mı?"],
   "3399ff8d8652ca56": "Konuşmalar mevcut listelerinde kalır.",
   "9f93cd2411723c4a": "Bir konuşmaya uzun basın. Daha fazla → Gruba ekle'yi veya zaten gruplanmışsa Daha fazla → Grup'u seçin. Çatallar ve ajanların başlattığı konuşmalar otomatik olarak katılır. Alt ajanlar ayrı kalır.",
   "3842b7c563d94e76": "Bir konuşmaya uzun basın. Daha fazla (ve görünüyorsa Düzenle) altından Gruba ekle'yi veya Gruba taşı'yı seçin. Çatallar ve ajanların başlattığı konuşmalar otomatik olarak katılır. Alt ajanlar ayrı kalır.",
