@@ -30,7 +30,7 @@ const COMPACTION_INTERVAL = Duration.hours(6);
 export class DatabaseStorage extends Context.Service<
   DatabaseStorage,
   {
-    /** Return free pages to the filesystem on databases with incremental auto_vacuum. */
+    /** Return free pages beyond the reserve to the filesystem on databases with incremental auto_vacuum. */
     readonly reclaim: Effect.Effect<void>;
     /** Current file accounting, re-published after each maintenance pass. Null until first read. */
     readonly status: Stream.Stream<DatabaseStorageStatus | null>;
@@ -107,18 +107,15 @@ const make = Effect.gen(function* () {
 
   const refreshStatus = publishStatus(undefined);
 
-  const reclaim = Effect.fnUntraced(function* (reservePages: number) {
+  const reclaim = Effect.suspend(() => {
     let reclaimed = 0;
     // Waiting for the writer is interruptible. Once posted, count the completed write before stopping.
     const reclaimBatch = Effect.fnUntraced(function* (pages: number) {
       const writer = yield* sql.reserve;
-      let allowed = pages;
-      if (reservePages > 0) {
-        // Foreground writes can reuse pages before we acquire the writer for each batch.
-        const [current] = yield* writer.execute("PRAGMA freelist_count", [], undefined);
-        allowed = Math.min(pages, current.freelist_count - reservePages);
-        if (allowed <= 0) return 0;
-      }
+      // Foreground writes can reuse pages before we acquire the writer for each batch.
+      const [current] = yield* writer.execute("PRAGMA freelist_count", [], undefined);
+      const allowed = Math.min(pages, current.freelist_count - RECLAIM_RESERVE_PAGES);
+      if (allowed <= 0) return 0;
       return yield* writer.execute(`PRAGMA incremental_vacuum(${allowed})`, [], undefined).pipe(
         Effect.map((rows) => {
           reclaimed += rows.length;
@@ -127,9 +124,9 @@ const make = Effect.gen(function* () {
         Effect.uninterruptible,
       );
     }, Effect.scoped);
-    return yield* Effect.gen(function* () {
+    return Effect.gen(function* () {
       const pages = yield* readPages;
-      const limit = Math.min(pages.freelist_count - reservePages, RECLAIM_PAGES_PER_PASS);
+      const limit = Math.min(pages.freelist_count - RECLAIM_RESERVE_PAGES, RECLAIM_PAGES_PER_PASS);
       if (pages.auto_vacuum !== 2 || limit <= 0) return pages;
       while (reclaimed < limit) {
         // Immediately rejoining the writer queue increases foreground write latency.
@@ -205,7 +202,7 @@ const make = Effect.gen(function* () {
       yield* Effect.sleep("1 minute");
       while (true) {
         // An idle pass can publish the same snapshot. After a write, refresh it and check again sooner.
-        const unchanged = yield* reclaim(RECLAIM_RESERVE_PAGES);
+        const unchanged = yield* reclaim;
         yield* unchanged ? publishStatus(unchanged) : refreshStatus;
         yield* Effect.sleep(unchanged ? "5 minutes" : "1 minute");
       }
@@ -260,7 +257,7 @@ const make = Effect.gen(function* () {
   );
 
   return DatabaseStorage.of({
-    reclaim: Effect.asVoid(reclaim(0)),
+    reclaim: Effect.asVoid(reclaim),
     status: SubscriptionRef.changes(statusRef),
     requestReclaim,
   });
