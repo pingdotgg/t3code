@@ -37,7 +37,6 @@ import {
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
@@ -378,37 +377,18 @@ const MAX_LOST_TRANSPORT_RESENDS = 2;
 // alone would leave the send pending forever.
 const MESSAGE_DISPATCH_TIMEOUT = "60 seconds";
 
-// A closed session interrupts its requests; a send that loses its answer must not interrupt the
-// caller with them, or it would end silently instead of failing.
-const unansweredOnLostSession = <A, E>(
-  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
-  exit: Exit.Exit<A, E>,
-) =>
-  Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
-    ? Effect.fail(
-        new EnvironmentRpcUnavailableError({
-          environmentId: supervisor.target.environmentId,
-          outcomeUnknown: true,
-          ...translatableMessage(
-            msg`The connection to ${{ host: supervisor.target.label }} was lost before it answered.`,
-          ),
-        }),
-      )
-    : exit;
-
 const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLoss")(function* <
   A,
   E,
   R,
 >(attempt: Effect.Effect<A, E, R>) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const givenUp = (exit: Exit.Exit<A, E>) => unansweredOnLostSession(supervisor, exit);
   for (let resends = 0; ; resends += 1) {
     const attemptSession = yield* SubscriptionRef.get(supervisor.session);
     const exit = yield* Effect.exit(attempt);
     if (Exit.isSuccess(exit)) return exit.value;
-    if (!isLostTransportCause(exit.cause)) return yield* exit;
-    if (resends >= MAX_LOST_TRANSPORT_RESENDS) return yield* givenUp(exit);
+    if (!isLostTransportCause(exit.cause) || resends >= MAX_LOST_TRANSPORT_RESENDS)
+      return yield* exit;
     const replacement = yield* Effect.raceFirst(
       SubscriptionRef.changes(supervisor.session).pipe(
         Stream.filter(
@@ -424,7 +404,7 @@ const resendAfterSocketLoss = Effect.fn("EnvironmentCommands.resendAfterSocketLo
         Effect.as(Option.none()),
       ),
     );
-    if (Option.isNone(replacement)) return yield* givenUp(exit);
+    if (Option.isNone(replacement)) return yield* exit;
   }
 });
 export { resendAfterSocketLoss };
@@ -450,9 +430,7 @@ export const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(
         ),
     }),
   );
-  return yield* resend
-    ? resendAfterSocketLoss(attempt)
-    : Effect.flatMap(Effect.exit(attempt), (exit) => unansweredOnLostSession(supervisor, exit));
+  return yield* resend ? resendAfterSocketLoss(attempt) : attempt;
 });
 
 const getProjection = (

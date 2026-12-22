@@ -37,10 +37,6 @@ export class EnvironmentRpcUnavailableError extends Schema.TaggedError<Environme
     environmentId: Schema.String,
     message: Schema.String,
     i18nMessage: Schema.optionalKey(MarkedText),
-    /**
-     * The request may have been applied though no answer came (a timeout, or a reply lost with
-     * its session after every resend), so its outcome is unknown.
-     */
     outcomeUnknown: Schema.optionalKey(Schema.Literal(true)),
   },
 ) {}

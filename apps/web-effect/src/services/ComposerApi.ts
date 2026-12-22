@@ -46,7 +46,12 @@ import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadEr
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import type { M } from "gt-i18n";
 import { asText, messagesFor, storedMessages, withDetail } from "../i18n/messages.ts";
-import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
+import {
+  errorI18nMessage,
+  resolveMarkedText,
+  translatableMessage,
+} from "@t3tools/client-runtime/errors";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import {
   isDirectUploadConnection,
   type PreparedConnection,
@@ -1502,6 +1507,32 @@ const make = Effect.gen(function* () {
    * `turn` gives the message its ids and sends it once: a side chat's message is never resent,
    * and `failed` hears why its send failed, before the failure is wrapped.
    */
+  // apps/web's command atoms report a send its closed session interrupted as a failed result,
+  // which isAtomCommandOutcomeUnknown reads as one that may have landed. An interrupt here would
+  // end the send silently, so it fails the same way.
+  const lostReplyFails = <A, E, R>(send: Effect.Effect<A, E, R>) =>
+    Effect.flatMap(
+      Effect.exit(send),
+      (exit): Effect.Effect<A, E | EnvironmentRpcUnavailableError> =>
+        Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+          ? Effect.gen(function* () {
+              const environmentId = yield* rpc.environmentId;
+              const entries = yield* Stream.runHead(environments.entries);
+              const host =
+                Option.getOrUndefined(entries)?.find(
+                  (entry) => entry.environmentId === environmentId,
+                )?.label ?? environmentId;
+              return yield* new EnvironmentRpcUnavailableError({
+                environmentId,
+                outcomeUnknown: true,
+                ...translatableMessage(
+                  msg`The connection to ${{ host }} was lost before it answered.`,
+                ),
+              });
+            })
+          : exit,
+    );
+
   const dispatchPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (
     sent: SendPromptInput,
     turn?: {
@@ -1514,7 +1545,7 @@ const make = Effect.gen(function* () {
     // apps/web's sendTurn: a reply lost with the socket is resent twice on the new one; the server
     // replays an accepted command id from its receipt.
     const send = (command: Parameters<typeof Operations.dispatchMessage>[0]) =>
-      rpc.run(Operations.dispatchMessage(command, turn === undefined));
+      lostReplyFails(rpc.run(Operations.dispatchMessage(command, turn === undefined)));
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
     yield* persistNextTurn(input.threadId, input.nextTurn).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
