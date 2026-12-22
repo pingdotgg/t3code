@@ -203,6 +203,7 @@ const SELECT_MENU_LABEL_LIMIT = 150;
 const GUARD_SELECT_AT_POINT_SCRIPT = rawAsset("preview/guardSelectAtPoint.raw.js");
 /** Describes a pressed select in viewport CSS px and keeps the offered options. */
 const OFFER_SELECT_MENU_SCRIPT = rawAsset("preview/offerSelectMenu.raw.js");
+const WATCH_COMPOSITION_SCRIPT = rawAsset("preview/watchComposition.raw.js");
 const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js");
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
@@ -371,6 +372,8 @@ interface ViewerState {
     readonly objectId: string;
     readonly session: CDPSession;
   } | null;
+  /** The word this viewer's keyboard is composing; `objectId` is null when the page cannot say what it kept. */
+  composition: { typed: string; readonly objectId: string | null } | null;
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
@@ -576,6 +579,12 @@ const modifiersOf = (message: Record<string, unknown>) => {
   const value = num(message.modifiers);
   return Number.isInteger(value) && value >= 0 && value < 16 ? value : 0;
 };
+
+// What one Backspace deletes in Chromium: a whole emoji, flag or keycap, otherwise one code point.
+// Grapheme clusters differ: Chromium deletes accents and Indic vowel signs one at a time.
+const BACKSPACE_UNITS =
+  /\p{RI}{2}|[#*\d]\ufe0f?\u20e3|\p{ExtPict}(?:\ufe0f?\p{EMod}|\ufe0f)?(?:[\u{e0020}-\u{e007f}]+|(?:\u200d\p{ExtPict}(?:\ufe0f?\p{EMod}|\ufe0f)?)*)|.[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]?/gsu;
+const BACKSPACE = { key: "Backspace", code: "Backspace", keyCode: 8 };
 
 // Linux/headless Chromium needs commands for Cmd editing shortcuts and Ctrl copy/cut.
 const editingCommand = (key: string, modifiers: number) => {
@@ -3428,6 +3437,69 @@ const make = Effect.gen(function* () {
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
     withdrawSelectMenu(viewer);
+    endComposition(viewer, session);
+  };
+
+  const endComposition = (viewer: ViewerState, session: CDPSession) => {
+    const objectId = viewer.composition?.objectId;
+    viewer.composition = null;
+    if (objectId) void session.send("Runtime.releaseObject", { objectId }).catch(constVoid);
+  };
+
+  // Android keyboards compose every word, so it is typed as it changes. A relayed IME composition
+  // repeats itself when the page rewrites the field, so corrections are Backspaces and text. A page
+  // may refuse typed text, so they delete only what the field gained since the word began.
+  const composeText = async (
+    tab: ServerTab,
+    session: CDPSession,
+    viewer: ViewerState,
+    next: string,
+    done: boolean,
+  ) => {
+    const insert = async (text: string) => {
+      if (text) await session.send("Input.insertText", { text });
+    };
+    if (!viewer.composition) {
+      if (done) return insert(next);
+      if (!next) return;
+      const watched = tab.dialog
+        ? null
+        : await session
+            .send("Runtime.evaluate", { expression: `(${WATCH_COMPOSITION_SCRIPT})()` })
+            .catch(() => null);
+      viewer.composition = { typed: "", objectId: watched?.result.objectId ?? null };
+    }
+    const { typed, objectId } = viewer.composition;
+    viewer.composition.typed = next;
+    try {
+      if (objectId === null) return done ? await insert(next) : undefined;
+      if (next.startsWith(typed)) return await insert(next.slice(typed.length));
+      const answer = await session
+        .send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: "function (typed) { return this.kept(typed); }",
+          arguments: [{ value: typed }],
+          returnByValue: true,
+        })
+        .catch(() => null);
+      const kept: unknown = answer?.result.value;
+      if (typeof kept !== "string") return;
+      const keptUnits = kept.match(BACKSPACE_UNITS) ?? [];
+      const nextUnits = next.match(BACKSPACE_UNITS) ?? [];
+      let shared = 0;
+      while (
+        shared < nextUnits.length &&
+        nextUnits[shared]!.toLowerCase() === keptUnits[shared]?.toLowerCase()
+      )
+        shared += 1;
+      for (let index = keptUnits.length; index > shared; index -= 1) {
+        for (const action of ["down", "up"])
+          await dispatchViewerInput(tab, session, viewer, { type: "key", action, ...BACKSPACE });
+      }
+      await insert(nextUnits.slice(shared).join(""));
+    } finally {
+      if (done) endComposition(viewer, session);
+    }
   };
 
   const releaseSelectHandle = (viewer: ViewerState, session: CDPSession, objectId: string) => {
@@ -3595,6 +3667,16 @@ const make = Effect.gen(function* () {
         if (typeof message.text === "string" && message.text.length > 0) {
           await session.send("Input.insertText", { text: graphemePrefix(message.text, 10_000) });
         }
+        return;
+      case "composition":
+        if (typeof message.text === "string")
+          await composeText(
+            tab,
+            session,
+            viewer,
+            graphemePrefix(message.text, 10_000),
+            message.done === true,
+          );
         return;
       case "resize": {
         const width = Math.min(Math.round(num(message.width)), 3840);
@@ -3838,6 +3920,7 @@ const make = Effect.gen(function* () {
       pressedButtons: new Map(),
       selectPress: null,
       selectMenu: null,
+      composition: null,
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;

@@ -2,11 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
 
-import {
-  createPreviewStreamClient,
-  sendPreviewStreamComposition,
-  type PreviewStreamControl,
-} from "./serverBrowserStream.ts";
+import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -47,27 +43,6 @@ const target = {
   maxHeight: 600,
 };
 
-it("types a composing word as it changes without deleting the text before it", () => {
-  const sent: string[] = [];
-  const compose = (typed: string, data: string) =>
-    sendPreviewStreamComposition(
-      (input) => {
-        if (input.type === "text") sent.push(input.text);
-        else if (input.type === "key" && input.action === "down") sent.push(input.key);
-      },
-      typed,
-      data,
-    );
-
-  let typed = "";
-  for (const data of ["t", "te", "teh", "the", "the"]) typed = compose(typed, data);
-  expect(sent.splice(0)).toEqual(["t", "e", "h", "Backspace", "Backspace", "he"]);
-
-  // Chromium deletes the emoji and its skin tone with one Backspace.
-  compose("👍🏻", "");
-  expect(sent).toEqual(["Backspace"]);
-});
-
 describe("preview stream control", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
@@ -89,6 +64,14 @@ describe("preview stream control", () => {
     generation: 1,
     dialog: null,
   };
+
+  it("sends an older server only the finished word", () => {
+    const { client, socket } = connect();
+    socket.control({ ...agent, controller: "you" });
+    client.send({ type: "composition", text: "teh", done: false });
+    client.send({ type: "composition", text: "the", done: true });
+    expect(socket.sent).toEqual(['{"type":"text","text":"the"}']);
+  });
 
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();

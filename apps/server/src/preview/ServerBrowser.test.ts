@@ -4283,6 +4283,45 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     ).pipe(Effect.provide(layer)),
 );
 
+it.live("a composed word never deletes text the page already had", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const context = yield* Effect.promise(() => chromiumBrowser.newContext());
+      realContextOverride = context;
+      const { browser, tabId } = yield* ready;
+      const page = context.pages()[0]!;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const compose = Effect.fnUntraced(function* (field: string, words: ReadonlyArray<string>) {
+        yield* Effect.promise(() => page.setContent(field));
+        yield* Effect.promise(() => page.locator("#field").focus());
+        yield* Effect.promise(() => page.keyboard.press("ControlOrMeta+End"));
+        for (const [index, text] of words.entries())
+          yield* viewer.input({ type: "composition", text, done: index === words.length - 1 });
+        return yield* Effect.promise(() => page.locator("#field").inputValue());
+      });
+      const hangul = ["ㅎ", "하", "한", "한"];
+      const corrected = ["t", "te", "teh", "the", "the"];
+      const input = (attributes: string) => `<input id="field" ${attributes}>`;
+      const digits = `oninput="this.value = this.value.replace(/[^0-9]/g, '')"`;
+      const upper = `oninput="this.value = this.value.toUpperCase()"`;
+      for (const [field, words, expected] of [
+        [input(`value="ab"`), corrected, "abthe"],
+        [input(`value="ab"`), ["👍🏻", ""], "ab"],
+        [input(`value="hello" maxlength="5"`), hangul, "hello"],
+        [input(`value="hello" maxlength="6"`), corrected, "hellot"],
+        [input(`value="123" ${digits}`), hangul, "123"],
+        [input(`value="ab" ${upper}`), corrected, "ABTHE"],
+      ] as const)
+        expect.soft([field, yield* compose(field, words)]).toEqual([field, expected]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.live(
   "a recording whose encoder crashes mid-take reports the crash instead of a raw Playwright error",
   () =>

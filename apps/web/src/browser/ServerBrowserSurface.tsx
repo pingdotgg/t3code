@@ -3,7 +3,6 @@ import {
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
-  sendPreviewStreamComposition,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -23,6 +22,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   type ClipboardEvent,
+  type CompositionEvent,
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -231,7 +231,7 @@ export function ServerBrowserSurface(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
-  const compositionRef = useRef<string | null>(null);
+  const composingRef = useRef(false);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -335,10 +335,9 @@ export function ServerBrowserSurface(props: {
     touchRef.current = probeRef.current = lastProbeRef.current = null;
     pressedKeysRef.current.clear();
     keySentRef.current = false;
-    if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
+    // Blur first: Chromium fires no compositionend once the value is replaced.
     inputRef.current?.blur();
-    // Chromium fires no compositionend once the value was replaced.
-    compositionRef.current = null;
+    if (inputRef.current) inputRef.current.value = INPUT_SENTINEL;
   };
 
   const flushInput = () => {
@@ -444,7 +443,7 @@ export function ServerBrowserSurface(props: {
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
   // A press can move the page's focus or caret, so the word must end before it.
   const endComposition = () => {
-    if (compositionRef.current === null) return;
+    if (!composingRef.current) return;
     inputRef.current?.blur();
     focusInput();
   };
@@ -971,6 +970,13 @@ export function ServerBrowserSurface(props: {
     resetInput(textarea);
   };
 
+  const handleComposition = (event: CompositionEvent<HTMLTextAreaElement>) => {
+    const done = event.type === "compositionend";
+    composingRef.current = !done;
+    send({ type: "composition", text: event.data.replace(/^\u200b/, ""), done });
+    if (done) resetInput(event.currentTarget);
+  };
+
   return (
     <div
       className={cn("relative flex flex-col overflow-hidden", className)}
@@ -1041,22 +1047,8 @@ export function ServerBrowserSurface(props: {
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
-          onCompositionStart={() => {
-            compositionRef.current = "";
-          }}
-          onCompositionUpdate={(event) => {
-            compositionRef.current = sendPreviewStreamComposition(
-              send,
-              compositionRef.current ?? "",
-              event.data,
-            );
-          }}
-          onCompositionEnd={(event) => {
-            if (compositionRef.current !== null)
-              sendPreviewStreamComposition(send, compositionRef.current, event.data);
-            compositionRef.current = null;
-            resetInput(event.currentTarget);
-          }}
+          onCompositionUpdate={handleComposition}
+          onCompositionEnd={handleComposition}
           onCopy={(event) => handleClipboard(COPY, event)}
           onCut={(event) => handleClipboard(CUT, event)}
           onPaste={(event) => {

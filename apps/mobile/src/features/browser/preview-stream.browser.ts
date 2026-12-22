@@ -2,7 +2,6 @@ import {
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamModifiers,
-  sendPreviewStreamComposition,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
@@ -142,10 +141,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
-  let composition: string | null = null;
+  let composing = false;
   // A press can move the page's focus or caret, so the word must end before it.
   const endComposition = () => {
-    if (composition === null) return;
+    if (!composing) return;
     input.blur();
     input.focus({ preventScroll: true });
   };
@@ -158,11 +157,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     Object.assign(mouseClicks, { left: 1, middle: 1, right: 1, none: 1 });
     probe = probeCache = touch = lastTap = null;
     keySent = false;
+    // Blur first: Chromium fires no compositionend once the value is replaced.
+    input.blur();
     input.value = SENTINEL;
     input.disabled = true;
-    input.blur();
-    // Chromium fires no compositionend once the value was replaced.
-    composition = null;
   };
 
   const connect = () => {
@@ -589,10 +587,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     resetInput();
   };
-  const onCompositionEnd = (event: CompositionEvent) => {
-    if (composition !== null) sendPreviewStreamComposition(send, composition, event.data);
-    composition = null;
-    resetInput();
+  const onComposition = (event: CompositionEvent) => {
+    composing = event.type !== "compositionend";
+    const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
+    send({ type: "composition", text, done: !composing });
+    if (!composing) resetInput();
   };
   const onBlur = () => {
     probe = null;
@@ -610,13 +609,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
-    input.addEventListener("compositionstart", () => {
-      composition = "";
-    });
-    input.addEventListener("compositionupdate", (event) => {
-      composition = sendPreviewStreamComposition(send, composition ?? "", event.data);
-    });
-    input.addEventListener("compositionend", onCompositionEnd);
+    input.addEventListener("compositionupdate", onComposition);
+    input.addEventListener("compositionend", onComposition);
     input.addEventListener("focus", resetInput);
     // Copying the input would put its sentinel on this device's clipboard.
     input.addEventListener("copy", preventDefault);
