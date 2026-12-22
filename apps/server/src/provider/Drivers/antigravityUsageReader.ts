@@ -570,7 +570,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 // Servers that ignore the delta must never overwrite its base.
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v2.json";
 export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 3 as const;
+export const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,
@@ -610,7 +610,8 @@ export function antigravityCacheBase(id: string, databases: Databases) {
     total += weight;
   }
   return {
-    changes(current: Databases, migrating: boolean) {
+    id,
+    changes(current: Databases): string | undefined {
       const changed = new Map<string, CachedDatabase>();
       const removed: string[] = [];
       let rows = 0;
@@ -624,29 +625,18 @@ export function antigravityCacheBase(id: string, databases: Databases) {
         removed.push(canonical);
         rows += weight;
       }
-      // Keep removals replayable if migration stops before deleting v1.
-      if (
-        !(migrating && removed.length > 0) &&
-        (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size)
-      )
+      if (rows * 4 >= total || (changed.size + removed.length) * 4 >= weights.size) {
         return undefined;
-      return encodeChanges(id, changed, removed);
+      }
+      return Array.from(encodeAntigravityUsageCache(changed, id, removed)).join("");
     },
   };
 }
 
-// A damaged JSON line must not hide another database's only surviving usage.
-function* encodeChanges(baseId: string, changed: Databases, removed: readonly string[]) {
-  for (const pair of changed) {
-    yield* encodeAntigravityUsageCache([pair], baseId);
-    yield "\n";
-  }
-  if (removed.length > 0 || changed.size === 0) yield JSON.stringify({ baseId, removed });
-}
-
 export function* encodeAntigravityUsageCache(
-  databases: Iterable<readonly [string, CachedDatabase]>,
+  databases: Databases,
   baseId: string,
+  removed: readonly string[] = [],
 ): Iterable<string> {
   const strings: string[] = [];
   const indexes = new Map<string, number>();
@@ -691,34 +681,21 @@ export function* encodeAntigravityUsageCache(
     yield `${separator}${JSON.stringify(canonical)}:${JSON.stringify(serialize(entry))}`;
     separator = ",";
   }
-  const tail = JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, baseId, strings });
+  const tail = JSON.stringify({
+    version: ANTIGRAVITY_CACHE_VERSION,
+    baseId,
+    strings,
+    ...(removed.length > 0 ? { removed } : {}),
+  });
   yield `},${tail.slice(1)}`;
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-function isValidFingerprintPart(part: string) {
-  const match = /^(\d+):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)$/.exec(part);
-  return match !== null && match.slice(1).every((field) => Number.isFinite(Number(field)));
-}
-
-function isValidAntigravityFingerprint(fingerprint: string) {
-  const [main, wal, extra] = fingerprint.split("/", 3);
-  return (
-    extra === undefined &&
-    wal !== undefined &&
-    isValidFingerprintPart(main!) &&
-    (wal === "-" || isValidFingerprintPart(wal))
-  );
-}
-
-export function decodeAntigravityUsageCache(document: unknown): {
-  databases: Map<string, CachedDatabase>;
-  status: "ok" | "obsolete" | "damaged";
-} {
+export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
-  if (typeof document !== "object" || document === null) return { databases, status: "damaged" };
+  if (typeof document !== "object" || document === null) return databases;
   const root = document as {
     readonly version?: unknown;
     readonly strings?: unknown;
@@ -726,26 +703,21 @@ export function decodeAntigravityUsageCache(document: unknown): {
   };
   const strings = root.strings;
   if (
+    root.version !== ANTIGRAVITY_CACHE_VERSION ||
     !Array.isArray(strings) ||
+    !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
-    root.databases === null ||
-    Array.isArray(root.databases)
+    root.databases === null
   ) {
-    return { databases, status: "damaged" };
+    return databases;
   }
-  if (root.version !== ANTIGRAVITY_CACHE_VERSION) {
-    return { databases, status: root.version === 1 || root.version === 2 ? "obsolete" : "damaged" };
-  }
-  const stringAt = (index: unknown): string | undefined => {
-    const value: unknown = typeof index === "number" ? strings[index] : undefined;
-    return typeof value === "string" ? value : undefined;
-  };
+  const stringAt = (index: unknown): string | undefined =>
+    typeof index === "number" ? strings[index] : undefined;
 
-  const entries = Object.entries(root.databases as Record<string, unknown>);
-  for (const [canonical, raw] of entries) {
+  for (const [canonical, raw] of Object.entries(root.databases as Record<string, unknown>)) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedDatabaseEntry>;
-    if (typeof entry.f !== "string" || !isValidAntigravityFingerprint(entry.f)) continue;
+    if (typeof entry.f !== "string") continue;
     if (entry.n === true) {
       databases.set(canonical, { fingerprint: entry.f, data: null });
       continue;
@@ -836,9 +808,7 @@ export function decodeAntigravityUsageCache(document: unknown): {
     if (!valid) continue;
     databases.set(canonical, { fingerprint: entry.f, data: { candidates, models } });
   }
-  const complete =
-    databases.size === entries.length && strings.every((value) => typeof value === "string");
-  return { databases, status: complete ? "ok" : "damaged" };
+  return databases;
 }
 
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (
@@ -991,30 +961,6 @@ interface DiscoveredDb {
 interface StattedDb extends DiscoveredDb {
   readonly fingerprint: string | null;
   readonly mtimeMs: number;
-}
-
-function fingerprintPart(part: string) {
-  const [size, mtime, ctime] = part.split(":");
-  return { size: Number(size), mtime: Number(mtime), ctime: Number(ctime) };
-}
-
-function compareParts(
-  a: ReturnType<typeof fingerprintPart>,
-  b: ReturnType<typeof fingerprintPart>,
-) {
-  return a.mtime - b.mtime || a.ctime - b.ctime || a.size - b.size;
-}
-
-function newestPart({ fingerprint }: CachedDatabase) {
-  const [main, wal] = fingerprint.split("/");
-  const database = fingerprintPart(main!);
-  if (wal === "-") return database;
-  const journal = fingerprintPart(wal!);
-  return compareParts(journal, database) > 0 ? journal : database;
-}
-
-export function isNewerAntigravityDatabase(candidate: CachedDatabase, existing: CachedDatabase) {
-  return compareParts(newestPart(candidate), newestPart(existing)) > 0;
 }
 
 async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<readonly StattedDb[]> {

@@ -28,13 +28,12 @@ import * as Semaphore from "effect/Semaphore";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
+  ANTIGRAVITY_CACHE_VERSION,
   LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
-  type CachedDatabase,
   antigravityCacheBase,
   antigravityRateModel,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
-  isNewerAntigravityDatabase,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -73,8 +72,7 @@ const make = Effect.gen(function* () {
   const changesPath = `${cachePath}.changes`;
   const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
   let base: ReturnType<typeof antigravityCacheBase> | undefined;
-  let legacyState: "migrating" | "damaged" | undefined;
-  let damaged = false;
+  let hasLegacy = false;
   const readFile = (filePath: string) =>
     fileSystem
       .readFileString(filePath)
@@ -84,66 +82,53 @@ const make = Effect.gen(function* () {
       const current = yield* readFile(cachePath);
       const legacy = yield* readFile(legacyPath);
       const changes = current === undefined ? undefined : yield* readFile(changesPath);
-      const document =
-        current === undefined ? undefined : Option.getOrUndefined(decodeCacheFile(current));
-      const baseId =
-        Predicate.isObject(document) && typeof document.baseId === "string"
-          ? document.baseId
-          : undefined;
       if (current !== undefined) {
-        const { databases, status } = decodeAntigravityUsageCache(document);
+        const document = Option.getOrUndefined(decodeCacheFile(current));
+        const databases = decodeAntigravityUsageCache(document);
         for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
-        if (status === "ok" && baseId !== undefined) {
-          base = antigravityCacheBase(baseId, databases);
-        } else damaged = true;
+        if (
+          Predicate.isObject(document) &&
+          document.version === ANTIGRAVITY_CACHE_VERSION &&
+          typeof document.baseId === "string"
+        ) {
+          base = antigravityCacheBase(document.baseId, databases);
+        }
       }
-      const removedBySidecar = legacy === undefined ? undefined : new Map<string, CachedDatabase>();
-      if (changes !== undefined) {
-        for (const line of changes.trimEnd().split("\n")) {
-          const patch = Option.getOrUndefined(decodeCacheFile(line));
-          if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
-            damaged = true;
-            continue;
+      const removed = new Set<string>();
+      if (base !== undefined && changes !== undefined) {
+        const patch = Option.getOrUndefined(decodeCacheFile(changes));
+        if (!Predicate.isObject(patch) || typeof patch.baseId !== "string") {
+          base = undefined;
+        } else if (patch.baseId === base.id) {
+          for (const [canonical, entry] of decodeAntigravityUsageCache(patch)) {
+            cache.databases.set(canonical, entry);
           }
-          if (baseId !== undefined && patch.baseId !== baseId) continue;
           if (Array.isArray(patch.removed)) {
             for (const canonical of patch.removed) {
-              if (typeof canonical === "string") {
-                const removed = cache.databases.get(canonical);
-                if (removed !== undefined) removedBySidecar?.set(canonical, removed);
-                cache.databases.delete(canonical);
-              } else damaged = true;
+              if (typeof canonical !== "string") {
+                base = undefined;
+                continue;
+              }
+              cache.databases.delete(canonical);
+              removed.add(canonical);
             }
-            if (patch.databases === undefined) continue;
-          }
-          const { databases, status } = decodeAntigravityUsageCache(patch);
-          if (status !== "ok" || databases.size === 0) damaged = true;
-          for (const [canonical, entry] of databases) {
-            cache.databases.set(canonical, entry);
-            removedBySidecar?.delete(canonical);
+          } else if (patch.removed !== undefined) {
+            base = undefined;
           }
         }
       }
-      if (damaged) {
-        cache.dirty = true;
-        if (legacy === undefined) base = undefined;
-      }
+      if (current !== undefined && base === undefined) cache.dirty = true;
       if (legacy !== undefined) {
-        const { databases, status } = decodeAntigravityUsageCache(
+        const databases = decodeAntigravityUsageCache(
           Option.getOrUndefined(decodeCacheFile(legacy)),
         );
         for (const [canonical, entry] of databases) {
-          const existing = cache.databases.get(canonical) ?? removedBySidecar?.get(canonical);
-          if (existing === undefined || isNewerAntigravityDatabase(entry, existing)) {
+          if (!cache.databases.has(canonical) && !removed.has(canonical)) {
             cache.databases.set(canonical, entry);
-            cache.dirty = true;
           }
         }
-        legacyState = status === "damaged" ? "damaged" : "migrating";
-        if (legacyState === "migrating") cache.dirty = true;
-      }
-      if (damaged || legacyState === "damaged") {
-        yield* Effect.logWarning("Some Antigravity usage cache data could not be decoded.");
+        hasLegacy = true;
+        cache.dirty = true;
       }
     }),
     (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
@@ -153,7 +138,7 @@ const make = Effect.gen(function* () {
     if (!cache.dirty) return;
     cache.dirty = false;
     yield* Effect.gen(function* () {
-      const changes = base?.changes(cache.databases, legacyState === "migrating");
+      const changes = base?.changes(cache.databases);
       if (changes !== undefined) {
         yield* writeFileStringAtomically({ filePath: changesPath, contents: changes });
       } else {
@@ -167,10 +152,9 @@ const make = Effect.gen(function* () {
         base = antigravityCacheBase(id, snapshot);
         yield* fileSystem.remove(changesPath, { force: true }).pipe(Effect.ignore({ log: true }));
       }
-      damaged = false;
-      if (legacyState === "migrating") {
-        yield* fileSystem.remove(legacyPath, { force: true });
-        legacyState = undefined;
+      if (hasLegacy) {
+        yield* fileSystem.remove(legacyPath, { force: true }).pipe(Effect.ignore({ log: true }));
+        hasLegacy = false;
       }
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -320,7 +304,7 @@ const make = Effect.gen(function* () {
         Effect.logWarning("Could not read the Antigravity usage cache.").pipe(Effect.as(false)),
       ),
     );
-    const cacheIncomplete = !loaded || damaged || legacyState === "damaged";
+    const cacheIncomplete = !loaded;
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
@@ -405,7 +389,7 @@ const make = Effect.gen(function* () {
         // Never mark a partial scan fresh; a transient DB lock must retry on the next read.
         cache.lastScannedAtMs =
           !cacheIncomplete && result.errors.length === 0 ? yield* Clock.currentTimeMillis : 0;
-        if (cache.dirty) yield* schedulePersist;
+        if (loaded && cache.dirty) yield* schedulePersist;
         return buildScanned(dirs, result, false, cacheIncomplete);
       }),
     );
