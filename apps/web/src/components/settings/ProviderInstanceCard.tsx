@@ -1417,7 +1417,6 @@ export function ProviderInstanceCard({
       definition={driverOption}
       value={instance.config}
       idPrefix={`provider-instance-${instanceId}`}
-      variant="settings"
       onChange={updateConfig}
       managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
       environmentId={environmentId}
