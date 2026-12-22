@@ -581,6 +581,51 @@ describe("BackgroundWorkLine details", () => {
         .toExist();
     }),
   );
+
+  it.effect("a running command the turn awaits says Waiting in Details, as apps/web (#62161)", () =>
+    Effect.gen(function* () {
+      const itemId = TurnItemId.make("bash-1");
+      const s = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: true,
+        appearance: "dark",
+        hidden: false,
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("work", [
+          {
+            task: {
+              taskId: "shell-1",
+              kind: "command",
+              description: "Audit",
+              itemId,
+              awaited: true,
+            },
+            line: null,
+            detail: {
+              command: "sleep 600 && echo done",
+              commandItemId: itemId,
+              threadId,
+              running: true,
+              status: "running",
+              startedAtMs: 1_000,
+              activity: null,
+              updatedAtMs: 0,
+              remoteChild: null,
+              subagent: null,
+            },
+          },
+        ])
+        .click(button("Details"))
+        .expectMount(MarkLinesCutOff({}))
+        .expect(
+          Locator.inside(HtmlLocator.role("region", { name: "Commands" }), Locator.text("Waiting")),
+        )
+        .toExist();
+    }),
+  );
 });
 
 describe("ShellCommandBlock", () => {
