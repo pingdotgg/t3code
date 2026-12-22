@@ -23,13 +23,15 @@ Pre-installed and wired into login shells (`~/.bashrc`/`~/.profile`): Node 24 (v
 ## Running the web app
 
 - `npm run dev` (from repo root) starts contracts (watch), web (Vite, port 5733), and the server
-  (`node --watch`, port 13773) together, auto-wiring `VITE_HTTP_URL`/`VITE_WS_URL`. Use
+  (`node --watch`, port 13773) together. Browser dev is single-origin (Vite proxies `/api` and
+  `/ws`), so never set `VITE_HTTP_URL`/`VITE_WS_URL`. Use
   `npm run dev:server` / `npm run dev:web` for one side. If base ports are taken it auto-offsets to
   the next free pair, so read the actual ports from stdout. Avoid production `build`/`start` in dev.
 - Auth/pairing: the server is unauthenticated by default and prints a pairing URL to stdout on startup
   (e.g. `http://127.0.0.1:5733/pair#token=XXXX`). Open that URL in the browser to pair before the web
-  UI can talk to the server. Server state (SQLite, auth, projects) lives under `~/.t3`
-  (`T3CODE_HOME`); multiple `npm run dev` instances bind different ports but share that same DB.
+  UI can talk to the server. Dev state (SQLite, auth, projects) stays off the live
+  `~/.t3/userdata`: a linked worktree uses its own `<worktree>/.t3/userdata`, and a plain clone or
+  the main checkout uses `~/.t3/dev`. `npm run dev` instances in one checkout share that DB.
 - Agent providers are external CLIs (`codex`, `claude`, `cursor-agent`, `opencode`) probed on `PATH`.
   Without one installed the UI loads but no agent can run. Claude Code
   (`npm i -g @anthropic-ai/claude-code`) works headlessly using `ANTHROPIC_API_KEY` from the
@@ -57,14 +59,6 @@ Gradle auto-downloads any additional pinned SDK packages on demand.
   emulator will not run. Use a physical device (`adb`) or EAS cloud builds (`vp run eas:android:*`) to
   actually run the app. The full IDE GUI is unnecessary here — the SDK/NDK/Gradle toolchain that
   Android Studio bundles is what is installed.
-- Known blocker for the full-app `:app:assembleDebug` (pre-existing, app-level — not the environment):
-  `:react-native-screens:compileDebugKotlin` fails because `patches/react-native-screens@4.25.2.patch`
-  adds new codegen props (`subtitle`, `largeSubtitle`, `navigationItemStyle`,
-  `headerCenterBarButtonItems`, `headerToolbarItems`) to the JS spec + iOS native code but includes no
-  Android Kotlin setters, so the generated `ScreenStackHeaderConfigManagerInterface` is unimplemented.
-  The mobile README documents only iOS for local builds and routes Android through EAS. Fixing local
-  Android app builds requires an app/patch change (add the Android Kotlin setters), which is out of
-  scope for environment setup.
 
 ## Known flaky tests (unrelated to setup)
 
