@@ -149,7 +149,7 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
   );
 
   /** Call when a thread is opened, and once its page was saved. Never waits for storage. */
-  return Effect.fnUntraced(function* (
+  return Effect.fn("SavedThreadLimit.noteUse")(function* (
     { environmentId, threadId }: ScopedThreadRef,
     use: "save" | "open",
   ) {

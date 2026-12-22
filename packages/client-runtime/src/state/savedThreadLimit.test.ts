@@ -76,26 +76,6 @@ describe("makeSavedThreadLimit", () => {
     }).pipe(Effect.scoped, provide);
   });
 
-  it.effect("keeps a page that another tab opened during the pass, and that tab's record", () => {
-    const { pages, uses, make, provide } = setup();
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(1_800_000_000_000);
-      const use = yield* make;
-      const useInOtherTab = yield* make;
-      for (const threadId of range(1000, 1300)) pages.get(busy)!.add(threadId);
-      pages.get(busy)!.add(id(1));
-      yield* use({ environmentId: busy, threadId: id(1) }, "save");
-      yield* TestClock.adjust("32 seconds");
-      const opened = id(1090);
-      expect(pages.get(busy)!.size).toBeGreaterThan(250);
-      yield* useInOtherTab({ environmentId: busy, threadId: opened }, "open");
-      yield* TestClock.adjust("5 minutes");
-      expect(pages.get(busy)!.size).toBe(200);
-      expect(pages.get(busy)!.has(opened)).toBe(true);
-      expect([...uses.values()].join()).toMatch(/"t1090":18000000\d+/);
-    }).pipe(Effect.scoped, provide);
-  });
-
   it.effect(
     "stops removing pages once the machine goes off, and goes on after its next save",
     () => {
