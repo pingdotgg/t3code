@@ -629,7 +629,7 @@ describe("ssh tunnel scripts", () => {
       secondPort: 2222,
       retainSecond: false,
       killed: [2222],
-      resolves: 2,
+      resolves: 4,
     },
   ])(
     "releases the failed add's tunnel with $name",
@@ -880,7 +880,7 @@ describe("ssh tunnel scripts", () => {
             const args = commandArgs(command);
             const isTarget = args.includes(target.alias);
             if (args.includes("-G")) {
-              if (isTarget && ++resolutions === 4) {
+              if (isTarget && ++resolutions === 5) {
                 yield* Deferred.succeed(reconnectsStarted, undefined);
               }
               return makeSuccessfulProcess("");
@@ -963,83 +963,112 @@ describe("ssh tunnel scripts", () => {
       }),
   );
 
-  it.effect.each([{ name: "rides a live ControlMaster", masterLive: true }])(
-    "when the tunnel cannot sign in again, $name",
-    ({ masterLive }) =>
-      Effect.gen(function* () {
-        const denied = "julius@devbox: Permission denied (publickey,keyboard-interactive).\n";
-        const openedForwards: Array<string | undefined> = [];
-        const cancelledForwards: Array<string | undefined> = [];
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.sync(() => {
-            const args = commandArgs(command);
-            const forward = args.includes("-L") ? args[args.indexOf("-L") + 1] : undefined;
-            const muxCommand = args.includes("-O") ? args[args.indexOf("-O") + 1] : undefined;
-            const failed = (stderr: string) => ({
-              ...makeSuccessfulProcess(""),
-              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-              stderr: Stream.make(new TextEncoder().encode(stderr)),
-            });
-            if (args.includes("-G")) {
-              return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
-            }
-            if (muxCommand === "check") {
-              return masterLive
-                ? makeSuccessfulProcess("")
-                : failed("Control socket connect: ENOENT\n");
-            }
-            if (muxCommand === "cancel") {
-              cancelledForwards.push(forward);
-              return makeSuccessfulProcess("");
-            }
-            if (forward !== undefined) {
-              // Only the signed-in master can pass the host's one-time-code prompt.
-              if (!masterLive || args.includes("ControlPath=none")) return failed(denied);
-              openedForwards.push(forward);
-              return muxCommand === "forward"
-                ? makeSuccessfulProcess("")
-                : makeRunningProcess(() => undefined);
-            }
-            return makeSuccessfulProcess('{"remotePort":3773}\n');
-          }),
-        );
-        const layer = Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Layer.succeed(
-            HttpClient.HttpClient,
-            HttpClient.make((request) =>
-              openedForwards.length > 0 ? testHttpClient.execute(request) : Effect.never,
-            ),
-          ),
-          Layer.succeed(NetService.NetService, testNetService),
-          SshAuth.SshPasswordPrompt.disabledLayer,
-          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
-        );
-        const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
-        yield* Effect.gen(function* () {
-          const manager = yield* SshTunnel.SshEnvironmentManager;
-          const result = yield* Effect.result(manager.ensureEnvironment(target));
-          if (!masterLive) {
-            assert.isTrue(Result.isFailure(result));
-            if (Result.isFailure(result)) {
-              assert.instanceOf(result.failure, SshCommandError);
-              assert.include(result.failure.message, "Permission denied");
-            }
-            assert.deepEqual(openedForwards, []);
-            return;
+  it.effect.each([
+    {
+      name: "forwards through it without signing in again",
+      mux: "carries" as const,
+      direct: "denied" as const,
+      attempts: ["mux"],
+      afterDisconnect: ["mux", "cancel"],
+      failure: null,
+    },
+    {
+      name: "signs in again once the master refuses the forward",
+      mux: "refused" as const,
+      direct: "carries" as const,
+      attempts: ["mux", "cancel", "direct"],
+      afterDisconnect: ["mux", "cancel", "direct"],
+      failure: null,
+    },
+    {
+      name: "signs in again once the master never opens the forward",
+      mux: "silent" as const,
+      direct: "carries" as const,
+      attempts: ["mux", "cancel", "direct"],
+      afterDisconnect: ["mux", "cancel", "direct"],
+      failure: null,
+    },
+    {
+      name: "reports the master's missing forward when a fresh login is denied",
+      mux: "silent" as const,
+      direct: "denied" as const,
+      attempts: ["mux", "cancel", "direct"],
+      afterDisconnect: ["mux", "cancel", "direct"],
+      failure: "SshReadinessError",
+    },
+  ])("with a live ControlMaster, $name", ({ mux, direct, attempts, afterDisconnect, failure }) =>
+    Effect.gen(function* () {
+      const denied = "julius@devbox: Permission denied (publickey,keyboard-interactive).\n";
+      const events: Array<"mux" | "cancel" | "direct"> = [];
+      const muxStarted = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          const args = commandArgs(command);
+          const muxCommand = args.includes("-O") ? args[args.indexOf("-O") + 1] : undefined;
+          const failed = (stderr: string) => ({
+            ...makeSuccessfulProcess(""),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+            stderr: Stream.make(new TextEncoder().encode(stderr)),
+          });
+          if (args.includes("-G")) {
+            return makeSuccessfulProcess("hostname devbox\ncontrolpath /tmp/t3-cm\n");
           }
-          assert.equal(
-            Result.isFailure(result) ? result.failure.message : "connected",
-            "connected",
-          );
-          assert.lengthOf(openedForwards, 1);
-          yield* manager.disconnectEnvironment(target);
-          // The master keeps a forward after the client that asked for it exits.
-          assert.deepEqual(cancelledForwards, openedForwards);
-        }).pipe(Effect.provide(layer), Effect.scoped);
-      }),
+          if (muxCommand === "check") return makeSuccessfulProcess("");
+          if (muxCommand === "cancel") {
+            events.push("cancel");
+            return makeSuccessfulProcess("");
+          }
+          if (!args.includes("-L")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          if (args.includes("ControlPath=none")) {
+            events.push("direct");
+            return direct === "denied" ? failed(denied) : makeRunningProcess(() => undefined);
+          }
+          events.push("mux");
+          yield* Deferred.succeed(muxStarted, undefined);
+          return mux === "refused"
+            ? failed("mux_client_forward: forwarding request failed\n")
+            : makeRunningProcess(() => undefined);
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            (events.at(-1) === "mux" ? mux : direct) === "carries"
+              ? testHttpClient.execute(request)
+              : Effect.never,
+          ),
+        ),
+        Layer.succeed(
+          NetService.NetService,
+          NetService.NetService.of({
+            ...testNetService,
+            hasListenerOnHost: () =>
+              Effect.sync(() => mux !== "silent" || events.includes("direct")),
+          }),
+        ),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      const target = { alias: "devbox", hostname: "devbox", username: null, port: null };
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const ensure = yield* Effect.forkChild(Effect.result(manager.ensureEnvironment(target)));
+        yield* Deferred.await(muxStarted);
+        // Long enough for a forward that never opens to run out its wait.
+        yield* TestClock.adjust(Duration.minutes(5));
+        const result = yield* Fiber.join(ensure);
+        assert.equal(Result.isFailure(result) ? result.failure._tag : null, failure);
+        // A failed master attempt gives its forward back before the fresh login binds the port.
+        assert.deepEqual(events, attempts);
+        yield* manager.disconnectEnvironment(target);
+        // The master keeps a forward after the client that asked for it exits.
+        assert.deepEqual(events, afterDisconnect);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
   );
 });
 

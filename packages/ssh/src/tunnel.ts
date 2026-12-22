@@ -2310,38 +2310,53 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       localPort,
       remotePort,
     });
-    const entryScope = yield* Scope.make("sequential");
     const tunnelEntry = yield* runWithSshAuth({
       key: input.key,
       target: input.resolvedTarget,
       operation: (authOptions) => {
+        // Each attempt owns its scope: a failed one must release its ssh process and the
+        // forward it left on the master before the next attempt binds the same local port.
         const start = (controlPath: string | null) =>
-          startSshTunnel({
-            key: input.key,
-            resolvedTarget: input.resolvedTarget,
-            remotePort,
-            remoteHost: remoteLaunch.remoteHost,
-            localPort,
-            httpBaseUrl,
-            wsBaseUrl,
-            authOptions,
-            controlPath,
-            remoteServerKind: remoteLaunch.remoteServerKind,
-            scope: entryScope,
-          });
-        // A fresh login cannot answer a second factor such as Duo, but the user's signed-in
-        // ControlMaster already has. Without one, the auth failure goes on to the password prompt.
-        return start(null).pipe(
-          Effect.catchIf(SshAuth.isSshAuthFailure, (error) =>
-            findLiveControlPath(input.resolvedTarget).pipe(
-              Effect.flatMap((controlPath) =>
-                controlPath === null ? Effect.fail(error) : start(controlPath),
-              ),
+          Scope.make("sequential").pipe(
+            Effect.flatMap((scope) =>
+              startSshTunnel({
+                key: input.key,
+                resolvedTarget: input.resolvedTarget,
+                remotePort,
+                remoteHost: remoteLaunch.remoteHost,
+                localPort,
+                httpBaseUrl,
+                wsBaseUrl,
+                authOptions,
+                controlPath,
+                remoteServerKind: remoteLaunch.remoteServerKind,
+                scope,
+              }).pipe(Effect.onError(() => Scope.close(scope, Exit.void).pipe(Effect.ignore))),
             ),
+          );
+        // The user's signed-in ControlMaster goes first: a fresh login asks a hardware key for
+        // a touch or stalls on a second factor such as Duo that the master has already passed.
+        return findLiveControlPath(input.resolvedTarget).pipe(
+          Effect.flatMap((controlPath) =>
+            controlPath === null
+              ? start(null)
+              : start(controlPath).pipe(
+                  Effect.catchTags({
+                    SshCommandError: () => start(null),
+                    // The master may be barred from forwarding where a fresh login is not. If
+                    // that login cannot sign in either, the master's failure is the one to report.
+                    SshReadinessError: (error) =>
+                      start(null).pipe(
+                        Effect.mapError((directError) =>
+                          SshAuth.isSshAuthFailure(directError) ? error : directError,
+                        ),
+                      ),
+                  }),
+                ),
           ),
         );
       },
-    }).pipe(Effect.onError(() => Scope.close(entryScope, Exit.void).pipe(Effect.ignore)));
+    });
     tunnels.set(input.key, tunnelEntry);
     preferredPorts.set(input.key, localPort);
     const spawnerService = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2349,7 +2364,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     const fileSystemService = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* Scope.addFinalizer(
-      entryScope,
+      tunnelEntry.scope,
       Effect.gen(function* () {
         const pending = pendingClaims.get(tunnelEntry);
         if (pending !== undefined) {
