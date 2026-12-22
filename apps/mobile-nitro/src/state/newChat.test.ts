@@ -133,7 +133,7 @@ const send = (overrides: { readonly isGitRepo?: boolean } = {}) => {
   });
 };
 
-it("reopens only the unsent draft and leaves its content on its environment when switching", async () => {
+it("reopens only the unsent draft and carries its content along when switching environments", async () => {
   const pending = () => appAtomRegistry.get(pendingTasksAtom(undefined));
   const restoring = restoreUnsentNewChats();
   await drafts.waitForComposerDraftsLoaded();
@@ -164,13 +164,10 @@ it("reopens only the unsent draft and leaves its content on its environment when
   appAtomRegistry.set(newChatDraftAtom, saved);
   const other = EnvironmentId.make("other");
   updateNewChat({ environmentId: other, projectId: null });
-  expect(drafts.readComposerDraft("env:unsent").text).toBe("Check the build");
   selectNewChatProject(other, ProjectId.make("next"));
-  expect(drafts.readComposerDraft("other:unsent")).toEqual({ text: "", records: [] });
-  expect(pending()).toMatchObject([
-    { title: "Check the build", draftKey: "env:unsent", draft: saved },
-  ]);
-  drafts.setComposerDraftText("env:unsent", " ");
+  expect(drafts.readComposerDraft("other:unsent").text).toBe("Check the build");
+  expect(drafts.readComposerDraft("env:unsent").text).toBe("");
+  drafts.setComposerDraftText("other:unsent", " ");
   expect(pending()).toEqual([]);
 });
 
