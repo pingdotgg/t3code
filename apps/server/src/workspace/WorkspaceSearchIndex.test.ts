@@ -480,6 +480,155 @@ it.live("answers content searches with git grep while a slow content index build
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+// On this clock, measuring one file takes longer than a stat slice.
+const makeSlowlySizedIndex = Effect.fn(function* (
+  onFileSized: () => void,
+  progress: () => ReturnType<FileFinder["getScanProgressAsync"]>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const vcs = yield* VcsProcess.VcsProcess;
+  const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-content-ready-" });
+  yield* vcs.run({ operation: "test.gitInit", command: "git", args: ["init"], cwd });
+  for (const name of ["a", "b", "c", "d"]) {
+    yield* fs.writeFileString(path.join(cwd, `${name}.ts`), "Needle needles\nneedle\n");
+  }
+  const oversized = Buffer.alloc(10 * 1024 * 1024 + 64, " ");
+  oversized.write("needle\n");
+  yield* fs.writeFile(path.join(cwd, "z.txt"), oversized);
+
+  const nodeFs: { lstatSync: (...args: Array<never>) => unknown } = NodeModule.createRequire(
+    import.meta.url,
+  )("node:fs");
+  const lstatSync = nodeFs.lstatSync;
+  let elapsed = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      nodeFs.lstatSync = (...args) => {
+        if (String(args[0]).startsWith(cwd)) {
+          onFileSized();
+          elapsed += 5;
+        }
+        return lstatSync(...args);
+      };
+      NodeModule.syncBuiltinESMExports();
+    }),
+    () =>
+      Effect.sync(() => {
+        nodeFs.lstatSync = lstatSync;
+        NodeModule.syncBuiltinESMExports();
+      }),
+  );
+
+  const created = FileFinder.create({ basePath: cwd, disableMmapCache: true });
+  if (!created.ok) return yield* Effect.die(created.error);
+  const finder = created.value;
+  expect(yield* Effect.promise(() => finder.waitForIndexReady(15_000))).toEqual({
+    ok: true,
+    value: true,
+  });
+  finder.getScanProgressAsync = progress;
+  let gitGreps = 0;
+  const index = yield* WorkspaceSearchIndex.make(cwd, "content").pipe(
+    Effect.provideService(WorkspaceSearchIndex.FileFinderCreate, () => created),
+    Effect.provideService(
+      VcsProcess.VcsProcess,
+      VcsProcess.VcsProcess.of({
+        run: (input) => {
+          if (input.args.includes("grep")) gitGreps += 1;
+          return vcs.run(input);
+        },
+      }),
+    ),
+  );
+  const search = (wholeWord: boolean) =>
+    index
+      .searchContents({
+        query: "needle",
+        limit: 10,
+        caseSensitive: false,
+        wholeWord,
+        useRegex: false,
+      })
+      .pipe(
+        Effect.map((result) => ({
+          ...result,
+          matches: result.matches.toSorted(
+            (left, right) =>
+              left.path.localeCompare(right.path) || left.lineNumber - right.lineNumber,
+          ),
+        })),
+      );
+  return { search, gitGreps: () => gitGreps };
+});
+
+const scanProgress = (ready: boolean) => ({
+  ok: true as const,
+  value: {
+    scannedFilesCount: 5,
+    isScanning: !ready,
+    isWatcherReady: ready,
+    isWarmupComplete: ready,
+  },
+});
+
+it.live("stops sizing files for git grep once the content index is ready", () =>
+  Effect.gen(function* () {
+    let filesSized = 0;
+    const { search, gitGreps } = yield* makeSlowlySizedIndex(
+      () => {
+        filesSized += 1;
+      },
+      async () => scanProgress(filesSized > 0),
+    );
+    yield* Effect.all([search(false), search(true)], { concurrency: "unbounded" });
+    expect(gitGreps(), "git greps started after the content index was ready").toBe(0);
+    expect(filesSized).toBeLessThan(5);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.live("content searches match whether or not the index becomes ready while files are sized", () =>
+  Effect.gen(function* () {
+    let sizing = false;
+    let whileSizing: () => ReturnType<FileFinder["getScanProgressAsync"]> = () =>
+      new Promise(() => undefined);
+    const { search, gitGreps } = yield* makeSlowlySizedIndex(
+      () => {
+        sizing = true;
+      },
+      () => (sizing ? whileSizing() : Promise.resolve(scanProgress(false))),
+    );
+    const searchBoth = Effect.gen(function* () {
+      const results = [];
+      for (const wholeWord of [false, true]) {
+        sizing = false;
+        results.push(yield* search(wholeWord));
+      }
+      return results;
+    });
+
+    // A progress read that hangs or fails leaves git to answer.
+    const blocked = yield* searchBoth;
+    expect(
+      blocked.map((result) => result.matches.map((match) => match.matchRanges.length)),
+    ).toEqual([
+      [2, 1, 2, 1, 2, 1, 2, 1],
+      [1, 1, 1, 1, 1, 1, 1, 1],
+    ]);
+    whileSizing = () => Promise.reject(new Error("progress failed"));
+    expect(yield* searchBoth).toEqual(blocked);
+    expect(gitGreps()).toBe(4);
+
+    whileSizing = () => Promise.resolve(scanProgress(true));
+    sizing = false;
+    expect(yield* Effect.all([search(false), search(true)], { concurrency: "unbounded" })).toEqual(
+      blocked,
+    );
+    expect(gitGreps()).toBe(4);
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 // fff reads HOME on Linux and macOS but the user profile on Windows, so a temp HOME cannot stand in there.
 it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
   "refuses to index a workspace rooted at the home directory",

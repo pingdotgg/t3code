@@ -76,6 +76,7 @@ const GIT_GREP_MAX_FILE_BYTES = 10 * 1024 * 1024;
 // Every oversized file is a pathspec on git's command line, which Windows caps at 32,767 characters.
 const GIT_GREP_MAX_EXCLUDE_CHARS = 16_000;
 const GIT_GREP_STAT_SLICE_MS = 4;
+const CONTENT_INDEX_PROBE_INTERVAL_MS = 16;
 // fff's lineContent cap; matches past it are reported without ranges.
 const CONTENT_LINE_MAX_LENGTH = 512;
 const SYMLINK_SCAN_CONCURRENCY = 16;
@@ -1822,10 +1823,30 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
+  // Never awaited: a progress read waits on fff's picker lock, which can be held for minutes.
+  let readinessProbeRunning = false;
+  let nextReadinessProbeAt = 0;
+  const probeContentIndexReady = Effect.fn("WorkspaceSearchIndex.probeContentIndexReady")(
+    function* () {
+      const now = performance.now();
+      if (readinessProbeRunning || now < nextReadinessProbeAt) return;
+      readinessProbeRunning = true;
+      nextReadinessProbeAt = now + CONTENT_INDEX_PROBE_INTERVAL_MS;
+      yield* isContentIndexReady().pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            readinessProbeRunning = false;
+          }),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+    },
+  );
+
   // The pathspecs that keep one git grep pass away from every file over the size cap. With
   // `--untracked`, git grep reads each file from disk, tracked or not, so the files `ls-files`
-  // names with `listArgs` are measured on disk. None when they cannot be listed or the pathspecs
-  // would not fit on a command line: git would read an unmeasured file whole.
+  // names with `listArgs` are measured on disk. None when git would read an unmeasured file whole
+  // (no listing, or too many pathspecs for a command line) or the content index is ready instead.
   const listOversizedGitGrepExcludes = Effect.fn(
     "WorkspaceSearchIndex.listOversizedGitGrepExcludes",
   )(function* (listArgs: ReadonlyArray<string>) {
@@ -1865,7 +1886,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     let sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
     for (const relativePath of relativePaths) {
       if (performance.now() > sliceEnd) {
+        yield* probeContentIndexReady();
         yield* Effect.yieldNow;
+        if (!contentIndexPending) return Option.none<ReadonlyArray<string>>();
         sliceEnd = performance.now() + GIT_GREP_STAT_SLICE_MS;
       }
       if (!isOversizedForGitGrep(path.join(cwd, relativePath))) continue;
@@ -1997,7 +2020,8 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
   };
 
   // fff's grep before its content index is ready opens every file itself, as slowly as the build.
-  // None when git cannot search this folder (not a repository, git missing, no PCRE for a regex).
+  // None when git cannot search this folder (not a repository, git missing, no PCRE for a regex)
+  // or the index became ready before the grep started.
   const searchContentsWithGit = Effect.fn("WorkspaceSearchIndex.searchContentsWithGit")(function* (
     input: Omit<ProjectSearchContentsInput, "cwd">,
     prefilterWholeWord: boolean,
@@ -2008,7 +2032,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     if (words.length > 1 && words.some(isGrepFilterWord)) return Option.none();
     // Sized once per search: the regex runs below read the same files.
     const passes = yield* sharedGitGrepPasses;
-    if (Option.isNone(passes)) return Option.none();
+    if (Option.isNone(passes) || !contentIndexPending) return Option.none();
     // Git's -i follows the host locale. Use the ready index's explicit folds for accented literals.
     const foldedLiteral =
       !input.useRegex && !input.caseSensitive && foldsCase(input.query)
@@ -2732,10 +2756,13 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     // Path reads subscribe through the symlink scan; content reads never reach it.
     yield* ensureWatching();
     yield* reloadIgnoredPaths(true);
-    const indexReady = yield* isContentIndexReady();
+    let indexReady = yield* isContentIndexReady();
     if (!indexReady) {
       const gitResult = yield* searchContentsWithGit(searchInput, prefilterWholeWord);
       if (Option.isSome(gitResult)) return gitResult.value;
+      indexReady = !contentIndexPending;
+    }
+    if (!indexReady) {
       yield* waitForIndexReady(
         cwd,
         finder,
