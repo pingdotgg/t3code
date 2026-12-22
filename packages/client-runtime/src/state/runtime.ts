@@ -49,6 +49,7 @@ import {
   RpcPermissionGuard,
   subscribe,
 } from "../rpc/client.ts";
+import { hedgeIdempotentRequest } from "../rpc/http.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type * as RpcSession from "../rpc/session.ts";
 
@@ -634,19 +635,19 @@ const refreshOnSignalWhileRead =
  */
 const refreshEveryUntilFinal =
   (get: Atom.AtomContext, intervalMs: number, isFinal: () => boolean) =>
-  <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const restart = Effect.sync(() => {
-      clearTimeout(timer);
-      // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
-      timer = setTimeout(() => {
-        if (!isFinal()) get.refreshSelf();
-      }, intervalMs);
-      get.addFinalizer(() => clearTimeout(timer));
-    });
-    // Started with the run too, so a request that never answers is sent again.
-    return restart.pipe(Effect.andThen(run), Effect.ensuring(restart));
-  };
+  <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    // A request that never answers is sent once more, and one slower than the interval gets through.
+    hedgeIdempotentRequest(run, intervalMs).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
+          const timer = setTimeout(() => {
+            if (!isFinal()) get.refreshSelf();
+          }, intervalMs);
+          get.addFinalizer(() => clearTimeout(timer));
+        }),
+      ),
+    );
 
 const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;

@@ -2413,6 +2413,19 @@ describe("environment query lifecycle", () => {
       registry.set(trigger, 4);
       vi.advanceTimersByTime(5_000);
       expect(executions).toBe(9);
+
+      // A request slower than the interval is sent once more, and its own answer still lands.
+      const slow = Latch.makeUnsafe();
+      answer = slow.await;
+      const slowRemount = registry.mount(shown);
+      yield* Effect.addFinalizer(() => Effect.sync(slowRemount));
+      for (let second = 0; second < 5; second++) {
+        vi.advanceTimersByTime(1_000);
+        yield* Effect.yieldNow;
+      }
+      expect(executions).toBe(11);
+      slow.openUnsafe();
+      expect(yield* read).toBe(10);
     }),
   );
 
