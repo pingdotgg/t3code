@@ -1,11 +1,14 @@
+import { useDndContext } from "@dnd-kit/core";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { useGT } from "gt-react";
 import { ArrowUpLeftIcon } from "lucide-react";
-import type { ComponentProps, RefObject } from "react";
+import { type ComponentProps, type RefObject, useRef, useState } from "react";
 import { createStore, useStore } from "zustand";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { textDirection } from "../../textDirection";
 import { SidebarMenuButton } from "../ui/sidebar";
@@ -94,13 +97,17 @@ export function SidebarRecentSearches(props: {
   );
 }
 
+const threadKeyOf = (thread: EnvironmentThreadShell) =>
+  scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+
 const EMPTY_PROVIDER_ENTRIES: RowProps["providerEntryByInstanceId"] = new Map();
 
+/** The thread search results, mounting only the rows near the sidebar's viewport. */
 export function SidebarThreadSearchResults({
   listRef,
   ...props
 }: {
-  listRef: RefObject<HTMLUListElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
   results: ReadonlyArray<EnvironmentThreadShell>;
   resultKeys: ReadonlyArray<string>;
   highlight: SearchHighlight;
@@ -126,54 +133,82 @@ export function SidebarThreadSearchResults({
   const highlight = useStore(props.highlight);
   const activeIndex = activeSearchResultIndex(props.resultKeys, highlight.key, false);
   const scrollIntoView = highlight.scrollIntoView || highlight.key === props.lostHighlightKey;
+  const [viewport, setViewport] = useState<HTMLElement | null>(null);
+  const legendListRef = useRef<LegendListRef | null>(null);
+  // The list corrects its scroll as it measures rows. A native one stops at the estimated place.
+  const scrollActiveIntoView = useStableCallback((node: HTMLElement | null) => {
+    if (node)
+      void legendListRef.current?.scrollIndexIntoView({ index: activeIndex, animated: false });
+  });
+  const draggedId = useDndContext().active?.id;
+  const matchOf = (thread: EnvironmentThreadShell) =>
+    props.matchByKey.get(
+      threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+    ) ?? null;
+  const renderResult = (thread: EnvironmentThreadShell, index: number) => {
+    const threadKey = threadKeyOf(thread);
+    const projectKey = `${thread.environmentId}:${thread.projectId}`;
+    const isHighlighted = activeIndex === index;
+    return (
+      <SidebarSearchResultRow
+        isSettled={props.settledThreadKeys.has(threadKey)}
+        thread={thread}
+        project={props.projectByKey.get(projectKey) ?? null}
+        projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
+        projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
+        environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
+        environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
+        providerEntryByInstanceId={
+          props.providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+        }
+        isHighlighted={isHighlighted}
+        isKeyboardHighlighted={isHighlighted && highlight.isKeyboard}
+        scrollIntoView={isHighlighted && scrollIntoView}
+        onScrollIntoView={scrollActiveIntoView}
+        isRouteActive={props.routeThreadKey === threadKey}
+        resultId={searchResultElementId(index)}
+        resultIndex={index}
+        resultCount={props.results.length}
+        searchMatch={matchOf(thread)}
+        searchQuery={props.searchQuery}
+        searchMatchQuery={props.searchMatchQuery}
+        onHighlight={props.onHighlight}
+        onSelect={props.onSelect}
+        onContextMenu={props.onContextMenu}
+        onFileDropThreads={props.onFileDropThreads}
+      />
+    );
+  };
   return (
-    <ul
-      ref={listRef}
+    <div
+      ref={(node) => {
+        listRef.current = node;
+        if (node) setViewport(node.closest<HTMLElement>('[data-slot="scroll-area-viewport"]'));
+      }}
       id="sidebar-thread-search-results"
       role="listbox"
       aria-label={gt`Thread search results`}
-      className="flex flex-col gap-px"
     >
-      {props.results.map((thread, index) => {
-        const threadKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
-        const projectKey = `${thread.environmentId}:${thread.projectId}`;
-        const isHighlighted = activeIndex === index;
-        return (
-          <SidebarSearchResultRow
-            key={threadKey}
-            isSettled={props.settledThreadKeys.has(threadKey)}
-            thread={thread}
-            project={props.projectByKey.get(projectKey) ?? null}
-            projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
-            projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
-            environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
-            environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
-            providerEntryByInstanceId={
-              props.providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
-            }
-            isHighlighted={isHighlighted}
-            isKeyboardHighlighted={isHighlighted && highlight.isKeyboard}
-            scrollIntoView={isHighlighted && scrollIntoView}
-            isRouteActive={props.routeThreadKey === threadKey}
-            resultId={searchResultElementId(index)}
-            resultIndex={index}
-            searchMatch={
-              props.matchByKey.get(
-                threadSearchMatchKey({
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                }),
-              ) ?? null
-            }
-            searchQuery={props.searchQuery}
-            searchMatchQuery={props.searchMatchQuery}
-            onHighlight={props.onHighlight}
-            onSelect={props.onSelect}
-            onContextMenu={props.onContextMenu}
-            onFileDropThreads={props.onFileDropThreads}
-          />
-        );
-      })}
-    </ul>
+      <LegendList<EnvironmentThreadShell>
+        ref={legendListRef}
+        scrollElement={viewport}
+        data={props.results}
+        keyExtractor={threadKeyOf}
+        // Rows with a message excerpt are taller, so their measured heights average separately.
+        getItemType={(thread) => (matchOf(thread) ? "excerpt" : "title")}
+        renderItem={({ item, index }) => renderResult(item, index)}
+        // Mounted rows render again when this changes, and it closes over all they read.
+        extraData={renderResult}
+        // The search box points at the active option, and a drag needs its row, so both stay
+        // mounted while scrolled away.
+        alwaysRender={{
+          keys: [props.resultKeys[activeIndex], draggedId].filter((key) => typeof key === "string"),
+        }}
+        estimatedItemSize={36}
+        drawDistance={160}
+        recycleItems={false}
+        contentContainerStyle={{ gap: 1 }}
+      />
+    </div>
   );
 }
