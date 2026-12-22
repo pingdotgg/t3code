@@ -869,6 +869,130 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "routes mise-managed PATH agy updates through mise upgrade and keeps pinned mise installs manual-only",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-mise-home-" });
+        const miseBinDir = path.join(fakeHome, "mise-bin");
+        const misePath = path.join(miseBinDir, "mise");
+        const toolDir = path.join(
+          fakeHome,
+          ".local",
+          "share",
+          "mise",
+          "installs",
+          "antigravity-cli",
+        );
+        const installDir = path.join(toolDir, "1.5.11");
+        const realBinary = path.join(installDir, "antigravity");
+        const latestDir = path.join(toolDir, "latest");
+        const latestAgy = path.join(latestDir, "agy");
+        const shimDir = path.join(fakeHome, ".local", "share", "mise", "shims");
+        const shimAgy = path.join(shimDir, "agy");
+        yield* fs.makeDirectory(miseBinDir, { recursive: true });
+        yield* fs.makeDirectory(installDir, { recursive: true });
+        yield* fs.makeDirectory(shimDir, { recursive: true });
+        yield* fs.writeFileString(realBinary, "\x7fELF-mise-agy", { mode: 0o755 });
+        yield* fs.symlink("antigravity", path.join(installDir, "agy"));
+        yield* fs.symlink(installDir, latestDir);
+        yield* fs.symlink(misePath, shimAgy);
+
+        const requestedVersionFile = path.join(fakeHome, "requested-version.txt");
+        yield* fs.writeFileString(requestedVersionFile, "latest");
+        yield* fs.writeFileString(
+          misePath,
+          [
+            "#!/bin/sh",
+            'case "$1" in',
+            "  which)",
+            '    if [ "$2" = "agy" ] || [ "$2" = "antigravity" ]; then',
+            `      printf '%s\\n' ${shellQuote(latestAgy)}`,
+            "      exit 0",
+            "    fi",
+            "    exit 1",
+            "    ;;",
+            "  ls)",
+            `    req=$(cat ${shellQuote(requestedVersionFile)})`,
+            '    if [ "$4" = "antigravity-cli" ]; then',
+            `      printf '[{"install_path":"%s","requested_version":"%s","active":true}]\\n' ${shellQuote(installDir)} "$req"`,
+            "    else",
+            `      printf '{"antigravity-cli":[{"install_path":"%s","requested_version":"%s","active":true}]}\\n' ${shellQuote(installDir)} "$req"`,
+            "    fi",
+            "    exit 0",
+            "    ;;",
+            "  latest)",
+            '    if [ "$2" = "antigravity-cli" ]; then',
+            "      printf '1.5.18\\n'",
+            "      exit 0",
+            "    fi",
+            "    exit 1",
+            "    ;;",
+            "esac",
+            "exit 1",
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+        const realMisePath = yield* fs.realPath(misePath);
+
+        const h = yield* makeHarness({
+          environment: [
+            { name: "HOME", value: fakeHome },
+            { name: "PATH", value: `${miseBinDir}:/usr/bin:/bin` },
+          ],
+          installState: {
+            ...noManagedRuntime,
+            version: "1.5.18",
+          },
+        });
+
+        for (const executablePath of [latestAgy, shimAgy]) {
+          h.controls.selected = {
+            executablePath,
+            source: "path",
+            version: "1.5.11",
+            managedVersionDirectory: null,
+          };
+          yield* h.instance.snapshot.refresh;
+          const snapshot = yield* h.instance.snapshot.getSnapshot;
+          expect(snapshot.versionAdvisory).toMatchObject({
+            status: "behind_latest",
+            currentVersion: "1.5.11",
+            latestVersion: "1.5.18",
+            canUpdate: true,
+            updateCommand: "mise upgrade antigravity-cli",
+          });
+          const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+          expect(maintenance.update).toMatchObject({
+            executable: realMisePath,
+            args: ["upgrade", "antigravity-cli"],
+            command: "mise upgrade antigravity-cli",
+            lockKey: "mise",
+          });
+          expect(yield* maintenance.lookupLatestVersion ?? Effect.succeed(null)).toBe("1.5.18");
+        }
+
+        // A pinned mise install stays manual-only and must not fall through to `agy update`.
+        yield* fs.writeFileString(requestedVersionFile, "1.5.11");
+        h.controls.selected = {
+          executablePath: latestAgy,
+          source: "path",
+          version: "1.5.11",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          canUpdate: false,
+          updateCommand: null,
+        });
+        expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "a disabled instance does not pair the remembered PATH version with the managed runtime's update (#59214)",
     () =>
       Effect.gen(function* () {

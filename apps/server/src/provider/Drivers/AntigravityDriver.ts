@@ -16,6 +16,7 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   normalizeCommandPath,
+  resolveMiseProviderMaintenance,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
@@ -134,6 +135,11 @@ const manualAntigravityMaintenance = makeManualOnlyProviderMaintenanceCapabiliti
   packageName: null,
 });
 
+const ANTIGRAVITY_MISE_TOOL = {
+  tool: "antigravity-cli",
+  commands: ["agy", "antigravity"],
+} as const;
+
 // The runner extends the host env, so the key must be present as undefined to be removed.
 function antigravityPathUpdateEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const next: NodeJS.ProcessEnv = { ...env, AGY_CLI_DISABLE_AUTO_UPDATE: undefined };
@@ -200,8 +206,9 @@ function isAntigravityOfficialStandalonePath(input: {
   ].some((candidate) => input.realCommandPath === candidate);
 }
 
-// Prove standalone ownership before offering `agy update`; leave package-managed, wrapped,
-// read-only, or non-standard PATH installs manual-only.
+// Route mise-managed PATH installs through `mise upgrade` and prove standalone ownership
+// before offering `agy update`; leave other package-managed, wrapped, read-only, or
+// non-standard PATH installs manual-only.
 const resolveAntigravityPathMaintenance = Effect.fn(
   "AntigravityDriver.resolveAntigravityPathMaintenance",
 )(function* (input: {
@@ -213,6 +220,7 @@ const resolveAntigravityPathMaintenance = Effect.fn(
   readonly userHome: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly path: Path.Path;
+  readonly spawner: ChildProcessSpawner.ChildProcessSpawner["Service"];
 }): Effect.fn.Return<ProviderMaintenanceCapabilities> {
   const manual = (installPath?: string) =>
     makeManualOnlyProviderMaintenanceCapabilities({
@@ -225,6 +233,24 @@ const resolveAntigravityPathMaintenance = Effect.fn(
     .pipe(Effect.orElseSucceed(() => null));
   if (realCommandPath === null) {
     return manual(input.executablePath);
+  }
+  const miseMaintenance = yield* resolveMiseProviderMaintenance(
+    { provider: DRIVER, packageName: null },
+    ANTIGRAVITY_MISE_TOOL,
+    {
+      binaryPath: input.executablePath,
+      resolvedCommandPath: input.executablePath,
+      realCommandPath,
+      env: input.env,
+      platform: input.platform,
+    },
+  ).pipe(
+    Effect.provideService(FileSystem.FileSystem, input.fileSystem),
+    Effect.provideService(Path.Path, input.path),
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, input.spawner),
+  );
+  if (miseMaintenance !== null) {
+    return miseMaintenance;
   }
   const commandPaths = [input.executablePath, realCommandPath];
   if (
@@ -312,8 +338,9 @@ function antigravityManagedMaintenanceCapabilities(
   };
 }
 
-// Route advisories by whichever runtime T3 resolves: standalone PATH `agy` updates via
-// `agy update`, other PATH installs stay manual-only, and managed installs use the installer.
+// Route advisories by whichever runtime T3 resolves: mise PATH installs update via
+// `mise upgrade`, standalone PATH `agy` updates via `agy update`, other PATH installs
+// stay manual-only, and managed installs use the installer.
 function withVersionAdvisory(input: {
   readonly snapshot: ServerProvider;
   readonly state: ProviderInstallState | undefined;
@@ -562,6 +589,7 @@ export const AntigravityDriver: ProviderDriver<
             userHome,
             fileSystem,
             path,
+            spawner,
           });
         }
         if (resolved.value.source === "managed") {
@@ -1037,6 +1065,7 @@ export const AntigravityDriver: ProviderDriver<
               userHome,
               fileSystem,
               path,
+              spawner,
             })
           : undefined;
       if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
