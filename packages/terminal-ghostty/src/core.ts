@@ -793,6 +793,7 @@ export class GhosttyTerminalCore {
         ),
       ),
     );
+    // With Caps Lock on, Ghostty can report Ctrl+Shift+I and Ctrl+Shift+M without the Shift modifier.
     const legacy = LEGACY_CTRL_CSI_U.get(encoded);
     if (
       legacy !== undefined &&

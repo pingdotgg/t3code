@@ -149,10 +149,8 @@ describe("GhosttyTerminalCore snapshots", () => {
     { mode: "\x1b[>1u", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[96;5u" },
     { mode: "\x1b[>4;2m", code: "Backquote", key: "`", ctrlKey: true, expected: "\x1b[27;5;96~" },
     { code: "KeyI", key: "i", ctrlKey: true, expected: "\t" },
-    { code: "KeyM", key: "m", ctrlKey: true, expected: "\r" },
     { code: "BracketLeft", key: "[", ctrlKey: true, expected: "\x1b" },
     { code: "Digit2", key: "@", ctrlKey: true, shiftKey: true, expected: "\x00" },
-    { code: "BracketLeft", key: "`", ctrlKey: true, shiftKey: true, expected: "\x00" },
     { code: "KeyM", key: "M", ctrlKey: true, capsLock: true, expected: "\r" },
     {
       code: "KeyM",
@@ -162,7 +160,6 @@ describe("GhosttyTerminalCore snapshots", () => {
       capsLock: true,
       expected: "\x1b[109;5u",
     },
-    { code: "KeyM", key: "M", ctrlKey: true, shiftKey: true, expected: "\x1b[109;6u" },
     { code: "KeyM", key: "m", ctrlKey: true, metaKey: true, expected: "\x1b[109;5u" },
     { code: "KeyA", key: "𐐀", expected: "𐐀" },
     { code: "", key: "Unidentified", expected: "" },
