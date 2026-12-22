@@ -36,6 +36,19 @@ const attr = (node: AdfNode, key: string): string | null => {
 const escape = (text: string) =>
   text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 
+/** An address markdown links by itself, where a backslash would become part of the address. */
+const BARE_URL = /(?<![a-z])(?:https?:\/\/|www\.)[^\s<]*[^\s<*~]/giu;
+
+function escapeText(text: string): string {
+  let escaped = "";
+  let end = 0;
+  for (const url of text.matchAll(BARE_URL)) {
+    escaped += escape(text.slice(end, url.index)) + url[0];
+    end = url.index + url[0].length;
+  }
+  return escaped + escape(text.slice(end));
+}
+
 /** Line openers that would make a paragraph a heading, quote, list or setext underline. */
 const escapeLineStarts = (text: string) =>
   text.replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2").replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2");
@@ -72,7 +85,7 @@ function inline(node: AdfNode): string {
       // A delimiter beside whitespace does not close, so edge spaces stay outside the marks.
       const [, before = "", core = "", after = ""] = /^(\s*)(.*?)(\s*)$/su.exec(raw) ?? [];
       if (core.length === 0) return raw;
-      let text = escape(core);
+      let text = marks.some((mark) => mark.type === "link") ? escape(core) : escapeText(core);
       for (const mark of marks) {
         if (mark.type === "strong") text = `**${text}**`;
         else if (mark.type === "em") text = `*${text}*`;
