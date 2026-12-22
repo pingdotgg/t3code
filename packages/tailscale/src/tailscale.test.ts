@@ -379,6 +379,33 @@ describe("tailscale", () => {
     });
   });
 
+  it.effect("names the macOS app CLI when it spawns and then exits nonzero", () => {
+    const layer = layerSpawner(
+      ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+        if (command.command === "tailscale") {
+          return Effect.fail(
+            PlatformError.systemError({
+              _tag: "NotFound",
+              module: "ChildProcess",
+              method: "spawn",
+              pathOrDescriptor: "tailscale",
+            }),
+          );
+        }
+        return Effect.succeed(mockHandle({ code: 1, stderr: "not logged in" }));
+      }),
+      "darwin",
+    );
+
+    return Effect.gen(function* () {
+      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
+      assert.instanceOf(error, TailscaleCommandExitError);
+      assert.strictEqual(error.executable, "/Applications/Tailscale.app/Contents/MacOS/Tailscale");
+      assert.strictEqual(error.exitCode, 1);
+    });
+  });
+
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
       code: 7,
