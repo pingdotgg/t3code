@@ -18,6 +18,9 @@ export function AccessRow(props: {
   readonly description: string;
   readonly status: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly onOpenChange?: (open: boolean) => void;
+  /** Takes the place of `revoke` once there is nothing left to revoke. */
+  readonly ended?: string;
   readonly revoke?: {
     readonly busy: boolean;
     readonly disabled: boolean;
@@ -28,7 +31,9 @@ export function AccessRow(props: {
   const messages = useMessages();
   const [open, setOpen] = useState(false);
   let action: ReactNode = null;
-  if (props.revoke) {
+  if (props.ended !== undefined) {
+    action = <ListRowLayout icon="info.circle" label={props.ended} disabled />;
+  } else if (props.revoke) {
     action = (
       <ListActionRow
         icon="xmark.circle"
@@ -48,7 +53,10 @@ export function AccessRow(props: {
           .filter(Boolean)
           .join(", ")}
         accessibilityState={{ expanded: open }}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => {
+          setOpen(!open);
+          props.onOpenChange?.(!open);
+        }}
         className="bg-grouped-card"
       >
         <ListRowLayout

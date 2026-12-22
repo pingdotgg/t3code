@@ -10,13 +10,15 @@ import {
   clientSessionDeviceType,
   clientSessionName,
   clientSessionStatus,
+  listedPairingLinks,
+  pairingLinkStateLabel,
   resolveAccessEnvironmentId,
   revokeClientConsequence,
   revokedOtherClientsMessage,
   revokeOtherClientsConsequence,
+  togglePairingLinkExpanded,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -51,7 +53,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert } from "../../ui/uikit.ts";
+import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
 import { useEnvironmentAccess } from "./environmentAccess.ts";
 
@@ -131,7 +133,6 @@ function EnvironmentAccess({
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const access = useEnvironmentAccess(environmentId);
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   if (access.presentation === null) {
@@ -141,26 +142,31 @@ function EnvironmentAccess({
   const { lists } = access;
   const revoke = async <A,>(
     id: string,
-    confirmation: { readonly title: string; readonly message: string; readonly confirm: string },
+    copy: {
+      readonly title: string;
+      readonly message: string;
+      readonly confirm: string;
+      readonly failed: string;
+    },
     run: () => Promise<AtomCommandResult<A, unknown>>,
     onDone?: (value: A) => void,
   ) => {
     if (revoking !== null) return;
     const confirmed = await confirmAlert({
-      title: confirmation.title,
-      message: confirmation.message,
-      confirmTitle: confirmation.confirm,
+      title: copy.title,
+      message: copy.message,
+      confirmTitle: copy.confirm,
       destructive: true,
     });
     if (!confirmed || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
     setRevoking(id);
-    setError(null);
     setNotice(null);
     const result = await run();
     setRevoking(null);
     if (result._tag === "Success") onDone?.(result.value);
     else if (!isAtomCommandInterrupted(result)) {
-      setError(
+      alert(
+        copy.failed,
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
           mNow(msg("The action could not be completed. Try again.")),
       );
@@ -173,6 +179,7 @@ function EnvironmentAccess({
         title: m(msg`Revoke ${{ name: link.label ?? m(msg("Pairing link")) }}?`),
         message: m(msg("Nobody can pair with this link anymore.")),
         confirm: m(msg("Revoke")),
+        failed: m(msg("Could not revoke pairing link")),
       },
       () =>
         runAtomCommand(
@@ -189,6 +196,7 @@ function EnvironmentAccess({
         title: m(msg`Revoke ${{ name: clientSessionName(clientSession) }}?`),
         message: revokeClientConsequence(clientSession, access.approvalRequired, m),
         confirm: m(msg("Revoke")),
+        failed: m(msg("Could not revoke client access")),
       },
       () =>
         runAtomCommand(
@@ -205,6 +213,7 @@ function EnvironmentAccess({
         title: m(msg("Revoke all other clients?")),
         message: revokeOtherClientsConsequence(lists, access.approvalRequired, m),
         confirm: m(msg("Revoke others")),
+        failed: m(msg("Could not revoke other clients")),
       },
       () =>
         runAtomCommand(
@@ -228,9 +237,7 @@ function EnvironmentAccess({
         <Note>{access.unavailable}</Note>
       ) : (
         <>
-          {error === null && access.error === null ? null : (
-            <Note tone="danger">{error ?? access.error ?? ""}</Note>
-          )}
+          {access.error === null ? null : <Note tone="danger">{access.error}</Note>}
           {notice === null ? null : <Note>{notice}</Note>}
           <GroupedSection
             title={m(msg("Pairing links"))}
@@ -331,31 +338,39 @@ function PairingLinkRows(props: {
 }) {
   const m = useMessages();
   const focused = useIsFocused();
-  const clockMs = useSecondClock(focused && props.links.length > 0);
+  const [expanded, setExpanded] = useState<ReadonlyMap<string, AccessPairingLink>>(() => new Map());
+  const clockMs = useSecondClock(focused && (props.links.length > 0 || expanded.size > 0));
   const nowMs = toServerClock(props.environmentId, clockMs);
-  const links = props.links.filter((link) => Date.parse(link.expiresAt) > nowMs);
+  const links = listedPairingLinks(props.links, expanded, nowMs);
   if (links.length === 0) return <TextBlock lines={[m(msg("No pairing links."))]} />;
   return (
     <>
-      {links.map((link) => (
-        <AccessRow
-          key={link.id}
-          icon="link"
-          title={link.label ?? m(msg("Pairing link"))}
-          subtitle={[
-            // The clock reads 0 while the page is covered; nothing shows the countdown then.
-            clockMs === 0 ? null : formatExpiresInLabel(link.expiresAt, nowMs, m),
-            accessScopeCountLabel(link.scopes, m),
-          ]
-            .filter((part) => part !== null)
-            .join(" · ")}
-          status={m(msg`Link created at ${{ time: formatTimestamp(link.createdAt) }}`)}
-          scopes={link.scopes}
-          revoking={props.revoking === link.id}
-          disabled={props.revoking !== null}
-          onRevoke={props.canRevoke ? () => props.onRevoke(link) : undefined}
-        />
-      ))}
+      {links.map(({ link, ended }) => {
+        const state = pairingLinkStateLabel({ link, ended }, nowMs, m);
+        return (
+          <AccessRow
+            key={link.id}
+            icon="link"
+            title={link.label ?? m(msg("Pairing link"))}
+            subtitle={[
+              // The clock reads 0 while the page is covered; nothing shows the countdown then.
+              clockMs === 0 ? null : state,
+              accessScopeCountLabel(link.scopes, m),
+            ]
+              .filter((part) => part !== null)
+              .join(" · ")}
+            status={m(msg`Link created at ${{ time: formatTimestamp(link.createdAt) }}`)}
+            scopes={link.scopes}
+            revoking={props.revoking === link.id}
+            disabled={props.revoking !== null}
+            onOpenChange={(open) =>
+              setExpanded((current) => togglePairingLinkExpanded(current, link, open))
+            }
+            ended={ended !== null && props.canRevoke ? state : undefined}
+            onRevoke={props.canRevoke ? () => props.onRevoke(link) : undefined}
+          />
+        );
+      })}
     </>
   );
 }
@@ -370,6 +385,9 @@ function AccessRow(props: {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly revoking: boolean;
   readonly disabled: boolean;
+  readonly onOpenChange?: (open: boolean) => void;
+  /** Takes the place of the revoke row once there is nothing left to revoke. */
+  readonly ended?: string | undefined;
   readonly onRevoke: (() => void) | undefined;
 }) {
   const m = useMessages();
@@ -382,7 +400,10 @@ function AccessRow(props: {
         subtitle={props.subtitle}
         {...(props.badge === undefined ? {} : { detail: props.badge })}
         accessory={<DisclosureIcon open={open} />}
-        onPress={() => setOpen((value) => !value)}
+        onPress={() => {
+          setOpen(!open);
+          props.onOpenChange?.(!open);
+        }}
       />
       {open ? (
         <>
@@ -394,7 +415,9 @@ function AccessRow(props: {
               return title === undefined ? scope : m(title);
             })}
           />
-          {props.onRevoke === undefined ? null : (
+          {props.ended !== undefined ? (
+            <GroupedRow icon="info.circle" title={props.ended} disabled />
+          ) : props.onRevoke === undefined ? null : (
             <RevokeRow
               title={props.revoking ? m(msg("Revoking…")) : m(msg("Revoke"))}
               disabled={props.disabled}

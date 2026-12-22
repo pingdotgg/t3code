@@ -43,6 +43,7 @@ import {
   routeHttpBaseUrl,
   T3_CONNECT_NAME,
 } from "./connection/routes.ts";
+import { formatExpiresInLabel } from "./relativeTime.ts";
 
 // Sessions T3 Connect minted for a device signed in to the linked account.
 const CLOUD_CONNECT_SESSION_SUBJECT = "cloud-connect";
@@ -132,6 +133,53 @@ export function environmentAccessLists(snapshot: AuthAccessSnapshot): Environmen
     clientSessions: sortClientSessions(snapshot.clientSessions.map(toAccessClientSession)),
     connectDevices: snapshot.connectDevices ?? null,
   };
+}
+
+export interface ListedPairingLink {
+  readonly link: AccessPairingLink;
+  /** "gone": the server dropped it before it expired, so it was used or revoked. */
+  readonly ended: "expired" | "gone" | null;
+}
+
+/**
+ * The links to list: those that still work, and those in `expanded` even once they ended, so
+ * nothing below an open row moves under the user's finger.
+ */
+export function listedPairingLinks(
+  links: ReadonlyArray<AccessPairingLink>,
+  expanded: ReadonlyMap<string, AccessPairingLink>,
+  nowMs: number,
+): ReadonlyArray<ListedPairingLink> {
+  const current = new Set(links.map((link) => link.id));
+  const gone = [...expanded.values()].filter((link) => !current.has(link.id));
+  return sortPairingLinks([...links, ...gone]).flatMap((link): ReadonlyArray<ListedPairingLink> => {
+    if (Date.parse(link.expiresAt) <= nowMs) {
+      return expanded.has(link.id) ? [{ link, ended: "expired" }] : [];
+    }
+    return [{ link, ended: current.has(link.id) ? null : "gone" }];
+  });
+}
+
+export function pairingLinkStateLabel(
+  { link, ended }: ListedPairingLink,
+  nowMs: number,
+  resolve: M = mSource,
+): string {
+  return ended === "gone"
+    ? resolve(msg("Used or revoked"))
+    : formatExpiresInLabel(link.expiresAt, nowMs, resolve);
+}
+
+/** `expanded` after the user opened or closed `link`'s row. */
+export function togglePairingLinkExpanded(
+  expanded: ReadonlyMap<string, AccessPairingLink>,
+  link: AccessPairingLink,
+  open: boolean,
+): ReadonlyMap<string, AccessPairingLink> {
+  const next = new Map(expanded);
+  if (open) next.set(link.id, link);
+  else next.delete(link.id);
+  return next;
 }
 
 export function summarizeAuthorizedClients(

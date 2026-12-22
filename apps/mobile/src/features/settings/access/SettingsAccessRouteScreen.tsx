@@ -11,13 +11,15 @@ import {
   clientSessionDeviceType,
   clientSessionName,
   clientSessionStatus,
+  listedPairingLinks,
+  pairingLinkStateLabel,
   resolveAccessEnvironmentId,
   revokeClientConsequence,
   revokedOtherClientsMessage,
   revokeOtherClientsConsequence,
+  togglePairingLinkExpanded,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { formatExpiresInLabel } from "@t3tools/client-runtime/relative-time";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -139,7 +141,6 @@ function EnvironmentAccess({
     reportFailure: false,
   });
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   if (access.presentation === null) {
@@ -153,18 +154,19 @@ function EnvironmentAccess({
   const { lists } = access;
   const revoke = async <A,>(
     id: string,
+    failureTitle: string,
     run: () => Promise<AtomCommandResult<A, unknown>>,
     onDone?: (value: A) => void,
   ) => {
     if (revoking !== null || !readEnvironmentScope(environmentId, AuthAccessWriteScope)) return;
     setRevoking(id);
-    setError(null);
     setNotice(null);
     const result = await run();
     setRevoking(null);
     if (result._tag === "Success") onDone?.(result.value);
     else if (!isAtomCommandInterrupted(result)) {
-      setError(
+      Dialog.alert(
+        failureTitle,
         errorDisplayMessage(squashAtomCommandFailure(result), messages) ??
           gt`The action could not be completed. Try again.`,
       );
@@ -177,7 +179,9 @@ function EnvironmentAccess({
       confirmText: gt`Revoke`,
       destructive: true,
       onConfirm: () =>
-        void revoke(link.id, () => revokePairingLink({ environmentId, input: { id: link.id } })),
+        void revoke(link.id, gt`Could not revoke pairing link`, () =>
+          revokePairingLink({ environmentId, input: { id: link.id } }),
+        ),
     });
   const confirmRevokeClient = (session: AccessClientSession) =>
     void Dialog.confirm({
@@ -186,7 +190,7 @@ function EnvironmentAccess({
       confirmText: gt`Revoke`,
       destructive: true,
       onConfirm: () =>
-        void revoke(session.sessionId, () =>
+        void revoke(session.sessionId, gt`Could not revoke client access`, () =>
           revokeClient({ environmentId, input: { sessionId: session.sessionId } }),
         ),
     });
@@ -199,6 +203,7 @@ function EnvironmentAccess({
       onConfirm: () =>
         void revoke(
           "others",
+          gt`Could not revoke other clients`,
           () => revokeOtherClients({ environmentId, input: null }),
           (count) => setNotice(revokedOtherClientsMessage(count, messages)),
         ),
@@ -215,13 +220,13 @@ function EnvironmentAccess({
         <Text className="px-2 text-sm text-foreground-muted">{access.unavailable}</Text>
       ) : (
         <>
-          {error !== null || access.error !== null ? (
+          {access.error !== null ? (
             <Text
               selectable
               accessibilityLiveRegion="polite"
               className="px-2 text-sm text-danger-foreground"
             >
-              {error ?? access.error}
+              {access.error}
             </Text>
           ) : null}
           {notice !== null ? (
@@ -337,31 +342,39 @@ function PairingLinkRows(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(props.links.length > 0));
-  const links = props.links.filter((link) => Date.parse(link.expiresAt) > nowMs);
+  const [expanded, setExpanded] = useState<ReadonlyMap<string, AccessPairingLink>>(() => new Map());
+  const nowMs = toServerClock(
+    props.environmentId,
+    useVisibleSecondClock(props.links.length > 0 || expanded.size > 0),
+  );
+  const links = listedPairingLinks(props.links, expanded, nowMs);
   if (links.length === 0) return <SectionNote>{gt`No pairing links.`}</SectionNote>;
-  return links.map((link) => (
-    <AccessRow
-      key={link.id}
-      icon="link"
-      label={link.label ?? gt`Pairing link`}
-      description={[
-        formatExpiresInLabel(link.expiresAt, nowMs, messages),
-        accessScopeCountLabel(link.scopes, messages),
-      ].join(" · ")}
-      status={gt`Link created at ${{ time: formatTimestamp(link.createdAt) }}`}
-      scopes={link.scopes}
-      revoke={
-        props.canRevoke
-          ? {
-              busy: props.revoking === link.id,
-              disabled: props.revoking !== null,
-              onPress: () => props.onRevoke(link),
-            }
-          : undefined
-      }
-    />
-  ));
+  return links.map(({ link, ended }) => {
+    const state = pairingLinkStateLabel({ link, ended }, nowMs, messages);
+    return (
+      <AccessRow
+        key={link.id}
+        icon="link"
+        label={link.label ?? gt`Pairing link`}
+        description={[state, accessScopeCountLabel(link.scopes, messages)].join(" · ")}
+        status={gt`Link created at ${{ time: formatTimestamp(link.createdAt) }}`}
+        scopes={link.scopes}
+        onOpenChange={(open) =>
+          setExpanded((current) => togglePairingLinkExpanded(current, link, open))
+        }
+        ended={ended !== null && props.canRevoke ? state : undefined}
+        revoke={
+          props.canRevoke
+            ? {
+                busy: props.revoking === link.id,
+                disabled: props.revoking !== null,
+                onPress: () => props.onRevoke(link),
+              }
+            : undefined
+        }
+      />
+    );
+  });
 }
 
 function SectionNote(props: { readonly children: string }) {
