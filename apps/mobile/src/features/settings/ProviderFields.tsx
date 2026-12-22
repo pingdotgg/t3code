@@ -23,6 +23,7 @@ import {
 } from "@t3tools/client-runtime/provider-settings-form";
 import { isSecretReference, type ProviderInstanceConfig } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
+import { useState } from "react";
 import { View } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
@@ -206,6 +207,7 @@ function ArgumentsSection(props: {
 }) {
   const gt = useGT();
   const { rows } = props;
+  const [addedId, setAddedId] = useState<string | null>(null);
   const locked = props.locked || props.managedReason !== undefined;
   return (
     <SettingsSection
@@ -219,6 +221,7 @@ function ArgumentsSection(props: {
           accessibilityLabel={gt`Argument ${{ number: index + 1 }}`}
           value={row.value}
           keyboard="verbatim"
+          autoFocus={row.id === addedId}
           disabled={locked}
           remove={{
             label: gt`Remove argument ${{ number: index + 1 }}`,
@@ -233,7 +236,11 @@ function ArgumentsSection(props: {
         icon="plus"
         label={gt`Add argument`}
         disabled={locked}
-        onPress={() => props.onChange([...rows, newProviderArgument()])}
+        onPress={() => {
+          const added = newProviderArgument();
+          setAddedId(added.id);
+          props.onChange([...rows, added]);
+        }}
       />
     </SettingsSection>
   );

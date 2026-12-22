@@ -1,7 +1,7 @@
 import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { plainTypedText } from "@t3tools/client-runtime/typed-text";
-import { useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { type RefreshControl, Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -329,6 +329,8 @@ export function FieldRow(props: {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** Puts the cursor here as the row appears. */
+  readonly autoFocus?: boolean;
   /** Adds a remove button at the end of a row without a label, for one of a list of values. */
   readonly onRemove?: () => void;
   readonly onChange: (text: string) => void;
@@ -336,6 +338,10 @@ export function FieldRow(props: {
   const theme = useTheme();
   const m = useMessages();
   const focus = useRef<(() => void) | null>(null);
+  const autoFocus = props.autoFocus === true;
+  useLayoutEffect(() => {
+    if (autoFocus) focus.current?.();
+  }, [autoFocus]);
   const { label } = props;
   const multiline = props.multiline === true;
   const disabled = props.disabled === true;

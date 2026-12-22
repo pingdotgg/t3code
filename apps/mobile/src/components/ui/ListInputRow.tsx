@@ -23,6 +23,8 @@ type ListInputRowProps = {
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
   readonly multiline?: boolean;
+  /** Puts the cursor here as the row appears. Not for a value that can be secret. */
+  readonly autoFocus?: boolean;
   /** Adds a remove button at the end of the row, for one of a list of values. */
   readonly remove?: { readonly label: string; readonly onPress: () => void };
   readonly returnKeyType?: "next" | "done";
@@ -82,6 +84,7 @@ export function ListInputRow(props: ListInputRowProps) {
             value={props.value}
             onChangeText={change}
             placeholder={placeholder}
+            autoFocus={props.autoFocus}
             editable={!disabled}
             multiline={multiline}
             // The row grows with its text and the form scrolls.

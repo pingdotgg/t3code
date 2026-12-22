@@ -23,7 +23,7 @@ import {
 } from "@t3tools/client-runtime/provider-settings-form";
 import { isSecretReference, type ProviderInstanceConfig } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
@@ -181,40 +181,63 @@ export function providerConfigSections(
     );
   });
   if (!description.hasCommandArguments) return sections;
-  const rows = providerArgumentRows(draft, instance);
-  const managedReason = locks?.configKeys.has("commandArgs") ? locks.reason : undefined;
-  const argumentsLocked = locked || managedReason !== undefined;
   return [
     ...sections,
-    <GroupedSection
+    <ArgumentsSection
       key="arguments"
+      rows={providerArgumentRows(draft, instance)}
+      revision={draft.revision}
+      managedReason={locks?.configKeys.has("commandArgs") ? locks.reason : undefined}
+      locked={locked}
+      onChange={props.onChangeArguments}
+    />,
+  ];
+}
+
+function ArgumentsSection(props: {
+  readonly rows: ReadonlyArray<ProviderArgumentRow>;
+  readonly revision: number;
+  readonly managedReason: string | undefined;
+  readonly locked: boolean;
+  readonly onChange: (rows: ReadonlyArray<ProviderArgumentRow>) => void;
+}) {
+  const m = useMessages();
+  const { rows, revision } = props;
+  const [addedKey, setAddedKey] = useState<string | null>(null);
+  const locked = props.locked || props.managedReason !== undefined;
+  const keyOf = (row: ProviderArgumentRow) => `${revision}:${row.id}`;
+  return (
+    <GroupedSection
       title={m(msg("Arguments"))}
       separated
-      {...footerOf(m(msg("One literal argument per row, in launch order.")), managedReason)}
+      {...footerOf(m(msg("One literal argument per row, in launch order.")), props.managedReason)}
     >
       {rows.map((row, index) => (
         <FieldRow
-          key={`${draft.revision}:${row.id}`}
+          key={keyOf(row)}
           placeholder={m(msg`Argument ${{ number: index + 1 }}`)}
           defaultValue={row.value}
           verbatim
-          disabled={argumentsLocked}
-          onRemove={() => props.onChangeArguments(rows.filter(({ id }) => id !== row.id))}
+          autoFocus={keyOf(row) === addedKey}
+          disabled={locked}
+          onRemove={() => props.onChange(rows.filter(({ id }) => id !== row.id))}
           onChange={(value) =>
-            props.onChangeArguments(
-              rows.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)),
-            )
+            props.onChange(rows.map((entry) => (entry.id === row.id ? { ...entry, value } : entry)))
           }
         />
       ))}
       <ActionRow
         icon="plus"
         title={m(msg("Add argument"))}
-        disabled={argumentsLocked}
-        onPress={() => props.onChangeArguments([...rows, newProviderArgument()])}
+        disabled={locked}
+        onPress={() => {
+          const added = newProviderArgument();
+          setAddedKey(keyOf(added));
+          props.onChange([...rows, added]);
+        }}
       />
-    </GroupedSection>,
-  ];
+    </GroupedSection>
+  );
 }
 
 export function ProviderEnvironmentSection(props: {

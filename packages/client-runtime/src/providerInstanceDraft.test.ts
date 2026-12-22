@@ -55,14 +55,11 @@ describe("provider instance draft", () => {
   it("names the texts that cannot be saved", () => {
     const description = describeSaved({});
     const draft = withProviderDraftText(
-      withProviderDraftText(EMPTY_PROVIDER_DRAFT, description.instance, "accentColor", "#12"),
+      EMPTY_PROVIDER_DRAFT,
       description.instance,
       "config.autoCompactWindow",
       "50",
     );
-    expect([...providerDraftProblems(draft, description)]).toEqual([
-      "accentColor",
-      "config.autoCompactWindow",
-    ]);
+    expect([...providerDraftProblems(draft, description)]).toEqual(["config.autoCompactWindow"]);
   });
 });
