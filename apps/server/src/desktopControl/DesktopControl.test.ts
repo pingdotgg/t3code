@@ -66,7 +66,7 @@ const setup = (options: {
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
-  const callouts: Array<{ name: string; text: string }> = [];
+  const answered: Array<string> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: (_display, _size, captureOptions) =>
@@ -81,11 +81,7 @@ const setup = (options: {
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
-    calloutText: (name, text) =>
-      Effect.sync(() => {
-        callouts.push({ name, text });
-        return true;
-      }),
+    answer: (text) => Effect.sync(() => void answered.push(text)),
     voice: (careful) => Effect.sync(() => void voices.push(careful)),
     act: (steps) =>
       Effect.sync(() => {
@@ -136,7 +132,7 @@ const setup = (options: {
     launched,
     statuses,
     replies,
-    callouts,
+    answered,
     voices,
     nudged,
     layer,
@@ -174,7 +170,7 @@ describe("DesktopControl", () => {
         yield* Effect.yieldNow;
         yield* Queue.offer(runs, { threadId: session, status: "completed" });
         yield* TestClock.adjust("200 millis");
-        expect(replies.filter((text) => text !== "")).toEqual([]);
+        expect(replies).toEqual([]);
         expect(statuses.at(-1)).toEqual({ working: false, text: "" });
 
         // The rest arrives; a real answer ends with the usual word.
@@ -391,7 +387,7 @@ describe("DesktopControl", () => {
   );
 
   it.effect(
-    "new speech clears the last answer and retitles the pill; an answer card grows in place",
+    "the pill names the request it works on; the reply in words streams on screen, not in a card",
     () =>
       Effect.gen(function* () {
         const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
@@ -403,19 +399,15 @@ describe("DesktopControl", () => {
           readonly threadId: ThreadId;
           readonly text: string;
         }>();
-        const { sent, statuses, replies, callouts, layer } = setup({ prompts, runs, answers });
+        const { sent, statuses, replies, answered, layer } = setup({ prompts, runs, answers });
         const session = ThreadId.make("thread-new");
         yield* Effect.gen(function* () {
-          const desktop = yield* DesktopControl.DesktopControl;
+          yield* DesktopControl.DesktopControl;
           yield* Queue.offer(prompts, { kind: "prompt", text: "um so what's the Muse" });
           yield* Effect.yieldNow;
           expect(statuses.at(-1)).toEqual({ working: true, text: "What's the Muse" });
 
-          // The agent opens its answer card; its reply streams into it, not under the pill.
-          yield* desktop.act(
-            { commands: 'callout 300 120 80 20 "…" id answer' },
-            { threadId: session },
-          );
+          // The reply grows in place on screen as it streams; nothing goes under the pill.
           yield* Queue.offer(answers, { threadId: session, text: "Muse Glimmer is" });
           yield* TestClock.adjust("200 millis");
           yield* Queue.offer(answers, {
@@ -423,45 +415,32 @@ describe("DesktopControl", () => {
             text: "Muse Glimmer is waiting on **review**.",
           });
           yield* TestClock.adjust("200 millis");
-          expect(callouts).toEqual([
-            { name: "answer", text: "Muse Glimmer is" },
-            { name: "answer", text: "Muse Glimmer is waiting on review." },
-          ]);
-          expect(replies.filter((text) => text !== "")).toEqual([]);
+          expect(answered).toEqual(["Muse Glimmer is waiting on review."]);
+          expect(replies).toEqual([]);
 
-          // The rest of the question arrives: the old card goes and the pill shows the revision.
-          sent.length = 0;
+          // The rest of the question retitles the pill; the agent decides what to clear.
           yield* Queue.offer(prompts, {
             kind: "prompt",
             text: "what's the Muse Glimmer thread doing?",
             revises: true,
           });
           yield* Effect.yieldNow;
-          expect(sent).toEqual([[{ kind: "clear", id: undefined, name: "answer" }]]);
-          expect(replies.at(-1)).toEqual("");
+          expect(sent).toEqual([]);
           expect(statuses.at(-1)).toEqual({
             working: true,
             text: "What's the Muse Glimmer thread doing",
           });
-
-          // With no card open there is no card under the pill either: a short answer is the
-          // pill's last line once the turn ends, as in Skydive.
-          yield* Queue.offer(answers, {
-            threadId: session,
-            text: "It is waiting on review of #118.",
-          });
-          yield* TestClock.adjust("200 millis");
-          expect(callouts).toHaveLength(2);
           yield* Queue.offer(runs, { threadId: session, status: "running" });
           yield* Effect.yieldNow;
           expect(statuses.at(-1)?.text).toEqual("What's the Muse Glimmer thread doing");
+
+          // "Done." adds nothing on screen; the pill shows the outcome.
+          yield* Queue.offer(answers, { threadId: session, text: "Done." });
+          yield* TestClock.adjust("200 millis");
           yield* Queue.offer(runs, { threadId: session, status: "completed" });
           yield* Effect.yieldNow;
-          expect(statuses.at(-1)).toEqual({
-            working: false,
-            text: "It is waiting on review of #118.",
-          });
-          expect(replies.filter((text) => text !== "")).toEqual([]);
+          expect(answered).toHaveLength(1);
+          expect(statuses.at(-1)).toEqual({ working: false, text: "Done" });
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -479,7 +458,7 @@ describe("DesktopControl", () => {
           readonly threadId: ThreadId;
           readonly text: string;
         }>();
-        const { shell, sentTo, launched, statuses, replies, layer } = setup({
+        const { shell, sentTo, launched, statuses, replies, answered, layer } = setup({
           prompts,
           runs,
           answers,
@@ -518,17 +497,18 @@ describe("DesktopControl", () => {
             text: "and add lunch on Friday",
           });
 
-          // The session's answer becomes the pill's last line; other threads' don't.
+          // The session's reply in words shows on screen; other threads' don't.
           const answer = (threadId: string, text: string) =>
             Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
           yield* answer("thread-new", "Done.");
           yield* TestClock.adjust("200 millis");
-          expect(replies.filter((text) => text !== "")).toEqual([]);
+          expect(answered).toEqual([]);
           yield* answer("thread-a", "Not the pill's thread.");
           yield* answer("thread-new", "Lunch is");
           yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");
           yield* TestClock.adjust("200 millis");
-          expect(replies.filter((text) => text !== "")).toEqual([]);
+          expect(answered).toEqual(["Lunch is on Friday at 12:00."]);
+          expect(replies).toEqual([]);
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
@@ -539,7 +519,7 @@ describe("DesktopControl", () => {
             { working: true, text: "Now email it to Bryant" },
             { working: true, text: "Open my calendar" },
             { working: true, text: "And add lunch on Friday" },
-            { working: false, text: "Lunch is on Friday at 12:00." },
+            { working: false, text: "Done" },
           ]);
         }).pipe(Effect.provide(layer));
       }),

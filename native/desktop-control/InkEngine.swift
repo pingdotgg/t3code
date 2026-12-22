@@ -152,6 +152,8 @@ struct Mark {
   let font: String?
   let bold: Bool
   let outline: Bool
+  /// A bubble that hangs below its anchor, such as a reply under the pill.
+  let below: Bool
   let wrap: Double?
   let corner: Double?
   let born: CFTimeInterval
@@ -177,6 +179,7 @@ struct Mark {
     font = step["font"] as? String
     bold = step["bold"] as? Bool ?? false
     outline = step["outline"] as? Bool ?? false
+    below = step["below"] as? Bool ?? false
     wrap = step["wrap"] as? Double
     corner = step["corner"] as? Double
     born = CACurrentMediaTime()
@@ -449,6 +452,37 @@ func calloutLayout(_ mark: Mark, text: String) -> (
     attributed, CGPoint(x: padX, y: padY), textSize,
     NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
   )
+}
+
+/// Skydive answers in a solid white speech bubble at its cursor: dark words, readable over anything.
+func bubbleLayout(_ text: String) -> (attributed: NSAttributedString, textSize: CGSize, card: NSSize) {
+  let font = NSFont.systemFont(ofSize: 22, weight: .medium)
+  let attributed = buildRichAttributedString(
+    text, font: font, foreground: NSColor(white: 0.08, alpha: 1), shadow: nil)
+  let measured = attributed.boundingRect(
+    with: NSSize(width: 420, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading])
+  let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
+  return (attributed, textSize, NSSize(width: textSize.width + 36, height: textSize.height + 20))
+}
+
+/// The bubble's frame beside the cursor. `side` bit 0 puts it left of the cursor, bit 1 below it;
+/// a growing bubble keeps its side and the corner nearest the cursor.
+func bubbleFrame(card: NSSize, cursor: CGPoint, within bounds: NSRect, keeping side: Int? = nil) -> (
+  rect: NSRect, side: Int
+) {
+  let gap: CGFloat = 14
+  let usable = bounds.insetBy(dx: 8, dy: 8)
+  let chosen =
+    side
+    ?? ((cursor.x + gap + card.width > usable.maxX ? 1 : 0)
+      | (cursor.y - gap - card.height < usable.minY ? 2 : 0))
+  let x = chosen & 1 == 0 ? cursor.x + gap : cursor.x - gap - card.width
+  let y = chosen & 2 == 0 ? cursor.y - gap - card.height : cursor.y + gap
+  let rect = NSRect(
+    x: min(max(x, usable.minX), usable.maxX - card.width),
+    y: min(max(y, usable.minY), usable.maxY - card.height),
+    width: card.width, height: card.height)
+  return (rect, chosen)
 }
 
 // MARK: - Interactive Liquid Glass Platter View (draggable + hover-dismissable)
@@ -834,6 +868,24 @@ final class LocalAnnotationBoard {
 
   /// New words for the named callout, grown in place: same card, same side, no new animation.
   func updateCallout(name: String, text: String) -> Bool {
+    if let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "bubble" }),
+      let tl = nodes[idx].textLayer
+    {
+      let layout = bubbleLayout(text)
+      let (rect, _) = bubbleFrame(
+        card: layout.card, cursor: local(nodes[idx].mark.points[0]),
+        within: NSRect(origin: .zero, size: display.bounds.size), keeping: nodes[idx].calloutSide)
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      nodes[idx].layer.frame = rect
+      nodes[idx].layer.cornerRadius = min(22, rect.height / 2)
+      tl.frame = CGRect(origin: CGPoint(x: 18, y: 10), size: layout.textSize)
+      tl.string = layout.attributed
+      CATransaction.commit()
+      nodes[idx].mark.text = text
+      nodes[idx].fullAttributed = layout.attributed
+      return true
+    }
     guard let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "callout" }),
       let platter = nodes[idx].platterView, let tl = nodes[idx].textLayer
     else { return false }
@@ -1035,6 +1087,30 @@ final class LocalAnnotationBoard {
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
         strokePathPoints: [], platterView: platter, textLayer: tl, fullAttributed: attributed,
         calloutSide: side)
+
+    case "bubble":
+      let layout = bubbleLayout(mark.text ?? "")
+      let (rect, side) = bubbleFrame(
+        card: layout.card, cursor: local(mark.points[0]),
+        within: NSRect(origin: .zero, size: display.bounds.size), keeping: mark.below ? 2 : nil)
+      let bubble = CALayer()
+      bubble.frame = rect
+      bubble.backgroundColor = NSColor.white.cgColor
+      bubble.cornerRadius = min(22, rect.height / 2)
+      bubble.shadowColor = NSColor.black.cgColor
+      bubble.shadowOpacity = 0.25
+      bubble.shadowRadius = 8
+      bubble.shadowOffset = CGSize(width: 0, height: 2)
+      let tl = CATextLayer()
+      tl.frame = CGRect(origin: CGPoint(x: 18, y: 10), size: layout.textSize)
+      tl.isWrapped = true
+      tl.truncationMode = .none
+      tl.contentsScale = scale
+      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : layout.attributed
+      bubble.addSublayer(tl)
+      return MarkNode(
+        mark: mark, layer: bubble, strokeLayer: nil, strokePathPoints: [], platterView: nil,
+        textLayer: tl, fullAttributed: layout.attributed, calloutSide: side)
 
     case "circle", "arc":
       let c = local(mark.points[0])
@@ -1409,6 +1485,17 @@ final class InkEngine {
 
   func updateCallout(name: String, text: String) -> Bool {
     boards.values.contains { $0.updateCallout(name: name, text: text) }
+  }
+
+  /// The agent's reply in words: into the callout it opened with this name, else a white bubble
+  /// below the pill, grown in place as words arrive. Empty text takes it away.
+  func answer(_ text: String, name: String, below anchor: CGPoint) {
+    if text.isEmpty {
+      _ = clear(id: nil, name: name)
+      return
+    }
+    if updateCallout(name: name, text: text) { return }
+    _ = add(["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
   }
 
   func setPointerPassthrough(_ on: Bool) {
