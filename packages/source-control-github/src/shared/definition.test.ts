@@ -174,7 +174,7 @@ describe("GitHub repository page URLs", () => {
     );
     for (const url of [
       "https://github.com/orgs/pingdotgg/discussions",
-      "https://github.com/settings/actions?foo=bar",
+      "https://github.com/pulls/review-requested?query=foo",
       "https://github.com/o/r/commit-list",
     ]) {
       expect(repositoryUrl(url), url).toBeNull();
