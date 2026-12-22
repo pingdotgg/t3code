@@ -586,6 +586,7 @@ export const ProviderEvents = {
       readonly code?: string;
       readonly resetInMs?: number;
       readonly childTurnsContinue?: boolean;
+      readonly promptDropped?: true;
       /** The provider's last retry before giving up, which started this long ago. */
       readonly retry?: OrchestrationV2ProviderRetry & { readonly startedMsAgo: number };
     },
@@ -618,6 +619,7 @@ export const ProviderEvents = {
                       ),
                     }),
               },
+              ...(input.promptDropped === true ? { promptDropped: true } : {}),
               ...(input.retry === undefined
                 ? {}
                 : {
