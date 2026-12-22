@@ -192,6 +192,19 @@ describe("threadRepositorySections", () => {
     expect(
       threadGitRepositories({ changed, taskFolder: null, folders, threadCwd: "/work" }),
     ).toEqual([...changed, { repositoryPath: "/work/api", name: "api", cwd: "/work/api" }]);
+    expect(
+      threadGitRepositories({
+        changed,
+        taskFolder: null,
+        folders,
+        threadCwd: "/work",
+        pinned: [{ repositoryPath: "/elsewhere/beta", name: "beta" }],
+      }),
+    ).toEqual([
+      ...changed,
+      { repositoryPath: "/work/api", name: "api", cwd: "/work/api" },
+      { repositoryPath: "/elsewhere/beta", name: "beta", cwd: "/elsewhere/beta" },
+    ]);
     // A worktree thread reads its own checkouts, never the shared ones.
     expect(
       threadGitRepositories({

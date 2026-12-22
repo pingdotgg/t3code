@@ -449,9 +449,37 @@ export function threadChangedRepositories(
 /** A repository whose uncommitted and branch changes a thread can show. */
 export type ThreadGitRepository = Pick<ThreadRepositoryScope, "repositoryPath" | "name" | "cwd">;
 
+function threadGitRepositoryCandidates(input: {
+  readonly taskFolder: Pick<TaskFolder, "repositories"> | null;
+  readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
+  readonly threadCwd: string | null;
+  readonly pinned?: ReadonlyArray<PinnedThreadRepository> | undefined;
+}): ReadonlyArray<ThreadGitRepository> {
+  if (input.taskFolder !== null) {
+    return input.taskFolder.repositories.map((repository) => ({
+      repositoryPath: repository.repositoryPath,
+      name: repository.name,
+      cwd: repository.worktreePath,
+    }));
+  }
+  const folders = (input.folders ?? []).flatMap((folder) =>
+    folder.state === "git" && folder.path !== input.threadCwd
+      ? [{ repositoryPath: folder.path, name: folder.name, cwd: folder.path }]
+      : [],
+  );
+  const seen = new Set(folders.map((repository) => repository.repositoryPath));
+  const pinned = (input.pinned ?? []).flatMap((pin) =>
+    pin.repositoryPath === input.threadCwd || seen.has(pin.repositoryPath)
+      ? []
+      : [{ repositoryPath: pin.repositoryPath, name: pin.name, cwd: pin.repositoryPath }],
+  );
+  return [...folders, ...pinned];
+}
+
 /**
  * Every repository a thread can read Git changes of: the ones it changed first, then the rest of
- * its task folder's worktrees, or of the project's tracked repositories when it runs in place.
+ * its task folder's worktrees, or of the project's tracked repositories and session pins when it
+ * runs in place.
  */
 export function threadGitRepositories(input: {
   readonly changed: ReadonlyArray<ThreadGitRepository>;
@@ -459,19 +487,10 @@ export function threadGitRepositories(input: {
   /** The project's folders, for a thread in the project folder itself; null otherwise. */
   readonly folders: ReadonlyArray<Pick<WorkspaceFolder, "path" | "name" | "state">> | null;
   readonly threadCwd: string | null;
+  /** Session pins that thread details still lists after a folder is no longer tracked. */
+  readonly pinned?: ReadonlyArray<PinnedThreadRepository> | undefined;
 }): ReadonlyArray<ThreadGitRepository> {
-  const reached: ReadonlyArray<ThreadGitRepository> =
-    input.taskFolder !== null
-      ? input.taskFolder.repositories.map((repository) => ({
-          repositoryPath: repository.repositoryPath,
-          name: repository.name,
-          cwd: repository.worktreePath,
-        }))
-      : (input.folders ?? []).flatMap((folder) =>
-          folder.state === "git" && folder.path !== input.threadCwd
-            ? [{ repositoryPath: folder.path, name: folder.name, cwd: folder.path }]
-            : [],
-        );
+  const reached = threadGitRepositoryCandidates(input);
   if (reached.length === 0) return input.changed;
   // A checkpoint scope keeps the folder it was captured in, which a moved thread has left.
   const reachedByPath = new Map(

@@ -151,6 +151,7 @@ import {
   type TurnDiffSection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useOpenLink } from "../browser/useOpenLink";
+import { useThreadRepositoryPins } from "~/threadRepositoryPinsStore";
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
@@ -424,6 +425,7 @@ export default function DiffPanel({
     repositoryStructure,
     !visible,
   );
+  const pinnedRepositories = useThreadRepositoryPins(panelThreadRef);
   const gitRepositories = threadGitRepositories({
     changed:
       retainedRepositoryStructure === null
@@ -432,6 +434,7 @@ export default function DiffPanel({
     taskFolder: taskFolderData?.taskFolder ?? null,
     folders: projectFoldersData?.folders ?? null,
     threadCwd: activeCwd ?? null,
+    pinned: pinnedRepositories,
   });
   const gitRepositoryPath = useDiffPanelStore((state) =>
     selectThreadGitRepositoryPath(state, panelThreadRef),

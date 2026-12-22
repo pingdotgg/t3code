@@ -36,7 +36,9 @@ export const useThreadRepositoryPinsStore = create<ThreadRepositoryPinsStore>((s
 }));
 
 export function useThreadRepositoryPins(
-  ref: ScopedThreadRef,
+  ref: ScopedThreadRef | null,
 ): ReadonlyArray<PinnedThreadRepository> {
-  return useThreadRepositoryPinsStore((state) => state.pinsByThread[pinsKey(ref)] ?? NO_PINS);
+  return useThreadRepositoryPinsStore((state) =>
+    ref === null ? NO_PINS : (state.pinsByThread[pinsKey(ref)] ?? NO_PINS),
+  );
 }
