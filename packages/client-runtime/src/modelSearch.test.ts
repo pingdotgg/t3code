@@ -188,4 +188,50 @@ describe("rankModelPickerSearch", () => {
       ]),
     ).toEqual(["GPT-5.6 Sol", "GPT-5.6 Sol Fast"]);
   });
+
+  it("matches effort-parameterized model slugs such as Devin Fusion regardless of embedded effort token", () => {
+    const models: CatalogModel[] = [
+      {
+        driverKind: "acp",
+        providerDisplayName: "Devin",
+        name: "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)",
+        slug: "fusion-gpt-6-3-astra-high-sidekick-swe-2-1-medium",
+      },
+      {
+        driverKind: "acp",
+        providerDisplayName: "Devin",
+        name: "SWE-2.1",
+        slug: "swe-2-1",
+      },
+    ];
+
+    expect(search("fusion-gpt-6-3-astra-medium-sidekick-swe-2-1-medium", models)).toEqual([
+      "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)",
+    ]);
+    expect(search("fusion-gpt-6-3-astra-low-sidekick-swe-2-1-medium", models)).toEqual([
+      "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)",
+    ]);
+    expect(search("fusion-gpt-6-3-astra-medium", models)).toEqual([
+      "Fusion (GPT-6.3 Astra High Thinking + SWE-2.1 Medium)",
+    ]);
+  });
+
+  it("still ranks an exact effort-variant slug ahead of sibling effort variants", () => {
+    const models: CatalogModel[] = [
+      {
+        driverKind: "acp",
+        providerDisplayName: "Devin",
+        name: "Model (High)",
+        slug: "model-high",
+      },
+      {
+        driverKind: "acp",
+        providerDisplayName: "Devin",
+        name: "Model (Medium)",
+        slug: "model-medium",
+      },
+    ];
+
+    expect(search("model-medium", models)[0]).toBe("Model (Medium)");
+  });
 });

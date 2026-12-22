@@ -15,9 +15,15 @@ export type ModelPickerSearchableModel = {
 
 const MODEL_PICKER_FAVORITE_SCORE_BOOST = 24;
 const MODEL_PICKER_EXACT_NAME_SCORE = -1000;
+const MODEL_PICKER_EFFORT_NORMALIZED_SLUG_SCORE = -900;
 const IGNORE_POSITION = { ignorePosition: true } as const;
+const EFFORT_SLUG_TOKEN_RE = /-(?:minimal|low|medium|high|xhigh|max)(?=-|$)/gu;
 
 const normalizeOptionalField = (value?: string) => (value ? normalizeModelSearchText(value) : "");
+
+function stripEffortSlugTokens(value: string): string {
+  return value.replace(EFFORT_SLUG_TOKEN_RE, "");
+}
 
 // Each field keeps its slot's weight even when an earlier optional field is missing.
 function getModelPickerSearchFields(
@@ -89,6 +95,17 @@ function scoreParsedModelPickerSearch(
     return MODEL_PICKER_EXACT_NAME_SCORE;
   }
 
+  const normalizedSlug = collapseSearchWhitespace(slug);
+  const strippedSlug = normalizedSlug ? stripEffortSlugTokens(normalizedSlug) : "";
+  if (
+    strippedSlug &&
+    parsed.tokens.length === 1 &&
+    parsed.normalizedQuery.includes("-") &&
+    stripEffortSlugTokens(parsed.normalizedQuery) === strippedSlug
+  ) {
+    return MODEL_PICKER_EFFORT_NORMALIZED_SLUG_SCORE;
+  }
+
   const fields = getModelPickerSearchFields(model, name, shortName, slug);
   let score = 0;
 
@@ -102,6 +119,15 @@ function scoreParsedModelPickerSearch(
       if (hit !== null) {
         best = hit;
         break;
+      }
+    }
+    if (best === Number.POSITIVE_INFINITY && strippedSlug && token.includes("-")) {
+      const strippedToken = stripEffortSlugTokens(token);
+      if (strippedToken && strippedToken !== token) {
+        const hit = scoreNonFuzzyQueryMatch(strippedSlug, strippedToken, fields.length * 10);
+        if (hit !== null) {
+          best = hit;
+        }
       }
     }
     if (best === Number.POSITIVE_INFINITY && token.length >= 3) {
