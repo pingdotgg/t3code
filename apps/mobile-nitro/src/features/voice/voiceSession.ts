@@ -5,6 +5,7 @@ import {
   VoiceTranscriptionError,
   throwIfVoiceTranscriptionAborted,
   voiceInputBlocksSubmission,
+  waitForVoiceInputTail,
   type PreparedVoiceTranscription,
   type VoiceDraftSnapshot,
   type VoiceRecordingHandler,
@@ -191,6 +192,7 @@ class GlobalVoiceSession {
     record: () => {
       getNativeVoice().startRecording();
     },
+    finishInput: waitForVoiceInputTail,
     stop: () => getNativeVoice().stopRecording(),
   };
 

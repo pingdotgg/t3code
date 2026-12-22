@@ -1,4 +1,5 @@
 import {
+  VOICE_INPUT_TAIL_MS,
   VoiceTranscriptionError,
   type PreparedVoiceTranscription,
   type VoiceRecorder,
@@ -136,7 +137,10 @@ export function createBrowserPcmCapture(
         audioContext = context;
         await context.audioWorklet.addModule(workletUrl);
         captureSignal.throwIfAborted();
-        const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
+        const node = new AudioWorkletNode(context, "t3-pcm-capture", {
+          channelCount: 1,
+          processorOptions: { inputTailSeconds: VOICE_INPUT_TAIL_MS / 1_000 },
+        });
         worklet = node;
         node.port.onmessage = ({
           data,
@@ -147,7 +151,7 @@ export function createBrowserPcmCapture(
             return;
           }
           if (typeof data === "number") {
-            input.onLevel(data);
+            if (!stopped) input.onLevel(data);
             return;
           }
           if (feed) feed(data);
@@ -195,6 +199,9 @@ export function createBrowserPcmCapture(
         () => stopped?.reject(translatableError(msg("Microphone capture did not stop."))),
         5_000,
       );
+      // Cancelling while the worklet records the tail must release the microphone at once.
+      const stopSignal = signal;
+      stopSignal?.addEventListener("abort", cleanupCapture, { once: true });
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
       worklet.port.postMessage("stop");
       try {
@@ -205,6 +212,7 @@ export function createBrowserPcmCapture(
         }
       } finally {
         clearTimeout(timeout);
+        stopSignal?.removeEventListener("abort", cleanupCapture);
         cleanupCapture();
       }
     },

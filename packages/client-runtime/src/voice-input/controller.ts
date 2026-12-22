@@ -105,7 +105,27 @@ export interface VoiceRecorder {
   readonly uri: string | null;
   prepareToRecordAsync(signal?: AbortSignal): Promise<void>;
   record(): void;
+  /** Keeps recording what the microphone has yet to deliver; a `stop` that does so itself omits it. */
+  finishInput?(signal: AbortSignal): Promise<void>;
   stop(): Promise<void>;
+}
+
+/** Bluetooth and system audio can deliver sound a few hundred milliseconds after it was spoken. */
+export const VOICE_INPUT_TAIL_MS = 400;
+
+/** Resolves once late sound has arrived, or as soon as the recording is cancelled. */
+export function waitForVoiceInputTail(signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    // oxlint-disable-next-line effecttsgo/global-timers -- The controller and recorders run outside an Effect runtime.
+    const timer = setTimeout(done, VOICE_INPUT_TAIL_MS);
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 export type VoiceRecordingHandler = (
@@ -659,6 +679,8 @@ export class VoiceInputController {
 
     let pendingRelease: Promise<void> | undefined;
     try {
+      if (!alreadyStopped && this.transcriptionAbortController)
+        await this.dependencies.recorder.finishInput?.(this.transcriptionAbortController.signal);
       let durationMillis: number | undefined;
       if (this.recordingHandler && !alreadyStopped) {
         // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.

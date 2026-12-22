@@ -1,5 +1,7 @@
 export {
   VoiceInputController,
+  VOICE_INPUT_TAIL_MS,
+  waitForVoiceInputTail,
   resolveVoiceInputState,
   MICROPHONE_PERMISSION_ERROR,
   voiceInputBlocksSubmission,

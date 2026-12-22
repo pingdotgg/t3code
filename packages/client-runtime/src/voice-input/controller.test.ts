@@ -5,6 +5,8 @@ import {
   resolveTranscriptCommit,
   resolveVoiceInputState,
   VoiceInputController,
+  VOICE_INPUT_TAIL_MS,
+  waitForVoiceInputTail,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecorder,
@@ -84,6 +86,32 @@ function createHarness(
 
 describe("environment voice input", () => {
   beforeEach(() => resetVoiceInputGlobalsForTests());
+
+  it("keeps recording after stop until late microphone audio arrives, and stops at once on cancel", async () => {
+    vi.useFakeTimers();
+    try {
+      const recorder = Object.assign(new TestRecorder(), { finishInput: waitForVoiceInputTail });
+      const { controller, commits } = createHarness({ recorder });
+      await controller.start();
+      const stopping = controller.stop();
+      await vi.advanceTimersByTimeAsync(VOICE_INPUT_TAIL_MS - 1);
+      expect(recorder.stop).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await stopping;
+      expect(recorder.stop).toHaveBeenCalled();
+      expect(commits).toHaveLength(1);
+
+      recorder.stop.mockClear();
+      await controller.start();
+      const cancelled = controller.stop();
+      controller.cancel();
+      await cancelled;
+      expect(recorder.stop).toHaveBeenCalled();
+      expect(commits).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("attaches the stopped recording without sending audio to transcription or cleanup", async () => {
     const attach = vi.fn(async () => undefined);
