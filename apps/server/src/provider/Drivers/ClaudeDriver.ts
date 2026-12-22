@@ -6,7 +6,6 @@ import * as Duration from "effect/Duration";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -530,9 +529,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const oauthToken = processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
     const digest = yield* Digest.Digest;
     const tokenHash = oauthToken
-      ? yield* digest
-          .digest(Digest.sha256, new TextEncoder().encode(oauthToken))
-          .pipe(Effect.map(Hex.encode), Effect.orDie)
+      ? yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(oauthToken))
       : undefined;
 
     return {
