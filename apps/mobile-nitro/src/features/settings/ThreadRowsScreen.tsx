@@ -38,6 +38,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentLabels } from "../../state/environments.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -236,6 +237,7 @@ export function ThreadRowsScreen() {
 
   // The shared sample threads cover every status; Randomize draws a mix the layout was not tuned for.
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const labelOf = useEnvironmentLabels();
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const [several, setSeveral] = useState<boolean | null>(null);
   const [seed, setSeed] = useState<number | null>(null);
@@ -255,7 +257,12 @@ export function ThreadRowsScreen() {
       ? undefined
       : listEnvironments.machineByEnvironmentId.get(primaryEnvironment.environmentId)) ?? "server";
   const localLabel =
-    primaryEnvironment?.environmentLabel ?? m(msg({ context: "sample machine name" })`Workstation`);
+    primaryEnvironment === undefined
+      ? m(msg({ context: "sample machine name" })`Workstation`)
+      : labelOf({
+          environmentId: primaryEnvironment.environmentId,
+          label: primaryEnvironment.environmentLabel,
+        });
   const remoteLabel = m(msg({ context: "sample machine name" })`Studio Mac`);
   const showsEnvironments = several ?? environments.length > 1;
   const [belowFoldReady, setBelowFoldReady] = useState(false);

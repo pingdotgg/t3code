@@ -57,6 +57,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes, DetailRoutes } from "../../routes.ts";
+import { useLabelledEnvironments } from "../../state/environments.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
@@ -89,8 +90,12 @@ const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
   Atom.withLabel("nitro:add-project:none"),
 );
 
+function useAddProjectEnvironments() {
+  return useLabelledEnvironments(useAtomValue(addProjectEnvironmentsAtom));
+}
+
 function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
-  const environments = useAtomValue(addProjectEnvironmentsAtom);
+  const environments = useAddProjectEnvironments();
   return resolveAddProjectEnvironment(
     sortAddProjectEnvironmentsByLabel(environments),
     environmentId ?? null,
@@ -167,7 +172,7 @@ export function AddProjectScreen() {
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
   const params = useRoute().params as AddProjectRoutes["AddProject"];
-  const environments = useAtomValue(addProjectEnvironmentsAtom);
+  const environments = useAddProjectEnvironments();
   const [chosen, setChosen] = useState(params?.environmentId ?? null);
   const selected =
     environments.find((environment) => environment.environmentId === chosen) ??
@@ -898,7 +903,7 @@ export function AddProjectNewScreen() {
   const m = useMessages();
   const navigation = useNavigation<AnyStack>();
   const params = useRoute().params as AddProjectRoutes["AddProjectNew"];
-  const environments = useAtomValue(addProjectEnvironmentsAtom).filter(
+  const environments = useAddProjectEnvironments().filter(
     (option) => option.newProjectsRoot !== null,
   );
   const [chosen, setChosen] = useState(params?.environmentId ?? null);

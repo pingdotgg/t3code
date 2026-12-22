@@ -1,4 +1,5 @@
-import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { useAtomValue } from "@effect/atom-react";
+import { ConnectionOnboarding, environmentDisplayLabel } from "@t3tools/client-runtime/connection";
 import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/state/presentation";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -8,8 +9,10 @@ import {
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { useCallback, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { useMessages } from "../i18n/messages.ts";
 import { environmentCatalog } from "./environmentCatalog.ts";
 import { serverEnvironment } from "./server.ts";
 
@@ -20,6 +23,35 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
   stateAtom: environmentCatalog.stateAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
+
+/** Names for lists of machines: a reinstalled machine's old entry is marked as replaced. */
+export function useEnvironmentLabels(): (target: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) => string {
+  const m = useMessages();
+  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+  return useCallback(
+    ({ environmentId, label }) => environmentDisplayLabel(label, replaced.has(environmentId), m),
+    [m, replaced],
+  );
+}
+
+/** `environments` with those names. The list itself comes back while nothing is marked. */
+export function useLabelledEnvironments<
+  T extends { readonly environmentId: EnvironmentId; readonly label: string },
+>(environments: ReadonlyArray<T>): ReadonlyArray<T> {
+  const labelOf = useEnvironmentLabels();
+  return useMemo(() => {
+    const labelled = environments.map((entry) => {
+      const label = labelOf(entry);
+      return label === entry.label ? entry : { ...entry, label };
+    });
+    return labelled.every((entry, index) => entry === environments[index])
+      ? environments
+      : labelled;
+  }, [environments, labelOf]);
+}
 
 export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom(environmentPresentations);
 

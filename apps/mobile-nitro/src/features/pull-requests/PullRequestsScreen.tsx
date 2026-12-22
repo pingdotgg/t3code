@@ -40,6 +40,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useEnvironmentLabels } from "../../state/environments.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
@@ -195,6 +196,7 @@ export function PullRequestsScreen() {
       ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
       : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
+  const labelOf = useEnvironmentLabels();
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
   const [query, setQuery] = useState("");
@@ -269,14 +271,14 @@ export function PullRequestsScreen() {
   const projects = pullRequestProjectChoices(allProjects, {
     environmentId,
     controls,
-    environmentLabels: new Map(environments.map((item) => [item.environmentId, item.label])),
+    environmentLabels: new Map(environments.map((item) => [item.environmentId, labelOf(item)])),
     servesPullRequests: (id) =>
       environments.find((environment) => environment.environmentId === id)?.pullRequests === true,
   });
   const filters = usePullRequestListFilters({
     environments: environments
       .filter((environment) => environment.pullRequests)
-      .map((environment) => ({ id: environment.environmentId, label: environment.label })),
+      .map((environment) => ({ id: environment.environmentId, label: labelOf(environment) })),
     environmentId,
     onEnvironmentChange: (next) => {
       void listControls.setEnvironmentId(next);

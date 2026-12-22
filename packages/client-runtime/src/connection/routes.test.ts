@@ -393,4 +393,27 @@ it("finds the saved environment a reinstalled machine took over", () => {
   const lan = learned("learned-lan", "http://192.168.1.10:3773/");
   expect(replaced(saved("Desk", TAILNET, lan), next, NEW)).toEqual([[OLD, NEW]]);
   expect(replaced(saved("Desk", RELAY, lan), saved("Desk", LAN), NEW)).toEqual([]);
+  // A relay server reporting the same private address may be on another network.
+  expect(
+    replaced(
+      saved("Desk", LAN),
+      saved("Desk", RELAY, learned("learned-lan", "http://192.168.1.10:3773/")),
+      NEW,
+    ),
+  ).toEqual([]);
+  // A second reinstall replaces the previous install, not one the user kept before it.
+  const LAST = EnvironmentId.make("last");
+  expect([
+    ...findReplacedEnvironments(
+      new Map([
+        [OLD, old],
+        [NEW, next],
+        [LAST, next],
+      ]),
+      (id) => id === LAST,
+    ),
+  ]).toEqual([
+    [OLD, NEW],
+    [NEW, LAST],
+  ]);
 });

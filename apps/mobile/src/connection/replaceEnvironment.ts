@@ -1,4 +1,4 @@
-import { offerToReplaceEnvironments } from "@t3tools/client-runtime/state/connections";
+import { offerToReplaceEnvironment as offerReplacement } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { getMessages, msg } from "gt-react-native";
 
@@ -9,7 +9,7 @@ import { environmentCatalog } from "./catalog";
 /** Asks whether the environment just paired replaces the old install at its address. */
 export async function offerToReplaceEnvironment(environmentId: EnvironmentId): Promise<void> {
   const m = await getMessages();
-  await offerToReplaceEnvironments(
+  await offerReplacement(
     appAtomRegistry,
     environmentCatalog,
     environmentId,
@@ -18,7 +18,7 @@ export async function offerToReplaceEnvironment(environmentId: EnvironmentId): P
         void Dialog.confirm({
           title,
           message,
-          cancelText: m(msg("Keep both")),
+          cancelText: m(msg("Keep it")),
           confirmText: m(msg("Replace")),
           destructive: true,
           onConfirm: () => resolve(true),

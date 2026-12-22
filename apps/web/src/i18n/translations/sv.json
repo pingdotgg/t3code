@@ -676,7 +676,7 @@
   "d1e6755c9ba29266": ["Den adressen påstår sig vara ", ["host"], ", som redan är sparad. Lägg till den som en rutt från den miljöns inställningar i stället."],
   "dbd54874f8c4c135": "Ruttordningen måste ta med varje sparad rutt en gång.",
   "38d3423414e8f851": ["Ersatt: ", ["environment"]],
-  "456f798aa3c4d597": ["Ersätt gamla ", ["environment"], "?"],
+  "1353d81409fdd201": ["Ersätt föregående ", ["environment"], "?"],
   "961acf019fca177b": "Den här adressen kör nu en ny T3 Code-installation. Om du ersätter den gamla glömmer den här enheten den och dess cachade trådar.",
   "35ae3cbd471897be": ["Anslutningsprofilen ", ["connectionId"], " är ingen bearer-anslutning."],
   "da5aa1c1c5cb3638": ["Anslutningsprofilen ", ["connectionId"], " är ingen SSH-anslutning."],

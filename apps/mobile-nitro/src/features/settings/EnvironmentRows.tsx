@@ -36,6 +36,7 @@ import {
   environmentCatalog,
   environmentPresentations,
   updateBearerConnection,
+  useEnvironmentLabels,
 } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -336,9 +337,7 @@ export function ConnectionEnvironmentRow(props: {
   const { presentation } = props;
   const entry = presentation.entry;
   const environmentId = entry.target.environmentId;
-  const label = useAtomValue(environmentPresentations.replacedEnvironmentsAtom, (replaced) =>
-    environmentDisplayLabel(entry.target.label, replaced.has(environmentId), m),
-  );
+  const label = useEnvironmentLabels()(entry.target);
   const displayUrl = connectionCatalogDisplayUrl(entry) ?? "";
   const relay = hasRelayRoute(entry);
   const [urlInput, setUrlInput] = useState(displayUrl);
@@ -630,7 +629,7 @@ function ConnectedCloudRow(props: {
   const m = useMessages();
   const { presentation } = props;
   const environmentId = presentation.entry.target.environmentId;
-  const replaced = useAtomValue(environmentPresentations.replacedEnvironmentsAtom);
+  const label = useEnvironmentLabels()(presentation.entry.target);
   const status = useConnectionStatus(presentation);
   const connection = presentation.connection;
   const live = status.enabled || status.unsupported;
@@ -649,11 +648,7 @@ function ConnectedCloudRow(props: {
   const open = props.onOpen;
   return (
     <CloudRowShell
-      label={environmentDisplayLabel(
-        presentation.entry.target.label,
-        replaced.has(environmentId),
-        m,
-      )}
+      label={label}
       machine={resolveEnvironmentMachineKind(presentation.serverConfig)}
       phase={live ? connection.phase : "available"}
       statusText={statusText}

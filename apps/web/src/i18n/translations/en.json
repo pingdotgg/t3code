@@ -673,7 +673,7 @@
   "d1e6755c9ba29266": ["That address claims to be ", ["host"], ", which is already saved. Add it as a route from that environment's settings instead."],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "38d3423414e8f851": ["Replaced: ", ["environment"]],
-  "456f798aa3c4d597": ["Replace the old ", ["environment"], "?"],
+  "1353d81409fdd201": ["Replace the previous ", ["environment"], "?"],
   "961acf019fca177b": "This address now runs a new T3 Code install. Replacing the old one forgets it and its cached threads on this device.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],

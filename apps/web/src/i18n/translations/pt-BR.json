@@ -682,7 +682,7 @@
   "d1e6755c9ba29266": ["Esse endereço afirma ser ", ["host"], ", que já está salvo. Adicione-o como uma rota nas configurações desse ambiente."],
   "dbd54874f8c4c135": "A ordem das rotas precisa listar cada rota salva uma vez.",
   "38d3423414e8f851": ["Substituído: ", ["environment"]],
-  "456f798aa3c4d597": ["Substituir o ", ["environment"], " antigo?"],
+  "1353d81409fdd201": ["Substituir o ", ["environment"], " anterior?"],
   "961acf019fca177b": "Este endereço agora executa uma nova instalação do T3 Code. Ao substituir a antiga, este dispositivo a esquece junto com as threads em cache dela.",
   "35ae3cbd471897be": ["O perfil de conexão ", ["connectionId"], " não é uma conexão bearer."],
   "da5aa1c1c5cb3638": ["O perfil de conexão ", ["connectionId"], " não é uma conexão SSH."],

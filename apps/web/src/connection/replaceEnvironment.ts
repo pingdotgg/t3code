@@ -1,4 +1,4 @@
-import { offerToReplaceEnvironments } from "@t3tools/client-runtime/state/connections";
+import { offerToReplaceEnvironment as offerReplacement } from "@t3tools/client-runtime/state/connections";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { getMessages } from "gt-react";
 
@@ -8,7 +8,7 @@ import { environmentCatalog } from "./catalog";
 
 /** Asks whether the environment just paired replaces the old install at its address. */
 export async function offerToReplaceEnvironment(environmentId: EnvironmentId): Promise<void> {
-  await offerToReplaceEnvironments(
+  await offerReplacement(
     appAtomRegistry,
     environmentCatalog,
     environmentId,

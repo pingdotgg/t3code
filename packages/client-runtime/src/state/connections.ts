@@ -12,6 +12,7 @@ import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
 import {
   findReplacedEnvironments,
   replaceEnvironmentQuestion,
+  tookOverEnvironment,
 } from "../connection/replacedEnvironments.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
@@ -184,16 +185,23 @@ export function createEnvironmentCatalogAtoms<R, E>(
     execute: Effect.fn(function* (environmentId: EnvironmentIdType) {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
       const entries = yield* SubscriptionRef.get(registry.entries);
+      const paired = entries.get(environmentId);
+      if (paired === undefined) return [];
+      const colliding = new Map(
+        [...entries].filter(
+          ([id, entry]) => id === environmentId || tookOverEnvironment(entry, paired),
+        ),
+      );
       const connected = new Set([environmentId]);
-      for (const id of entries.keys()) {
+      // Reading a state takes that environment's lease, so only a collision reads any.
+      for (const id of colliding.keys()) {
+        if (id === environmentId) continue;
         const state = yield* registry.state(id).pipe(Effect.option);
         if (Option.isSome(state) && state.value.phase === "connected") connected.add(id);
       }
-      const replaced = findReplacedEnvironments(entries, (id) => connected.has(id));
+      const replaced = findReplacedEnvironments(colliding, (id) => connected.has(id));
       return [...replaced].flatMap(([id, by]) =>
-        by === environmentId
-          ? [{ environmentId: id, label: entries.get(id)?.target.label ?? id }]
-          : [],
+        by === environmentId ? [{ environmentId: id, label: paired.target.label }] : [],
       );
     }),
   });
@@ -278,8 +286,11 @@ export function createEnvironmentCatalogAtoms<R, E>(
   };
 }
 
-/** After pairing `environmentId`: asks whether it replaces an old install, and forgets that one if so. */
-export async function offerToReplaceEnvironments<E>(
+/**
+ * After pairing `environmentId`: asks whether it replaces an old install, and forgets that one if
+ * so. The question names one install, so it is not asked when several match; those stay marked.
+ */
+export async function offerToReplaceEnvironment<E>(
   registry: AtomRegistry.AtomRegistry,
   catalog: Pick<
     ReturnType<typeof createEnvironmentCatalogAtoms<unknown, E>>,
@@ -290,12 +301,9 @@ export async function offerToReplaceEnvironments<E>(
   resolve: M,
 ): Promise<void> {
   const listed = await runAtomCommand(registry, catalog.listReplacedBy, environmentId);
-  if (listed._tag === "Failure") return;
-  const [first] = listed.value;
-  if (first === undefined) return;
-  // They all carry the same name, so one question covers them.
-  if (!(await confirm(replaceEnvironmentQuestion(first.label, resolve)))) return;
-  for (const old of listed.value) {
-    await runAtomCommand(registry, catalog.remove, old.environmentId);
+  if (listed._tag === "Failure" || listed.value.length !== 1) return;
+  const [old] = listed.value;
+  if (await confirm(replaceEnvironmentQuestion(old!.label, resolve))) {
+    await runAtomCommand(registry, catalog.remove, old!.environmentId);
   }
 }

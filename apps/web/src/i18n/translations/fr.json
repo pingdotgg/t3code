@@ -675,7 +675,7 @@
   "d1e6755c9ba29266": ["Cette adresse prétend être ", ["host"], ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "38d3423414e8f851": ["Remplacé : ", ["environment"]],
-  "456f798aa3c4d597": ["Remplacer l’ancien ", ["environment"], " ?"],
+  "1353d81409fdd201": ["Remplacer le précédent ", ["environment"], " ?"],
   "961acf019fca177b": "Cette adresse exécute désormais une nouvelle installation de T3 Code. Si vous remplacez l’ancienne, cet appareil l’oublie, ainsi que ses fils en cache.",
   "35ae3cbd471897be": ["Le profil de connexion ", ["connectionId"], " n’est pas une connexion bearer."],
   "da5aa1c1c5cb3638": ["Le profil de connexion ", ["connectionId"], " n’est pas une connexion SSH."],

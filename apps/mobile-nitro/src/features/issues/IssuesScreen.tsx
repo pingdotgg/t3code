@@ -47,6 +47,7 @@ import {
   formatQueryError,
   mergedIssueLists,
 } from "../../state/forge.ts";
+import { useEnvironmentLabels } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
@@ -291,6 +292,7 @@ export function IssuesScreen() {
   const insets = useSafeArea("left", "right");
   const listBottomPadding = useListBottomPadding(16);
   const environments = useAtomValue(forgeEnvironmentsAtom);
+  const labelOf = useEnvironmentLabels();
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
@@ -430,7 +432,7 @@ export function IssuesScreen() {
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const projectChoices = issueProjectChoices(projects, {
     environmentLabels: new Map(
-      environments.map((environment) => [environment.environmentId, environment.label]),
+      environments.map((environment) => [environment.environmentId, labelOf(environment)]),
     ),
     servesIssues: (id) =>
       environments.find((environment) => environment.environmentId === id)?.issues === true,

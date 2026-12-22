@@ -13,7 +13,7 @@ import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { composerDraftsAtom } from "../../state/composerDrafts.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { environmentCatalog, useLabelledEnvironments } from "../../state/environments.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
 import { newChatFallbackProject } from "../../state/newThreadProject.ts";
@@ -89,7 +89,7 @@ export function useNewChatContext(draft: NewChatDraft) {
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const targets = useAtomValue(newChatTargetsAtom);
+  const targets = useLabelledEnvironments(useAtomValue(newChatTargetsAtom));
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const targetById = new Map(targets.map((entry) => [entry.environmentId, entry]));
   const defaultTargets = [...catalog.entries.keys()].flatMap((id) => {

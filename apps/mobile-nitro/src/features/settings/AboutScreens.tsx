@@ -14,7 +14,11 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { environmentCacheSize } from "../../connection/cache.ts";
 import { openUrl, t3Platform } from "../../platform/native.ts";
 import { clearEnvironmentCaches } from "../../state/clientCache.ts";
-import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
+import {
+  environmentCatalog,
+  environmentPresentations,
+  useEnvironmentLabels,
+} from "../../state/environments.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -36,6 +40,7 @@ import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./license
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const labelOf = useEnvironmentLabels();
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
   return (
@@ -100,7 +105,7 @@ export function AboutScreen() {
             <GroupedRow
               key={environmentId}
               icon="server.rack"
-              title={presentation.entry.target.label}
+              title={labelOf(presentation.entry.target)}
               detail={
                 presentation.serverConfig === null
                   ? m(msg("Not connected"))
@@ -150,6 +155,7 @@ export function ClientStorageScreen() {
     busy: false,
     message: null,
   });
+  const labelOf = useEnvironmentLabels();
   const entries = [...catalog.entries.entries()];
   const sizes = useCacheSizes(
     entries.map(([environmentId]) => environmentId),
@@ -188,11 +194,13 @@ export function ClientStorageScreen() {
           <ConfirmRow
             key={environmentId}
             icon="internaldrive"
-            title={m(msg`Clear ${{ environment: entry.target.label }}`)}
+            title={m(msg`Clear ${{ environment: labelOf(entry.target) }}`)}
             {...(sizes?.has(environmentId)
               ? { detail: formatBytes(sizes.get(environmentId) ?? 0) }
               : {})}
-            confirmTitle={m(msg`Tap again to clear ${{ environment: entry.target.label }}'s cache`)}
+            confirmTitle={m(
+              msg`Tap again to clear ${{ environment: labelOf(entry.target) }}'s cache`,
+            )}
             destructive
             disabled={state.busy}
             onConfirm={() => clear([environmentId])}
