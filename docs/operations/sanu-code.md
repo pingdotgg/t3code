@@ -141,6 +141,22 @@ Sanu Code uses its own `~/.sanucode` directory. Starting the service leaves an e
 `t3code.service` and its projects untouched. The desktop import above skips some thread
 families. Keep the original data if you need full history.
 
+## Workspace view
+
+Chat opens by default. In a project on desktop or the web, choose **Workspace** in the title
+bar or command palette. Use **Go to file** to find a document. Open two files and choose
+**Split editor** to work side by side. **Focus mode** hides the surrounding panels.
+Choose **Chat** to return to the conversation.
+
+The project menu shows the machine and folder. Each location remembers its own tabs and
+layout on this device. The **Agent** panel lists conversations in that checkout. Its file
+chip adds a link to the active file to ordinary messages. Turn the chip off to leave the
+link out. The agent keeps the thread’s usual permissions.
+
+**Open reference** displays a read-only file from this device alongside your work. It
+stays local unless you choose **Attach to agent**, which adds a copy to the draft.
+Reopen the reference after reloading the app.
+
 ## Optional Markdown editor
 
 For a private build, pass an absolute path to a trusted, self-contained browser ES module

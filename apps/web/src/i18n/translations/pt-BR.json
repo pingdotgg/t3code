@@ -22969,6 +22969,18 @@
     },
     "."
   ],
+  "674a06a6b0479a5a": "Alternar barra lateral",
+  "e26725c1b3a1ffc7": "Abrir referência",
+  "fda05dffa0e3c281": "Alternar terminal",
+  "20321cc579b2cc31": "Modo de foco",
+  "da160fc1ca06fab5": ["Fechar ", ["name"]],
+  "3b9f1725e0aa49f0": "Dividir editor",
+  "df10927f2dcd311a": "Abrir um arquivo",
+  "6e35f9ef9bf19209": "Referência",
+  "6a1819a8fce3c50f": "Anexar ao agente",
+  "1c1a0abaf5e44151": "Fechar referência",
+  "354fdad607313611": "Fechar divisão",
+  "d56595d979f5e243": "Fechar agente",
   "7196a691b6f6f9c1": [
     "A requisição ao ambiente principal falhou durante ",
     ["operation"],

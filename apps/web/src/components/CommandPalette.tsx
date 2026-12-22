@@ -1,3 +1,5 @@
+import { useWorkspaceMode } from "./workspace/workspace";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -606,6 +608,8 @@ function OpenCommandPaletteDialog(props: {
             : null;
   const activeCopyThreadOrDraft =
     activeThread ?? (paletteRouteTarget?.kind === "draft" ? activeDraftThread : null);
+  const workspaceActive = useWorkspaceMode((state) => state.mounted !== null);
+  const mobileViewport = useMediaQuery("max-sm");
   const activeCopyProject = activeCopyThreadOrDraft
     ? projects.find(
         (project) =>
@@ -1991,6 +1995,22 @@ function OpenCommandPaletteDialog(props: {
   }
 
   actionItems.push(...currentThreadActionItems);
+  if (activeCopyProject?.workspaceRoot && !mobileViewport) {
+    actionItems.push({
+      kind: "action",
+      value: "action:workspace-view",
+      searchTerms: ["workspace", "chat", "files", "editor"],
+      title: workspaceActive ? gt`Chat` : gt`Workspace`,
+      icon: workspaceActive ? (
+        <MessageSquareIcon className={ITEM_ICON_CLASS} />
+      ) : (
+        <FileSearchIcon className={ITEM_ICON_CLASS} />
+      ),
+      run: async () => {
+        useWorkspaceMode.setState({ enabled: !workspaceActive });
+      },
+    });
+  }
 
   actionItems.push({
     kind: "action",

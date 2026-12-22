@@ -181,6 +181,7 @@ import {
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
 interface FilePreviewPanelProps {
+  workspaceMode?: boolean;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -1479,7 +1480,12 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       : props.relativePath;
   const positionKey =
     props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+      ? previewPositionKey(
+          props.environmentId,
+          props.workspaceMode ? "workspace" : props.threadRef.threadId,
+          props.cwd,
+          relativePath,
+        )
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
@@ -1489,6 +1495,7 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
 }
 
 function FilePreviewPanelContent({
+  workspaceMode,
   environmentId,
   cwd,
   projectName,
@@ -1510,8 +1517,9 @@ function FilePreviewPanelContent({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
+  const surfaceKey = workspaceMode ? "workspace" : threadRef.threadId;
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
-    if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
+    if (pending && !workspaceMode) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
   });
   const relativePath =
@@ -1602,11 +1610,13 @@ function FilePreviewPanelContent({
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
-  const showExplorer = shouldShowFileExplorer({
-    relativePath: previewPath,
-    explorerOpen,
-    attachmentOpen: attachment !== undefined,
-  });
+  const showExplorer =
+    !workspaceMode &&
+    shouldShowFileExplorer({
+      relativePath: previewPath,
+      explorerOpen,
+      attachmentOpen: attachment !== undefined,
+    });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -2069,7 +2079,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {!workspaceMode && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2132,7 +2142,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2143,7 +2153,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && isAudio && absolutePath ? (
             <WorkspaceAudioPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2178,7 +2188,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && absolutePath && showsLargeText ? (
             <WorkspaceLargeTextPreview
-              key={`${threadRef.threadId}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
+              key={`${surfaceKey}:${absolutePath}:${renderTable}:${renderMarkdown}:${fileRefreshRevision}`}
               environmentId={environmentId}
               threadRef={threadRef}
               absolutePath={absolutePath}
@@ -2201,7 +2211,7 @@ function FilePreviewPanelContent({
             absolutePath &&
             (isDocument || file.readError?.failure === "binary_file") ? (
             <WorkspaceDocumentPreview
-              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
+              key={`${environmentId}:${surfaceKey}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2294,7 +2304,7 @@ function FilePreviewPanelContent({
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
-                key={`${threadRef.threadId}:${relativePath}`}
+                key={`${surfaceKey}:${relativePath}`}
                 name={relativePath}
                 text={file.data.contents}
                 truncated={file.data.truncated}
@@ -2305,7 +2315,7 @@ function FilePreviewPanelContent({
               isHostFile ||
               !canWriteFiles ? (
               <WorkspaceSourcePreview
-                key={`${threadRef.threadId}:${relativePath}`}
+                key={`${surfaceKey}:${relativePath}`}
                 cwd={cwd}
                 name={relativePath}
                 text={file.data.contents}
@@ -2316,7 +2326,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+                  key={`${surfaceKey}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
@@ -2359,7 +2369,7 @@ function FilePreviewPanelContent({
                 onOpenFilePreview={(path) => {
                   // Commit the preview choice with the synchronous panel navigation.
                   flushSync(() => {
-                    const key = previewPositionKey(environmentId, threadRef.threadId, cwd, path);
+                    const key = previewPositionKey(environmentId, surfaceKey, cwd, path);
                     selectEditor("t3-viewer", key, null);
                     setRenderMarkdownPreferred(true);
                     onOpenFile(path);
