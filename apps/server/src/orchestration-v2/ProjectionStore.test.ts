@@ -4030,6 +4030,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
       readonly settledDay: number | null;
       readonly project?: string;
       readonly subagent?: boolean;
+      readonly workflowStep?: boolean;
       readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
       readonly archived?: boolean;
       readonly snoozedUntilDay?: number;
@@ -4056,6 +4057,7 @@ it.effect("SQL list older settled threads below a cursor", () =>
             parentThreadId: input.subagent === true ? id("b") : null,
             relationshipToParent: input.subagent === true ? "subagent" : null,
             rootThreadId: input.subagent === true ? id("b") : id(input.name),
+            ...(input.workflowStep === true ? { workflowStep: true } : {}),
           },
           delegatedFrom: input.delegatedFrom,
           forkedFrom: null,
@@ -4132,6 +4134,12 @@ it.effect("SQL list older settled threads below a cursor", () =>
       threadIds: [],
       counts: [{ projectId: ProjectId.make("project:b"), count: 1 }],
     });
+    // Thread lists hide a workflow's steps, so a settled one is neither counted nor paged in.
+    yield* createThread({ name: "step", project: "project:b", settledDay: 4, workflowStep: true });
+    const step = (yield* store.listActiveShellIndex()).find((entry) => entry.id === id("step"));
+    assert.isTrue(step?.lineage.workflowStep);
+    assert.deepEqual(yield* list(before, 0, [ProjectId.make("project:b")]), scoped);
+    assert.notInclude((yield* list(before, 10)).threadIds, id("step"));
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -12609,9 +12617,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const prContext = yield* projectionStore.getPullRequestThreadContext(nestedThreadId);
       const digest = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
         items.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []);
+      // Only the newest tool rows can fit in a digest, so the older commands stay unread.
+      const digestible = digest(fullNested.visibleTurnItems.map(({ item }) => item));
+      const unread = new Set(
+        digestible
+          .filter((message) => message.kind === "command_execution")
+          .slice(0, prContext.unreadItems),
+      );
+      assert.isAbove(prContext.unreadItems, 0);
       assert.deepEqual(
         digest(prContext.history),
-        digest(fullNested.visibleTurnItems.map(({ item }) => item)),
+        digestible.filter((message) => !unread.has(message)),
       );
       assert.deepEqual(
         prContext.visibleItems,
@@ -13009,7 +13025,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           projectionStore,
           (yield* projectionStore.getThreadRecords(targetThreadId, [])).thread,
         );
-        assert.deepEqual(visibleTexts(handoff.map((item) => ({ item }))), expected.slice(0, -1));
+        assert.deepEqual(
+          visibleTexts(handoff.flatMap((item) => ("unread" in item ? [] : [{ item }]))),
+          expected.slice(0, -1),
+        );
         const target = yield* projectionStore.getThreadProjection(targetThreadId);
         assert.deepEqual(visibleTexts(target.visibleTurnItems), expected);
         const page = yield* projectionStore.getTimelinePage(targetThreadId, {
@@ -17513,7 +17532,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
         assert.isFalse(
-          bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
+          bytecode.some(
+            (op) => typeof op.p4 === "string" && /\$\.(delegatedFrom|lineage)/.test(op.p4),
+          ),
         );
 
         const awarenessTrace = traceSqlStatements();

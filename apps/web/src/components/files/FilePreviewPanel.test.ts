@@ -226,6 +226,15 @@ describe("document preview contents", () => {
     );
   });
 
+  it("keeps unescaped high bytes in RTF list markers and text", () => {
+    const source = String.raw`{\rtf1\ansi{\fonttbl{\f0 Arial;}{\f3\fcharset2 Symbol;}}{\listtext\f3 ${"\xb7"}\tab}one\par{\listtext\f0 ${"\x95"}\tab}two ${"\x80\xe9"}}`;
+    const result = openRtf(Uint8Array.from(source, (char) => char.charCodeAt(0)).buffer);
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>\u2022\tone<br>\u2022\ttwo \u20ac\u00e9</p>",
+    );
+  });
+
   it("shows characters LibreOffice saved in the Symbol font as the symbols, not private-use boxes", () => {
     const result = openRtf(
       bytes(
@@ -246,6 +255,25 @@ describe("document preview contents", () => {
     );
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>\u2022\tone<br>1.\ttwo<br></p>");
+  });
+
+  it("shows the characters Word saved as Symbol fields with an empty result", () => {
+    const symbol = (code: string, result: string) =>
+      String.raw`{\field{\*\fldinst SYMBOL ${code} \\s 12}{\fldrslt${result}}}`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}}` +
+          // Word wraps long lines inside the field code.
+          String.raw`TdS ${symbol(String.raw`179 \\f "Symbol"`, String.raw`\f3\fs24`)} dQ, {\b ${symbol('109 \\\\f "S\r\nymbol"', String.raw`\f3\fs17`)}}-law, ` +
+          // A result that writes its own character is not doubled, and hidden fields stay hidden.
+          symbol(String.raw`179 \\f "Symbol"`, String.raw`\uc0\u8805`) +
+          String.raw`{\v ${symbol(String.raw`98 \\f "Symbol"`, String.raw`\f3`)}} end}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>TdS \u2265 dQ, <strong>\u03bc</strong>-law, \u2265 end</p>",
+    );
   });
 
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
