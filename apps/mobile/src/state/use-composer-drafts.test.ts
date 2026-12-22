@@ -179,7 +179,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
-import { watchComposerImageUndo } from "./composerImageUndo";
+import { composerImageUndoAtom } from "./composerImageUndo";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
@@ -1600,7 +1600,6 @@ describe("mobile composer drafts", () => {
       return { text, ids: attachments.map(({ id }) => id) };
     };
     composerAttachmentCleanupMocks.remove.mockClear();
-    onTestFinished(watchComposerImageUndo(key));
     setComposerDraftText(key, "one");
     const typed = shown();
     appendComposerDraftAttachments(key, [image], options);
@@ -1610,16 +1609,25 @@ describe("mobile composer drafts", () => {
     const removed = shown();
     expect(removed.ids).toEqual([]);
 
+    const [attach, remove] = appAtomRegistry.get(composerImageUndoAtom(key)).past as [
+      number,
+      number,
+    ];
     const replay = (step: number, undo: boolean) => {
       expect(replayComposerDraftImages(key, step, undo, 0)).toBe(true);
       return shown();
     };
-    expect(replay(2, true)).toEqual(attached);
+    expect(replay(remove, true)).toEqual(attached);
     // The upload was released with the image, so it has to upload again.
     expect(getComposerDraftSnapshot(key).attachments[0]?.uploadedAttachmentId).toBeUndefined();
-    expect(replay(1, true)).toEqual(typed);
-    expect(replay(1, false)).toEqual(attached);
-    expect(replay(2, false)).toEqual(removed);
+    expect(replay(attach, true)).toEqual(typed);
+    // The editor takes the position from here when it returns to the draft.
+    expect(appAtomRegistry.get(composerImageUndoAtom(key))).toEqual({
+      past: [],
+      future: [remove, attach],
+    });
+    expect(replay(attach, false)).toEqual(attached);
+    expect(replay(remove, false)).toEqual(removed);
     await releaseUnusedComposerAttachmentFiles([image]);
     expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
 
@@ -1627,7 +1635,7 @@ describe("mobile composer drafts", () => {
     await vi.waitFor(() =>
       expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(image.fileUri),
     );
-    expect(replay(2, true)).toEqual({ text: "", ids: [] });
+    expect(replay(remove, true)).toEqual({ text: "", ids: [] });
   });
 
   it("clears sent content without clearing the selected model or workspace", () => {

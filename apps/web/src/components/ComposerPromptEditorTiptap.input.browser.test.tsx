@@ -1014,7 +1014,7 @@ describe("composer image undo", () => {
   const environmentId = EnvironmentId.make("image-undo");
   const threadId = ThreadId.make("image-undo");
 
-  async function mountDraft(id: string) {
+  async function mountDraft(id: string, question = false) {
     const target = DraftId.make(id);
     const store = useComposerDraftStore.getState();
     const editorRef = createRef<ComposerPromptEditorHandle>();
@@ -1041,6 +1041,8 @@ describe("composer image undo", () => {
       return (
         <ComposerPromptEditor
           draftKey={shown}
+          questionDraft={question}
+          answeringQuestion={question}
           editorRef={editorRef}
           value={prompt}
           cursor={0}
@@ -1148,6 +1150,11 @@ describe("composer image undo", () => {
         await act(async () => void editor().commands.undo());
         await screen.rerender(<Draft key="back" target={target} />);
       },
+      // Without a remount, as Next and Previous move between the questions of one request.
+      stepToOtherDraft: async () => {
+        await screen.rerender(<Draft target={DraftId.make(`${id}-other`)} />);
+        await screen.rerender(<Draft target={target} />);
+      },
     });
   }
 
@@ -1200,6 +1207,21 @@ describe("composer image undo", () => {
       await draft.redo();
       expect(draft.state()).toEqual(states[index]);
     }
+  });
+
+  it("keeps a question's image undo while another question is shown", async () => {
+    await using draft = await mountDraft("image-undo-question", true);
+    const { store, target } = draft;
+    await draft.type("answer");
+    const typed = draft.state();
+    await draft.change(() => store.addImages(target, [attachment("a")]));
+    const attached = draft.state();
+    await draft.stepToOtherDraft();
+    await draft.undo();
+    expect(draft.state()).toEqual(typed);
+    await draft.stepToOtherDraft();
+    await draft.redo();
+    expect(draft.state()).toEqual(attached);
   });
 
   it("undoes and redoes a pasted image with its chip, whenever its bytes arrive", async () => {

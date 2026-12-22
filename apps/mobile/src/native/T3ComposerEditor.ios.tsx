@@ -115,6 +115,7 @@ interface NativeComposerEditorProps extends ViewProps {
   readonly textPasteThresholdBytes: number;
   readonly maxInputChars: number;
   readonly onComposerPasteText?: (event: NativePasteTextEvent) => void;
+  readonly onComposerImageRedoEnd?: (() => void) | undefined;
   readonly onComposerReplayImages?: (
     event: NativeSyntheticEvent<{ readonly stepId: number; readonly undo: boolean }>,
   ) => void;
@@ -282,12 +283,12 @@ export function ComposerEditor({
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
     selection: isNativeEcho ? null : (selection ?? null),
-    tokensJson,
+    tokensJson: props.literalText ? "[]" : tokensJson,
     mostRecentEventCount: controlledEventCount,
     dictationId,
     isNativeEcho,
     resetGeneration,
-    imageUndo: props.imageUndo ?? undefined,
+    imageUndo: props.imageUndo,
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
   useEffect(() => {
@@ -428,6 +429,7 @@ export function ComposerEditor({
         if (delta) onPasteImagesPending?.(delta);
       }}
       onComposerContextPress={(event) => props.onContextPress?.(event.nativeEvent)}
+      onComposerImageRedoEnd={props.onImageRedoEnd}
       onComposerReplayImages={({ nativeEvent }) =>
         props.onReplayImages?.(nativeEvent.stepId, nativeEvent.undo)
       }

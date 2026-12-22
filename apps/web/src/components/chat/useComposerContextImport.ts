@@ -29,6 +29,7 @@ import {
 } from "../../composerDraftStore";
 import { type PendingUserInput } from "../../session-logic";
 import {
+  imageContextReference,
   asKnownContextRecord,
   composerContextImportLookupIds,
   isSameComposerContextPayload,
@@ -80,6 +81,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages, invalidatePendingSubmit } from "./preparingComposerImages";
 import {
   type DraftImageChange,
+  holdImageForUndo,
   type QueuedAttachmentContextBinding,
   recordImageChangeStep,
 } from "./composerContextUndo";
@@ -283,7 +285,10 @@ export function useComposerContextImport(input: {
     };
     // Undo can take the chip before the bytes arrive; redo then brings both back.
     const leaveForRedo = () => {
-      if (stagedImage && step && !step.released) step.added = [...step.added, stagedImage];
+      // Clearing the draft since then ended what its undo can bring back.
+      const { undoableImages } = getOrCreateEntry(attachmentTargetKey);
+      if (stagedImage && step && undoableImages.has(imageContextReference(stagedImage).contextId))
+        step.added = [...step.added, holdImageForUndo(attachmentDraftTarget, stagedImage)];
     };
     // A cached copy resolves before the paste inserts its chip; only a download can outlive it.
     if (!copiedFile && !ownsAttachment()) return leaveForRedo();
@@ -360,7 +365,7 @@ export function useComposerContextImport(input: {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
       }
-      if (step) step.added = [...step.added, image];
+      if (step) step.added = [...step.added, holdImageForUndo(attachmentDraftTarget, image)];
       await useComposerDraftStore
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);

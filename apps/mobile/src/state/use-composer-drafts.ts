@@ -1,8 +1,8 @@
 import { replayImageChange } from "@t3tools/client-runtime/composer-editor/image-undo";
 import {
-  getComposerImageHistory,
+  composerImageHistories,
+  type ComposerImageStep,
   recordComposerImageChange,
-  resetComposerImageUndo,
 } from "./composerImageUndo";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
@@ -150,7 +150,7 @@ function nextComposerDraftReset(): number {
 }
 
 function markComposerDraftReset(draftKey: string): void {
-  resetComposerImageUndo(draftKey);
+  composerImageHistories.reset(draftKey);
   appAtomRegistry.set(composerDraftResetAtom(draftKey), nextComposerDraftReset());
 }
 
@@ -1679,15 +1679,24 @@ export function replayComposerDraftImages(
   undo: boolean,
   heldElsewhere: number,
 ): boolean {
-  const history = getComposerImageHistory(draftKey);
-  const step = history?.get(stepId);
-  if (!history || !step) return true;
+  return composerImageHistories.replay(draftKey, stepId, undo, (step) =>
+    replayImageStep(draftKey, step, undo, heldElsewhere),
+  );
+}
+
+function replayImageStep(
+  draftKey: string,
+  step: ComposerImageStep,
+  undo: boolean,
+  heldElsewhere: number,
+): boolean {
   const { change } = step;
   const [from, to] = undo ? [step.after, step.before] : [step.before, step.after];
-  const [out, back] = undo ? [change.added, change.removed] : [change.removed, change.added];
+  const out = undo ? change.added : change.removed;
   const existing = getComposerDraftSnapshot(draftKey);
-  // Text edits the editor could not keep in its history leave no place for the chips.
-  const sameText = existing.text === from.text;
+  // The editor moves the chips itself, before or after this. Text edits it could not keep in its
+  // history leave no place for them.
+  const sameText = existing.text === from.text || existing.text === to.text;
   // Their uploads went with them, and a file without its chip would be sent unseen.
   const returning = (attachments: ReadonlyArray<DraftComposerAttachment>) =>
     attachments
@@ -1728,7 +1737,6 @@ export function replayComposerDraftImages(
       attachments,
     }),
   );
-  history.moved(out, back);
   scheduleUnusedComposerAttachmentCleanup(
     existing.attachments.filter(({ id }) => out.some((attachment) => attachment.id === id)),
   );
@@ -1912,6 +1920,7 @@ export function moveComposerDraftContent(from: string, to: string): void {
     if (!source || destination.text.length > 0 || destination.attachments.length > 0) {
       return current;
     }
+    composerImageHistories.reset(from);
     const moved = withComposerDraft(current, to, {
       ...destination,
       text: source.text,

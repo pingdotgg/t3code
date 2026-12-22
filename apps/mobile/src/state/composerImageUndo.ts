@@ -1,8 +1,9 @@
 import {
   type ImageChange,
   imageChangeBetween,
-  NativeImageHistory,
+  NativeImageHistories,
   type NativeImageUndoState,
+  NO_IMAGE_UNDO,
 } from "@t3tools/client-runtime/composer-editor/image-undo";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -27,44 +28,26 @@ export interface ComposerImageStep {
   readonly after: DraftContent;
 }
 
-type History = NativeImageHistory<DraftComposerAttachment, ComposerImageStep>;
-
-const histories = new Map<string, History>();
-
-export const composerImageUndoAtom = Atom.family((_draftKey: string) =>
-  Atom.make<NativeImageUndoState | null>(null),
+const statesAtom = Atom.make<Readonly<Record<string, NativeImageUndoState>>>({}).pipe(
+  Atom.keepAlive,
+);
+export const composerImageUndoAtom = Atom.family((draftKey: string) =>
+  Atom.map(statesAtom, (states) => states[draftKey] ?? NO_IMAGE_UNDO),
 );
 
-function startHistory(draftKey: string): History {
-  const history: History = new NativeImageHistory((image) =>
+export const composerImageHistories = new NativeImageHistories<
+  DraftComposerAttachment,
+  ComposerImageStep
+>({
+  hold: (image) =>
     isFileBackedComposerAttachment(image)
       ? retainComposerAttachmentFileForPreview(image)
       : () => {},
-  );
-  histories.get(draftKey)?.dispose();
-  histories.set(draftKey, history);
-  appAtomRegistry.set(composerImageUndoAtom(draftKey), history.state);
-  return history;
-}
-
-/** Records the draft's image changes while an editor shows it. */
-export function watchComposerImageUndo(draftKey: string): () => void {
-  startHistory(draftKey);
-  return () => {
-    histories.get(draftKey)?.dispose();
-    histories.delete(draftKey);
-    appAtomRegistry.set(composerImageUndoAtom(draftKey), null);
-  };
-}
-
-/** A sent or discarded draft's images stay gone. */
-export function resetComposerImageUndo(draftKey: string): void {
-  if (histories.has(draftKey)) startHistory(draftKey);
-}
-
-export function getComposerImageHistory(draftKey: string): History | undefined {
-  return histories.get(draftKey);
-}
+  publish: (draftKey, state) => {
+    const { [draftKey]: _previous, ...rest } = appAtomRegistry.get(statesAtom);
+    appAtomRegistry.set(statesAtom, state ? { ...rest, [draftKey]: state } : rest);
+  },
+});
 
 export function recordComposerImageChange(
   draftKey: string,
@@ -72,9 +55,7 @@ export function recordComposerImageChange(
   after: DraftContent,
   isImage: (attachment: DraftComposerAttachment) => boolean,
 ): void {
-  const history = histories.get(draftKey);
-  const change = history && imageChangeBetween(before.attachments, after.attachments);
-  if (!change || ![...change.removed, ...change.added].some(isImage)) return;
-  history.record({ change, before, after });
-  appAtomRegistry.set(composerImageUndoAtom(draftKey), history.state);
+  const change = imageChangeBetween(before.attachments, after.attachments);
+  if (change && [...change.removed, ...change.added].some(isImage))
+    composerImageHistories.record(draftKey, { change, before, after });
 }

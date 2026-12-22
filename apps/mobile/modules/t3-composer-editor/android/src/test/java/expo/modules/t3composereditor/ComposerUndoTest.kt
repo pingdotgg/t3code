@@ -14,9 +14,11 @@ import org.robolectric.annotation.Config
 class ComposerUndoTest {
   private val editor = SelectionAwareEditText(RuntimeEnvironment.getApplication())
   private val replayed = mutableListOf<String>()
+  private var ended = ""
   private val history = editor.undoHistory.apply {
     onReplayImages = { step, undo -> replayed += if (undo) "-$step" else "+$step" }
-    applyImageSteps(1, 0)
+    onImageRedoEnd = { ended = "redo ended" }
+    applyImages("a", emptyList(), emptyList())
   }
 
   private fun press(shift: Boolean = false): String {
@@ -32,28 +34,38 @@ class ComposerUndoTest {
   private fun redo() = press(shift = true)
 
   @Test
-  fun imageChangesUndoInOrderWithTypingAndOutliveReplacedText() {
+  fun imageChangesUndoInOrderWithTypingAndChips() {
     val keyboard = requireNotNull(editor.onCreateInputConnection(EditorInfo()))
     // A keyboard rewrites its composing word for every letter.
     listOf("o", "on", "one").forEach { keyboard.setComposingText(it, 1) }
-    history.applyImageSteps(1, 1)
-    listOf("onet", "onetw", "onetwo").forEach { keyboard.setComposingText(it, 1) }
-    history.applyImageSteps(1, 2)
+    history.replaceText(joinsImage = true) { editor.setText("one [chip] ") }
+    history.applyImages("a", listOf(1), emptyList())
+    editor.setSelection(editor.length())
+    listOf("t", "tw", "two").forEach { keyboard.setComposingText(it, 1) }
+    history.applyImages("a", listOf(1, 2), emptyList())
 
-    assertEquals(listOf("onetwo -2", "one", "one -1", "", ""), List(5) { undo() })
-    assertEquals(listOf("one", "one +1", "onetwo", "onetwo +2", "onetwo"), List(5) { redo() })
+    val chipped = "one [chip] two"
+    assertEquals(listOf("$chipped -2", "one [chip] ", "one -1", "", ""), List(5) { undo() })
+    assertEquals(
+      listOf("one", "one [chip]  +1", chipped, "$chipped +2", chipped),
+      List(5) { redo() }
+    )
 
     keyboard.finishComposingText()
-    editor.text.delete(5, 6)
-    editor.text.delete(4, 5)
-    assertEquals(listOf("onetwo", "onetwo -2"), List(2) { undo() })
-    history.replaceText { editor.setText("chip") }
-    assertEquals("chip +2", redo())
-    assertEquals(listOf("chip -2", "chip -1", "chip"), List(3) { undo() })
+    editor.text.delete(13, 14)
+    editor.text.delete(12, 13)
+    editor.text.delete(12, 12)
+    assertEquals(listOf(chipped, "$chipped -2"), List(2) { undo() })
+  }
 
+  @Test
+  fun imageStepsComeBackWithTheirDraft() {
+    history.applyImages("b", listOf(5), listOf(7, 6))
+    assertEquals(listOf(" +6", " +7", ""), List(3) { redo() })
+    assertEquals(listOf(" -7", " -6", " -5", ""), List(4) { undo() })
     editor.append("!")
-    assertEquals("chip!", redo())
-    history.applyImageSteps(2, 0)
-    assertEquals(listOf("chip", "chip"), List(2) { undo() })
+    assertEquals(listOf("!", "redo ended"), listOf(redo(), ended))
+    history.applyImages("a", emptyList(), emptyList())
+    assertEquals("!", undo())
   }
 }

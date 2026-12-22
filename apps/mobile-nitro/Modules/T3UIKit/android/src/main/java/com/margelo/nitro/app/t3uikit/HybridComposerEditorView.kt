@@ -186,6 +186,7 @@ private constructor(
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
   private var onReplayImages: Callback<(stepId: Double, undo: Boolean) -> Unit>? = null
+  private var onImageRedoEnd: Callback<() -> Unit>? = null
   private var lastHeight = -1.0
   private var lastLineWidth = -1.0
   private var lastViewWidth = -1.0
@@ -209,6 +210,7 @@ private constructor(
     editor.undoHistory.onReplayImages = { stepId, undo ->
       onReplayImages?.callAndForget(stepId.toDouble(), undo)
     }
+    editor.undoHistory.onImageRedoEnd = { onImageRedoEnd?.callAndForget() }
     editor.setOnFocusChangeListener { _, focused ->
       onFocusChange?.callAndForget(focused)
       if (focused) {
@@ -310,8 +312,12 @@ private constructor(
     reportContentSize()
   }
 
-  override fun setImageUndo(historyId: Double, stepId: Double) {
-    editor.undoHistory.applyImageSteps(historyId.toInt(), stepId.toInt())
+  override fun setImageUndo(draftKey: String, past: DoubleArray, future: DoubleArray) {
+    editor.undoHistory.applyImages(draftKey, past.map { it.toInt() }, future.map { it.toInt() })
+  }
+
+  override fun setOnImageRedoEnd(listener: Callback<() -> Unit>?) {
+    onImageRedoEnd = listener
   }
 
   override fun setSelection(start: Double, end: Double) {

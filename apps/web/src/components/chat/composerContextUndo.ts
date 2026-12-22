@@ -38,7 +38,6 @@ import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { toastManager } from "../ui/toast";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
-  addComposerImageRelease,
   getOrCreateComposerDraftPayloads,
   getOrCreateEntry,
   markComposerDraftMounted,
@@ -198,17 +197,23 @@ export interface DraftImageChange extends ImageChange<ComposerImageAttachment> {
   /** A paste adds each image once its bytes arrive, even after its undo. */
   added: ReadonlyArray<ComposerImageAttachment>;
   undone?: boolean;
-  /** The draft was cleared, so undo can take images out but has no bytes to put back. */
-  released?: boolean;
 }
 
-const RELEASED_FILE = new File([], "");
-const withoutBytes = (image: ComposerImageAttachment) => ({ ...image, file: RELEASED_FILE });
+const NO_FILE = new File([], "");
+/** By the draft's `undoableImages`, so clearing the draft lets go of all its undo history's bytes. */
+const bytesOfDraft = new WeakMap<object, WeakMap<ComposerImageAttachment, File>>();
 
-function releaseImageBytes(change: DraftImageChange): void {
-  change.removed = change.removed.map(withoutBytes);
-  change.added = change.added.map(withoutBytes);
-  change.released = true;
+/** The image as the undo history holds it, with its bytes kept apart. */
+export function holdImageForUndo(
+  target: ComposerThreadTarget,
+  image: ComposerImageAttachment,
+): ComposerImageAttachment {
+  const { undoableImages } = getOrCreateEntry(composerTargetKey(target));
+  const files = bytesOfDraft.get(undoableImages) ?? new WeakMap<ComposerImageAttachment, File>();
+  bytesOfDraft.set(undoableImages, files);
+  const held = { ...image, file: NO_FILE };
+  files.set(held, image.file);
+  return held;
 }
 
 /** Replays an image change for undo or redo, or refuses it when the attachments no longer fit. */
@@ -218,14 +223,18 @@ function replayImageChange(
   undo: boolean,
   { reserved, restored, leaving }: ComposerReplayAttachments,
 ): boolean {
-  const [out, back] = undo ? [change.added, change.removed] : [change.removed, change.added];
+  const [outKey, backKey] = undo
+    ? (["added", "removed"] as const)
+    : (["removed", "added"] as const);
+  const out = change[outKey];
   const store = useComposerDraftStore.getState();
   const { undoableImages } = getOrCreateEntry(composerTargetKey(target));
   const draft = store.getComposerDraft(target);
   const current = draft?.images ?? [];
+  const files = bytesOfDraft.get(undoableImages);
+  const back = change[backKey].map((image) => ({ ...image, file: files?.get(image) ?? NO_FILE }));
   // An image a failed send put back has no earlier bytes to return to, so its drawing stays.
-  const lost = (id: string) =>
-    back.some((image) => image.id === id && image.file === RELEASED_FILE);
+  const lost = (id: string) => back.some((image) => image.id === id && image.file === NO_FILE);
   const removed = current.filter(({ id }) => out.some((image) => image.id === id) && !lost(id));
   // Undoing a discard can put back an image that had left for good.
   for (const image of removed) undoableImages.set(imageContextReference(image).contextId, true);
@@ -239,7 +248,7 @@ function replayImageChange(
     // Without a preview it arrived after its undo, so no repeat was looked for yet.
     const held = undoable && !image.previewUrl ? findRepeat(image, [...kept, ...added]) : undefined;
     undoableImages.set(contextId, held ? imageContextReference(held).contextId : undoable);
-    if (undoable && !held && image.file !== RELEASED_FILE) added.push(image);
+    if (undoable && !held && image.file !== NO_FILE) added.push(image);
   }
   // The draft drops these only after this replay, once the chips are gone.
   const freedSlots =
@@ -261,14 +270,11 @@ function replayImageChange(
     );
     return false;
   }
-  if (change.released) {
-    const live = (image: ComposerImageAttachment) =>
-      removed.find(({ id }) => id === image.id) ?? image;
-    change.removed = change.removed.map(live);
-    change.added = change.added.map(live);
-    // The next clear has to let go of these bytes too.
-    addComposerImageRelease(composerTargetKey(target), () => releaseImageBytes(change));
-  }
+  // A failed send puts images back that the clear before it let go of.
+  change[outKey] = out.map((image) => {
+    const live = files?.has(image) ? undefined : removed.find(({ id }) => id === image.id);
+    return live ? holdImageForUndo(target, live) : image;
+  });
   for (const image of removed) {
     releaseAttachmentUpload(image.id);
     if (added.some(({ id }) => id === image.id)) continue;
@@ -292,9 +298,8 @@ export function recordImageChangeStep(
   change: DraftImageChange,
   joinLastStep: boolean,
 ): void {
-  addComposerImageRelease(composerTargetKey(target), () => releaseImageBytes(change));
   // Chips can reach the editor as a controlled rewrite; commit it so the images can join it.
-  flushSync(() => {});
+  if (joinLastStep) flushSync(() => {});
   editorRef.current?.recordSideEffect(
     new ComposerSideEffectStep(
       (attachments) => replayImageChange(target, change, false, attachments),
@@ -320,6 +325,12 @@ export function recordDraftImageChange(
     true,
   );
   const chipsMoved = (before?.prompt ?? "") !== (after?.prompt ?? "");
-  recordImageChangeStep(editorRef, target, change, chipsMoved);
+  const hold = (image: ComposerImageAttachment) => holdImageForUndo(target, image);
+  recordImageChangeStep(
+    editorRef,
+    target,
+    { ...change, removed: change.removed.map(hold), added: change.added.map(hold) },
+    chipsMoved,
+  );
   return true;
 }

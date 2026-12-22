@@ -26,7 +26,6 @@ import {
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
-  watchDraftImageUndo,
 } from "./composerAttachments.ts";
 import {
   composerDraftContext,
@@ -166,11 +165,11 @@ it("brings a removed image back in its place, and deletes its file once the draf
   });
   const ids = () => readDraftAttachments(key).map(({ id }) => id);
   const replay = (undo: boolean) => {
+    // The first image change of this file.
     replayDraftImages({ key, environmentId, stepId: 1, undo, existingCount: 0 });
     return ids();
   };
   removeCacheFiles.mockClear();
-  const unwatch = watchDraftImageUndo(key);
   restoreDraftAttachments(key, environmentId, [image("first"), image("second")]);
   removeDraftAttachment(key, environmentId, "first");
   expect(replay(true)).toEqual(["first", "second"]);
@@ -180,7 +179,6 @@ it("brings a removed image back in its place, and deletes its file once the draf
   takeDraftAttachments(key, environmentId, readDraftAttachments(key));
   expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/first.png"]]);
   expect(replay(true)).toEqual([]);
-  unwatch();
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {

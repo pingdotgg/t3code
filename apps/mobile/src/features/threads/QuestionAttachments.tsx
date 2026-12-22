@@ -2,17 +2,18 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
-import { TextInputWrapper } from "expo-paste-input";
-import { AppTextInput as TextInput } from "../../components/ui/AppText";
-import { useNativePaste } from "../../lib/useNativePaste";
+import { ComposerEditor, type ComposerEditorHandle } from "../../native/T3ComposerEditor";
+import { useComposerImageUndo } from "../../state/useComposerImageUndo";
+import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   convertPastedImagesToAttachments,
+  isPastedFileUri,
   type ComposerMediaSource,
 } from "../../lib/composerImages";
 import { loadResizeImageAttachments } from "../../state/preferences";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type UserInputQuestion } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { View, type TextInputInstance } from "react-native";
+import { Pressable, View } from "react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAttachmentStrip } from "../../components/ComposerAttachmentStrip";
@@ -71,25 +72,13 @@ export function QuestionAttachments(props: {
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases keyboard ownership on unmount, since an unmounted native input never emits blur
   useEffect(() => () => releaseFocus(), []);
-  // A controlled value makes Fabric rebuild the native text on every keystroke, which discards
-  // iOS's pending autocorrection. The input owns its text; the only outside write is an option
-  // selection clearing the draft.
-  const inputRef = useRef<TextInputInstance>(null);
-  const [initialText] = useState(props.value);
-  const nativeText = useRef(props.value);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes an option selection's cleared draft into the uncontrolled native input
-  useEffect(() => {
-    if (props.value !== "" || nativeText.current === "") return;
-    nativeText.current = "";
-    inputRef.current?.clear();
-  }, [props.value]);
-  const append = (
-    key: string,
-    attachments: Parameters<typeof appendComposerDraftAttachments>[1],
-  ) => {
+  const inputRef = useRef<ComposerEditorHandle>(null);
+  const bodyText = useScaledTextRole("body");
+  const [contentHeight, setContentHeight] = useState(0);
+  const countOtherAttachments = (key: string) => {
     if (!selectedThread) return 0;
     const current = appAtomRegistry.get(composerDraftsAtom);
-    const otherCount = props.questions.reduce((count, question) => {
+    return props.questions.reduce((count, question) => {
       const target = questionAttachmentDraftKey(
         selectedThread.environmentId,
         selectedThread.id,
@@ -98,11 +87,29 @@ export function QuestionAttachments(props: {
       );
       return target === key ? count : count + (current[target]?.attachments.length ?? 0);
     }, 0);
-    return appendComposerDraftAttachments(key, attachments, {
-      maxAttachments: Math.max(0, PROVIDER_SEND_TURN_MAX_ATTACHMENTS - otherCount),
-    });
   };
-  const paste = useNativePaste((uris) => {
+  const append = (key: string, attachments: Parameters<typeof appendComposerDraftAttachments>[1]) =>
+    selectedThread
+      ? appendComposerDraftAttachments(key, attachments, {
+          undoable: true,
+          maxAttachments: Math.max(
+            0,
+            PROVIDER_SEND_TURN_MAX_ATTACHMENTS - countOtherAttachments(key),
+          ),
+        })
+      : 0;
+  const undoKey = selectedThread
+    ? questionAttachmentDraftKey(
+        selectedThread.environmentId,
+        selectedThread.id,
+        props.requestId,
+        props.question.id,
+      )
+    : "";
+  const imageUndo = useComposerImageUndo(undoKey, () => countOtherAttachments(undoKey));
+  const paste = (pasted: ReadonlyArray<string>) => {
+    const uris = pasted.filter((uri) => !isPastedFileUri(uri));
+    if (uris.length === 0) return;
     const scope = pickerScope.current;
     if (!selectedThread || props.disabled || !configs.get(selectedThread.environmentId)) return;
     const key = questionAttachmentDraftKey(
@@ -131,7 +138,7 @@ export function QuestionAttachments(props: {
         Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
       )
       .finally(preparation.finish);
-  });
+  };
   if (!selectedThread || props.question.allowCustomAnswer === false) return null;
   const { environmentId, id: threadId } = selectedThread;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
@@ -196,17 +203,37 @@ export function QuestionAttachments(props: {
       />
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       <VideoPreviewModal source={previewVideo} onRequestClose={() => setPreviewVideo(null)} />
-      <TextInputWrapper onPaste={paste}>
-        <TextInput
+      <Pressable
+        accessible={false}
+        disabled={props.disabled}
+        onPress={() => inputRef.current?.focus()}
+        className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3"
+      >
+        <ComposerEditor
           ref={inputRef}
-          defaultValue={initialText}
-          multiline={props.question.initialAnswer !== undefined}
-          submitBehavior={props.question.initialAnswer !== undefined ? "newline" : undefined}
+          {...imageUndo}
+          literalText
+          value={props.value}
           editable={!props.disabled}
+          scrollEnabled={false}
           onChangeText={(text) => {
-            nativeText.current = text;
+            // A one-line answer has no line breaks: Return closes the keyboard.
+            if (props.question.initialAnswer === undefined && text.includes("\n")) {
+              if (text.length === props.value.length + 1) inputRef.current?.blur();
+              props.onChangeText(
+                text.length === props.value.length + 1
+                  ? text.replace("\n", "")
+                  : text.replaceAll("\n", " "),
+              );
+              return;
+            }
             props.onChangeText(text);
           }}
+          onPasteImages={paste}
+          onPasteContext={({ value, text, selection }) =>
+            props.onChangeText(value.slice(0, selection.start) + text + value.slice(selection.end))
+          }
+          onContentSizeChange={({ height }) => setContentHeight(height)}
           onFocus={() => {
             focusedRef.current = true;
             onInputFocusChange?.(true);
@@ -216,9 +243,10 @@ export function QuestionAttachments(props: {
             onInputFocusChange?.(false);
           }}
           placeholder={gt`Or type a custom answer`}
-          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
+          textStyle={bodyText}
+          style={{ height: Math.ceil(Math.max(bodyText.lineHeight, contentHeight)) }}
         />
-      </TextInputWrapper>
+      </Pressable>
     </View>
   );
 }

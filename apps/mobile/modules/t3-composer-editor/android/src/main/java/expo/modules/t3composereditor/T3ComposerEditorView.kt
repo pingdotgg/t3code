@@ -44,6 +44,7 @@ import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -73,6 +74,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerPasteText by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
   private val onComposerReplayImages by EventDispatcher()
+  private val onComposerImageRedoEnd by EventDispatcher()
   private var applyingNativeValue = false
   private var desiredLineHeightPx = 0
   private var lastContentHeight = 0
@@ -189,6 +191,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     editor.undoHistory.onReplayImages = { stepId, undo ->
       onComposerReplayImages(mapOf("stepId" to stepId, "undo" to undo))
     }
+    editor.undoHistory.onImageRedoEnd = { onComposerImageRedoEnd(emptyMap<String, Any>()) }
     editor.submitListener = { alternate ->
       onComposerSubmit(mapOf("alternate" to alternate))
     }
@@ -258,10 +261,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
     val valueChanged = editor.text.toString() != value
 
+    val images = document.optJSONObject("imageUndo")
+    val draft = images?.optString("draft").orEmpty()
+    val past = images?.optJSONArray("past").toIntList()
+
     applyingNativeValue = true
     try {
       if (valueChanged) {
-        editor.undoHistory.replaceText { editor.setText(value) }
+        val joinsImage = editor.undoHistory.isOneNewImageStep(draft, past)
+        editor.undoHistory.replaceText(joinsImage) { editor.setText(value) }
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -277,8 +285,8 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     } finally {
       applyingNativeValue = false
     }
-    document.optJSONObject("imageUndo")?.let {
-      editor.undoHistory.applyImageSteps(it.optInt("historyId"), it.optInt("stepId"))
+    if (images != null) {
+      editor.undoHistory.applyImages(draft, past, images.optJSONArray("future").toIntList())
     }
     emitContentSizeIfNeeded()
   }
@@ -596,6 +604,9 @@ private fun Context.resolveThemeColor(attribute: Int, fallback: Int): Int {
   val value = TypedValue()
   return if (theme.resolveAttribute(attribute, value, true)) value.data else fallback
 }
+
+private fun JSONArray?.toIntList(): List<Int> =
+  if (this == null) emptyList() else List(length()) { getInt(it) }
 
 private data class ComposerToken(
   val type: String,

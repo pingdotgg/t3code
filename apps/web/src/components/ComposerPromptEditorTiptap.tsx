@@ -226,6 +226,8 @@ export interface ComposerPromptEditorHandle {
 
 export interface ComposerPromptEditorProps {
   draftKey?: string;
+  /** `draftKey` is one question's own draft, whose undo is kept like any other draft's. */
+  questionDraft?: boolean;
   /** The value is a question answer that temporarily replaces the draft. */
   answeringQuestion?: boolean;
   value: string;
@@ -1175,7 +1177,7 @@ function installSteadyIdleCaret(editor: TiptapEditor) {
 const SILENT_SELECTION_META = "composerSilentSelection";
 
 const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
-// A question answer is temporary, and each request starts a fresh one.
+// An answer without a draft of its own is temporary, and each request starts a fresh one.
 const isPersistentDraftKey = (draftKey: string) =>
   draftKey.length > 0 && !draftKey.endsWith("\u0000answer");
 
@@ -1526,9 +1528,10 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
-  const draftKey = props.answeringQuestion
-    ? questionAnswerKey(props.draftKey ?? "")
-    : (props.draftKey ?? "");
+  const draftKey =
+    props.answeringQuestion && !props.questionDraft
+      ? questionAnswerKey(props.draftKey ?? "")
+      : (props.draftKey ?? "");
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);

@@ -2520,7 +2520,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     committedQuestionVoiceDraftRef.current =
       questionAttachmentTarget && questionVoicePersistentDraft
         ? {
-            draftKey: `${questionAttachmentTarget}\u0000answer`,
+            draftKey: questionAttachmentTarget,
             draft: questionVoicePersistentDraft,
           }
         : null;
@@ -5332,6 +5332,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerPromptEditor
                     // Each question keeps its own undo history.
                     draftKey={questionAttachmentTarget ?? composerDraftTargetKey}
+                    questionDraft={questionAttachmentTarget !== null}
                     answeringQuestion={activePendingProgress !== null}
                     // Switching threads lands focus here, so the label names the thread.
                     ariaLabel={

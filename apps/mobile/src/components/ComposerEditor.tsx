@@ -5,11 +5,11 @@ import {
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import * as Dialog from "./ui/Dialog";
-import { ComposerContextId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
+import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, useMessages, T, useGT, plural, part } from "gt-react-native";
+import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -32,7 +32,6 @@ import {
   getComposerDraftSnapshot,
   insertComposerDraftContext,
   insertComposerDraftText,
-  replayComposerDraftImages,
   rememberComposerDraftSelection,
   setComposerDraftContext,
   setComposerContextImporting,
@@ -42,7 +41,7 @@ import {
 import { importComposerContextClipboard } from "../lib/composerContextClipboard";
 import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
-import { composerImageUndoAtom, watchComposerImageUndo } from "../state/composerImageUndo";
+import { useComposerImageUndo } from "../state/useComposerImageUndo";
 import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
 import { useModelMentions } from "../state/model-mentions";
@@ -93,20 +92,9 @@ export function ComposerEditor({
   const contextHistory = createComposerDraftContextHistory();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the attachment file leases held for native text undo when the history is replaced or unmounts
   useEffect(() => () => contextHistory.dispose(), [contextHistory]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the image history holds attachment files while this editor's native undo can bring them back
-  useEffect(() => (draftKey ? watchComposerImageUndo(draftKey) : undefined), [draftKey]);
-  const imageUndo = useAtomValue(composerImageUndoAtom(draftKey ?? ""));
-  const replayImages = (stepId: number, undo: boolean) => {
-    if (!draftKey) return;
-    const heldElsewhere = queuedEditAttachmentIds(draftKey).size;
-    if (!replayComposerDraftImages(draftKey, stepId, undo, heldElsewhere))
-      Dialog.alert(
-        m(msg("Could not attach photo or video")),
-        m(
-          msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
-        ),
-      );
-  };
+  const imageUndo = useComposerImageUndo(draftKey ?? "", () =>
+    draftKey ? queuedEditAttachmentIds(draftKey).size : 0,
+  );
   const changeText = (text: string) => {
     const restored = contextHistory.restore(
       text,
@@ -306,8 +294,7 @@ export function ComposerEditor({
         enterBehavior={props.enterBehavior ?? preferredEnterBehavior}
         onChangeText={changeText}
         readResetGeneration={readResetGeneration}
-        imageUndo={imageUndo}
-        onReplayImages={replayImages}
+        {...imageUndo}
         readOnly={props.readOnly || importing}
         onSubmit={importing ? undefined : props.onSubmit}
         clipboardFragment={clipboardFragment ?? undefined}

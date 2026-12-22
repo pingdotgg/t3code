@@ -2,8 +2,9 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type ImageChange,
   imageChangeBetween,
-  NativeImageHistory,
+  NativeImageHistories,
   type NativeImageUndoState,
+  NO_IMAGE_UNDO,
   replayImageChange,
 } from "@t3tools/client-runtime/composer-editor/image-undo";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
@@ -388,37 +389,31 @@ export function readDraftAttachments(key: string): ReadonlyArray<DraftAttachment
   return appAtomRegistry.get(draftsAtom)[key]?.attachments ?? EMPTY;
 }
 
-type ImageStep = { readonly change: ImageChange<DraftAttachment> };
-type ImageHistory = NativeImageHistory<DraftAttachment, ImageStep>;
-const imageHistories = new Map<string, ImageHistory>();
-const imageUndoAtom = Atom.family((_key: string) => Atom.make<NativeImageUndoState | null>(null));
-
-function startImageHistory(key: string): void {
-  const history: ImageHistory = new NativeImageHistory((image) => (backInDraft) => {
+const imageUndoStatesAtom = Atom.make<Readonly<Record<string, NativeImageUndoState>>>({}).pipe(
+  Atom.keepAlive,
+);
+const imageUndoAtom = Atom.family((key: string) =>
+  Atom.map(imageUndoStatesAtom, (states) => states[key] ?? NO_IMAGE_UNDO),
+);
+const imageHistories = new NativeImageHistories<
+  DraftAttachment,
+  { readonly change: ImageChange<DraftAttachment> }
+>({
+  hold: (image) => (backInDraft) => {
     if (!backInDraft) discardAttachmentFiles([image]);
-  });
-  imageHistories.get(key)?.dispose();
-  imageHistories.set(key, history);
-  appAtomRegistry.set(imageUndoAtom(key), history.state);
-}
+  },
+  publish: (key, state) => {
+    const { [key]: _previous, ...rest } = appAtomRegistry.get(imageUndoStatesAtom);
+    appAtomRegistry.set(imageUndoStatesAtom, state ? { ...rest, [key]: state } : rest);
+  },
+});
 
-/** Records the draft's image changes while a composer shows it. */
-export function watchDraftImageUndo(key: string): () => void {
-  startImageHistory(key);
-  return () => {
-    imageHistories.get(key)?.dispose();
-    imageHistories.delete(key);
-    appAtomRegistry.set(imageUndoAtom(key), null);
-  };
-}
-
-/** A sent or cleared draft's images stay gone. */
-function resetImageHistory(key: string): void {
-  if (imageHistories.has(key)) startImageHistory(key);
-}
-
-export function useDraftImageUndo(key: string): NativeImageUndoState | null {
+export function useDraftImageUndo(key: string): NativeImageUndoState {
   return useAtomValue(imageUndoAtom(key));
+}
+
+export function dropDraftImageRedo(key: string): void {
+  imageHistories.dropRedo(key);
 }
 
 /** Sets the draft to what the user made of it, as an undo step when that moved an image. */
@@ -430,13 +425,11 @@ function editDraft(
   const change = imageChangeBetween(readDraftAttachments(key), attachments);
   setDraft(key, environmentId, attachments);
   if (!change) return;
-  const history = imageHistories.get(key);
-  if (!history || ![...change.removed, ...change.added].some(({ kind }) => kind === "image")) {
+  if ([...change.removed, ...change.added].some(({ kind }) => kind === "image")) {
+    imageHistories.record(key, { change });
+  } else {
     discardAttachmentFiles(change.removed);
-    return;
   }
-  history.record({ change });
-  appAtomRegistry.set(imageUndoAtom(key), history.state);
 }
 
 /** Undoes or redoes an image change that the editor's undo reached. */
@@ -447,22 +440,18 @@ export function replayDraftImages(input: {
   readonly undo: boolean;
   readonly existingCount: number;
 }): void {
-  const history = imageHistories.get(input.key);
-  const change = history?.get(input.stepId)?.change;
-  if (!history || !change) return;
-  const attachments = replayImageChange(
-    readDraftAttachments(input.key),
-    change,
-    input.undo,
-    input.existingCount,
-  );
-  if (!attachments) {
+  const applied = imageHistories.replay(input.key, input.stepId, input.undo, ({ change }) => {
+    const attachments = replayImageChange(
+      readDraftAttachments(input.key),
+      change,
+      input.undo,
+      input.existingCount,
+    );
+    if (attachments) setDraft(input.key, input.environmentId, attachments);
+    return attachments !== null;
+  });
+  if (!applied)
     void showAlert(mNow(msg("Could not attach photo or video")), mNow(ATTACHMENT_LIMIT_MESSAGE));
-    return;
-  }
-  setDraft(input.key, input.environmentId, attachments);
-  if (input.undo) history.moved(change.added, change.removed);
-  else history.moved(change.removed, change.added);
 }
 
 export function removeDraftAttachment(key: string, environmentId: EnvironmentId, id: string): void {
@@ -476,7 +465,7 @@ export function removeDraftAttachment(key: string, environmentId: EnvironmentId,
 export function clearDraftAttachments(key: string, environmentId: EnvironmentId): void {
   appAtomRegistry.set(pendingImportsAtom(key), []);
   const attachments = readDraftAttachments(key);
-  resetImageHistory(key);
+  imageHistories.reset(key);
   setDraft(key, environmentId, EMPTY);
   discardAttachmentFiles(attachments);
 }
@@ -493,7 +482,7 @@ export function moveDraftAttachments(from: string, to: string, environmentId: En
   appAtomRegistry.set(pendingImportsAtom(from), []);
   const attachments = readDraftAttachments(from);
   if (attachments.length === 0) return;
-  resetImageHistory(from);
+  imageHistories.reset(from);
   setDraft(to, environmentId, [...readDraftAttachments(to), ...attachments]);
   setDraft(from, environmentId, EMPTY);
 }
@@ -522,7 +511,7 @@ export function takeDraftAttachments(
 ): () => void {
   const releases = attachments.map((attachment) => uploads().hold({ environmentId, attachment }));
   const ids = new Set(attachments.map((attachment) => attachment.id));
-  resetImageHistory(key);
+  imageHistories.reset(key);
   // Keep the saved files until the outbox write succeeds and resetNewChat retires the draft.
   setLiveDraft(
     key,
