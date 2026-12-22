@@ -91,8 +91,10 @@ function project(input: {
   readonly repository?: string;
   readonly provider?: string;
   readonly host?: string;
+  readonly protocol?: "http" | "https";
 }): OrchestrationProjectShell {
   const host = input.host ?? "github.com";
+  const remoteUrl = `${input.protocol ?? "https"}://${host}/${input.repository}.git`;
   return {
     id: input.id as ProjectId,
     title: input.id,
@@ -100,11 +102,11 @@ function project(input: {
     ...(input.repository
       ? {
           repositoryIdentity: {
-            canonicalKey: normalizeGitRemoteUrl(`https://${host}/${input.repository}.git`),
+            canonicalKey: normalizeGitRemoteUrl(remoteUrl),
             locator: {
               source: "git-remote" as const,
               remoteName: "origin",
-              remoteUrl: `https://${host}/${input.repository}.git`,
+              remoteUrl,
             },
             provider: SourceControlProviderKind.make(input.provider ?? "github"),
             displayName: input.repository,
@@ -436,6 +438,42 @@ describe("IssueService", () => {
       // `web` only lends its tracker; the MCP link tool refuses to store the link under it.
       expect(resolved).toMatchObject({ projectId: "web", scope: "acme/api", writable: false });
       expect(yield* service.detail(resolved)).toMatchObject({ key: "5", writable: false });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads a self-managed GitLab on the port its HTTP checkout names", () =>
+    Effect.gen(function* () {
+      const hosts: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "web",
+            repository: "group/project",
+            provider: "gitlab",
+            host: "gitlab.example.com:8080",
+            protocol: "http",
+          }),
+        ],
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("gitlab"),
+            getIssue: (input) => {
+              hosts.push(input.host);
+              return Effect.succeed(issue(input.key));
+            },
+            listIssues: (input) => {
+              hosts.push(input.host);
+              return Effect.succeed({ items: [], nextCursor: null });
+            },
+          }),
+        ],
+      });
+      const resolved = yield* service.resolveUrl(
+        "http://gitlab.example.com:8080/group/project/-/issues/1",
+      );
+      yield* service.linkMetadata(resolved);
+      yield* service.list({ state: "open" });
+      expect(hosts).toEqual(["gitlab.example.com:8080", "gitlab.example.com:8080"]);
     }).pipe(Effect.scoped),
   );
 
