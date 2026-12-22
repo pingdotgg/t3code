@@ -1318,6 +1318,8 @@ export const make = Effect.gen(function* () {
       // Decided before the local read, which clears the remote of a branch that was left.
       if ((yield* getCachedStatus(cwd))?.remote || remoteReads.finished !== remoteReads.requested) {
         remoteReads.requested += 1;
+        // A remote read starting now settles this request, so it must not reuse older details.
+        upstreamReads.delete(cwd);
       }
       yield* refreshLocalStatus(cwd);
     },

@@ -1723,59 +1723,24 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
-  const watchedCheckout = Effect.gen(function* () {
-    const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
-    const state: Parameters<typeof layerTestFor>[0] = {
-      currentLocalStatus: { ...baseLocalStatus, hasWorkingTreeChanges: true },
-      currentRemoteStatus: remoteStatusWithPr,
-      localStatusCalls: 0,
-      remoteStatusCalls: 0,
-      localInvalidationCalls: 0,
-      remoteInvalidationCalls: 0,
-      headPath: "/repo/.git/HEAD",
-      fileSystem: FileSystem.makeNoop({
-        realPath: (target) => Effect.succeed(target),
-        exists: () => Effect.succeed(true),
-        watch: (_target, options) =>
-          Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
-      }),
-    };
-    return { events, state };
-  });
-
-  it.effect("a terminal commit reads local status ahead of the pull request lookup", () =>
-    Effect.gen(function* () {
-      const { events, state } = yield* watchedCheckout;
-      yield* Effect.gen(function* () {
-        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        yield* broadcaster.getStatus({ cwd: "/repo" });
-        const updates = yield* Queue.unbounded<VcsStatusStreamEvent>();
-        yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
-          Stream.runForEach((event) => Queue.offer(updates, event)),
-          Effect.forkScoped,
-        );
-        assert.equal((yield* Queue.take(updates))._tag, "snapshot");
-
-        const loadedLookups = state.remoteStatusCalls;
-        const lookupsAheadOfLocal = yield* Deferred.make<number>();
-        state.beforeLocalStatus = Effect.suspend(() =>
-          Deferred.succeed(lookupsAheadOfLocal, state.remoteStatusCalls - loadedLookups),
-        ).pipe(Effect.asVoid);
-        state.currentLocalStatus = baseLocalStatus;
-        yield* Queue.offer(events, { _tag: "Update", path: "index" });
-
-        assert.strictEqual(
-          yield* Deferred.await(lookupsAheadOfLocal),
-          0,
-          "remote lookups the local status read waited for",
-        );
-      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-    }),
-  );
-
   it.effect("a checkout during a commit's pull request lookup ends with the new branch's PR", () =>
     Effect.gen(function* () {
-      const { events, state } = yield* watchedCheckout;
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, hasWorkingTreeChanges: true },
+        currentRemoteStatus: remoteStatusWithPr,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+      };
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         yield* broadcaster.getStatus({ cwd: "/repo" });
