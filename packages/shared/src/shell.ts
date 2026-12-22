@@ -87,16 +87,9 @@ export const runPosixProbe: PosixProbe = (file, args, timeout) => {
       return;
     }
     const stop = () => {
-      // The profile's commands share the detached shell's process group. Once the shell has exited,
-      // its PID may name another process.
-      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
-        try {
-          process.kill(-child.pid, "SIGKILL");
-        } catch {
-          child.kill("SIGKILL");
-        }
-      }
-      // Releases stdout even when a descendant outside the group still holds the other end.
+      // Only the shell: its process group also holds jobs the profile started to outlive it.
+      child.kill("SIGKILL");
+      // Releases stdout even when one of those jobs still holds the other end.
       child.stdout.destroy();
       child.unref();
     };

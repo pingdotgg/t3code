@@ -45,10 +45,15 @@ const runServerCommand = Effect.fnUntraced(function* (
 ) {
   // First: a supervisor can also stop the server while it is still starting.
   yield* markServerRunning;
+  const platform = yield* HostProcess.Platform;
   // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
-  // the application later, while the login shell runs.
-  const DatabaseMaintenance = yield* Effect.promise(
-    () => import("../persistence/DatabaseMaintenance.ts"),
+  // the application later, while the login shell runs. Windows has no login shell to wait for, and
+  // loading modules beside its registry PATH read can use up that read's timeout.
+  const [DatabaseMaintenance] = yield* Effect.promise(() =>
+    Promise.all([
+      import("../persistence/DatabaseMaintenance.ts"),
+      platform === "win32" ? import("../server.ts") : undefined,
+    ]),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
