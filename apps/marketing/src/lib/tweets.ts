@@ -7,6 +7,13 @@ export type Tweet = {
 
 export const tweets = [
   {
+    handle: "bigboxSWE",
+    content:
+      "Congratulations to @theo and the amazing team at @t3dotcodes - I genuinely don't know how I got any work done before T3 code. So well deserved!",
+    excerpt: "...I genuinely don't know how I got any work done before T3 code.",
+    link: "https://x.com/bigboxSWE/status/2135217191490662817",
+  },
+  {
     handle: "EvanOtero",
     content: "@theo We can’t say this enough. Pls use antigravity and neon in T3 Code it’s great:)",
     excerpt: "...Pls use antigravity and neon in T3 Code it’s great:)",
