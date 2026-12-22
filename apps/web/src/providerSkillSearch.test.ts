@@ -38,4 +38,13 @@ describe("searchProviderSkills", () => {
     expect(searchProviderSkills([korean, french], "café")).toEqual([french]);
     expect(searchProviderSkills([composed], "café".normalize("NFD"))).toEqual([composed]);
   });
+
+  it("ignores accents but lists the spelling as typed first", () => {
+    const plain = makeSkill({ name: "resume" });
+    const accented = makeSkill({ name: "résumé" });
+    const longer = makeSkill({ name: "résumé-notes" });
+
+    expect(searchProviderSkills([plain, accented], "resume")).toEqual([plain, accented]);
+    expect(searchProviderSkills([plain, longer], "résumé")).toEqual([longer, plain]);
+  });
 });

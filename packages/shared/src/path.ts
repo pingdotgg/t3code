@@ -125,13 +125,16 @@ export function foldLatinDiacritics(text: string): string {
     .replace(/[\u0300-\u036f]/g, "");
 }
 
+// Plain a-z folds to itself, so matching it would only run the callback on every letter.
+const FOLDABLE_LATIN_PATTERN = /[a-z]\p{M}+|[^\P{Script=Latin}a-z]\p{M}*/gu;
+
 /** Lowercases and folds accented Latin letters, leaving marks on other scripts intact. */
 export function foldLatinLowercase(text: string): string {
   if (!/[^\x00-\x7f]/.test(text)) return text.toLowerCase();
   return text
     .toLowerCase()
     .normalize("NFC")
-    .replace(/\p{Script=Latin}\p{M}*/gu, (letter) => foldLatinDiacritics(letter));
+    .replace(FOLDABLE_LATIN_PATTERN, (letter) => foldLatinDiacritics(letter));
 }
 
 /** `foldLatinLowercase` for matching: a query ending in Σ lowercases to final ς, names keep σ. */

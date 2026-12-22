@@ -3,72 +3,21 @@ import type { ServerProviderSkill } from "@t3tools/contracts";
 import {
   dedupeProviderSkillsByName,
   isProviderSkillUserInvocable,
-  providerSkillSearchText,
+  scoreProviderSkillText,
 } from "@t3tools/client-runtime/providerSkills";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
+import { insertRankedSearchResult, normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 
-export function scoreProviderSkill(skill: ServerProviderSkill, rawQuery: string): number | null {
-  const query = providerSkillSearchText(rawQuery);
-  const normalizedName = providerSkillSearchText(skill.name);
-  const normalizedLabel = providerSkillSearchText(formatProviderSkillDisplayName(skill));
-  const normalizedShortDescription = providerSkillSearchText(skill.shortDescription);
-  const normalizedDescription = providerSkillSearchText(skill.description);
-  const normalizedScope = providerSkillSearchText(skill.scope);
-
-  const scores = [
-    scoreQueryMatch({
-      value: normalizedName,
-      query,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"],
-    }),
-    scoreQueryMatch({
-      value: normalizedLabel,
-      query,
-      exactBase: 1,
-      prefixBase: 3,
-      boundaryBase: 5,
-      includesBase: 7,
-      fuzzyBase: 110,
-    }),
-    scoreQueryMatch({
-      value: normalizedShortDescription,
-      query,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26,
-    }),
-    scoreQueryMatch({
-      value: normalizedDescription,
-      query,
-      exactBase: 30,
-      prefixBase: 32,
-      boundaryBase: 34,
-      includesBase: 36,
-    }),
-    scoreQueryMatch({
-      value: normalizedScope,
-      query,
-      exactBase: 40,
-      prefixBase: 42,
-      includesBase: 44,
-    }),
-  ].filter((score): score is number => score !== null);
-
-  if (scores.length === 0) {
-    return null;
-  }
-
-  return Math.min(...scores);
+export function scoreProviderSkill(skill: ServerProviderSkill, query: string): number | null {
+  return scoreProviderSkillText(
+    {
+      name: skill.name,
+      label: formatProviderSkillDisplayName(skill),
+      shortDescription: skill.shortDescription,
+      description: skill.description,
+      scope: skill.scope,
+    },
+    query,
+  );
 }
 
 export function searchProviderSkills(

@@ -21,6 +21,8 @@ import {
   isProviderSkillUserInvocable,
   providerSkillHasFile,
   providerSkillSearchText,
+  scoreProviderSkillText,
+  scoreSlashSkillQuery,
   type ProviderSkillSourceKind,
   resolveProviderSkillSourceKind,
   resolveProviderSkillsForCwd,
@@ -59,11 +61,7 @@ import {
 import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
+import { insertRankedSearchResult, normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -203,57 +201,6 @@ const NO_PEER_LINK_NAMES = Atom.make(
   }>(),
 );
 
-/** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
-function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
-  if (!skill.enabled) return null;
-  const normalizedQuery = providerSkillSearchText(query);
-  const skillQuery =
-    normalizedQuery === "skill"
-      ? ""
-      : normalizedQuery.startsWith("skill:")
-        ? normalizedQuery.slice("skill:".length)
-        : normalizedQuery;
-  if (!skillQuery) return 0;
-  const scores = [
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.name),
-      query: skillQuery,
-      exactBase: 0,
-      prefixBase: 2,
-      boundaryBase: 4,
-      includesBase: 6,
-      fuzzyBase: 100,
-      boundaryMarkers: ["-", "_", "/"],
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.displayName),
-      query: skillQuery,
-      exactBase: 1,
-      prefixBase: 3,
-      boundaryBase: 5,
-      includesBase: 7,
-      fuzzyBase: 110,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.shortDescription),
-      query: skillQuery,
-      exactBase: 20,
-      prefixBase: 22,
-      boundaryBase: 24,
-      includesBase: 26,
-    }),
-    scoreQueryMatch({
-      value: providerSkillSearchText(skill.description),
-      query: skillQuery,
-      exactBase: 30,
-      prefixBase: 32,
-      boundaryBase: 34,
-      includesBase: 36,
-    }),
-  ].filter((score): score is number => score !== null);
-  return scores.length > 0 ? Math.min(...scores) : null;
-}
-
 function skillItem(skill: ServerProviderSkill, label: string): CommandItem {
   return {
     id: `skill:${skill.name}`,
@@ -376,58 +323,28 @@ function skillItems(
       isProviderSkillUserInvocable,
     ),
   ).filter((skill) => !expandsSkillText || providerSkillHasFile(skill));
-  const query = providerSkillSearchText(
-    normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
-  );
+  const query = normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u });
   if (!query) {
     return skills.slice(0, 20).map((skill) => skillItem(skill, skill.displayName ?? skill.name));
   }
   const ranked: Array<{ item: ServerProviderSkill; score: number; tieBreaker: string }> = [];
   for (const skill of skills) {
     const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
-    const scores = [
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.name),
-        query,
-        exactBase: 0,
-        prefixBase: 2,
-        boundaryBase: 4,
-        includesBase: 6,
-        fuzzyBase: 100,
-        boundaryMarkers: ["-", "_", "/"],
-      }),
-      scoreQueryMatch({
-        value: displayLabel,
-        query,
-        exactBase: 1,
-        prefixBase: 3,
-        boundaryBase: 5,
-        includesBase: 7,
-        fuzzyBase: 110,
-      }),
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.shortDescription),
-        query,
-        exactBase: 20,
-        prefixBase: 22,
-        boundaryBase: 24,
-        includesBase: 26,
-      }),
-      scoreQueryMatch({
-        value: providerSkillSearchText(skill.description),
-        query,
-        exactBase: 30,
-        prefixBase: 32,
-        boundaryBase: 34,
-        includesBase: 36,
-      }),
-    ].filter((score): score is number => score !== null);
-    if (scores.length > 0) {
+    const score = scoreProviderSkillText(
+      {
+        name: skill.name,
+        label: skill.displayName ?? skill.name,
+        shortDescription: skill.shortDescription,
+        description: skill.description,
+      },
+      query,
+    );
+    if (score !== null) {
       insertRankedSearchResult(
         ranked,
         {
           item: skill,
-          score: Math.min(...scores),
+          score,
           tieBreaker: `${displayLabel}\u0000${skill.name}`,
         },
         20,

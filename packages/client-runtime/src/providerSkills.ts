@@ -14,6 +14,7 @@ import { Atom } from "effect/reactivity";
 import { deadlineStore } from "./clock.ts";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { foldSearchText } from "@t3tools/shared/path";
+import { scoreQueryMatch } from "@t3tools/shared/searchRanking";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
@@ -42,8 +43,92 @@ export function providerSkillSearchText(value: string | undefined): string {
 }
 
 /** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+function lowercaseNfc(text: string): string {
+  return text.toLowerCase().normalize("NFC");
+}
+
 function skillNameKey({ name }: { readonly name: string }) {
-  return name.trim().toLowerCase().normalize("NFC");
+  return lowercaseNfc(name.trim());
+}
+
+function scoreSkillText(
+  text: string | undefined,
+  query: string,
+  bases: Omit<Parameters<typeof scoreQueryMatch>[0], "value" | "query">,
+): number | null {
+  if (!text) return null;
+  const value = providerSkillSearchText(text);
+  const foldedQuery = providerSkillSearchText(query);
+  const score = scoreQueryMatch({ ...bases, value, query: foldedQuery });
+  if (score === null) return null;
+  const typedValue = lowercaseNfc(text);
+  const typedQuery = lowercaseNfc(query);
+  if (typedValue === value && typedQuery === foldedQuery) return score;
+  if (scoreQueryMatch({ ...bases, value: typedValue, query: typedQuery }) !== null) return score;
+  // Typed accents are deliberate, so those matches come first. Without any, half a point only breaks ties.
+  return score + (typedQuery === foldedQuery ? 0.5 : 1000);
+}
+
+/** Lower is better; `null` when the skill does not match. Pass `query` with its accents as typed. */
+export function scoreProviderSkillText(
+  skill: {
+    readonly name: string;
+    readonly label: string | undefined;
+    readonly shortDescription: string | undefined;
+    readonly description: string | undefined;
+    readonly scope?: string | undefined;
+  },
+  query: string,
+): number | null {
+  const scores = [
+    scoreSkillText(skill.name, query, {
+      exactBase: 0,
+      prefixBase: 2,
+      boundaryBase: 4,
+      includesBase: 6,
+      fuzzyBase: 100,
+      boundaryMarkers: ["-", "_", "/"],
+    }),
+    scoreSkillText(skill.label, query, {
+      exactBase: 1,
+      prefixBase: 3,
+      boundaryBase: 5,
+      includesBase: 7,
+      fuzzyBase: 110,
+    }),
+    scoreSkillText(skill.shortDescription, query, {
+      exactBase: 20,
+      prefixBase: 22,
+      boundaryBase: 24,
+      includesBase: 26,
+    }),
+    scoreSkillText(skill.description, query, {
+      exactBase: 30,
+      prefixBase: 32,
+      boundaryBase: 34,
+      includesBase: 36,
+    }),
+    scoreSkillText(skill.scope, query, { exactBase: 40, prefixBase: 42, includesBase: 44 }),
+  ].filter((score): score is number => score !== null);
+  return scores.length > 0 ? Math.min(...scores) : null;
+}
+
+/** The mobile clients' `/` menu, where `/skill` and `/skill:<name>` also reach skills. */
+export function scoreSlashSkillQuery(skill: ServerProviderSkill, rawQuery: string): number | null {
+  if (!skill.enabled) return null;
+  const query = rawQuery.toLowerCase();
+  const skillQuery =
+    query === "skill" ? "" : query.startsWith("skill:") ? query.slice("skill:".length) : query;
+  if (!skillQuery) return 0;
+  return scoreProviderSkillText(
+    {
+      name: skill.name,
+      label: skill.displayName,
+      shortDescription: skill.shortDescription,
+      description: skill.description,
+    },
+    skillQuery,
+  );
 }
 
 export function dedupeProviderSkillsByName(

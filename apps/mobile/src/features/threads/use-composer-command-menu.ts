@@ -49,11 +49,7 @@ import {
   serializeComposerFileLink,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
-import {
-  insertRankedSearchResult,
-  normalizeSearchQuery,
-  scoreQueryMatch,
-} from "@t3tools/shared/searchRanking";
+import { insertRankedSearchResult, normalizeSearchQuery } from "@t3tools/shared/searchRanking";
 import {
   providerSkillHasFile,
   providerSkillInstructions,
@@ -63,6 +59,8 @@ import {
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
   providerSkillSearchText,
+  scoreProviderSkillText,
+  scoreSlashSkillQuery,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -86,7 +84,6 @@ import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
-import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -505,9 +502,9 @@ export function useComposerCommandMenu({
       const enabledSkills = dedupeProviderSkillsByName(
         skills.filter(isProviderSkillUserInvocable),
       ).filter((skill) => draftMessage[trigger.rangeStart] !== ":" || providerSkillHasFile(skill));
-      const normalizedQuery = providerSkillSearchText(
-        normalizeSearchQuery(trigger.query, { trimLeadingPattern: /^\p{Sc}+/u }),
-      );
+      const normalizedQuery = normalizeSearchQuery(trigger.query, {
+        trimLeadingPattern: /^\p{Sc}+/u,
+      });
 
       if (!normalizedQuery) {
         return enabledSkills.slice(0, 20).map((skill) => ({
@@ -526,50 +523,22 @@ export function useComposerCommandMenu({
       }> = [];
       for (const skill of enabledSkills) {
         const displayLabel = providerSkillSearchText(skill.displayName ?? skill.name);
-        const scores = [
-          scoreQueryMatch({
-            value: providerSkillSearchText(skill.name),
-            query: normalizedQuery,
-            exactBase: 0,
-            prefixBase: 2,
-            boundaryBase: 4,
-            includesBase: 6,
-            fuzzyBase: 100,
-            boundaryMarkers: ["-", "_", "/"],
-          }),
-          scoreQueryMatch({
-            value: displayLabel,
-            query: normalizedQuery,
-            exactBase: 1,
-            prefixBase: 3,
-            boundaryBase: 5,
-            includesBase: 7,
-            fuzzyBase: 110,
-          }),
-          scoreQueryMatch({
-            value: providerSkillSearchText(skill.shortDescription),
-            query: normalizedQuery,
-            exactBase: 20,
-            prefixBase: 22,
-            boundaryBase: 24,
-            includesBase: 26,
-          }),
-          scoreQueryMatch({
-            value: providerSkillSearchText(skill.description),
-            query: normalizedQuery,
-            exactBase: 30,
-            prefixBase: 32,
-            boundaryBase: 34,
-            includesBase: 36,
-          }),
-        ].filter((score): score is number => score !== null);
+        const score = scoreProviderSkillText(
+          {
+            name: skill.name,
+            label: skill.displayName ?? skill.name,
+            shortDescription: skill.shortDescription,
+            description: skill.description,
+          },
+          normalizedQuery,
+        );
 
-        if (scores.length > 0) {
+        if (score !== null) {
           insertRankedSearchResult(
             ranked,
             {
               item: skill,
-              score: Math.min(...scores),
+              score,
               tieBreaker: `${displayLabel}\u0000${skill.name}`,
             },
             20,
