@@ -1243,8 +1243,8 @@ export function useThreadActions() {
               environmentId: target.environmentId,
               input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
             });
-            // The server refuses a wake time that has passed, so the thread wakes instead. Undoing a
-            // settle or unpin has already woken it, and then this changes nothing.
+            // The server refuses a wake time that has passed, so the thread wakes instead. When
+            // undoing a settle or unpin it is already awake, and then this changes nothing.
             const expired =
               result._tag === "Failure" &&
               ThreadUndo.isExpiredSnoozeRestoreFailure(
