@@ -339,27 +339,40 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       }),
     });
     const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
+    let requestIds = ["request-1"];
     let questions: ReadonlyArray<Record<string, unknown>> = [];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
+      if (tool === "t3_thread_send") {
+        return Effect.succeed({
+          structuredContent: {
+            threadId,
+            messageId: "message-1",
+            runId,
+            status: "queued",
+            delivery: "queued",
+          },
+        });
+      }
       if (tool !== "t3_pending_request") return Effect.die(`unexpected ${tool} call`);
       const action = (args as { readonly action: string }).action;
       return Effect.succeed({
         structuredContent:
           action === "list"
-            ? { requestIds: ["request-1"] }
+            ? { requestIds }
             : action === "read"
               ? { requestId: "request-1", questions }
               : { sequence: 7 },
       });
     });
-    const send = (message: string) =>
+    const send = (message: string, ...flags: ReadonlyArray<string>) =>
       Command.runWith(threadCommand, { version: "0.0.0" })([
         "send",
         threadId,
         message,
         "--base-dir",
         baseDir,
+        ...flags,
       ]).pipe(withSession);
     const fixed = {
       id: "color",
@@ -424,82 +437,19 @@ it.effect("send answers the question a thread waits on instead of queuing behind
         requestId: "request-1",
       });
     }
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        NetService.layer,
-        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
-      ),
-    ),
-  ),
-);
 
-it.effect("send --fresh starts a fresh session and refuses a thread waiting on a question", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-send-fresh-" });
-    yield* persistServerRuntimeState({
-      path: path.join(baseDir, "userdata", "server-runtime.json"),
-      state: yield* makePersistedServerRuntimeState({
-        config: { host: "127.0.0.1", devUrl: undefined },
-        port: 3_773,
-      }),
-    });
-    const calls: Array<{ readonly tool: string; readonly args: unknown }> = [];
-    let requestIds: ReadonlyArray<string> = [];
-    const withSession = provideToolSession((tool, args) => {
-      calls.push({ tool, args });
-      if (tool === "t3_pending_request")
-        return Effect.succeed({ structuredContent: { requestIds } });
-      if (tool !== "t3_thread_send") return Effect.die(`unexpected ${tool} call`);
-      return Effect.succeed({
-        structuredContent: {
-          threadId,
-          messageId: "message-1",
-          runId,
-          status: "queued",
-          delivery: "started",
-        },
-      });
-    });
-    const sendWithFlag = (message: string, fresh: boolean) =>
-      Command.runWith(threadCommand, { version: "0.0.0" })([
-        "send",
-        threadId,
-        message,
-        "--base-dir",
-        baseDir,
-        ...(fresh ? ["--fresh"] : []),
-      ]).pipe(withSession);
-    const sends = () => calls.filter((call) => call.tool === "t3_thread_send");
+    // An answer would continue the session --fresh asks to leave.
+    questions = [{ id: "color", options: [] }];
+    const refused = yield* Effect.flip(send("blue", "--fresh"));
+    assert.match(refused.message, /waiting on a question.*--fresh/);
+    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
 
-    yield* sendWithFlag("Now fix it", false);
-    assert.deepStrictEqual(sends().at(-1)?.args, {
-      threadId,
-      message: "Now fix it",
-      mode: "queue",
+    requestIds = [];
+    yield* send("Start over", "--fresh");
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_send",
+      args: { threadId, message: "Start over", mode: "queue", freshContext: true },
     });
-
-    yield* sendWithFlag("Start over", true);
-    assert.deepStrictEqual(sends().at(-1)?.args, {
-      threadId,
-      message: "Start over",
-      mode: "queue",
-      freshContext: true,
-    });
-
-    requestIds = ["request-1"];
-    const sentBefore = sends().length;
-    const error = yield* Effect.flip(sendWithFlag("Start over", true));
-    assert.match(error.message, /waiting on a question.*--fresh/);
-    assert.strictEqual(sends().length, sentBefore);
-    assert.isUndefined(
-      calls.find((call) => (call.args as { action?: string }).action === "respond"),
-    );
   }).pipe(
     Effect.scoped,
     Effect.provide(
