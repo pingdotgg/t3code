@@ -3692,6 +3692,72 @@ export const layer: Layer.Layer<
       },
     );
 
+    const failStartingRun = Effect.fn("ProviderTurnStartService.failStartingRun")(
+      function* ({
+        threadId,
+        runId,
+        attemptId,
+        rootNodeId,
+        message,
+        heldUntil,
+      }: Parameters<ProviderTurnStartServiceV2Shape["failStartingRun"]>[0] & {
+        readonly heldUntil?: string;
+      }) {
+        const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+        const run = projection.runs.find((candidate) => candidate.id === runId);
+        if (
+          run === undefined ||
+          run.status !== "starting" ||
+          run.activeAttemptId !== attemptId ||
+          run.rootNodeId !== rootNodeId
+        )
+          return;
+        const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
+        const attempt = projection.attempts.find(
+          (candidate) => candidate.id === run.activeAttemptId,
+        );
+        if (rootNode === undefined || attempt === undefined) {
+          return yield* new ProviderTurnStartRunStateMissingError({ runId });
+        }
+        yield* writeBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "provider-turn-start-failure",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: run.providerThreadId,
+          item:
+            heldUntil === undefined
+              ? {
+                  type: "error",
+                  title: "Turn failed to start",
+                  failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
+                }
+              : {
+                  type: "error",
+                  title: "Usage limit reached",
+                  failure: makeProviderFailure({
+                    class: "usage_limit",
+                    code: "delegateLaunchHeld",
+                    message: `${run.modelSelection.model} is at its usage limit, so this delegate did not start.`,
+                    resetAt: heldUntil,
+                  }),
+                },
+        });
+      },
+      (effect, { runId }) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            isProviderTurnStartRunStateMissingError(cause)
+              ? cause
+              : new ProviderTurnStartError({ runId, cause }),
+          ),
+        ),
+    );
+
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
       "ProviderTurnStartService.start",
     )(
@@ -3700,6 +3766,7 @@ export const layer: Layer.Layer<
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
+        let queuedRun: OrchestrationV2Run | undefined;
         return yield* Effect.gen(function* () {
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
@@ -3723,6 +3790,7 @@ export const layer: Layer.Layer<
                 (message) => message.id === run.userMessageId && message.createdBy === "agent",
               )
             ) {
+              queuedRun = run;
               admission = yield* launches.acquire(
                 run.providerInstanceId,
                 thread.delegatedFrom?.threadId ?? thread.lineage.parentThreadId ?? thread.id,
@@ -3801,6 +3869,18 @@ export const layer: Layer.Layer<
           }
         }).pipe(
           Effect.scoped,
+          Effect.catchTags({
+            DelegateLaunchHeld: ({ resetAt }) =>
+              queuedRun?.activeAttemptId == null || queuedRun.rootNodeId == null
+                ? Effect.void
+                : failStartingRun({
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    attemptId: queuedRun.activeAttemptId,
+                    rootNodeId: queuedRun.rootNodeId,
+                    heldUntil: resetAt,
+                  }),
+          }),
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
@@ -3830,50 +3910,7 @@ export const layer: Layer.Layer<
     );
     return ProviderTurnStartServiceV2.of({
       start: startWithWorkspaceLease,
-      failStartingRun: Effect.fn("ProviderTurnStartService.failStartingRun")(
-        function* ({ threadId, runId, attemptId, rootNodeId, message }) {
-          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
-          const run = projection.runs.find((candidate) => candidate.id === runId);
-          if (
-            run === undefined ||
-            run.status !== "starting" ||
-            run.activeAttemptId !== attemptId ||
-            run.rootNodeId !== rootNodeId
-          )
-            return;
-          const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
-          const attempt = projection.attempts.find(
-            (candidate) => candidate.id === run.activeAttemptId,
-          );
-          if (rootNode === undefined || attempt === undefined) {
-            return yield* new ProviderTurnStartRunStateMissingError({ runId });
-          }
-          yield* writeBeforeStart({
-            run,
-            rootNode,
-            attempt,
-            turnItems: projection.turnItems,
-            signal: "provider-turn-start-failure",
-            status: "failed",
-            now: yield* DateTime.now,
-            providerInstanceId: run.providerInstanceId,
-            itemProviderThreadId: run.providerThreadId,
-            item: {
-              type: "error",
-              title: "Turn failed to start",
-              failure: makeProviderFailure({ message: message ?? START_GAVE_UP_MESSAGE }),
-            },
-          });
-        },
-        (effect, { runId }) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isProviderTurnStartRunStateMissingError(cause)
-                ? cause
-                : new ProviderTurnStartError({ runId, cause }),
-            ),
-          ),
-      ),
+      failStartingRun,
     });
   }),
 );

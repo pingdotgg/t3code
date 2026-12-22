@@ -28,6 +28,7 @@ export type SettingsPath =
   | "/settings/keybindings"
   | "/settings/snap-shot"
   | "/settings/providers"
+  | "/settings/profiles"
   | "/settings/tools"
   | "/settings/threads"
   | "/settings/browser"
@@ -111,6 +112,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/keybindings": msg("Keybindings"),
   "/settings/snap-shot": msg("SnapShots"),
   "/settings/providers": msg("Providers"),
+  "/settings/profiles": msg("Profiles"),
   "/settings/threads": msg("Threads"),
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
@@ -160,6 +162,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Agents"),
     paths: [
       "/settings/providers",
+      "/settings/profiles",
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
@@ -360,6 +363,14 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [msg("fallback agent provider out of usage new threads")],
+    environmentOnly: true,
+  },
+  {
+    id: "placement-profiles",
+    title: msg("Placement profiles"),
+    to: "/settings/profiles",
+    scope: "environment-defaults",
+    searchTerms: [msg("accounts order usage limit switch move quota scheduler rotate")],
     environmentOnly: true,
   },
   {
@@ -1384,6 +1395,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("device hub simulator emulator ios android install start version")],
   },
   {
+    id: "local-device-host",
+    title: msg("This machine as a device host"),
+    to: "/settings/devices",
+    targetId: "devices",
+    searchTerms: [msg("local simulator emulator ios android off remote only memory")],
+  },
+  {
     id: "device-platform-support",
     title: msg("Local simulators"),
     to: "/settings/devices",
@@ -1787,6 +1805,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/snap-shot": null,
   "/settings/keybindings": null,
   "/settings/providers": null,
+  "/settings/profiles": "environment-defaults",
   "/settings/threads": null,
   "/settings/browser": null,
   "/settings/devices": null,
@@ -1813,6 +1832,7 @@ const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
+  "/settings/threads",
   ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.

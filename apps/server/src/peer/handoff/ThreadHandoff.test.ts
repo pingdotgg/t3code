@@ -6,20 +6,25 @@ import {
   EnvironmentId,
   EventId,
   NodeId,
+  isThreadMoveMessage,
   linkOriginIsFenced,
   MessageId,
   OrchestratorMcpFailure,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
+  type PullRequestCheck,
   type Project,
   type TaskFolder,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -45,6 +50,7 @@ import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
+import { evaluatePullRequestWatch } from "../../orchestration-v2/pullRequestWatch.ts";
 import * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import {
@@ -57,6 +63,10 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import {
+  layerThreadWorktreeRestore,
+  ThreadWorktreeRestore,
+} from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
@@ -287,6 +297,8 @@ const serveBox = (
     return {
       ...served,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
+      /** The settings its MCP tool handlers read. */
+      toolSettings: served.settings,
     };
   });
 
@@ -303,6 +315,7 @@ const makeLaptop = (
   afterSettleReadsTurns?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
     const path = yield* Path.Path;
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
@@ -411,6 +424,32 @@ const makeLaptop = (
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(layerTaskFolders),
+      // As the real service does for a worktree storage cleanup removed: add it back on its branch.
+      Layer.provide(
+        Layer.effect(
+          ThreadWorktreeRestore,
+          Effect.gen(function* () {
+            const real = yield* ThreadWorktreeRestore;
+            const processes = yield* VcsProcess.VcsProcess;
+            return ThreadWorktreeRestore.of({
+              ...real,
+              restore: ({ worktreePath, branch }) =>
+                worktreePath === null || branch === null
+                  ? Effect.void
+                  : fileSystem.exists(worktreePath).pipe(
+                      Effect.flatMap((exists) =>
+                        exists
+                          ? Effect.void
+                          : git(laptopRepo, ["worktree", "add", "--quiet", worktreePath, branch]),
+                      ),
+                      Effect.provideService(VcsProcess.VcsProcess, processes),
+                      Effect.orDie,
+                      Effect.asVoid,
+                    ),
+            });
+          }),
+        ).pipe(Layer.provide(layerThreadWorktreeRestore)),
+      ),
       Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
       Layer.provide(seedProjects(laptopProjects)),
       Layer.provide(
@@ -432,10 +471,13 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
+      /** The settings its handoff service reads. */
+      settings: Context.get(linking, ServerSettings.ServerSettingsService),
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      config: Context.get(core, ServerConfig.ServerConfig),
     };
   });
 
@@ -446,6 +488,7 @@ const createThread = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
   laptopRepo: string,
   id = threadId,
+  options: { readonly autoPlaced?: boolean; readonly branch?: string } = {},
 ) =>
   laptopEnv.orchestrator.dispatch({
     type: "thread.create",
@@ -458,13 +501,18 @@ const createThread = (
     modelSelection,
     runtimeMode: "full-access",
     interactionMode: "default",
-    branch: null,
+    branch: options.branch ?? null,
     worktreePath: laptopRepo,
+    ...(options.autoPlaced === true ? { autoPlaced: true } : {}),
   });
 
-const seedThread = (laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>, laptopRepo: string) =>
+const seedThread = (
+  laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,
+  laptopRepo: string,
+  options: { readonly autoPlaced?: boolean; readonly branch?: string } = {},
+) =>
   Effect.gen(function* () {
-    yield* createThread(laptopEnv, laptopRepo);
+    yield* createThread(laptopEnv, laptopRepo, threadId, options);
     yield* laptopEnv.orchestrator.dispatch({
       type: "message.dispatch",
       createdBy: "user",
@@ -493,6 +541,27 @@ const until = (
     Effect.flatMap(Effect.fromOption),
     Effect.orDie,
   );
+
+/** Settles a move as it would once the wait after its work ended has run out. */
+const settleAfterGrace = (handoff: ThreadHandoff.ThreadHandoff["Service"], id: ThreadId) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const later = 11_000;
+    yield* handoff.settle(id).pipe(
+      Effect.provideService(Clock.Clock, {
+        currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + later,
+        currentTimeMillis: Effect.map(clock.currentTimeMillis, (millis) => millis + later),
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe() + BigInt(later) * 1_000_000n,
+        currentTimeNanos: Effect.map(
+          clock.currentTimeNanos,
+          (nanos) => nanos + BigInt(later) * 1_000_000n,
+        ),
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        sleep: (duration) => clock.sleep(duration),
+      }),
+    );
+  });
 
 const idle = (orchestrator: Orchestrator.OrchestratorV2["Service"], id: ThreadId) =>
   until(
@@ -568,7 +637,37 @@ it.live.each([
         const dropped = yield* Ref.make(lost);
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
-        yield* seedThread(a, laptopRepo);
+        // Auto machine selection put it on the laptop.
+        yield* seedThread(a, laptopRepo, { autoPlaced: true });
+        // The turn's progress note, then its reply.
+        const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+        const question = seeded.messages.find((message) => message.role === "user")!;
+        const agentMessage = (key: string, text: string, millis: number) => {
+          const at = DateTime.add(question.createdAt, { milliseconds: millis });
+          return {
+            type: "message.updated" as const,
+            threadId,
+            id: EventId.make(`event:laptop-login:${key}`),
+            occurredAt: at,
+            payload: {
+              ...question,
+              createdBy: "agent" as const,
+              creationSource: "provider" as const,
+              id: MessageId.make(`message:laptop-login:${key}`),
+              role: "assistant" as const,
+              text,
+              runId: seeded.runs[0]!.id,
+              createdAt: at,
+              updatedAt: at,
+            },
+          };
+        };
+        yield* a.sink.write({
+          events: [
+            agentMessage("progress", "PROGRESS_NOTE: reading the login test", 1),
+            agentMessage("reply", "LAPTOP_REPLY: the test races the session cookie", 2),
+          ],
+        });
 
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
@@ -583,6 +682,14 @@ it.live.each([
         );
         yield* fileSystem.writeFileString(path.join(laptopRepo, "notes.md"), "# findings\n");
 
+        // The box's copy is a fork checkout: `upstream` keys its repository, `origin` still
+        // names the laptop's.
+        yield* git(boxRepo, [
+          "remote",
+          "add",
+          "upstream",
+          "https://github.com/upstream-org/handoff-app.git",
+        ]);
         expect((yield* a.handoff.options(threadId)).options).toEqual([
           {
             environmentId: box.environmentId,
@@ -591,7 +698,12 @@ it.live.each([
             reason: null,
           },
         ]);
-        const start = a.handoff.start({ threadId, environmentId: box.environmentId });
+        // Auto machine selection moves it, as when Auto is turned off for the laptop.
+        const start = a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          autoPlaced: true,
+        });
         if (lost > 0) {
           yield* Effect.flip(start);
           const before = yield* a.orchestrator.getThreadProjection(threadId);
@@ -609,15 +721,25 @@ it.live.each([
         expect(moved?.state).toBe("departed");
         if (moved?.state !== "departed") return;
 
-        // On the box: the thread, its history, its first run with that context.
-        const there = yield* idle(b.orchestrator, moved.threadId);
+        // On the box: the thread and its history. It was idle, so it waits for its user there.
+        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
         expect(there.thread.historyOrigin).toBe("v1_import");
+        // Still Auto-placed, so turning Auto off for the box moves it on again.
+        expect(there.thread.autoPlaced).toBe(true);
+        expect((yield* b.orchestrator.getThreadShell(moved.threadId))?.autoPlaced).toBe(true);
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
-        const [firstTurn] = yield* Ref.get(boxTurns);
-        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
-        expect(firstTurn?.text).toContain("Continue where it left off.");
+        // Its turn's reply stays its answer; the note before it folds under it.
+        const phaseOf = (text: string) =>
+          there.turnItems.find(
+            (item) => item.type === "assistant_message" && item.text.includes(text),
+          );
+        expect(phaseOf("PROGRESS_NOTE")).toMatchObject({ type: "assistant_message" });
+        expect(phaseOf("PROGRESS_NOTE")).not.toHaveProperty("phase");
+        expect(phaseOf("LAPTOP_REPLY")).toMatchObject({ phase: "final_answer" });
+        expect(there.runs).toEqual([]);
+        expect(yield* Ref.get(boxTurns)).toEqual([]);
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
         expect(there.thread.branch).toBe("fix/login");
@@ -650,7 +772,240 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("a thread whose subagents were stopped moves with their task and their work", () =>
+it.live.each([
+  { name: "Auto moves a thread mid-turn, and its agent goes on there", ending: "tool" },
+  { name: "a turn the user stops before Auto does moves idle", ending: "user-stop" },
+  { name: "an agent Auto stopped goes on here when the move fails", ending: "refused" },
+] as const)("$name", ({ ending }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      if (ending === "refused") {
+        // The box has commits on the branch that the laptop lacks.
+        yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(laptopRepo, ["commit", "--quiet", "--allow-empty", "-m", "laptop fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(boxRepo, ["commit", "--quiet", "--allow-empty", "-m", "box fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+      }
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.handoff.start_().pipe(Effect.forkScoped);
+      yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
+      const running = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+      const run = running.runs[0]!;
+      const command = (name: string, status: "running" | "completed") =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* a.sink.write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make(`event:laptop-login:${name}:${status}`),
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:laptop-login:${name}`),
+                  threadId,
+                  runId: run.id,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: name === "build" ? 150 : 151,
+                  status,
+                  title: null,
+                  startedAt: now,
+                  completedAt: status === "completed" ? now : null,
+                  updatedAt: now,
+                  type: "command_execution",
+                  input: name,
+                },
+              },
+            ],
+          });
+        });
+      // A queued message the user takes back leaves a newer, cancelled run behind.
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:laptop-login:queue"),
+        threadId,
+        messageId: MessageId.make("message:laptop-login:queued"),
+        text: "Never mind.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = (yield* a.orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.status === "queued",
+      )!;
+      yield* a.orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("command:laptop-login:unqueue"),
+        threadId,
+        runId: queued.id,
+      });
+
+      const asked = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        autoPlaced: true,
+        midTurn: true,
+      });
+      expect(asked).toMatchObject({ state: "pending", idle: true });
+      // Not a tool call: ending it is no reason to stop the turn.
+      const noticed = yield* DateTime.now;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:laptop-login:notice"),
+            threadId,
+            runId: run.id,
+            occurredAt: noticed,
+            payload: {
+              id: TurnItemId.make("turn-item:laptop-login:notice"),
+              threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 149,
+              status: "completed",
+              title: "Notice",
+              startedAt: noticed,
+              completedAt: noticed,
+              updatedAt: noticed,
+              type: "system_notice",
+              message: "Context was compacted.",
+            },
+          },
+        ],
+      });
+      yield* command("build", "running");
+      yield* command("lint", "running");
+      yield* command("lint", "completed");
+      const cutShort = yield* Effect.exit(
+        a.threads.interruptThread({
+          projectId: ProjectId.make("project:laptop"),
+          commandId: CommandId.make("command:laptop-login:too-early"),
+          threadId,
+          runId: run.id,
+          ...(asked.state === "pending" ? { forMove: asked.handoffId } : {}),
+        }),
+      );
+      expect(cutShort._tag).toBe("Failure");
+      const settled = yield* until(a.orchestrator, threadId, (projection) =>
+        ending === "refused"
+          ? projection.runs.length > 2
+          : projection.thread.handoff?.state === "departed",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      if (ending === "user-stop") {
+        yield* a.threads.interruptThread({
+          projectId: ProjectId.make("project:laptop"),
+          commandId: CommandId.make("command:laptop-login:user-stop"),
+          threadId,
+          runId: run.id,
+        });
+      } else {
+        yield* command("build", "completed");
+      }
+      const here = yield* Fiber.join(settled);
+      expect(here.runs[0]?.status).toBe("interrupted");
+      if (ending !== "user-stop") {
+        const built = here.turnItems.find((item) => item.id.endsWith(":build"))!;
+        const stop = here.turnItems.find((item) => item.type === "run_interrupt_request")!;
+        expect(built.status).toBe("completed");
+        expect(DateTime.toEpochMillis(stop.startedAt!)).toBeGreaterThanOrEqual(
+          DateTime.toEpochMillis(built.completedAt!),
+        );
+      }
+      if (ending === "refused") {
+        expect(here.thread.handoff?.state).toBe("failed");
+        expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+        return;
+      }
+      const moved = here.thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("The thread did not move.");
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.autoPlaced).toBe(true);
+      expect(there.runs).toHaveLength(ending === "tool" ? 1 : 0);
+      expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a Stop or a pin beats a move Auto has waiting", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      // Nothing settles moves here, so the test acts between the turn's end and the departure.
+      yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
+      const run = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      )).runs[0]!;
+      const pending = yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        autoPlaced: true,
+        midTurn: true,
+      });
+      if (pending.state !== "pending") return yield* Effect.die("The move did not wait.");
+      const ended = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => projection.runs[0]?.status === "interrupted",
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* a.threads.interruptThread({
+        projectId: ProjectId.make("project:laptop"),
+        commandId: CommandId.make("command:laptop-login:user-stop"),
+        threadId,
+        runId: run.id,
+      });
+      yield* Fiber.join(ended);
+
+      const { idle: _idle, ...goingOn } = pending;
+      const refused = yield* a.orchestrator
+        .dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make("command:laptop-login:go-on"),
+          threadId,
+          expected: "pending",
+          handoff: { ...goingOn, state: "departing" },
+        })
+        .pipe(Effect.exit);
+      expect(refused._tag).toBe("Failure");
+
+      yield* a.orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("command:laptop-login:pin"),
+        threadId,
+        autoPlaced: false,
+      });
+      const pinned = yield* a.orchestrator.getThreadProjection(threadId);
+      expect(pinned.thread.handoff).toBeUndefined();
+      expect(pinned.thread.autoPlaced).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread waits for its subagents, then moves with their task and their work", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -679,13 +1034,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
         createdBy: "agent",
         creationSource: "mcp",
       });
-      // The thread's own turn ends; its subagent is still at work.
+      // The thread's own turn ends; its subagent is still at work, so the move waits for it.
       yield* Queue.offer(releases, undefined);
       yield* Fiber.join(seeding);
-      const refused = yield* a.handoff
-        .start({ threadId, environmentId: box.environmentId })
-        .pipe(Effect.flip);
-      expect(refused.message).toContain("subagents are still working");
+      const waiting = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect(waiting.state).toBe("pending");
 
       // Dispose before stopping so the completion cannot wake the parent during the move.
       const [task] = (yield* a.orchestrator.getThreadProjection(threadId)).subagents;
@@ -772,9 +1125,36 @@ it.live("a thread whose subagents were stopped moves with their task and their w
           })),
         ],
       });
-      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      // Nothing here delivers the stop note to the thread, which is what clears the task.
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.completion-delivery.dispose",
+        commandId: CommandId.make("command:delegate:laptop-login:dispose"),
+        parentThreadId: threadId,
+        taskId: stopped!.id,
+      });
+      // The work's end may still wake a turn, so the move waits a little longer.
+      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      yield* settleAfterGrace(a.handoff, threadId);
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+      // The user's own move lands idle; the agent there starts on the next message.
+      yield* b.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:after-move"),
+        threadId: moved.threadId,
+        messageId: MessageId.make("message:after-move"),
+        text: "Pick up from the bisect.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
       const there = yield* idle(b.orchestrator, moved.threadId);
       const reports = there.messages.find((message) =>
         message.text.includes("Task: SUBAGENT_TASK: bisect the flake"),
@@ -838,13 +1218,16 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       yield* git(checkout, ["commit", "--quiet", "--allow-empty", "-m", "initial"]);
       const checkoutId = ThreadId.make("thread:checkout");
       yield* createThread(a, checkout, checkoutId);
-      expect((yield* a.handoff.options(checkoutId)).scratch).toBe(false);
+      // A checkout of its own in the No project moves as its folder too.
+      expect((yield* a.handoff.options(checkoutId)).scratch).toBe(true);
       yield* linkTo(a.links, b, "auto");
       expect((yield* a.handoff.options(threadId)).options).toEqual([
         { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
       ]);
-      const link = path.join(folder, "hardlink");
-      yield* fs.link(path.join(folder, "results", "notes.md"), link);
+      // A nested repository without a commit has nothing to bundle.
+      const empty = path.join(folder, "empty");
+      yield* fs.makeDirectory(empty);
+      yield* git(empty, ["init", "--quiet", "--initial-branch=main"]);
       const refused = yield* Effect.flip(
         a.handoff.start({ threadId, environmentId: box.environmentId }),
       );
@@ -852,14 +1235,14 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
         "failed",
       );
-      yield* fs.remove(link);
+      yield* fs.remove(empty, { recursive: true });
       yield* Effect.flip(a.handoff.start({ threadId, environmentId: box.environmentId }));
       yield* fs.remove(folder, { recursive: true });
       yield* a.handoff.settle(threadId);
       const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
       expect(moved?.state).toBe("departed");
       if (moved?.state !== "departed") return;
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(there.thread.runtimeMode).toBe("auto");
       expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(true);
       const cwd = there.thread.worktreePath!;
@@ -869,7 +1252,277 @@ it.live("moves only this No project folder and resumes once after a lost reply",
       expect(yield* fs.readFileString(path.join(cwd, "results", "notes.md"))).toBe("# findings");
       expect(yield* fs.exists(path.join(cwd, "private.txt"))).toBe(false);
       expect(yield* fs.exists(path.join(cwd, "other-thread.txt"))).toBe(false);
-      expect(there.runs).toHaveLength(1);
+      // The user's own move of an idle thread lands idle.
+      expect(there.runs).toHaveLength(0);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a move waits for its subagent's result to wake the agent here, then goes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const releases = yield* Queue.unbounded<void>();
+      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      yield* linkTo(a.links, b, "full-access");
+      const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      const asked = (yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => run.status === "running"),
+      )).runs.at(-1)!;
+      yield* a.orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("command:delegate:laptop-wake"),
+        parentThreadId: threadId,
+        parentRunId: asked.id,
+        parentNodeId: asked.rootNodeId!,
+        task: "SUBAGENT_TASK: bisect the flake",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      yield* Queue.offer(releases, undefined);
+      yield* Fiber.join(seeding);
+      expect((yield* a.handoff.start({ threadId, environmentId: box.environmentId })).state).toBe(
+        "pending",
+      );
+
+      // The subagent finishes; its result wakes the agent here before the thread moves. This
+      // harness has no continuation service, so the test queues the wake the way it does.
+      yield* Queue.offer(releases, undefined);
+      const finished = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some((run) => (run.delegatedCompletion?.delivery?.taskIds.length ?? 0) > 0),
+      );
+      const parentRun = finished.runs.find((run) => run.delegatedCompletion?.delivery != null)!;
+      const delivery = parentRun.delegatedCompletion!.delivery!;
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:delegate:laptop-wake:deliver"),
+        threadId,
+        messageId: delivery.messageId,
+        text: "SUBAGENT_RESULT",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: parentRun.id,
+          generation: delivery.generation,
+          taskIds: delivery.taskIds,
+        },
+      });
+      yield* Queue.offer(releases, undefined);
+      const woke = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.some(
+          (run) =>
+            run.status === "completed" &&
+            projection.messages.some(
+              (message) =>
+                message.id === run.userMessageId && message.delegatedCompletion !== undefined,
+            ),
+        ),
+      );
+      expect(woke.thread.handoff?.state).toBe("pending");
+      // The finished subagent leaves the thread's background work just after its wake.
+      yield* a.orchestrator.streamStoredEvents.pipe(
+        Stream.mapEffect(() => a.orchestrator.getThreadShell(threadId)),
+        Stream.filter((shell) => (shell?.pendingBackgroundTasks ?? []).length === 0),
+        Stream.runHead,
+      );
+      yield* a.handoff.settle(threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "pending",
+      );
+      yield* settleAfterGrace(a.handoff, threadId);
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff?.state).toBe(
+        "departed",
+      );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread's pull requests move with it, and their watches carry on there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      const pullRequest = (number: number) => ({
+        threadId,
+        host: "github.com",
+        repository: "acme/handoff-app",
+        number,
+        url: `https://github.com/acme/handoff-app/pull/${number}`,
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("command:link:7"),
+        ...pullRequest(7),
+        source: "created",
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make("command:watch:8"),
+        ...pullRequest(8),
+        watching: true,
+        until: "merged",
+        link: { url: pullRequest(8).url, source: "agent" },
+      });
+      const watchOf = (projection: OrchestrationV2ThreadProjection) =>
+        projection.thread.pullRequests?.find((link) => link.number === 8)?.watch;
+      const started = watchOf(yield* a.orchestrator.getThreadProjection(threadId));
+      if (started === undefined) return yield* Effect.die("the watch did not start");
+      // Its watch here already told the agent that lint failed.
+      const { awaitingBaseline: _baseline, ...read } = started;
+      const told = { ...read, headSha: "aaaaaaaaaa", failedChecks: ["lint"], checksPending: true };
+      yield* a.orchestrator.dispatch({
+        type: "thread.pull-request-watch.sync",
+        commandId: CommandId.make("command:watch-sync:8"),
+        ...pullRequest(8),
+        startedAt: started.startedAt,
+        watch: told,
+      });
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      if (moved?.state !== "departed") return yield* Effect.die("the thread did not move");
+
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(
+        (there.thread.pullRequests ?? []).map(({ number, source }) => ({ number, source })),
+      ).toEqual([
+        { number: 7, source: "created" },
+        { number: 8, source: "agent" },
+      ]);
+      const carried = watchOf(there);
+      expect(carried).toEqual(told);
+      expect(watchOf(yield* a.orchestrator.getThreadProjection(threadId))).toBeUndefined();
+      // The watch moved, so its idle thread is not started there to watch again.
+      expect(there.runs).toEqual([]);
+
+      // The failure it reported stays quiet there; a check that failed during the move wakes once.
+      if (carried === undefined) return;
+      const check = (name: string, status: PullRequestCheck["status"]): PullRequestCheck => ({
+        name,
+        status,
+        description: null,
+        url: `https://ci.example/${name}`,
+      });
+      const detail = (checks: ReadonlyArray<PullRequestCheck>) => ({
+        capabilities: {
+          diff: true,
+          comment: true,
+          actions: [],
+          mergeMethods: [],
+          search: false,
+          review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+          reviewers: { request: false, listCandidates: false },
+          checksAlwaysReport: true,
+        },
+        headSha: "aaaaaaaaaa",
+        checks,
+        mergeability: "mergeable" as const,
+        viewer: "agent-user",
+        author: { login: "agent-user", name: null, avatarUrl: null },
+      });
+      const unchanged = detail([check("lint", "failure"), check("test", "pending")]);
+      expect(evaluatePullRequestWatch(carried, unchanged, [], 0).changes).toEqual([]);
+      const failedDuringMove = detail([check("lint", "failure"), check("test", "failure")]);
+      const first = evaluatePullRequestWatch(carried, failedDuringMove, [], 0);
+      expect(first.changes).toContainEqual({
+        kind: "checks-failed",
+        failed: [check("test", "failure")],
+      });
+      expect(evaluatePullRequestWatch(first.next, failedDuringMove, [], 0).changes).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread in a placement profile stays in that profile where it lands", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      // Each machine names its profiles its own way; the label matches them up.
+      yield* b.toolSettings.updateSettings({
+        placementProfiles: {
+          "profile-2": { label: "Work", entries: [{ selection: modelSelection, enabled: true }] },
+        },
+      });
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* a.settings.updateSettings({
+        placementProfiles: {
+          "profile-5": { label: "Work", entries: [{ selection: modelSelection, enabled: true }] },
+        },
+      });
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "thread.tag.set",
+        commandId: CommandId.make("command:tag:laptop-login"),
+        threadId,
+        tag: "placement:profile-5",
+        tagged: true,
+      });
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.tags).toContain("placement:profile-2");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a thread whose worktree storage cleanup removed moves with its branch", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      const worktree = path.join(root, "laptop-fix-login");
+      yield* git(laptopRepo, ["worktree", "add", "--quiet", "-b", "fix/login", worktree]);
+      yield* fileSystem.writeFileString(
+        path.join(worktree, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(worktree, ["commit", "--quiet", "-am", "unpushed fix"]);
+      yield* seedThread(a, worktree, { branch: "fix/login" });
+      // Cleanup removes the checkout but keeps the thread's path and branch.
+      yield* git(laptopRepo, ["worktree", "remove", worktree]);
+
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: "project:box", reason: null },
+      ]);
+      yield* a.handoff.start({
+        threadId,
+        environmentId: box.environmentId,
+        projectId: ProjectId.make("project:box"),
+      });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      expect(there.thread.branch).toBe("fix/login");
+      expect((yield* git(there.thread.worktreePath!, ["log", "-1", "--format=%s"])).trim()).toBe(
+        "unpushed fix",
+      );
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -889,7 +1542,8 @@ it.live("a thread outside git does not arrive without its files", () =>
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const a = yield* makeLaptop(laptopFolder, turns);
       yield* linkTo(a.links, b, "full-access");
-      yield* seedThread(a, laptopFolder);
+      // Auto placed it on the laptop, but the user moves it.
+      yield* seedThread(a, laptopFolder, { autoPlaced: true });
 
       // The picker offers no destination it would refuse once accepted.
       expect((yield* a.handoff.options(threadId)).options).toEqual([
@@ -913,9 +1567,100 @@ it.live("a thread outside git does not arrive without its files", () =>
         expect(started._tag).toBe("Failure");
         return;
       }
-      const there = yield* idle(b.orchestrator, moved.threadId);
+      const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+      // The user picked the box, so the thread lands pinned there.
+      expect(there.thread.autoPlaced).toBeUndefined();
       const cwd = there.thread.worktreePath ?? boxFolder;
       expect(yield* fileSystem.exists(path.join(cwd, "notes.md"))).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a No project thread moves with its folder's files and checkouts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, origin } = yield* makeRepos;
+      // Each machine's No project folder lies in its state directory.
+      const laptopScratch = path.join(root, "laptop-state", "scratch");
+      const boxScratch = path.join(root, "box-state", "scratch");
+      const name = "2026-12-10-try-the-app-1a2b3c4d";
+      const folder = path.join(laptopScratch, name);
+      yield* fileSystem.makeDirectory(path.join(folder, "data"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(folder, ".venv"));
+      yield* fileSystem.makeDirectory(boxScratch, { recursive: true });
+      yield* fileSystem.writeFileString(path.join(folder, "data", "notes.md"), "# findings\n");
+      yield* fileSystem.writeFileString(path.join(folder, ".venv", "pyvenv.cfg"), "home = /x\n");
+      // A checkout the agent cloned into its folder, with an unpushed commit and edits on top.
+      const checkout = path.join(folder, "ref", "app");
+      yield* git(root, ["clone", "--quiet", origin, checkout]);
+      yield* git(checkout, ["checkout", "--quiet", "-b", "try"]);
+      yield* fileSystem.writeFileString(
+        path.join(checkout, "app.ts"),
+        "export const version = 2;\n",
+      );
+      yield* git(checkout, ["commit", "--quiet", "-am", "unpushed try"]);
+      yield* fileSystem.writeFileString(
+        path.join(checkout, "app.ts"),
+        "export const version = 3;\n",
+      );
+
+      const laptopProject = {
+        ...projectAt("project:laptop-scratch", laptopScratch),
+        title: "No project",
+      };
+      const boxProject = { ...projectAt("project:box-scratch", boxScratch), title: "No project" };
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(root, path.join(root, "box-state"), turns, [boxProject]);
+      const a = yield* makeLaptop(
+        path.join(root, "laptop"),
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [laptopProject],
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:create:scratch"),
+        threadId,
+        projectId: laptopProject.id,
+        title: "Try the app",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: folder,
+      });
+
+      // No project to pick there: the thread goes to the No project.
+      expect((yield* a.handoff.options(threadId)).options).toEqual([
+        { environmentId: box.environmentId, label: "Box", projectId: null, reason: null },
+      ]);
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+
+      const there = (yield* b.orchestrator.getThreadProjection(moved.threadId)).thread;
+      const landed = path.join(boxScratch, name);
+      expect(there.projectId).toBe(boxProject.id);
+      expect(there.worktreePath).toBe(landed);
+      expect(yield* fileSystem.readFileString(path.join(landed, "data", "notes.md"))).toBe(
+        "# findings\n",
+      );
+      expect(yield* fileSystem.exists(path.join(landed, ".venv"))).toBe(false);
+      const app = path.join(landed, "ref", "app");
+      expect((yield* git(app, ["branch", "--show-current"])).trim()).toBe("try");
+      expect((yield* git(app, ["log", "-1", "--format=%s"])).trim()).toBe("unpushed try");
+      expect(yield* fileSystem.readFileString(path.join(app, "app.ts"))).toBe(
+        "export const version = 3;\n",
+      );
+      expect((yield* git(app, ["status", "--porcelain"])).trim()).toBe("M app.ts");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1507,7 +2252,17 @@ it.live(
         yield* runTurn("turn-1", "Wrap up and move this to the box.");
         expect(yield* askToMove).toMatchObject({ environmentId: "unlinked-suggestion" });
         expect(yield* handoffState).toBe(null);
+        const moveByHand = a.handoff.start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        });
         expect((yield* accept).state).toBe("pending");
+        // A second move while this one is under way, as from another tab, is told it is moving.
+        expect(yield* Effect.flip(moveByHand)).toMatchObject({
+          reason: "refused",
+          refusal: "moving",
+        });
         expect((yield* cards).map((card) => card.status)).toEqual(["accepted"]);
         const [accepted] = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.filter(
           (item) => item.type === "handoff_request",
@@ -1844,4 +2599,207 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       ).toContain(lastError);
     }),
   ).pipe(Effect.provide(layerTestHost)),
+);
+
+/** A move picked mid-turn, with a message and its image queued before the turn ends or is stopped. */
+const moveMidTurn = (stop: boolean) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { root, laptopRepo, boxRepo } = yield* makeRepos;
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+    const releases = yield* Queue.unbounded<void>();
+    const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+    yield* linkTo(a.links, b, "full-access");
+    yield* a.handoff.start_();
+    yield* createThread(a, laptopRepo);
+    const image = {
+      type: "image" as const,
+      id: "queued-image",
+      name: "failure.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    yield* fs.makeDirectory(a.config.attachmentsDir, { recursive: true });
+    yield* fs.writeFile(
+      path.join(a.config.attachmentsDir, "queued-image.png"),
+      new Uint8Array([1, 2, 3, 4]),
+    );
+    const send = (id: string, text: string, queue: boolean) =>
+      a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`command:send:${id}`),
+        threadId,
+        messageId: MessageId.make(`message:${id}`),
+        text,
+        attachments: queue ? [image] : [],
+        dispatchMode: queue ? { type: "queue_after_active" } : { type: "start_immediately" },
+      });
+    yield* send("working", "Fix the flaky login test.", false);
+    yield* until(a.orchestrator, threadId, (projection) =>
+      projection.runs.some((run) => run.status === "running"),
+    );
+
+    const move = yield* a.handoff.start({
+      threadId,
+      environmentId: box.environmentId,
+      projectId: ProjectId.make("project:box"),
+    });
+    expect(move).toMatchObject({ state: "pending", idle: true });
+    yield* send("queued", "QUEUED_THERE: now run the e2e suite.", true);
+    if (stop) {
+      yield* a.orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("command:stop"),
+        threadId,
+      });
+    }
+    yield* Queue.offer(releases, undefined);
+
+    const moved = (yield* until(
+      a.orchestrator,
+      threadId,
+      (projection) => projection.thread.handoff?.state === "departed",
+    )).thread.handoff;
+    if (moved?.state !== "departed") return yield* Effect.die("not departed");
+    const here = yield* a.orchestrator.getThreadProjection(threadId);
+    expect(here.runs.find((run) => run.userMessageId === "message:queued")?.status).toBe(
+      "cancelled",
+    );
+    const there = stop
+      ? yield* until(b.orchestrator, moved.threadId, (projection) =>
+          projection.runs.some((run) => run.status === "queued"),
+        )
+      : yield* idle(b.orchestrator, moved.threadId);
+    const carried = there.messages.filter((message) => message.text.includes("QUEUED_THERE"));
+    expect(carried).toHaveLength(1);
+    const [attachment] = carried[0]?.attachments ?? [];
+    expect(attachment).toMatchObject({ type: "image", name: "failure.png" });
+    expect(attachment?.id.startsWith("pending-")).toBe(false);
+    const bytes = yield* fs.readFile(path.join(b.config.attachmentsDir, `${attachment?.id}.png`));
+    expect([...bytes]).toEqual([1, 2, 3, 4]);
+    return { turns: yield* Ref.get(turns), there };
+  });
+
+it.live(
+  "the user's move mid-turn waits for the turn to end, and a message queued meanwhile runs there with its image",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { turns } = yield* moveMidTurn(false);
+        // It ran there once, as a turn of its own, and not again here.
+        expect(turns.at(-1)?.text).toContain("QUEUED_THERE");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a queue stopped while its thread waits to move arrives held", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { turns, there } = yield* moveMidTurn(true);
+      expect(turns.some((turn) => turn.text.includes("QUEUED_THERE"))).toBe(false);
+      expect(there.runs).toMatchObject([{ status: "queued", queueHeld: true }]);
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live(
+  "a thread moved after its turn was stopped lands with the move recorded and no synthetic reply",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+        const releases = yield* Queue.unbounded<void>();
+        const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+        yield* linkTo(a.links, b, "full-access");
+
+        const running = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+        const activeRun = (yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        )).runs.at(-1)!;
+        const now = yield* DateTime.now;
+        yield* a.sink.write({
+          events: [
+            {
+              id: EventId.make("event:interrupted-command"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:interrupted-command"),
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 50,
+                status: "completed",
+                title: "Ran command",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "command_execution",
+                input: "git commit -m 'partial work'",
+                output: "[main abc1234] partial work",
+                exitCode: 0,
+              },
+            },
+            {
+              id: EventId.make("event:interrupted-file-change"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:interrupted-file-change"),
+                threadId,
+                runId: activeRun.id,
+                nodeId: activeRun.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 51,
+                status: "completed",
+                title: "Changed files",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "file_change",
+                fileName: "hosts/david-mb/misc/screen-studio.nix",
+                additions: 45,
+                deletions: 0,
+              },
+            },
+          ],
+        });
+        yield* a.orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("command:stop-before-move"),
+          threadId,
+        });
+        yield* Queue.offer(releases, undefined);
+        yield* Fiber.join(running);
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.id === activeRun.id && run.status === "interrupted"),
+        );
+
+        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        expect(moved.state).toBe("departed");
+        if (moved.state !== "departed") return;
+
+        const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        expect(there.runs).toEqual([]);
+        expect(there.messages.some((message) => message.text.includes("partial work"))).toBe(false);
+        expect(there.messages.at(-1)).toMatchObject({ role: "user", runId: null });
+        expect(isThreadMoveMessage(there.messages.at(-1)!)).toBe(true);
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
 );

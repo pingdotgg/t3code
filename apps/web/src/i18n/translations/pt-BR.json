@@ -6408,72 +6408,9 @@
   "835eef455a42162d": "Desconectado aqui, mas o T3 Connect ainda o lista. Remova-o em Conta.",
   "05b23bfec4b2894d": "Entre no T3 Connect antes de ativar isto.",
   "36d30c17a8318d98": "Esta conexão precisa da permissão para configurar o relay antes de configurar o T3 Connect.",
-  "4dab407e4b5bb516": "Escolha uma pasta na outra máquina.",
   "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "26ae99e654c28a70": "Esta máquina",
-  "33571d2ca388952b": "nenhum arquivo",
-  "d5764e8fa31ebfde": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["+ ", ["count"], " arquivo"],
-        "other": ["+ ", ["count"], " arquivos"]
-      }
-    ]
-  ],
-  "f25b6d65dd158045": "Máquina onde adicionar o projeto",
-  "43679dd7aa6c6db3": "Nenhuma máquina disponível",
-  "6406dacecc1569d7": "Protocolo do clone",
-  "b704172cf66b46a4": ["Pasta em ", ["machine"]],
-  "e8e0c22eaa1306d4": "Pasta na outra máquina",
-  "e713386e51caeebe": [["selected"], " de ", ["total"]],
-  "9af8c46d11370074": "Nenhum",
-  "cbc314e77b79f760": "Todos",
-  "fb0893d6d8c80398": "Pesquisar arquivos ignorados",
-  "5ca5c561a62a5daf": "Procurando arquivos ignorados…",
-  "1332d1f048ab4a23": "Nenhum arquivo ignorado corresponde.",
-  "6f7e44be914c0df1": "Nenhum arquivo ignorado para copiar.",
-  "f60a537cb7fe8969": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo. Pesquise para encontrar o restante.",
-        "other": [
-          "Mostrando os primeiros ",
-          ["count"],
-          " arquivos. Pesquise para encontrar o restante."
-        ]
-      }
-    ]
-  ],
-  "c5d0ed9208bcdd3f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Mostrando o primeiro arquivo.",
-        "other": ["Mostrando os primeiros ", ["count"], " arquivos."]
-      }
-    ]
-  ],
   "3d7a303d3e2151e2": "Iniciando…",
-  "e49538809b0d2537": ["Clonar em ", ["machine"]],
-  "302c4be415537a44": "Clonar em uma máquina",
-  "db8a12ebaa37d796": "Mais de 1 MB",
-  "dbb08d8033f0a1a8": "Adicionar a outra máquina",
-  "4ce53b9fc5d1a8ac": [
-    "Clone ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " e traga os arquivos locais que o git não rastreia."
-  ],
-  "77494a56d6315a2e": "Clonar via",
-  "1c7a3992dd8e38af": "Copiar arquivos ignorados",
-  "7d4bb884e519b298": "Os arquivos são copiados depois que o clone termina. Pastas que o git ignora por inteiro, como node_modules, ficam de fora.",
   "10da7d087cc8511f": "Fechar",
   "68c3fc91482c027e": "Fechar (Esc)",
   "cfbdf75fdb0c8102": "Frontend personalizado",
@@ -6559,7 +6496,6 @@
     "\""
   ],
   "d4b2f7ee5a355f8b": "Workspace",
-  "52fe31800606ec22": "Adicionar a outra máquina",
   "73aa44f35aa128cb": "Insight",
   "2336aeedb9bb9c14": "Nota",
   "721ed4a6fdc2fd3a": "Dica",
@@ -8472,7 +8408,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitação de alteração", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8481,7 +8421,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitações de alteração", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -9911,7 +9855,6 @@
   ],
   "053874d81eaeaa89": "Limites de uso",
   "3cf5edff32d8b019": "Dispensar limites de uso",
-  "08f979c38ed4282d": ["Usando ", ["model"]],
   "895bec2dd692227a": [["provider"], " atingiu o limite de uso · renova ", ["time"]],
   "617eacd73691e907": [["provider"], " atingiu o limite de uso"],
   "8e06c110d8bdbf7b": ["Usar ", ["model"]],
@@ -11163,7 +11106,18 @@
     }
   ],
   "91aadfc843c600de": "Verificar conta Google",
-  "0aee0f02b1b40ceb": [{ "t": "span", "i": 1, "c": "respondida por" }, " ", { "i": 2, "v": "v" }],
+  "0aee0f02b1b40ceb": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "respondida por"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Abrir chat",
   "3a02a2fef4bc8115": "Atividade",
   "2e3883e61e916493": "imagem",
@@ -13393,7 +13347,11 @@
   "eaedd21a082e28dd": [
     "O T3 Code coleta dados de uso do produto pseudonimizados para melhorar o app. Para mudar o nível ou desativar, abra os Ajustes. Para mais detalhes, consulte a",
     " ",
-    { "t": "a", "i": 1, "c": "política de privacidade" },
+    {
+      "t": "a",
+      "i": 1,
+      "c": "política de privacidade"
+    },
     "."
   ],
   "3ea437f214bc0c1d": "Voltar",
@@ -13727,7 +13685,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quer mesclar em ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quer mesclar em ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Não foi possível salvar o acesso dos mantenedores",
   "0132728080519974": [
     "Falha ao copiar o link ",
@@ -15396,7 +15364,14 @@
   "90084d8fffa782d8": "Vinculado por você",
   "d7ed527e069220cf": "Criado a partir desta thread",
   "8f6d43742110dd63": "Vinculado pelo agente",
-  "a3d03da7c8b9912e": ["vinculado", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculado",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrado na pilha",
   "edd5611a96a67013": "Dispensado",
   "3d6039f3e56f6448": "Aguardando o estado do host",
@@ -15429,10 +15404,24 @@
   "5f029a6440de2840": "Itens vinculados indisponíveis",
   "f4c3f09d10b451b3": "O ambiente da thread não está disponível.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculado"], "other": [["count"], " vinculados"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculado"],
+        "other": [["count"], " vinculados"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " aberto"], "other": [["count"], " abertos"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " aberto"],
+        "other": [["count"], " abertos"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Acompanhando: o agente é ativado quando as verificações terminam, alguém comenta ou o branch entra em conflito",
   "15a560968264b0ed": "Abrir",
@@ -16125,7 +16114,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -17868,7 +17866,6 @@
   "cba32673d613be50": "Desativado",
   "7cbf6648fc51999c": "Balancear carga automaticamente",
   "0437f14dc850d81d": ["Preferência de carga de ", ["environment"]],
-  "a49a651079f9664d": "Novas threads em projetos compartilhados começam na máquina com mais CPU e memória livres, ponderado pela preferência de cada máquina.",
   "eee9cceb562f819c": "Não foi possível alterar esta configuração.",
   "d05c902c7595fac6": "Executa agentes neste computador. Desative para usar o T3 Code só com ambientes remotos.",
   "6dae9abc78e31699": "Desativado. Os agentes só rodam em ambientes remotos.",
@@ -19001,7 +18998,14 @@
       "i": 1
     }
   ],
-  "95b576909ec269d0": ["Agendada por", " ", { "i": 1, "v": "v" }],
+  "95b576909ec269d0": [
+    "Agendada por",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "f2a687289f3b3c81": "Entregas",
   "fdf273ca647a967f": "Excluir",
   "bb8f728be563f991": [
@@ -23837,8 +23841,21 @@
   "a0a40e4f3b7652dd": ["Entradas do ", ["label"]],
   "6bfbb7478e35f0f6": "dicionário",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Não foi possível inserir as instruções da habilidade. Escolha um arquivo de habilidade local completo e legível.",
   "c626556267b04869": "O ditado não foi enviado. Proteja ou remova as chaves do rascunho original e envie novamente.",
@@ -23862,11 +23879,21 @@
     " nas configurações de Controle de versão."
   ],
   "a21254b9f28477f8": ["Conta do ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Padrão (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Padrão (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Padrão",
   "9074ac3bf0bf490a": [
     "Este login não está mais conectado, então ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa a conta padrão."
   ],
   "4e1b110c75783939": "Remover substituição",
@@ -23883,6 +23910,105 @@
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
   "d474542c17ada902": "Adicionar substituição",
   "8077d6efcae6cf94": "Carregando issues",
+  "897bd183292fee75": "Clonar aqui",
+  "ed7e6315f7070b00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread está sendo movida para outra máquina."],
+        "other": [["count"], " threads estão sendo movidas para outras máquinas."]
+      }
+    ]
+  ],
+  "d62771c7490d2619": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread será movida quando o turno terminar."],
+        "other": [["count"], " threads serão movidas quando os turnos terminarem."]
+      }
+    ]
+  ],
+  "9f34d283af6ef987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread continua: nenhuma outra máquina disponível para o Automático pode recebê-la."
+        ],
+        "other": [
+          ["count"],
+          " threads continuam: nenhuma outra máquina disponível para o Automático pode recebê-las."
+        ]
+      }
+    ]
+  ],
+  "60525156d7915f01": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread não pôde ser movida."],
+        "other": [["count"], " threads não puderam ser movidas."]
+      }
+    ]
+  ],
+  "a1a771c26098257d": ["Movendo threads automáticas de ", ["machine"]],
+  "d78f8a5899b5fa86": ["Movendo ", ["thread"], " para ", ["target"]],
+  "b7fd613d4c8484e4": [["thread"], " continua em ", ["machine"]],
+  "867c76cfbe1c4f99": "Nenhuma outra máquina disponível para o Automático pode recebê-la.",
+  "cf3de2fac97e66b9": ["Usando ", ["model"], " em ", ["provider"]],
+  "64e89360436e3b17": "As mensagens que você colocar na fila vão junto e são executadas lá.",
+  "ea7757dea8751393": "Link público copiado",
+  "ffe2a1b67e10a9ea": "Não foi possível copiar o link público",
+  "dad4aa1a4acf21c0": ["Não foi possível compartilhar localhost:", ["port"]],
+  "850ba6fd38377f70": "Não foi possível parar de compartilhar",
+  "0a06bc4362679bf2": ["Público em ", ["host"]],
+  "dae6f31022758d0d": ["Copiar o link público de localhost:", ["port"]],
+  "37081c858d970959": ["Parar de compartilhar localhost:", ["port"]],
+  "b9ece7cadf9f0349": ["Compartilhar localhost:", ["port"], " publicamente"],
+  "56165ac6a361e78b": "Copiar link público",
+  "7bb29b555038c859": "Compartilhar publicamente pelo NetBird até o servidor parar",
+  "08f17fda8df39e08": [
+    "Público em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Clique para parar de compartilhar."
+  ],
+  "90b17f20363bfb5f": "Não foi possível devolver a thread ao balanceamento automático",
+  "baef6ea15dbe8221": "Não foi possível fixar a thread nesta máquina",
+  "0d45b865b4bf0261": ["Auto · ", ["machine"]],
+  "434efb7f70521f75": ["Usar ", ["environment"], " na seleção automática de máquina"],
+  "a48f6d959a7db167": "Novas threads em projetos compartilhados são distribuídas entre as máquinas pelo tamanho, CPU e memória livres e pelas threads que cada uma já executa, ponderado pela preferência de cada máquina. Se uma máquina continuar sobrecarregada, o Automático move uma thread em execução que colocou nela para uma máquina com capacidade livre. Desligar uma máquina a deixa apenas manual e move para outra máquina as threads que o Automático iniciou nela; as threads que você mesmo iniciou nela continuam lá.",
+  "b34bb790e2673ed6": "Perfil",
+  "9da6536d88c81f79": "Adicionar perfil",
+  "f22bb8631f47ffde": "Os ambientes selecionados têm perfis diferentes. Salvar substitui todos pelos perfis mostrados aqui.",
+  "0bc83b390a8f41f5": "As threads de um perfil rodam na primeira conta com uso disponível e passam para a próxima quando ele acaba. Cada ambiente agenda as próprias threads.",
+  "39937882067f12f9": ["Excluir o perfil ", ["profile"]],
+  "970b485c0df86bbd": "Nome do perfil",
+  "6e183ae25789105c": "Escolha um perfil no seletor de modelo ou passe-o para uma tarefa delegada.",
+  "7e467df0d3bba2de": "Tentados de cima para baixo. Um perfil na lista representa seus próprios provedores nessa posição. Perfis não podem incluir uns aos outros em loop.",
+  "88ce0bd78f578838": ["Abrir perfil ", ["profile"]],
+  "a68895c86816f620": ["Conta ", ["position"]],
+  "7eeff150da8f7623": ["Mover a conta ", ["position"], " para cima"],
+  "9b8f90bcd32e99fd": ["Mover a conta ", ["position"], " para baixo"],
+  "50b71ec6e1ff3c06": ["Remover a conta ", ["position"]],
+  "d3e45c2eafa4337b": ["Usar a conta ", ["position"]],
+  "1e765590279b89b4": "Adicionar um provedor",
+  "02e2a7c04488e413": "Nenhum perfil ainda",
+  "c1686e1830394685": "Perfis",
+  "95b9b6a1920371ac": "Perfis de alocação",
+  "2e6eb08ec0f16c16": "contas ordem uso limite trocar mover cota agendador rodízio placement",
+  "d77588ea7765c64b": ["Não foi possível clonar em ", ["machine"], "; enviando aqui"],
+  "62026da48b02429a": "Esta máquina como host de dispositivos",
+  "264845e31d505bd9": "Executa simuladores e emuladores nesta máquina. Desativado, o painel de dispositivos e os agentes usam apenas seus outros hosts de dispositivos.",
+  "677d9e4a1fe541da": "local simulador emulador ios android desativado remoto apenas memória",
   "cd87cdd348f8dc82": "Não foi possível carregar as issues",
   "8d152cc8a5489b5d": "Valor",
   "9f42ea1a264a99bd": [

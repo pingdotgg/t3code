@@ -180,6 +180,7 @@
   "apps/mobile/src/state/use-vcs-action-state.test.tsx",
   "apps/mobile/src/widgets/SubscriptionUsageCoordinator.test.tsx",
   "apps/mobile/src/widgets/useSubscriptionUsage.test.ts",
+  "apps/server/src/orchestration-v2/ThreadMessageIntake.placement.test.ts",
   "apps/web/src/bootstrap.test.ts",
   "apps/web/src/browser/ElectronBrowserHost.browser.test.tsx",
   "apps/web/src/browser/ServerBrowserSurface.browser.test.tsx",
