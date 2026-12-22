@@ -2827,6 +2827,11 @@ it.effect.each([
       const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
       const original = yield* manager.open(input);
       const moved = { ...input, runtimePolicy: { ...runtimePolicy, cwd } };
+      const error = yield* manager
+        .open({ ...moved, expectedDriver: ProviderDriverKind.make("antigravity") })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "ProviderSessionOpenError");
+      assert.strictEqual(yield* manager.open(input), original);
       const replacement = yield* manager.open(moved);
       assert.equal(replacement !== original, reopen);
       assert.strictEqual(yield* manager.open(moved), replacement);

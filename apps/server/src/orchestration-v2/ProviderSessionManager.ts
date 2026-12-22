@@ -3823,6 +3823,14 @@ export const layerWithOptions = (
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
+              const target = {
+                providerSessionId: input.providerSessionId,
+                instanceId: input.modelSelection.instanceId,
+                expectedDriver: input.expectedDriver,
+              };
+              if (existing !== undefined) {
+                yield* checkDriver(target, existing.runtime.driver);
+              }
               // An exclusive runtime can capture its launch directory for later native restarts.
               // Shared sessions may legitimately serve threads in different directories.
               const workspaceChanged =
@@ -3846,13 +3854,7 @@ export const layerWithOptions = (
                 });
                 existing = (yield* Ref.get(sessions)).get(key);
               }
-              const target = {
-                providerSessionId: input.providerSessionId,
-                instanceId: input.modelSelection.instanceId,
-                expectedDriver: input.expectedDriver,
-              };
               if (existing !== undefined) {
-                yield* checkDriver(target, existing.runtime.driver);
                 const attached = existing.attachedThreadIds.has(input.threadId);
                 if (!attached && !existing.supportsMultipleProviderThreads) {
                   return yield* new ProviderSessionOpenError({
