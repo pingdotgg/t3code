@@ -202,6 +202,7 @@ import {
   type ComposerDraft,
   findNewTaskDraftKeys,
   flushComposerDrafts,
+  getComposerCloudAccountId,
   getComposerDraftSnapshot,
   mergeComposerDraftContentState,
   migrateLegacyNewTaskDraft,
@@ -1577,6 +1578,25 @@ describe("mobile composer drafts", () => {
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
     },
   );
+
+  it("reads the saved cloud account when one saved draft cannot be decoded", async () => {
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        "environment-1:readable": DRAFT,
+        "environment-1:unreadable": {
+          text: "Saved by another build",
+          attachments: [],
+          workspaceSelection: { mode: "unknown-mode", branch: null, worktreePath: null },
+        },
+      },
+      cloudAccountId: "account-1",
+    });
+    const original = composerDraftFileMocks.getDocument();
+
+    await expect(getComposerCloudAccountId()).resolves.toBe("account-1");
+    expect(composerDraftFileMocks.getDocument()).toBe(original);
+  });
 
   it("clears sent content without clearing the selected model or workspace", () => {
     const draftKey = "environment-1:thread-1";
