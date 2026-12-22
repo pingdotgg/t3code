@@ -15,6 +15,7 @@ import { projectHasReadyProvider, resolveNewThreadProject } from "./newThreadPro
 import {
   buildProjectGroups,
   derivePhysicalProjectKey,
+  deriveProjectGroupLabel,
   isRepositoryRootProject,
   isSubfolderOfRepositoryGroup,
   resolveGroupDefaultProject,
@@ -360,6 +361,57 @@ describe("buildProjectGroups", () => {
     expect(isRepositoryRootProject(root)).toBe(true);
     expect(isRepositoryRootProject(web)).toBe(false);
     expect(isSubfolderOfRepositoryGroup("github.com/t3tools/t3code", web)).toBe(true);
+  });
+
+  it("keeps a subfolder group's title instead of its repository name", () => {
+    const remoteEnvironmentId = EnvironmentId.make("remote");
+    const localIdentity = {
+      ...repositoryIdentity,
+      canonicalKey: "github.com/pallets/flask",
+      displayName: "pallets/flask",
+      owner: "pallets",
+      name: "flask",
+      rootPath: "/work/flask",
+    };
+    const remoteIdentity = { ...localIdentity, rootPath: "/srv/flask" };
+    const local = makeProject("flask-local", "/work/flask/src/flask", {
+      title: "flask",
+      repositoryIdentity: localIdentity,
+    });
+    const remote = makeProject("flask-remote", "/srv/flask/src/flask", {
+      environmentId: remoteEnvironmentId,
+      title: "flask",
+      repositoryIdentity: remoteIdentity,
+    });
+    const renamedLocal = { ...local, title: "Flask Core", hasCustomTitle: true };
+    const renamedRemote = { ...remote, title: "Flask App", hasCustomTitle: true };
+
+    const groups = buildProjectGroups({
+      projects: [local, remote],
+      settings: settings("repository_path"),
+    });
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.label).toBe("flask");
+    expect(
+      buildProjectGroups({
+        projects: [renamedLocal, renamedRemote],
+        settings: settings("repository_path"),
+      })[0]?.label,
+    ).toBe("Flask Core");
+    expect(
+      deriveProjectGroupLabel({
+        groupKey: "github.com/pallets/flask::src/flask",
+        representative: local,
+        members: [local],
+      }),
+    ).toBe("flask");
+    expect(
+      deriveProjectGroupLabel({
+        groupKey: "github.com/pallets/flask::src/flask",
+        representative: remote,
+        members: [renamedLocal, remote],
+      }),
+    ).toBe("Flask Core");
   });
 
   it("does not treat other shares, sibling folders or POSIX `//` roots as UNC repository members", () => {
