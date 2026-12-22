@@ -935,6 +935,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     paragraph: { inTable: false } as RtfParagraph,
+    lineStart: 0,
     // A text box in a cell stays in that cell after its own \pard.
     storyInTable: false,
     pageBreakBefore: false,
@@ -976,7 +977,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   const lineBreak = () => (state.paragraph.inTable ? " " : "<br>");
   // \pard and \intbl can follow the text they format, so the text before each \line or encoded
   // line break waits here until its paragraph ends.
-  let heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
+  const heldLines: { html: string; end: string; paragraph: RtfParagraph }[] = [];
   const holdLine = (end = "<br>") => {
     heldLines.push({ html, end, paragraph: state.paragraph });
     // Count each break as a space until its paragraph ends.
@@ -988,17 +989,23 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       throw new PreviewError({ code: "rtf-too-much-content" });
   };
   const resolveLines = () => {
-    if (!heldLines.length) return;
+    if (heldLines.length <= state.lineStart) return;
     let resolved = "";
-    for (const line of heldLines) {
+    for (let i = state.lineStart; i < heldLines.length; i++) {
+      const line = heldLines[i]!;
       resolved += line.html + (isRtfTableParagraph(line.paragraph) ? " " : line.end);
       completedLength -= line.html.length + 1;
     }
     html = resolved + html;
-    heldLines = [];
+    heldLines.length = state.lineStart;
     checkLength();
   };
   const finishPage = () => {
+    // A page break consumes pending lines from every enclosing text box.
+    if (state.lineStart) {
+      for (const group of stack) group.lineStart = 0;
+      state.lineStart = 0;
+    }
     resolveLines();
     if (pages.length >= 500) throw new PreviewError({ code: "rtf-too-many-pages" });
     pages.push({
@@ -1134,6 +1141,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       }
       const parent = stack.pop();
       if (!parent) throw new PreviewError({ code: "rtf-damaged" });
+      if (state.paragraph.textBox) resolveLines();
       closeRtfParagraph(state.paragraph, parent.paragraph);
       state = parent;
     } else if (char === "\\") {
@@ -1298,6 +1306,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         state.paragraph.inTable = word === "intbl" || state.storyInTable;
         if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "shptxt") {
+        // Paragraph breaks inside the box must leave the outer paragraph pending.
+        state.lineStart = heldLines.length;
         state.paragraph.textBox = true;
         state.storyInTable = state.paragraph.inTable;
       } else if (word === "plain") {
