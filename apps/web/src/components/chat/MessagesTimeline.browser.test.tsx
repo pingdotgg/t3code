@@ -617,6 +617,37 @@ describe("MessagesTimeline work rows", () => {
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
+  it("links both task titles inline when the last one ends in complete", async () => {
+    setup();
+    const summary = "2 delegated tasks finished: Review docs, Mark release complete";
+    const threads = [
+      { threadId: ThreadId.make("docs"), title: "Review docs" },
+      { threadId: ThreadId.make("release"), title: "Mark release complete" },
+    ];
+    const onOpenThread = vi.fn();
+    await using screen = await renderTimeline(
+      [
+        work("notice", {
+          label: summary,
+          tone: "info",
+          itemType: "notification",
+          projectedItem: v2Item("notification", {
+            source: { kind: "delegated_task", taskIds: [NodeId.make("a"), NodeId.make("b")] },
+            outcome: "completed",
+            summary,
+            threads,
+          }),
+        }),
+      ],
+      { onOpenThread },
+    );
+    expect(screen.text()).toContain(summary);
+    for (const { title, threadId } of threads) {
+      await click(screen.button(`Open thread ${title}`));
+      expect(onOpenThread).toHaveBeenLastCalledWith(threadId, ENVIRONMENT_ID);
+    }
+  });
+
   it.each(["delegated", "legacy", "missing"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {
