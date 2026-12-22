@@ -1962,6 +1962,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
               {...(isTauri ? { style: { overflowY: "scroll" } } : {})}
               className={cn(
                 "messages-timeline-scroll scrollbar-gutter-both h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]",
+                // Apply size containment with h-full so a pop-out awaiting styles can still measure rows.
+                isTauri && "contain-strict",
                 topFadeEnabled && "topbar-scroll-fade",
                 // Scrolling to an unmeasured row lands a frame late; don't paint the rows it passes.
                 restoringThreadPosition &&
