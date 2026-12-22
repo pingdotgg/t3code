@@ -81,6 +81,19 @@ it.effect("a thread's MCP sign-in stays until that thread recovers or is unloade
     yield* sessions.reportStartup(b, instance, name, null);
     assert.deepEqual(yield* signInThreads, [a]);
 
+    // Finishing one thread's sign-in settles that thread only, shown or not.
+    const signedIn = (threadId: ThreadId) =>
+      sessions.clearStartupFailures((entry) => entry.signIn?.threadId === threadId);
+    yield* sessions.reportStartup(b, instance, name, signIn(b));
+    yield* signedIn(b);
+    assert.deepEqual(yield* signInThreads, [a]);
+    yield* sessions.reportStartup(b, instance, name, signIn(b));
+    yield* signedIn(a);
+    assert.deepEqual(yield* signInThreads, [b]);
+    yield* sessions.reportStartup(b, instance, name, null);
+    assert.deepEqual(yield* signInThreads, []);
+    yield* sessions.reportStartup(a, instance, name, signIn(a));
+
     // Reopening is not recovery, and an unloaded thread starts over with the next process.
     yield* sessions.clear(a);
     yield* open(a);
