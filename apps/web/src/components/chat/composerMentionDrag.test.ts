@@ -156,6 +156,32 @@ describe("native file drags from the Files tree", () => {
     ]);
   });
 
+  it("stays the tree's drag for every handler of the drop that ends it", () => {
+    const log: Array<string> = [];
+    const workspace = makeWorkspaceFileDropHandlers({
+      setDragActive: (active) => void log.push(`active:${active}`),
+      addFiles: (files) => void log.push(`files:${files.length}`),
+      addFolders: () => void log.push("folders"),
+    });
+    const dropOnWorkspace = () =>
+      workspace.onDrop({
+        dataTransfer: { types: ["Files"], files: [{ name: "a.pdf" } as File], dropEffect: "none" },
+        relatedTarget: null,
+        currentTarget: { contains: () => false },
+        preventDefault: () => {},
+      });
+    const target = makeWindow();
+    beginNativeMentionDrag(["/repo/a.pdf"], "[a.pdf](a.pdf)", target);
+    const drop = { eventPhase: 3 };
+    target.dispatch("drop", drop);
+    dropOnWorkspace();
+    expect(log).toEqual([]);
+
+    drop.eventPhase = 0;
+    dropOnWorkspace();
+    expect(log).toEqual(["active:false", "files:1"]);
+  });
+
   it("leaves other files alone, including after the tree drag ended elsewhere", () => {
     const { host, log } = makeHost();
     const handlers = makeComposerMentionDragHandlers(host, pathOf);

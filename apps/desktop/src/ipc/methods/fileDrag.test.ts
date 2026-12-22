@@ -47,22 +47,23 @@ it.effect("only drags existing absolute paths from the host environment and app 
     assert.isFalse(yield* run("remote", filePath));
     assert.isFalse(yield* run("host", "relative.txt"));
     assert.isFalse(yield* run("host", `${filePath}:12`));
-    assert.isFalse(yield* run("host", filePath, "linux"));
     assert.isFalse(yield* run("host", filePath, "darwin", 2));
     assert.strictEqual(startDrag.mock.calls.length, 0);
     assert.isTrue(yield* run("host", filePath));
     assert.isTrue(yield* run("host", filePath, "win32"));
+    assert.isTrue(yield* run("host", filePath, "linux"));
     assert.deepEqual(startDrag.mock.calls, [
+      [{ file: filePath, files: [filePath], icon: "file-icon" }],
       [{ file: filePath, files: [filePath], icon: "file-icon" }],
       [{ file: filePath, files: [filePath], icon: "file-icon" }],
     ]);
     assert.isFalse(yield* run("host", filePath, "darwin", 1, [path.join(stateDir, "missing.txt")]));
     assert.isTrue(yield* run("host", filePath, "darwin", 1, [stateDir]));
-    assert.deepEqual(startDrag.mock.calls[2], [
+    assert.deepEqual(startDrag.mock.calls[3], [
       { file: filePath, files: [filePath, stateDir], icon: "file-icon" },
     ]);
     yield* fs.remove(path.join(stateDir, "environment-id"));
     assert.isFalse(yield* run("host", filePath));
-    assert.strictEqual(startDrag.mock.calls.length, 3);
+    assert.strictEqual(startDrag.mock.calls.length, 4);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

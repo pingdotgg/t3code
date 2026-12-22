@@ -29,16 +29,17 @@ export function dataTransferHasComposerMention(types: ReadonlyArray<string>): bo
 
 /** A file drag that is the Files tree's own rows: the composer's to take, not a file to attach. */
 export function isNativeMentionDrag(types: ReadonlyArray<string>): boolean {
-  return (
-    nativeMentionDrag !== null && nativeMentionDrag.drop === undefined && types.includes("Files")
-  );
+  if (nativeMentionDrag === null || !types.includes("Files")) return false;
+  // Still the tree's drag for every handler of the drop that ends it; phase 0 is "dispatched".
+  const { drop } = nativeMentionDrag;
+  return drop === undefined || drop.eventPhase !== 0;
 }
 
 interface NativeMentionDrag {
   readonly paths: ReadonlySet<string>;
   readonly mention: string;
   /** The drop that ended the drag; only that event may still read the mention. */
-  drop?: unknown;
+  drop?: { readonly eventPhase?: number };
 }
 
 let nativeMentionDrag: NativeMentionDrag | null = null;
@@ -48,7 +49,7 @@ const comparablePath = (path: string) => path.replaceAll("\\", "/");
 interface NativeMentionDragWindow {
   addEventListener(
     type: string,
-    listener: (event: { readonly buttons?: number }) => void,
+    listener: (event: { readonly buttons?: number; readonly eventPhase?: number }) => void,
     options: { capture: boolean; signal: AbortSignal },
   ): void;
 }
@@ -66,7 +67,7 @@ export function beginNativeMentionDrag(
   const drag: NativeMentionDrag = { paths: new Set(paths.map(comparablePath)), mention };
   nativeMentionDrag = drag;
   const listeners = new AbortController();
-  const end = (drop?: unknown) => {
+  const end = (drop?: NativeMentionDrag["drop"]) => {
     listeners.abort();
     if (nativeMentionDrag !== drag) return;
     if (drop === undefined) nativeMentionDrag = null;

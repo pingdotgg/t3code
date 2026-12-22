@@ -49,7 +49,7 @@ import {
 import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathReconciliation";
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
-import { useFileDownload } from "./useFileDownload";
+import { useFileDownload, useFileDragDownloadUrl } from "./useFileDownload";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
@@ -350,6 +350,7 @@ export default function FileBrowserPanel({
     ? isWindowsAbsolutePath(cwd)
     : cwd.startsWith("/");
   const startNativeDrag = cwdIsOnDisk ? nativeDragStart : null;
+  const dragDownload = useFileDragDownloadUrl(environmentId, cwd);
   const dragMention = createFileTreeDragMentionController(
     hostFolder ? { mentionPath: hostEntryPath } : {},
   );
@@ -679,14 +680,40 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => {
         const drag = dragMention.handleDragStart(event.nativeEvent, startNativeDrag !== null);
-        if (drag === null || startNativeDrag === null) return;
+        if (drag === null) return;
+        if (startNativeDrag === null) {
+          const [treePath] = drag.treePaths;
+          const downloadUrl =
+            drag.treePaths.length === 1 && treePath !== undefined
+              ? dragDownload?.downloadUrl(projectPanelPath(treePath))
+              : null;
+          if (downloadUrl) event.dataTransfer.setData("DownloadURL", downloadUrl);
+          return;
+        }
         const paths = drag.treePaths.map(hostEntryPath);
         beginNativeMentionDrag(paths, drag.mention, view);
         startNativeDrag(event, () => paths);
       }}
+      // The tree allows only "move"; another app takes a file by copying it.
+      onDragStart={(event) => {
+        if (event.dataTransfer.types.includes("DownloadURL")) {
+          event.dataTransfer.effectAllowed = "copyMove";
+        }
+      }}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
       onWheel={stopFollowingReveal}
       onPointerDown={stopFollowingReveal}
+      onPointerDownCapture={(event) => {
+        if (startNativeDrag !== null || dragDownload === null || event.button !== 0) return;
+        for (const node of event.nativeEvent.composedPath()) {
+          const path = node instanceof HTMLElement ? node.getAttribute("data-item-path") : null;
+          if (path === null) continue;
+          if (entryKindsRef.current.get(path) === "file") {
+            dragDownload.prepare(projectPanelPath(path));
+          }
+          return;
+        }
+      }}
       onTouchStart={stopFollowingReveal}
       onKeyDown={(event) => {
         stopFollowingReveal();

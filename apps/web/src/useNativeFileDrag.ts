@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { splitFilePathPosition } from "@t3tools/shared/fileLinks";
-import { isMacPlatform, isWindowsPlatform } from "./lib/utils";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import { useMessages, msg } from "gt-react";
@@ -17,7 +16,6 @@ export function useNativeFileDragStart(environmentId: EnvironmentId | null | und
   const canOperate = useEnvironmentScope(environmentId ?? null, AuthOrchestrationOperateScope);
   const enabled =
     typeof window.desktopBridge?.startFileDrag === "function" &&
-    (isMacPlatform(navigator.platform) || isWindowsPlatform(navigator.platform)) &&
     environmentId != null &&
     environmentId === hostEnvironmentId &&
     canOperate;

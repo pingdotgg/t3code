@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, type EnvironmentId } from "@t3tools/contracts";
 import { useMessages, useGT } from "gt-react";
+import { useRef } from "react";
 
 import { resolveAssetUrl } from "~/assets/assetUrls";
 
@@ -52,5 +53,40 @@ export function useFileDownload(environmentId: EnvironmentId | null) {
           description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         }),
       );
+  };
+}
+
+/**
+ * Chromium hands other apps a file for a drag that names its URL in `DownloadURL`. The URL has to
+ * exist when the drag starts, so it is minted on the press that may become one.
+ */
+export function useFileDragDownloadUrl(environmentId: EnvironmentId | null, cwd: string) {
+  const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
+    reportFailure: false,
+    refresh: true,
+  });
+  const prepared = useRef<{ path: string; url: string | null } | null>(null);
+  if (!canReadFiles || environmentId === null) return null;
+  return {
+    prepare(path: string) {
+      const httpBaseUrl = readPreparedConnection(environmentId)?.httpBaseUrl;
+      const name = path.split("/").at(-1) ?? "";
+      // `DownloadURL` is "type:name:url", so a name with a colon cannot be written.
+      if (!httpBaseUrl || name.length === 0 || name.includes(":")) return;
+      const entry: { path: string; url: string | null } = { path, url: null };
+      prepared.current = entry;
+      void createUrl({
+        environmentId,
+        input: { resource: { _tag: "draft-workspace-file", cwd, path, disposition: "attachment" } },
+      }).then((result) => {
+        if (result._tag === "Failure") return;
+        const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+        if (url) {
+          entry.url = `application/octet-stream:${name}:${new URL(url, window.location.href).href}`;
+        }
+      });
+    },
+    downloadUrl: (path: string) => (prepared.current?.path === path ? prepared.current.url : null),
   };
 }

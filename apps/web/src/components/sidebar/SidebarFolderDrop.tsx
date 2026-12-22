@@ -12,6 +12,7 @@ import { randomUUID } from "../../lib/utils";
 import { resolveLocalFilePath } from "../chat/folderDrop";
 import { splitTransferredFiles } from "../chat/workspaceFileDrop";
 import { setFileDragActive } from "../Sidebar.logic";
+import { isNativeMentionDrag } from "../chat/composerMentionDrag";
 import { toastManager } from "../ui/toast";
 import { stackedThreadToast } from "../ui/toastHelpers";
 
@@ -20,8 +21,11 @@ const isActivationPlatform = Schema.is(DesktopAppActivationPlatform);
 // React bubbles events from portals (an open menu, a dialog) through this zone
 // even though they sit outside it on screen, so only count drags over the sidebar.
 function isFileDrag(event: DragEvent) {
+  const { types } = event.dataTransfer;
   return (
-    event.dataTransfer.types.includes("Files") && event.currentTarget.contains(event.target as Node)
+    types.includes("Files") &&
+    !isNativeMentionDrag(types) &&
+    event.currentTarget.contains(event.target as Node)
   );
 }
 

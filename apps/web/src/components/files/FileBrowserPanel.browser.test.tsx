@@ -45,7 +45,16 @@ vi.mock("~/fileContextMenu", () => ({
   useFileContextMenu: () => ({ buildItems: () => [], activate: () => Promise.resolve() }),
 }));
 const downloadFile = vi.fn();
-vi.mock("./useFileDownload", () => ({ useFileDownload: () => downloadFile }));
+vi.mock("./useFileDownload", () => {
+  let prepared: string | null = null;
+  return {
+    useFileDownload: () => downloadFile,
+    useFileDragDownloadUrl: () => ({
+      prepare: (path: string) => void (prepared = path),
+      downloadUrl: (path: string) => (prepared === path ? `type:name:https://t3/${path}` : null),
+    }),
+  };
+});
 const contextMenuChoice = vi.hoisted(() => ({ value: null as string | null }));
 vi.mock("~/localApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("~/localApi")>();
@@ -112,9 +121,12 @@ describe("FileBrowserPanel", () => {
     const row = findTreeRow("README.md")!;
 
     const dataTransfer = new DataTransfer();
+    row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     row.dispatchEvent(
       new DragEvent("dragstart", { bubbles: true, cancelable: true, composed: true, dataTransfer }),
     );
+    // Without the desktop's native file drag, the file goes to other apps as a download.
+    expect(dataTransfer.getData("DownloadURL")).toBe("type:name:https://t3/README.md");
     // The tree selects the row the drag picked up; mid-drag that must not open it.
     row.click();
     await vi.waitFor(() => expect(row.getAttribute("aria-selected")).toBe("true"));
