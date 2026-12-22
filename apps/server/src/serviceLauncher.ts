@@ -447,6 +447,7 @@ async function copyDatabaseFile(
 }
 
 const GIB = 1024 ** 3;
+const COPY_CHUNK_BYTES = 4 * 1024 ** 2;
 // Cloned backups still need headroom for trial writes and migrations to diverge.
 const CLONED_BACKUP_MIN_HEADROOM_BYTES = GIB;
 const CLONED_BACKUP_HEADROOM_FRACTION = 0.1;
@@ -694,6 +695,24 @@ export async function databaseBackupBlocker(
   return `Not enough free disk space to back up the database before updating: ${gb(needed)} GB needed, ${gb(free)} GB free. Free up disk space and try again. The server was not stopped.`;
 }
 
+// fs.copyFile cannot be cancelled. Both files are closed before this rejects, as Windows cannot
+// remove a directory while a file in it is open.
+async function copyInChunks(
+  source: string,
+  destination: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await using input = await NodeFSP.open(source, "r");
+  await using output = await NodeFSP.open(destination, "w");
+  const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+  while (true) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await input.read(buffer, 0, buffer.length);
+    if (bytesRead === 0) return;
+    await output.writeFile(buffer.subarray(0, bytesRead));
+  }
+}
+
 // A child-process copy: closing any descriptor this process opens on the database drops the snapshot's POSIX locks.
 async function copyWithoutOpening(
   source: string,
@@ -702,7 +721,7 @@ async function copyWithoutOpening(
   cpFlags: ReadonlyArray<string> = [],
 ): Promise<void> {
   // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
-  if (process.platform === "win32") return NodeFSP.copyFile(source, destination);
+  if (process.platform === "win32") return copyInChunks(source, destination, signal);
   if (!(await runCp([...cpFlags, source, destination], signal))) {
     throw new Error(`cp ${[...cpFlags, source].join(" ")} failed.`);
   }
