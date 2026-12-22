@@ -80,5 +80,9 @@ describe("relocateReviewComment", () => {
     const moved = relocateReviewComment(comment, [line(1000, content)]);
     expect(moved?.rangeLabel).toBe("+1000");
     expect(isReviewCommentRecord(moved)).toBe(true);
+
+    const movedAgain = relocateReviewComment(moved!, [line(1001, content)]);
+    expect(movedAgain?.rangeLabel).toBe("+1001");
+    expect(isReviewCommentRecord(movedAgain)).toBe(true);
   });
 });
