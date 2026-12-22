@@ -86,6 +86,10 @@ it("joins ASCII keycap emoji bases with their missing combining keycap mark", ()
     0, 1, 1,
   ]);
 
+  expect(join([part("1", 0, [400], 0), part("\u20E3", 1, [0])])).toMatchObject([
+    { docStart: 0, docEnd: 2 },
+  ]);
+
   expect(join([part("1", 0, [400], 0), part("\u{1F44D}", 1, [0])])).toHaveLength(2);
   expect(
     join([part("1", 0, [400], 0), part("2", 1, [401], 0), part("\uFE0F\u20E3", 2, [3, 0])]),
