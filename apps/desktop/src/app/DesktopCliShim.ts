@@ -30,8 +30,9 @@ const NOT_IN_WSL =
 export const GIT_BASH_LAUNCHER_LINE = "export T3CODE_DESKTOP_CLI_LAUNCHER=1";
 
 // WSL shells inherit the Windows PATH, often ahead of the distro's own t3, so run that one.
+// Ask the kernel: sudo clears WSL_DISTRO_NAME, and the sudo commands the CLI prints keep PATH.
 const RUN_DISTRO_T3 = [
-  'if [ -n "${WSL_DISTRO_NAME:-}" ]; then',
+  'if [ "$(uname -s)" = Linux ]; then',
   "  IFS=:",
   "  set -f",
   "  for dir in $PATH; do",

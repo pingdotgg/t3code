@@ -170,7 +170,8 @@ describe("renderCliShim", () => {
     ]);
   });
 
-  // WSL shells inherit the Windows PATH, often ahead of the distro's own folders.
+  // WSL shells inherit the Windows PATH, often ahead of the distro's own folders. `sudo env PATH=…`
+  // keeps that PATH but no WSL variable, so the launcher gets none here.
   it("hands over to the distro's t3 when WSL finds the Git Bash launcher first", () => {
     const root = tempRoot();
     const target = {
@@ -182,12 +183,14 @@ describe("renderCliShim", () => {
     const otherHome = writeShim(NodePath.join(root, "other"), target);
     const distro = NodePath.join(root, "distro bin");
     writeExecutable(NodePath.join(distro, "t3"), REPORTER);
-    const windowsPath = `${NodePath.dirname(shim)}:${NodePath.dirname(otherHome)}:/usr/bin:/bin`;
-    const env = { WSL_DISTRO_NAME: "Ubuntu", PATH: windowsPath };
-    const found = run(shim, ["a b", "*"], { ...env, PATH: `${windowsPath}:${distro}` });
+    const kernel = NodePath.join(root, "kernel");
+    writeExecutable(NodePath.join(kernel, "uname"), "#!/bin/sh\necho Linux\n");
+    const windowsPath = [kernel, NodePath.dirname(shim), NodePath.dirname(otherHome)].join(":");
+    const PATH = `${windowsPath}:/usr/bin:/bin`;
+    const found = run(shim, ["a b", "*"], { PATH: `${PATH}:${distro}` });
     expect(found.stdout).toBe("node= cli= home= appimage=\na b\n*\n");
     expect(found.status).toBe(3);
-    const missing = run(shim, [], env);
+    const missing = run(shim, [], { PATH });
     expect(missing.status).toBe(127);
     expect(missing.stderr).toContain("not in WSL");
   });
