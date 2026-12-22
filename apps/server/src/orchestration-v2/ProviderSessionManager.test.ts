@@ -2803,6 +2803,37 @@ it.effect(
     }),
 );
 
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities, reopen: true },
+  { kind: "shared", capabilities: CodexCapabilities, reopen: false },
+])("handles a workspace change for $kind sessions", ({ capabilities, reopen }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped();
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-relocated-workspace");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const original = yield* manager.open(input);
+      const moved = { ...input, runtimePolicy: { ...runtimePolicy, cwd } };
+      const replacement = yield* manager.open(moved);
+      assert.equal(replacement !== original, reopen);
+      assert.strictEqual(yield* manager.open(moved), replacement);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, capabilities })));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect.each(["missing", "file"] as const)(
   "rejects a %s workspace before opening a provider session",
   (workspaceState) =>
