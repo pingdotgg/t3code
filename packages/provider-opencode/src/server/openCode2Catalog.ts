@@ -2,12 +2,18 @@ import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
-import { openCodePrice, type OpenCode2Agent, type OpenCode2Catalog } from "./status.ts";
+import {
+  openCodePrice,
+  WATCHED_DIRECTORIES,
+  type OpenCode2Agent,
+  type OpenCode2Catalog,
+} from "./status.ts";
 
 // Cold catalogs take seconds; model reads already retry empty catalogs.
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
 // A settled catalog needs two reads inside the probe's 5 second budget, so this must stay short.
 const DEFAULT_MODEL_TIMEOUT = "1 second";
+const AGENTS_TIMEOUT = "2 seconds";
 
 const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
@@ -23,9 +29,33 @@ const readDefaultModel = (client: OpenCodeClient, directory: string | undefined)
     Effect.orElseSucceed(() => undefined),
   );
 
+/** The agents each directory last listed, so a failed read does not drop the user's pick. */
+export type OpenCode2AgentMemory = Map<string | undefined, ReadonlyArray<OpenCode2Agent>>;
+
+const readAgents = (
+  client: OpenCodeClient,
+  directory: string | undefined,
+  memory: OpenCode2AgentMemory,
+) =>
+  client.agent.list(locationOf(directory)).pipe(
+    Effect.map((list) => {
+      const agents = list.data.map(({ id, name, mode, hidden }) => ({ id, name, mode, hidden }));
+      memory.delete(directory);
+      memory.set(directory, agents);
+      for (const oldest of memory.keys()) {
+        if (memory.size <= WATCHED_DIRECTORIES) break;
+        memory.delete(oldest);
+      }
+      return agents;
+    }),
+    Effect.timeout(AGENTS_TIMEOUT),
+    Effect.orElseSucceed(() => memory.get(directory) ?? []),
+  );
+
 const readCatalog = <E>(
   client: OpenCodeClient,
   directory: string | undefined,
+  agentMemory: OpenCode2AgentMemory,
   providers: Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string }>, E>,
 ): Effect.Effect<OpenCode2Catalog, OpenCodeRuntime.OpenCodeRuntimeError> =>
   Effect.all(
@@ -34,19 +64,7 @@ const readCatalog = <E>(
       models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
       providers,
       defaultModel: readDefaultModel(client, directory),
-      // Agents are decoration for the model list; a failed read must not stall it.
-      agents: client.agent.list(locationOf(directory)).pipe(
-        Effect.map((list) =>
-          list.data.map((agent): OpenCode2Agent => ({
-            id: agent.id,
-            name: agent.name,
-            mode: agent.mode,
-            hidden: agent.hidden,
-          })),
-        ),
-        Effect.timeout("2 seconds"),
-        Effect.orElseSucceed((): ReadonlyArray<OpenCode2Agent> => []),
-      ),
+      agents: readAgents(client, directory, agentMemory),
     },
     { concurrency: "unbounded" },
   ).pipe(
@@ -85,10 +103,15 @@ const readCatalog = <E>(
   );
 
 /** Provider names are optional decoration; bound their read so models cannot stall. */
-export const loadOpenCode2Catalog = (client: OpenCodeClient, directory: string | undefined) =>
+export const loadOpenCode2Catalog = (
+  client: OpenCodeClient,
+  directory: string | undefined,
+  agentMemory: OpenCode2AgentMemory,
+) =>
   readCatalog(
     client,
     directory,
+    agentMemory,
     listProviders(client, directory).pipe(
       Effect.timeout(PROVIDER_NAME_TIMEOUT),
       Effect.orElseSucceed(() => []),
@@ -101,6 +124,6 @@ export const loadOpenCode2Catalog = (client: OpenCodeClient, directory: string |
  */
 export const loadOpenCode2DirectoryCatalog = Effect.fn(
   "OpenCodeRuntime.loadOpenCode2DirectoryCatalog",
-)((client: OpenCodeClient, directory: string | undefined) =>
-  readCatalog(client, directory, listProviders(client, directory)),
+)((client: OpenCodeClient, directory: string | undefined, agentMemory: OpenCode2AgentMemory) =>
+  readCatalog(client, directory, agentMemory, listProviders(client, directory)),
 );

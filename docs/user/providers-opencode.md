@@ -2,6 +2,10 @@
 
 On the host install OpenCode 2.0.18+ (`npm install -g @opencode/cli`), run `opencode auth login` and enable **Settings → Providers → OpenCode**. Version 1.14.19+ has limited support. **Don't run both versions together.** Version 2 converts the shared database. The updater doesn't switch major versions.
 
+## Agents
+
+On OpenCode 2, choose which of your primary agents runs the thread from the model options, next to **Reasoning**. You can switch agents between turns. Without a choice, T3 Code uses OpenCode's `default_agent`. **Plan mode** always runs OpenCode's plan agent and returns to your agent when you turn it off.
+
 ## Local or external server
 
 - **Managed local server** (default): Leave **Server URL** empty. Uses your configured password, `OPENCODE_SERVER_PASSWORD`, or a generated password.
