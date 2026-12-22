@@ -14,11 +14,13 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { Badge } from "../ui/badge";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
@@ -140,6 +142,11 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const composerFloatingLayerProps = useComposerMenuProps();
   const [uncontrolledIsMenuOpen, setUncontrolledIsMenuOpen] = useState(false);
   const isMenuOpen = props.open ?? uncontrolledIsMenuOpen;
+  // The composer form the popup opens over, measured while open so the popup matches its width.
+  const [composerPopupAnchor, setComposerPopupAnchor] = useState<{
+    readonly element: HTMLElement;
+    readonly width: number;
+  } | null>(null);
   const registry = useContext(RegistryContext);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -156,6 +163,20 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   useEffect(() => {
     if (isMenuOpen) refreshModelCatalog();
   }, [isMenuOpen]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer element the popup opens over, so it stays centered and as wide as the composer through resizes
+  useLayoutEffect(() => {
+    if (!isMenuOpen || !props.isComposerOwned) return;
+    const form = triggerRef.current?.closest<HTMLElement>('[data-chat-composer-form="true"]');
+    if (!form) return;
+    const update = () => {
+      const width = form.getBoundingClientRect().width;
+      setComposerPopupAnchor((current) =>
+        current?.element === form && current.width === width ? current : { element: form, width },
+      );
+    };
+    update();
+    return observeResize(form, update);
+  }, [isMenuOpen, props.isComposerOwned]);
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -485,7 +506,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           };
         }}
         initialFocus={isCoarsePointer ? popupRef : searchInputRef}
-        align={props.popupAlign ?? "start"}
+        // Over the composer, the popup is centered on it and as wide as it, not on the trigger.
+        {...(composerPopupAnchor === null
+          ? {}
+          : {
+              anchor: composerPopupAnchor.element,
+              style: {
+                width: `min(${composerPopupAnchor.width}px, calc(100vw - 2rem))`,
+              },
+            })}
+        align={composerPopupAnchor === null ? (props.popupAlign ?? "start") : "center"}
         // Docked, the popup opens above the composer and slides over it when that space is short,
         // so a short window gets its full height (Floating UI sizes to the viewport) instead of a sliver.
         {...(docked
@@ -504,7 +534,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                 {picker}
                 <div
                   data-model-picker-effort
-                  className="flex min-h-0 w-48 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
+                  className="flex min-h-0 w-40 flex-col sm:shrink-0 border-l border-border/70 bg-muted/40 max-sm:h-64 max-sm:w-full max-sm:border-t max-sm:border-l-0"
                   onKeyDown={(event) => {
                     if (event.key !== "ArrowLeft" || event.altKey || event.ctrlKey || event.metaKey)
                       return;
