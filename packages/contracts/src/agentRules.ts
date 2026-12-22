@@ -442,14 +442,14 @@ If available, call link_issue for each issue you take on or file, even via CLI; 
     strictDefaultEnabled: true,
     curatedText: `### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`mn_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor, call \`mn_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
 
 ### Text the user must read mid-turn
 
 Text you write before a tool call may reach the user only as a one-line summary. When the user must read something in full before your turn ends, such as a draft, a code block, or what a question you're about to ask refers to, send it with \`send_to_user\`. Put everything else in your final reply.`,
     strictText: `### Background work you wait on
 
-To wait for a background command or Monitor you started (tests, a build), call \`mn_background_wait\` with its task ID before you end your turn. Do not mark work you leave running, or PRs. T3 MCP tools are deferred: load one with ToolSearch before you call it.
+To wait for a background command or Monitor, call \`mn_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
 
 ### Text the user must read mid-turn
 
@@ -465,9 +465,9 @@ Text you write before a tool call may reach the user only as a one-line summary.
     curatedDefaultEnabled: true,
     strictDefaultEnabled: true,
     curatedText:
-      "To wait for a background shell you started (tests, a build), call `mn_background_wait` with its shell ID or pid before you end your turn. It returns at once, and mncode wakes you when the shell exits. Do not mark work you leave running, or PRs.",
+      'To wait for a background shell you started (tests, a build), call `mn_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and mncode wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.',
     strictText:
-      "To wait for a background shell you started (tests, a build), call `mn_background_wait` with its shell ID or pid before you end your turn. It returns at once, and T3 wakes you when the shell exits. Do not mark work you leave running, or PRs.",
+      'To wait for a background shell you started (tests, a build), call `mn_background_wait` with `taskIds: ["<shellId or pid>"]` (as strings) before you end your turn. It returns at once, and T3 wakes you when the shell exits. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.',
   },
   {
     id: "7.3",
