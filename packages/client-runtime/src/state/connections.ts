@@ -175,9 +175,9 @@ export function createEnvironmentCatalogAtoms<R, E>(
     label: "environment-catalog:remove-relay-environments",
     scheduler: commandScheduler,
     concurrency: serial,
-    execute: (input: { readonly keepRemovals: boolean } | undefined) =>
+    execute: (_input: void) =>
       EnvironmentRegistry.EnvironmentRegistry.pipe(
-        Effect.flatMap((registry) => registry.removeRelayEnvironments(input)),
+        Effect.flatMap((registry) => registry.removeRelayEnvironments()),
       ),
   });
   const setEnabled = createRuntimeCommand(runtime, {
