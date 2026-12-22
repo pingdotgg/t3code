@@ -443,7 +443,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     // Retry backoff must block later effects so turns cannot race a pending rollback.
     const claimableCandidatePredicate = (
       availableBefore?: string,
-      excludeRestartContinuations = false,
       lane?: EffectLane,
       delegateFilter?: ClaimOptions["delegateFilter"],
     ) =>
@@ -506,17 +505,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               active.status = 'running'
               OR (
                 active.status = 'pending'
-                AND active.rowid < candidate.rowid
-                -- A staggered continuation is not due yet; a new turn supersedes it.
-                AND NOT (
-                  active.effect_type = 'provider-runtime.continue'
-                  AND active.available_at > candidate.available_at
-                )
-                AND ${
-                  excludeRestartContinuations
-                    ? sql`active.effect_type != 'provider-runtime.continue'`
-                    : sql`1 = 1`
-                }
+                -- A pending continuation yields to everything else on its thread, including later
+                -- effects in retry backoff, so it cannot resume work a rollback is removing.
+                AND CASE
+                  WHEN candidate.effect_type = 'provider-runtime.continue'
+                    AND active.effect_type != 'provider-runtime.continue' THEN 1
+                  WHEN active.effect_type = 'provider-runtime.continue'
+                    AND candidate.effect_type != 'provider-runtime.continue' THEN 0
+                  ELSE active.rowid < candidate.rowid
+                END
               )
             )
             AND (
@@ -802,7 +799,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             AND effect_type IN ${sql.in(REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS)}
           RETURNING effect_id
         `;
-        // Resuming every thread at once starts all their builds and tests together.
+        // Resuming every thread at once starts all their builds and tests together. A retry
+        // already waiting longer keeps its own backoff.
         const continuations = yield* sql<{ readonly effect_id: string }>`
           SELECT effect_id FROM orchestration_v2_effect_outbox
           WHERE status = 'pending' AND effect_type = 'provider-runtime.continue'
@@ -817,7 +815,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             );
             return sql`
               UPDATE orchestration_v2_effect_outbox
-              SET available_at = ${DateTime.formatIso(DateTime.addDuration(startedAt, delay))}
+              SET available_at = MAX(available_at, ${DateTime.formatIso(DateTime.addDuration(startedAt, delay))})
               WHERE effect_id = ${effect_id}
             `;
           },
@@ -839,7 +837,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(nowIso, lane, delegateFilter)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -917,7 +915,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT candidate.available_at AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(undefined, lane, delegateFilter)}
             ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
             LIMIT 1
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));

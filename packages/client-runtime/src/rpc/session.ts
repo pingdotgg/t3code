@@ -14,8 +14,8 @@ import {
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { KEYBINDINGS_DEFAULTS_DIGEST } from "@t3tools/shared/keybindings";
-import { isLoopbackHost } from "@t3tools/shared/preview";
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
@@ -420,7 +420,7 @@ const isSocketErrorReason = Schema.is(Socket.SocketErrorReason);
 function pingTimeoutFor(connection: PreparedConnection): Duration.Duration {
   const local =
     connection.target._tag === "PrimaryConnectionTarget" &&
-    isLoopbackHost(new URL(connection.socketUrl).hostname);
+    isLocalLoopbackHost(new URL(connection.socketUrl).hostname);
   return Duration.fromInputUnsafe(local ? LOCAL_PING_TIMEOUT : PING_TIMEOUT);
 }
 
