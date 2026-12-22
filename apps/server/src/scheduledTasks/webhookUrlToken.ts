@@ -10,4 +10,4 @@ export const WEBHOOK_URL_TOKEN =
  */
 export const withoutWebhookUrlToken = (text: string) =>
   // Most text has no webhook URL. Every one that matches holds this word, however it is escaped.
-  text.includes("hooks") ? text.replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`) : text;
+  /hooks/i.test(text) ? text.replace(WEBHOOK_URL_TOKEN, `$1${WITHHELD}`) : text;

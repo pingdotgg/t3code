@@ -648,6 +648,7 @@ export function nextShownOrder(
 }
 
 export interface SettledThreadSearch {
+  readonly scopeKey?: string;
   readonly query: string;
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly archivedMatches?: ReadonlyArray<EnvironmentThreadSearchMatch>;
@@ -656,19 +657,22 @@ export interface SettledThreadSearch {
 
 /**
  * What a search box shows for `query`: its own results once they arrive
- * (`ready`), else the previous results if `query` refines or widens their
- * query, so result rows do not blink out and back on every keystroke.
- * Results for an unrelated query clear.
+ * (`ready`), else the previous results if `scopeKey` matches and `query` refines
+ * or widens their query, so result rows do not blink out and back on every keystroke.
+ * Results for a different scope or an unrelated query clear.
  */
 export function visibleThreadSearch(
   query: string,
   ready: SettledThreadSearch | null,
   previous: SettledThreadSearch | null,
+  scopeKey?: string,
 ): SettledThreadSearch {
   if (ready !== null) return ready;
   const current = foldSearchQuery(query);
   const before = foldSearchQuery(previous?.query ?? "");
+  const sameScope = scopeKey === undefined || previous?.scopeKey === scopeKey;
   return previous !== null &&
+    sameScope &&
     current.length > 0 &&
     before.length > 0 &&
     (current.startsWith(before) || before.startsWith(current))

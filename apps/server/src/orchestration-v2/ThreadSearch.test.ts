@@ -1875,6 +1875,55 @@ it.layer(layerTest)("ThreadSearch commands", (it) => {
       yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'child-1'`;
       assert.deepEqual(yield* found('"wrangler deploy"'), [said, ran]);
       assert.deepEqual(yield* found("preparing workspace"), []);
+
+      // Two newer threads flooded with rolled-back commands must not starve an older valid hit.
+      const fairOlder = id("fair-older");
+      const fairNewA = id("fair-new-a");
+      const fairNewB = id("fair-new-b");
+      const fairRunA = RunId.make("run:fair-rolled-back-a");
+      const fairRunB = RunId.make("run:fair-rolled-back-b");
+      yield* Effect.forEach(
+        [
+          thread(fairOlder, project),
+          thread(fairNewA, project),
+          thread(fairNewB, project),
+          run(fairNewA, fairRunA, "rolled_back"),
+          run(fairNewB, fairRunB, "rolled_back"),
+          command(fairOlder, "fair-old-1", 1, "fairnessprobe deploy"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      for (const [tid, rid, prefix] of [
+        [fairNewA, fairRunA, "fa"],
+        [fairNewB, fairRunB, "fb"],
+      ] as const) {
+        const payload = JSON.stringify({
+          type: "command_execution",
+          status: "completed",
+          input: "fairnessprobe rolled",
+        });
+        yield* sql`
+          WITH RECURSIVE cnt(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 510)
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json, inline_work_output
+          )
+          SELECT
+            ${prefix} || '-' || n, ${tid}, ${rid}, NULL, NULL, NULL,
+            NULL, n, 'command_execution', 'completed', '2026-10-01T00:20:00.000Z', ${payload}, 0
+          FROM cnt
+        `;
+      }
+      const fairHits = yield* search.search({
+        query: "fairnessprobe",
+        limit: 1,
+        includeCommands: true,
+      });
+      assert.deepEqual(
+        fairHits.matches.map((match) => match.threadId),
+        [fairOlder],
+      );
     }),
   );
 });
@@ -2168,9 +2217,14 @@ it.layer(layerTest)("ThreadSearch web URL and Markdown link destinations", (it) 
         const subagentChild = ThreadId.make("thread:url-subagent-child");
         const wordsApartThread = ThreadId.make("thread:url-words-apart");
         const webhookThread = ThreadId.make("thread:url-webhook");
+        const formattedThread = ThreadId.make("thread:url-formatted");
+        const spacePaddedThread = ThreadId.make("thread:url-space-padded");
+        const accentedApartThread = ThreadId.make("thread:url-accented-apart");
         const targetUrl = "https://somemcena.mvneves.dev/agacezao";
         const secretUrl =
           "https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e/whk_secretvalue";
+        const upperSecretUrl =
+          "https://relay.test/V1/HOOKS/0123456789abcdef/scheduled-task:7f3a9c1e/whk_uppersecret";
 
         yield* createProject(project);
         yield* Effect.forEach(
@@ -2214,6 +2268,34 @@ it.layer(layerTest)("ThreadSearch web URL and Markdown link destinations", (it) 
             ),
             thread(webhookThread, project, { title: "Webhook link" }),
             message(webhookThread, "url-wh-1", "assistant", `Use [Hook](${secretUrl}) agora.`),
+            message(
+              webhookThread,
+              "url-wh-2",
+              "assistant",
+              `Upper [${upperSecretUrl}](${upperSecretUrl}) agora.`,
+            ),
+            thread(formattedThread, project, { title: "Formatted link labels" }),
+            message(
+              formattedThread,
+              "url-fmt-1",
+              "assistant",
+              "Veja [*Agácezão*](https://fmt.mvneves.dev/one) e [2**10](https://fmt.mvneves.dev/two) e [foo_bar_baz](https://fmt.mvneves.dev/three).",
+            ),
+            thread(spacePaddedThread, project, { title: "Space-padded link" }),
+            message(
+              spacePaddedThread,
+              "url-sp-1",
+              "assistant",
+              String.raw`Escaped [\_\_space\_\_]( https://space-padded.mvneves.dev/page).`,
+            ),
+            thread(accentedApartThread, project, { title: "Accented URL apart" }),
+            message(accentedApartThread, "url-acc-1", "assistant", "deploy pronto"),
+            message(
+              accentedApartThread,
+              "url-acc-2",
+              "assistant",
+              "Confira [Ação](https://ação.mvneves.dev/lançamento)",
+            ),
           ],
           projections.apply,
           { discard: true },
@@ -2270,14 +2352,56 @@ it.layer(layerTest)("ThreadSearch web URL and Markdown link destinations", (it) 
         assert.isDefined(apartHit);
         assert.equal(apartHit?.findQuery, "Site");
 
-        // Webhook secrets inside Markdown link destinations never match or leak.
+        // Webhook secrets inside Markdown link destinations or uppercase /V1/HOOKS/ labels never match or leak.
         assert.deepEqual((yield* search.search({ query: secretUrl })).matches, []);
+        assert.deepEqual((yield* search.search({ query: upperSecretUrl })).matches, []);
         const hookPrefixHits = yield* search.search({
           query: "https://relay.test/v1/hooks/0123456789abcdef/scheduled-task:7f3a9c1e",
         });
         assert.lengthOf(hookPrefixHits.matches, 1);
         assert.notInclude(hookPrefixHits.matches[0]?.snippet ?? "", "whk_secretvalue");
+        assert.notInclude(hookPrefixHits.matches[0]?.snippet ?? "", "whk_uppersecret");
+        assert.notInclude(hookPrefixHits.matches[0]?.findQuery ?? "", "whk_uppersecret");
         assert.include(hookPrefixHits.matches[0]?.snippet ?? "", "[withheld]");
+
+        // Multi-token search combines decoded search_text text with a Markdown link destination.
+        const decodedCombo = yield* search.search({
+          query: `__init__.py ${targetUrl}`,
+        });
+        assert.deepEqual(
+          decodedCombo.matches.map((match) => match.threadId),
+          [searchTextThread],
+        );
+
+        // Space-padded Markdown link destinations with search_text IS NOT NULL still match.
+        const spacePadded = yield* search.search({
+          query: "https://space-padded.mvneves.dev/page",
+        });
+        assert.deepEqual(
+          spacePadded.matches.map((match) => [match.threadId, match.findQuery]),
+          [[spacePaddedThread, "__space__"]],
+        );
+
+        // Inline Markdown formatting strips paired marks while keeping 2**10 and foo_bar_baz intact.
+        for (const [url, expectedLabel] of [
+          ["https://fmt.mvneves.dev/one", "Agácezão"],
+          ["https://fmt.mvneves.dev/two", "2**10"],
+          ["https://fmt.mvneves.dev/three", "foo_bar_baz"],
+        ] as const) {
+          const hit = (yield* search.search({ query: url })).matches.find(
+            (match) => match.threadId === formattedThread,
+          );
+          assert.equal(hit?.findQuery, expectedLabel, url);
+        }
+
+        // Words-apart search matches accented URLs without accents.
+        const accentedApart = yield* search.search({
+          query: "deploy https://acao.mvneves.dev/lancamento",
+        });
+        assert.equal(
+          accentedApart.matches.find((match) => match.threadId === accentedApartThread)?.findQuery,
+          "Ação",
+        );
 
         // searchThreads (MCP path) finds both archived threads and omits findQuery.
         const mcpHits = yield* search.searchThreads({

@@ -189,7 +189,7 @@ export function openThreadSearchMatch(
   threadKey: string,
   match: Pick<
     OrchestrationThreadSearchMatch,
-    "source" | "snippet" | "messageId" | "quality" | "turnItemId" | "runId"
+    "source" | "snippet" | "messageId" | "quality" | "turnItemId" | "runId" | "findQuery"
   >,
   query: string,
 ): void {
@@ -313,9 +313,23 @@ export function findForMessageMatch(
 ): PendingThreadFind {
   const { snippet, messageId, quality, findQuery } = match;
   if (findQuery && findQuery.length > 0) {
+    const at = snippet.indexOf(findQuery);
     return {
       query: findQuery,
-      ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}),
+      ...(messageId
+        ? {
+            start: {
+              entryId: messageId,
+              occurrence: 0,
+              ...(at > 0
+                ? {
+                    // Leave `after` empty because search snippets append synthetic ` (https://...)`.
+                    near: { before: snippet.slice(0, at).slice(-NEAR_LENGTH), after: "" },
+                  }
+                : {}),
+            },
+          }
+        : {}),
     };
   }
   // The snippet collapses paragraph breaks, which find does not search across.

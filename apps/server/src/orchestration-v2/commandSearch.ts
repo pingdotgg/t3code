@@ -238,7 +238,7 @@ export const makeCommandSearch = <E>(
         }
         return thread.unread!.length > 0;
       });
-      pending.unshift(...unmatched);
+      pending.push(...unmatched);
     }
     return { best, hasMore: false };
   });

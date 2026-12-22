@@ -312,6 +312,7 @@ export function useThreadSearch(
   );
   const isPending = canSearch && (normalizedQuery !== debouncedQuery || result.isLoading);
   const failed = settledQuery !== null && !result.isLoading && result.failed;
+  const scopeKey = makeThreadSearchKey(environmentIds, "", scope);
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
   const ready =
@@ -322,6 +323,7 @@ export function useThreadSearch(
       result.archivedMatches.length > 0 ||
       result.archivedThreads.length > 0)
       ? {
+          scopeKey,
           query: settledQuery,
           matches: result.matches,
           archivedMatches: result.archivedMatches,
@@ -332,14 +334,15 @@ export function useThreadSearch(
   const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
   if (
     ready !== null &&
-    (previous?.matches !== ready.matches ||
+    (previous?.scopeKey !== ready.scopeKey ||
+      previous?.matches !== ready.matches ||
       previous?.archivedMatches !== ready.archivedMatches ||
       previous?.archivedThreads !== ready.archivedThreads)
   ) {
     setPrevious(ready);
   }
   const visible = canSearch
-    ? visibleThreadSearch(normalizedQuery, ready, previous)
+    ? visibleThreadSearch(normalizedQuery, ready, previous, scopeKey)
     : {
         query: "",
         matches: EMPTY_THREAD_SEARCH_MATCHES,

@@ -61,7 +61,7 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
    * Visible text to highlight inside `messageId` when the match came from a Markdown link
    * destination rather than the rendered text (e.g. the link label). Omitted for normal hits.
    */
-  findQuery: Schema.optionalKey(Schema.String),
+  findQuery: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(240))),
 });
 export type OrchestrationThreadSearchMatch = typeof OrchestrationThreadSearchMatch.Type;
 
