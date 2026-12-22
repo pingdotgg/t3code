@@ -1351,8 +1351,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // Chromium does not break lines at Unicode line and paragraph separators.
         if (code !== 0x2028 && code !== 0x2029)
           emit(
-            (state.listText && RTF_LIST_BULLETS.get(code)) ||
-              symbolCharacter(code) ||
+            symbolCharacter(code) ||
+              (state.listText && RTF_LIST_BULLETS.get(code)) ||
               String.fromCharCode(code),
           );
         else if (!hidden()) {
