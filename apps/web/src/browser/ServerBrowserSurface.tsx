@@ -3,6 +3,7 @@ import {
   createPreviewStreamClient,
   previewStreamControlLabel,
   previewStreamModifiers,
+  sendPreviewStreamComposition,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamDownload,
@@ -230,6 +231,7 @@ export function ServerBrowserSurface(props: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
+  const compositionRef = useRef<ReadonlyArray<string> | null>(null);
   const clientRef = useRef<PreviewStreamClient | null>(null);
   const viewportRef = useRef<PreviewStreamViewport | null>(null);
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
@@ -438,6 +440,12 @@ export function ServerBrowserSurface(props: {
   };
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
+  // A press can move the page's focus or caret, so the word must end before it.
+  const endComposition = () => {
+    if (!compositionRef.current) return;
+    inputRef.current?.blur();
+    focusInput();
+  };
   const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
     if (field && document.activeElement === inputRef.current) {
       field.focus({ preventScroll: true });
@@ -770,6 +778,7 @@ export function ServerBrowserSurface(props: {
         return;
       }
       if (!point) return;
+      endComposition();
       // iOS requires focus during the tap; late probe replies only raise Android's keyboard.
       if (probe?.editable === true) focusInput();
       else if (probe?.editable === false) inputRef.current?.blur();
@@ -809,6 +818,7 @@ export function ServerBrowserSurface(props: {
       });
     };
     if (type === "pointerdown") {
+      endComposition();
       focusInput();
       event.currentTarget.setPointerCapture(pointerId);
       flushInput();
@@ -1029,9 +1039,19 @@ export function ServerBrowserSurface(props: {
           onKeyDown={(event) => handleKey("down", event)}
           onKeyUp={(event) => handleKey("up", event)}
           onInput={handleInput}
+          onCompositionStart={() => {
+            compositionRef.current = [];
+          }}
+          onCompositionUpdate={(event) => {
+            compositionRef.current = sendPreviewStreamComposition(
+              send,
+              compositionRef.current ?? [],
+              event.data,
+            );
+          }}
           onCompositionEnd={(event) => {
-            const text = event.data.replace(/^\u200b/, "");
-            if (text) send({ type: "text", text });
+            sendPreviewStreamComposition(send, compositionRef.current ?? [], event.data);
+            compositionRef.current = null;
             resetInput(event.currentTarget);
           }}
           onCopy={(event) => handleClipboard(COPY, event)}

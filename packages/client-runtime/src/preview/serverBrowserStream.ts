@@ -211,6 +211,30 @@ export const previewStreamModifiers = (event: {
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
 
+/**
+ * Types a word into the page while the keyboard still composes it, and returns what is typed so
+ * far. Android keyboards compose every word, so waiting for the commit hides what the user types.
+ * Edits go as Backspace and text because a relayed composition repeats itself when the page
+ * rewrites the field's value.
+ */
+export const sendPreviewStreamComposition = (
+  send: (input: PreviewStreamInput) => unknown,
+  typed: ReadonlyArray<string>,
+  data: string,
+): ReadonlyArray<string> => {
+  const next = [...data.replace(/^\u200b/, "")];
+  let kept = 0;
+  while (kept < next.length && next[kept] === typed[kept]) kept += 1;
+  const backspace = { type: "key", key: "Backspace", code: "Backspace", keyCode: 8 } as const;
+  for (let index = typed.length; index > kept; index -= 1) {
+    send({ ...backspace, action: "down", modifiers: 0 });
+    send({ ...backspace, action: "up", modifiers: 0 });
+  }
+  const text = next.slice(kept).join("");
+  if (text) send({ type: "text", text });
+  return next;
+};
+
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;
   readonly threadId: string;

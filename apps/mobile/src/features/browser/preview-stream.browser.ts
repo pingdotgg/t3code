@@ -2,6 +2,7 @@ import {
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamModifiers,
+  sendPreviewStreamComposition,
   type PreviewStreamClient,
   type PreviewStreamControl,
   type PreviewStreamInput,
@@ -141,6 +142,13 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
+  let composition: ReadonlyArray<string> | null = null;
+  // A press can move the page's focus or caret, so the word must end before it.
+  const endComposition = () => {
+    if (!composition) return;
+    input.blur();
+    input.focus({ preventScroll: true });
+  };
   const clearInput = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
@@ -383,6 +391,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       const point = pagePoint(event.clientX, event.clientY, false);
       if (!point) return;
       canvas.setPointerCapture(event.pointerId);
+      endComposition();
       input.focus({ preventScroll: true });
       flushMouse();
       flushWheel();
@@ -494,6 +503,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) return;
+    endComposition();
     if (answered?.editable === true) input.focus({ preventScroll: true });
     else if (answered?.editable === false) input.blur();
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
@@ -578,8 +588,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     resetInput();
   };
   const onCompositionEnd = (event: CompositionEvent) => {
-    const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
-    if (text) send({ type: "text", text });
+    sendPreviewStreamComposition(send, composition ?? [], event.data);
+    composition = null;
     resetInput();
   };
   const onBlur = () => {
@@ -598,6 +608,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.addEventListener("keydown", (event) => onKey("down", event));
     input.addEventListener("keyup", (event) => onKey("up", event));
     input.addEventListener("input", onInput);
+    input.addEventListener("compositionstart", () => {
+      composition = [];
+    });
+    input.addEventListener("compositionupdate", (event) => {
+      composition = sendPreviewStreamComposition(send, composition ?? [], event.data);
+    });
     input.addEventListener("compositionend", onCompositionEnd);
     input.addEventListener("focus", resetInput);
     // Copying the input would put its sentinel on this device's clipboard.
