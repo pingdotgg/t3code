@@ -22,8 +22,11 @@ const HtmlPath = Schema.String.annotate({
   description: "Absolute path to a full HTML document, not a fragment.",
 });
 
-const PAGE_RULES =
-  "Self-contained: inline <style> and <script>. Local images as absolute paths are inlined. Remote URLs load as-is.";
+const PAGE_RULES = [
+  "Self-contained: inline <style> and <script>; relative local paths are not served.",
+  "Only absolute-path local images are inlined (embed local fonts and other assets as data: URIs). Remote URLs load as-is.",
+  "Let content set height: viewport height units (vh/dvh/svh/lvh/vb/vmax) are rejected and height:100% on html/body loops.",
+].join(" ");
 
 export const HtmlPreviewTool = Tool.make("html_preview", {
   description: `Check HTML before html_render. Returns PNG, contentHeight, and console output. ${PAGE_RULES} Theme and layout rules are in html_render.`,
