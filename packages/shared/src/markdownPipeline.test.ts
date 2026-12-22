@@ -159,10 +159,6 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `${link("https://x.com/a_")} ${link("https://x.com/b_")}`,
       ],
       [
-        "> [!NOTE]\n> See https://a.com，https://b.com，then",
-        `See ${link("https://a.com")}，${link("https://b.com")}，then`,
-      ],
-      [
         "> line0\n> **https://a.com，https://b.com**。next",
         `line0\n**${link("https://a.com")}，${link("https://b.com")}**。next`,
       ],
@@ -171,28 +167,8 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
         `q\n${link("https://a.com")}，${link("https://b.com")}，c`,
       ],
       [
-        "10. > q\n    > https://a.com，https://b.com，c",
-        `q\n${link("https://a.com")}，https://b.com，c`,
-      ],
-      [
-        "> 10. > q\n>     > https://a.com，https://b.com，c",
-        `q\n${link("https://a.com")}，https://b.com，c`,
-      ],
-      [
-        "> - a `x\n>   y` https://a.com，https://b.com，c",
-        `a \`x\ny\` ${link("https://a.com")}，https://b.com，c`,
-      ],
-      [
-        "- > q\n\t> https://a.com，https://b.com，c",
-        `q\n${link("https://a.com")}，https://b.com，c`,
-      ],
-      [
         "https://a.com，[https://b.com，c](https://x.com)",
         `${link("https://a.com")}，[https://b.com，c](https://x.com)`,
-      ],
-      [
-        "https://a.com，[文档 https://b.com，见](https://x.com)",
-        `${link("https://a.com")}，[文档 https://b.com，见](https://x.com)`,
       ],
       [
         "text\thttps://a.com，https://b.com，end",

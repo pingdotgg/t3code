@@ -41,9 +41,11 @@ function scriptPunctuationOffsets(node: RootContent, source: string): number[] {
       offsets.push(start + cursor + index);
       const tail = label.value.slice((cursor += index));
       const next = tail.search(/(?:https?:\/\/|www\.)/i);
-      if (next < 0 || /[`<[]|\]\(/.test(tail.slice(0, next))) break;
+      if (next < 0) break;
       cursor += next;
       index = scriptPunctuationAfterAscii(tail.slice(next));
+      // The mark may sit in code, a tag or a link label, which only the next parse can tell.
+      if (/[`<[]|\]\(/.test(tail.slice(0, next + Math.max(index, 0)))) break;
     }
     return offsets;
   }
@@ -89,14 +91,20 @@ function reparseAtScriptPunctuation(
   if (from?.offset === undefined || to?.offset === undefined || hasReference(block)) return false;
   const base = from.offset;
   const text = source.slice(base, to.offset);
-  const quoteLine = /[\r\n][ \t]*>/.test(text);
-  const wide = quoteLine && /[\r\n](?:[ ]{0,3}>)*(?:[ ]{4}|[ ]*\t)[ \t]*>/.test(text);
-  const quote = block.type === "paragraph" && quoteDepth > 0 && quoteLine && !wide;
-  const isPipe = block.type === "tableCell" && text.includes("\\|");
-  const code = text.includes("`") && /[\r\n](?:[ \t]|(?:>[ ]?)*>(?:[ ]{2,}|[ ]?\t))/.test(text);
-  if ((quoteLine && !quote) || code) return false;
+  const hasQuoteLines = /[\r\n][ \t]*>/.test(text);
+  // A `>` this far in, as under a list item, would continue the paragraph instead of the quote.
+  const deepQuoteLines = hasQuoteLines && /[\r\n](?:[ ]{0,3}>)*(?:[ ]{4}|[ ]*\t)[ \t]*>/.test(text);
+  const inQuote = block.type === "paragraph" && quoteDepth > 0 && hasQuoteLines && !deepQuoteLines;
+  // Code spans keep the indentation that the block's container would have taken off.
+  const indentedCode =
+    text.includes("`") && /[\r\n](?:[ \t]|(?:>[ ]?)*>(?:[ ]{2,}|[ ]?\t))/.test(text);
+  if ((hasQuoteLines && !inQuote) || indentedCode) return false;
+  // Only a table unescapes `\|` in code.
+  const inTable = block.type === "tableCell" && text.includes("\\|");
   const hasTab = text.includes("\t");
-  const shift = isPipe ? 2 : quote ? quoteDepth * 2 : 0;
+  const prefix = inTable ? "| " : inQuote ? "> ".repeat(quoteDepth) : "";
+  const shift = prefix.length;
+  const quoteWrappers = Array.from({ length: quoteDepth }, () => "blockquote");
   const marks = offsets.map((offset) => offset - base);
   // Each pass finds the next URL in a run with no spaces, like `http://a，http://b，http://c`.
   for (let attempt = 0; attempt < 16; attempt++) {
@@ -106,14 +114,16 @@ function reparseAtScriptPunctuation(
     const marked = [0, ...marks]
       .map((start, index) => text.slice(start, marks[index] ?? text.length))
       .join("\t");
-    const wrapped = isPipe ? `| ${marked} |\n| - |` : `${"> ".repeat(shift / 2)}${marked}`;
-    const [first, ...rest] = (processor.parse(wrapped) as Root).children;
-    const only = (n: RootContent | undefined, t: string) =>
-      n?.type === t && "children" in n && n.children.length === 1 ? n.children[0] : undefined;
-    let paragraph: RootContent | undefined = rest.length === 0 ? first : undefined;
-    for (let d = 0; quote && d < quoteDepth; d++) paragraph = only(paragraph, "blockquote");
-    if (isPipe) paragraph = only(only(paragraph, "table"), "tableRow");
-    if (paragraph?.type !== (isPipe ? "tableCell" : "paragraph")) return false;
+    const wrapped = inTable ? `${prefix}${marked} |\n| - |` : `${prefix}${marked}`;
+    const wrappers = inTable ? ["table", "tableRow"] : prefix ? quoteWrappers : [];
+    let parent: Root | RootContent = processor.parse(wrapped) as Root;
+    for (const type of [...wrappers, inTable ? "tableCell" : "paragraph"]) {
+      const child: RootContent | undefined =
+        "children" in parent && parent.children.length === 1 ? parent.children[0] : undefined;
+      if (child?.type !== type) return false;
+      parent = child;
+    }
+    const paragraph = parent as Paragraph | TableCell;
     const more = scriptPunctuationOffsets(paragraph, wrapped);
     if (more.length > 0) {
       marks.push(...more.map(unmarked));
@@ -123,29 +133,33 @@ function reparseAtScriptPunctuation(
     let tabCount = 0;
     const moved = new Set<object>();
     const restore = (node: RootContent): boolean => {
-      const s = node.position?.start.offset ?? -1;
-      const e = node.position?.end.offset ?? -1;
-      const added = s < 0 || e < 0 ? -1 : countBelow(tabs, e - shift) - countBelow(tabs, s - shift);
+      const start = node.position ? node.position.start.offset! - shift : -1;
+      const end = node.position ? node.position.end.offset! - shift : -1;
+      // Marker tabs inside the node, or -1 for the nodes GFM's text pass leaves without positions.
+      const added = node.position ? countBelow(tabs, end) - countBelow(tabs, start) : -1;
       for (const point of node.position ? [node.position.start, node.position.end] : []) {
         const offset = point.offset;
         if (offset === undefined || moved.has(point)) continue;
         moved.add(point);
-        const col = point.line === 1 ? point.column - shift : point.column;
-        const local = offset - shift;
-        const tabsOnLine = countBelow(tabs, local) - countBelow(tabs, local - col + 1);
-        point.column = (point.line === 1 ? from.column - 1 : 0) + col - tabsOnLine;
+        const column = point.line === 1 ? point.column - shift : point.column;
+        const at = offset - shift;
+        const tabsOnLine = countBelow(tabs, at) - countBelow(tabs, at - column + 1);
+        point.column = (point.line === 1 ? from.column - 1 : 0) + column - tabsOnLine;
         point.line += from.line - 1;
         point.offset = base + unmarked(offset);
       }
       if (node.type === "text" && added !== 0 && node.value.includes("\t")) {
-        const hits = node.value.split("\t").length - 1;
-        if (hits === added || (!hasTab && added < 0)) {
-          tabCount += hits;
+        const found = node.value.split("\t").length - 1;
+        if (found === added || (!hasTab && added < 0)) {
+          tabCount += found;
           node.value = node.value.replaceAll("\t", "");
-        } else if (added > 0 && wrapped.slice(s, e) === node.value) {
-          node.value = node.value.replace(/\t/g, (m, i: number) =>
-            tabs[countBelow(tabs, s - shift + i)] === s - shift + i ? (++tabCount, "") : m,
+        } else if (added > 0 && marked.slice(start, end) === node.value) {
+          // The source has tabs of its own here, so drop only the markers.
+          const isMarker = (at: number) => tabs[countBelow(tabs, at)] === at;
+          node.value = node.value.replace(/\t/g, (tab, index: number) =>
+            isMarker(start + index) ? "" : tab,
           );
+          tabCount += added;
         } else return false;
       } else if (node.type !== "text" && added !== 0) {
         const field = "value" in node ? node.value : "url" in node ? node.url : undefined;

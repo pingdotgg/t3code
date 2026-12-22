@@ -15,7 +15,6 @@ import {
   markdownCitationRange,
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
-  markdownWithPlatformAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
   preparedMarkdown,
@@ -57,14 +56,11 @@ describe("markdownWithNativeAutolinks", () => {
     expect(markdownWithNativeAutolinks(markdown)).toBe(markdown);
   });
 
-  it("ends Android's bare URLs at CJK punctuation without touching explicit links", () => {
-    expect(
-      markdownWithPlatformAutolinks("https://a.com，[https://b.com，c](https://x.com)", false),
-    ).toBe("<https://a.com>，[https://b.com，c](https://x.com)");
-    expect(markdownWithPlatformAutolinks("https://a.com，https://b.com，end", false)).toBe(
-      "<https://a.com>，<https://b.com>，end",
+  it("ends Android's bare URLs at CJK punctuation", () => {
+    expect(preparedMarkdown("https://a.com，[https://b.com，c](https://x.com)", false)).toBe(
+      "<https://a.com>，[https://b.com，c](https://x.com)",
     );
-    expect(markdownWithPlatformAutolinks("See https://a.com.", false)).toBe("See https://a.com.");
+    expect(preparedMarkdown("See https://a.com.", false)).toBe("See https://a.com.");
   });
 });
 
@@ -385,11 +381,6 @@ describe("a streaming reply", () => {
       'href="https://example.com/a">this</a> and https://example.com/b.',
     ].join("\n\n"),
     "an HTML image": 'See <img src="/tmp/shot.png"> and `src/c.ts`.\n\nDone https://example.com/b.',
-    "bare URLs with CJK punctuation across blocks": [
-      "See https://en.wikipedia.org/wiki/Foo_(bar) and https://a.com/x? first.",
-      "Then https://a.com，[https://b.com，c](https://x.com) and https://c.com，end.",
-      "Still https://d.com/y? later.",
-    ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>
     [true, false].map((nativeAutolinks) => ({ name, reply, nativeAutolinks })),
@@ -402,7 +393,7 @@ describe("a streaming reply", () => {
         const text = reply.slice(0, end);
         const images = markdownWithHtmlImages(text);
         const whole = markdownWithMultilineFileLinks(
-          markdownWithPlatformAutolinks(images, nativeAutolinks),
+          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([

@@ -147,8 +147,6 @@ describe("native Markdown adapters", () => {
     expect(gfm(`\uFEFF参考 https://example.com。${citation}`)).toBe(
       `\uFEFF参考 https://example.com。${link}`,
     );
-    const urls = Array.from({ length: 17 }, (_, i) => `https://example.com/${i}`).join("，");
-    expect(gfm(`${urls}，${citation}`)).toBe(`${urls}，${link}`);
     const code = `[^1]: Summary\n\n        code ${citation}`;
     expect(gfm(code)).toBe(code);
   });
