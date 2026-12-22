@@ -3,6 +3,7 @@ import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -95,4 +96,39 @@ it.effect("renames from the context menu, settles with undo, and bulk-settles a 
     yield* TestClock.adjust("5 seconds");
     yield* play.expect(Locator.text("Settled 2,")).toBeAbsent();
   }).pipe(Effect.provide(sidebarApp)),
+);
+
+const saved = Deferred.makeUnsafe<void>();
+
+it.effect("a confirmed rename keeps the new title while the server saves it (#62042)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.fire(row("Port the sidebar"), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename…" }));
+    yield* play.type(HtmlLocator.label("Thread title"), "Port the Effect sidebar");
+    yield* play.keydown(HtmlLocator.label("Thread title"), "Enter");
+    yield* play.expect(row("Port the Effect sidebar")).toExist();
+    yield* play.expect(row("Port the sidebar")).toBeAbsent();
+    assert.strictEqual((yield* held("thread-2")).title, "Port the sidebar");
+    yield* Deferred.succeed(saved, undefined);
+    yield* play.expect(row("Port the Effect sidebar")).toExist();
+    assert.strictEqual((yield* held("thread-2")).title, "Port the Effect sidebar");
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/threads/thread-1",
+          primary: {
+            shell: { threads: threeThreads },
+            commands: {
+              decide: (command) =>
+                command.type === "thread.metadata.update" ? Deferred.await(saved) : Effect.void,
+            },
+          },
+        }),
+        ImageLightbox.layer,
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );
