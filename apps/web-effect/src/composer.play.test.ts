@@ -768,6 +768,37 @@ it.effect(
 );
 
 it.effect(
+  "a mic that disconnects after the draft's page left fails the indicator's dictation, as apps/web",
+  () => {
+    const disconnected = Deferred.makeUnsafe<void>();
+    return Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const indicator = Locator.attr("data-voice-owner-indicator", "");
+      const play = yield* HtmlPlay.make(DraftComposerPage, { shown: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Stop voice input" })).toExist();
+      play.root.setProps({ shown: false });
+      yield* play.expect(indicator).toExist();
+      yield* Deferred.succeed(disconnected, undefined);
+      yield* play.expect(Locator.inside(indicator, Locator.text("Mic disconnected"))).toExist();
+      yield* play
+        .expect(Locator.inside(indicator, HtmlLocator.role("button", { name: "Stop voice input" })))
+        .toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerLayers({
+          voice: {
+            interruptions: Stream.fromEffect(
+              Effect.as(Deferred.await(disconnected), "microphone-disconnected" as const),
+            ),
+          },
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
   "a raw recording stopped from the indicator after its draft's page left attaches to that draft, as apps/web",
   () =>
     Effect.gen(function* () {

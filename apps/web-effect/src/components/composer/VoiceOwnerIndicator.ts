@@ -29,6 +29,7 @@ import {
   cleansUp,
   cleanUpTranscript,
   finishDictation,
+  interruptedVoiceError,
   retryDictation,
   voiceErrorOf,
 } from "../desktop/speech/dictation.ts";
@@ -55,6 +56,9 @@ const VoiceOwnerIndicatorMessage = UiSchema.TaggedEnum({
   PressedRetry: {},
   PressedDismiss: {},
   StartedDetachedCleanUp: { key: Schema.String, transcript: Schema.String, target: VoiceTarget },
+  InterruptedDetachedVoice: {
+    code: Schema.Literals(["microphone-disconnected", "microphone-failed"]),
+  },
 });
 
 /** A transcript added to a field of a stored draft; null when that field is gone. */
@@ -372,6 +376,30 @@ class DeliverDetachedVoice extends Command.Service<DeliverDetachedVoice>()(
   );
 }
 
+/** apps/web's interruptRecording for a dictation whose composer left: the take is dropped. */
+class InterruptDetachedVoice extends Command.Service<InterruptDetachedVoice>()(
+  "t3/VoiceOwnerIndicator/InterruptDetachedVoice",
+  {
+    args: {
+      key: Schema.String,
+      code: Schema.Literals(["microphone-disconnected", "microphone-failed"]),
+    },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const owners = yield* VoiceOwners;
+      const api = yield* ComposerApi.ComposerApi;
+      return ({ key, code }) =>
+        Effect.andThen(
+          api.voice.cancel,
+          owners.updateDetached(key, { voice: "failed", error: interruptedVoiceError(code) }),
+        ).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
 class CancelDetachedVoice extends Command.Service<CancelDetachedVoice>()(
   "t3/VoiceOwnerIndicator/CancelDetachedVoice",
   { args: { key: Schema.String }, success: Component.Noop },
@@ -514,8 +542,14 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
           : $.run(AskOwner.make({ key: $.model.owner.key, request: "cancel" })),
     StartedDetachedCleanUp: ($, args) =>
       $.run(CleanUpDetachedVoice.make({ ...args, locale: $.reads.i18n.locale })),
+    InterruptedDetachedVoice: ($, { code }) => {
+      const owner = $.model.owner;
+      return owner?.detached === true && owner.voice === "recording"
+        ? $.run(InterruptDetachedVoice.make({ key: owner.key, code }))
+        : $.model;
+    },
   },
-  subscriptions: () => [
+  subscriptions: ({ model }) => [
     Subscription.make(
       "voice-owner",
       Stream.unwrap(
@@ -526,6 +560,19 @@ const VoiceOwnerIndicatorNoDeps = Html.component({
         ),
       ),
     ),
+    // With its composer gone, nothing else hears the microphone fail.
+    model.owner?.detached === true &&
+      model.owner.voice === "recording" &&
+      Subscription.make(
+        "detached-voice-interruptions",
+        Stream.unwrap(
+          Effect.map(ComposerApi.ComposerApi, (api) =>
+            api.voice.interruptions.pipe(
+              Stream.map((code) => VoiceOwnerIndicatorMessage.InterruptedDetachedVoice({ code })),
+            ),
+          ),
+        ),
+      ),
   ],
   view: (h, model) => {
     const owner = model.owner;
@@ -653,6 +700,7 @@ export const VoiceOwnerIndicator = VoiceOwnerIndicatorNoDeps.pipe(
       AdoptDetachedJob.layer,
       DeliverDetachedVoice.layer,
       CancelDetachedVoice.layer,
+      InterruptDetachedVoice.layer,
     ),
   ),
 );

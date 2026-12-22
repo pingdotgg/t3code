@@ -191,6 +191,7 @@ import {
   composerVoiceAvailable,
   localVoiceEnvironment,
   finishDictation,
+  interruptedVoiceError,
   PrewarmDictation,
   preferredSpeechLanguages,
   retryDictation,
@@ -10830,14 +10831,7 @@ export const ComposerNoDeps = ComposerDef.make({
             voice: "failed",
             voiceTarget: $.model.voiceTarget,
             voiceQuestion: $.model.voiceQuestion,
-            voiceError: {
-              message:
-                code === "microphone-disconnected"
-                  ? msg("The microphone disconnected.")
-                  : msg("Microphone processing failed."),
-              code,
-              recording: null,
-            },
+            voiceError: interruptedVoiceError(code),
           }),
     // A failure after Cancel has nothing to report.
     FailedVoice: ($, { error }) =>
