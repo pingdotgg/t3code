@@ -1399,7 +1399,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --info-foreground: var(--color-blue-400);
     --read-aloud-block: color-mix(in srgb, var(--info) 22%, transparent);
     --read-aloud-word: color-mix(in srgb, var(--info) 55%, transparent);
-    --assistant-citation-highlight-color: oklch(from var(--primary) min(l, 0.62) c h);
+    @supports (color: oklch(from white min(l, 0.62) c h)) {
+      --assistant-citation-highlight-color: oklch(from var(--primary) min(l, 0.62) c h);
+    }
     --assistant-citation-highlight-peak: 80%;
     --guest-foreground: var(--color-fuchsia-300);
     --success-foreground: var(--color-emerald-400);
