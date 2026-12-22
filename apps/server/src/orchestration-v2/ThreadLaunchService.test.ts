@@ -320,6 +320,40 @@ it.live("bounds concurrent first launches to one thread per command and replays 
   ),
 );
 
+it.live("a thread in the project folder starts from the upstream default branch", () =>
+  withGitRepo("launch-root-behind-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+        git.execute({ operation: "launch-test", cwd, args });
+      const origin = path.join(tmp, "origin.git");
+      yield* run(tmp, "init", "--bare", "-b", "main", origin);
+      yield* run(repo, "remote", "add", "origin", origin);
+      yield* run(repo, "push", "-u", "origin", "main");
+      yield* run(repo, "remote", "set-head", "origin", "main");
+      yield* run(repo, "switch", "-c", "feature");
+      yield* run(repo, "commit", "--allow-empty", "-m", "upstream");
+      yield* run(repo, "push", "origin", "feature:main");
+      yield* run(repo, "switch", "main");
+
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: { defaultAutoPull: true },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const { threadId } = yield* launches.launch(
+          launchInput({ command: "command:launch:root-behind", message: "Work on main" }),
+        );
+        const settled = yield* preparationSettled(threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        const behind = yield* run(repo, "rev-list", "--count", "main..origin/main");
+        assert.equal(behind.stdout.trim(), "0");
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
 it.live(
   "a client without a base can launch in a plain folder but must choose a branch in a Git repository",
   () =>
