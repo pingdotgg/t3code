@@ -1904,6 +1904,10 @@ it.effect.each([
         }
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
+        // A settlement sweep must not renew the session's idle timer.
+        assert.isTrue(
+          Option.isSome(yield* manager.get(providerSessionId, { touchActivity: false })),
+        );
         if (viewed) {
           assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, ["before-clear"]);
         }
