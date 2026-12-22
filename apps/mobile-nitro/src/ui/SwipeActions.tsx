@@ -50,6 +50,8 @@ export type SwipeActionSpec = {
   readonly accessibilityLabel: string;
   readonly systemImage: string;
   readonly tone: "primary" | "secondary" | "danger";
+  /** Android defaults to left for the first action and right for the second. */
+  readonly swipeRight?: boolean;
   readonly fullSwipe?: "dismiss" | "close" | "none";
   readonly menu?: { readonly title?: string; readonly items: ReadonlyArray<MenuEntry> };
 };
@@ -82,8 +84,9 @@ function toneColors(theme: Theme, tone: SwipeActionSpec["tone"]) {
 }
 
 function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme): SwipeAction[] {
-  return actions.map((action) => ({
+  return actions.map((action, index) => ({
     id: action.id,
+    swipeRight: action.swipeRight ?? index === 1,
     title: action.title,
     accessibilityLabel: action.accessibilityLabel,
     systemImage: action.systemImage,
@@ -96,8 +99,8 @@ function toNativeActions(actions: ReadonlyArray<SwipeActionSpec>, theme: Theme):
 
 /**
  * A native row swipe. iOS reveals `actions` as a trailing tray, like apps/mobile, and a full swipe
- * follows the first action's setting. Android swipes like Gmail: left runs the first action, right
- * the second, each over its own color. `resetKey` snaps a recycled row closed.
+ * follows the first action's setting. Android runs the action assigned to the swipe direction.
+ * `resetKey` snaps a recycled row closed.
  * An `onAction` that resolves false (the action failed) slides the row back.
  */
 export function SwipeActions(

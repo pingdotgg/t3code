@@ -1539,6 +1539,7 @@ function ThreadListRowView(props: ThreadRowData) {
         id,
         title: "shortLabel" in spec ? m(spec.shortLabel) : title,
         tone,
+        swipeRight: id === buttons.secondary,
         fullSwipe: tone === "secondary" ? "none" : id === "snooze" ? "close" : "dismiss",
         ...(id === "snooze" && tone === "secondary"
           ? {
