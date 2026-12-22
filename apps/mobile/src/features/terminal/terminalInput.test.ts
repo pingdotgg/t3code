@@ -17,10 +17,16 @@ describe("resolveModifiedTerminalInput", () => {
     ).toEqual({ kind: "write", data: `${ESC}[1;5${arrow}` });
   });
 
-  it("sends NUL for ctrl+space like a desktop terminal", () => {
-    expect(
-      resolveModifiedTerminalInput({ data: " ", modifier: "ctrl", hostPlatform: "linux" }),
-    ).toEqual({ kind: "write", data: byte(0x00) });
+  it.each([
+    [" ", "\u0000"],
+    ["@", "\u0000"],
+    ["/", "\u001f"],
+    ["6", "\u001e"],
+    ["25\r", "25\r"],
+  ])("sends ctrl+%j as %j", (data, expected) => {
+    expect(resolveModifiedTerminalInput({ data, modifier: "ctrl", hostPlatform: "linux" })).toEqual(
+      { kind: "write", data: expected },
+    );
   });
 
   it.each(["A", "B", "C", "D"])("encodes meta+arrow %s with the cursor modifier", (arrow) => {
