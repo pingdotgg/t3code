@@ -114,6 +114,37 @@ describe("Cursor skills", () => {
       }),
     ));
 
+  it("discovers skills between a subdirectory project and its Git root", async () =>
+    await runNode(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem
+          .makeTempDirectoryScoped({ directory: NodeOS.tmpdir(), prefix: "cursor-skills-repo-" })
+          .pipe(Effect.flatMap((directory) => fileSystem.realPath(directory)));
+        const userHome = path.join(root, "home");
+        const repo = path.join(root, "repo");
+        const project = path.join(repo, "services", "app");
+        yield* fileSystem.makeDirectory(path.join(repo, ".git"), { recursive: true });
+        for (const [directory, name] of [
+          [repo, "working-log"],
+          [path.join(repo, "services"), "mid-level"],
+          [project, "app-local"],
+        ] as const) {
+          const skill = path.join(directory, ".agents", "skills", name);
+          yield* fileSystem.makeDirectory(skill, { recursive: true });
+          yield* fileSystem.writeFileString(path.join(skill, "SKILL.md"), "---\n---\n");
+        }
+
+        const skills = yield* discoverCursorSkills(project, { HOME: userHome });
+        expect(skills.map((skill) => skill.name)).toEqual([
+          "app-local",
+          "mid-level",
+          "working-log",
+        ]);
+      }),
+    ));
+
   it.skipIf(!symlinksSupported)(
     "follows the first in-root alias and treats outside skills as package boundaries",
     async () =>
