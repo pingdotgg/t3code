@@ -610,7 +610,6 @@ export function antigravityCacheBase(id: string, databases: Databases) {
     total += weight;
   }
   return {
-    id,
     changes(current: Databases, legacyPresent: boolean) {
       const changed = new Map<string, CachedDatabase>();
       const removed: string[] = [];
@@ -699,9 +698,27 @@ export function* encodeAntigravityUsageCache(
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-export function decodeAntigravityUsageCache(document: unknown) {
+function isValidFingerprintPart(part: string) {
+  const match = /^(\d+):(-?\d+(?:\.\d+)?):(-?\d+(?:\.\d+)?)$/.exec(part);
+  return match !== null && match.slice(1).every((field) => Number.isFinite(Number(field)));
+}
+
+function isValidAntigravityFingerprint(fingerprint: string) {
+  const [main, wal, extra] = fingerprint.split("/", 3);
+  return (
+    extra === undefined &&
+    wal !== undefined &&
+    isValidFingerprintPart(main!) &&
+    (wal === "-" || isValidFingerprintPart(wal))
+  );
+}
+
+export function decodeAntigravityUsageCache(document: unknown): {
+  databases: Map<string, CachedDatabase>;
+  status: "ok" | "obsolete" | "damaged";
+} {
   const databases = new Map<string, CachedDatabase>();
-  if (typeof document !== "object" || document === null) return { databases, complete: false };
+  if (typeof document !== "object" || document === null) return { databases, status: "damaged" };
   const root = document as {
     readonly version?: unknown;
     readonly strings?: unknown;
@@ -709,13 +726,15 @@ export function decodeAntigravityUsageCache(document: unknown) {
   };
   const strings = root.strings;
   if (
-    root.version !== ANTIGRAVITY_CACHE_VERSION ||
     !Array.isArray(strings) ||
     typeof root.databases !== "object" ||
     root.databases === null ||
     Array.isArray(root.databases)
   ) {
-    return { databases, complete: false };
+    return { databases, status: "damaged" };
+  }
+  if (root.version !== ANTIGRAVITY_CACHE_VERSION) {
+    return { databases, status: root.version === 1 || root.version === 2 ? "obsolete" : "damaged" };
   }
   const stringAt = (index: unknown): string | undefined => {
     const value: unknown = typeof index === "number" ? strings[index] : undefined;
@@ -726,7 +745,7 @@ export function decodeAntigravityUsageCache(document: unknown) {
   for (const [canonical, raw] of entries) {
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedDatabaseEntry>;
-    if (typeof entry.f !== "string") continue;
+    if (typeof entry.f !== "string" || !isValidAntigravityFingerprint(entry.f)) continue;
     if (entry.n === true) {
       databases.set(canonical, { fingerprint: entry.f, data: null });
       continue;
@@ -819,7 +838,7 @@ export function decodeAntigravityUsageCache(document: unknown) {
   }
   const complete =
     databases.size === entries.length && strings.every((value) => typeof value === "string");
-  return { databases, complete };
+  return { databases, status: complete ? "ok" : "damaged" };
 }
 
 const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(function* (

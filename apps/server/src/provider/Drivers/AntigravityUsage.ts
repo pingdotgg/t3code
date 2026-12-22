@@ -84,12 +84,17 @@ const make = Effect.gen(function* () {
       const current = yield* readFile(cachePath);
       const legacy = yield* readFile(legacyPath);
       const changes = current === undefined ? undefined : yield* readFile(changesPath);
+      const document =
+        current === undefined ? undefined : Option.getOrUndefined(decodeCacheFile(current));
+      const baseId =
+        Predicate.isObject(document) && typeof document.baseId === "string"
+          ? document.baseId
+          : undefined;
       if (current !== undefined) {
-        const document = Option.getOrUndefined(decodeCacheFile(current));
-        const { databases, complete } = decodeAntigravityUsageCache(document);
+        const { databases, status } = decodeAntigravityUsageCache(document);
         for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
-        if (complete && Predicate.isObject(document) && typeof document.baseId === "string") {
-          base = antigravityCacheBase(document.baseId, databases);
+        if (status === "ok" && baseId !== undefined) {
+          base = antigravityCacheBase(baseId, databases);
         } else damaged = true;
       }
       const removedBySidecar = legacy === undefined ? undefined : new Map<string, CachedDatabase>();
@@ -100,7 +105,7 @@ const make = Effect.gen(function* () {
             damaged = true;
             continue;
           }
-          if (base !== undefined && patch.baseId !== base.id) continue;
+          if (baseId !== undefined && patch.baseId !== baseId) continue;
           if (Array.isArray(patch.removed)) {
             for (const canonical of patch.removed) {
               if (typeof canonical === "string") {
@@ -111,8 +116,8 @@ const make = Effect.gen(function* () {
             }
             if (patch.databases === undefined) continue;
           }
-          const { databases, complete } = decodeAntigravityUsageCache(patch);
-          if (!complete || databases.size === 0) damaged = true;
+          const { databases, status } = decodeAntigravityUsageCache(patch);
+          if (status !== "ok" || databases.size === 0) damaged = true;
           for (const [canonical, entry] of databases) {
             cache.databases.set(canonical, entry);
             removedBySidecar?.delete(canonical);
@@ -124,7 +129,7 @@ const make = Effect.gen(function* () {
         if (legacy === undefined) base = undefined;
       }
       if (legacy !== undefined) {
-        const { databases, complete } = decodeAntigravityUsageCache(
+        const { databases, status } = decodeAntigravityUsageCache(
           Option.getOrUndefined(decodeCacheFile(legacy)),
         );
         for (const [canonical, entry] of databases) {
@@ -137,8 +142,8 @@ const make = Effect.gen(function* () {
             cache.dirty = true;
           }
         }
-        legacyState = complete ? "migrating" : "damaged";
-        if (complete) cache.dirty = true;
+        legacyState = status === "damaged" ? "damaged" : "migrating";
+        if (legacyState === "migrating") cache.dirty = true;
       }
       if (damaged || legacyState === "damaged") {
         yield* Effect.logWarning("Some Antigravity usage cache data could not be decoded.");

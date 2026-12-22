@@ -269,7 +269,7 @@ describe("readAntigravityUsage", () => {
   );
 
   it.effect(
-    "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
+    "rebuilds version 2 caches to price Gemini -b variants and their unnamed model id at the base rate",
     () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -301,13 +301,40 @@ describe("readAntigravityUsage", () => {
             ]);
           }),
         );
-        const result = yield* readAntigravityUsage(dir, 0);
-        assert.deepStrictEqual(result.errors, []);
+        const fs = yield* FileSystem.FileSystem;
+        const state = (yield* ProviderHost.ProviderHost).paths.stateDir;
+        const legacy = path.join(state, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
+        const base = path.join(state, ANTIGRAVITY_CACHE_FILE_NAME);
+        const cache = makeAntigravityUsageCache();
+        yield* readAntigravityUsage(dir, 0, cache);
+        const { strings, databases } = JSON.parse(
+          [...encodeAntigravityUsageCache(cache.databases, "legacy")].join(""),
+        );
+        const file = yield* fs.realPath(path.join(dir, "neon-b.db"));
+        databases[file].m = [[1532, null]];
+        const obsolete = { version: 2, strings, databases };
+        assert.strictEqual(decodeAntigravityUsageCache(obsolete).databases.size, 0);
+        yield* fs.writeFileString(legacy, JSON.stringify(obsolete));
+
+        const rebuilt = yield* Effect.gen(function* () {
+          const first = yield* scanUsage(dir);
+          assert.isFalse(yield* fs.exists(legacy));
+          assert.deepStrictEqual(yield* scanUsage(dir), first);
+          return first;
+        }).pipe(Effect.provide(AntigravityUsage.layer));
         assert.deepStrictEqual(
-          records(result).map((record) => record.rateModel ?? record.model),
+          rebuilt.map((record) => record.rateModel ?? record.model),
           ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon"],
         );
-      }).pipe(Effect.provide(NodeServices.layer)),
+        yield* fs.remove(file);
+        assert.deepStrictEqual(
+          yield* scanUsage(dir).pipe(Effect.provide(AntigravityUsage.layer)),
+          rebuilt,
+        );
+        yield* scanUsage(dir, Number.MAX_SAFE_INTEGER).pipe(Effect.provide(AntigravityUsage.layer));
+        assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(base)).databases, {});
+        assert.isFalse(yield* fs.exists(`${base}.changes`));
+      }).pipe(Effect.provide(hostLayer)),
   );
 
   it.effect(
@@ -481,21 +508,7 @@ describe("readAntigravityUsage", () => {
           },
         });
         assert.isFalse(corruptedDecoded.databases.has(corruptedKey));
-        assert.isFalse(corruptedDecoded.complete);
-
-        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
-        const staleModels = {
-          ...encodedPayload.databases[corruptedKey],
-          m: [[1532, null]],
-        };
-        assert.strictEqual(
-          decodeAntigravityUsageCache({
-            ...encodedPayload,
-            version: 2,
-            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
-          }).databases.size,
-          0,
-        );
+        assert.strictEqual(corruptedDecoded.status, "damaged");
 
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(
@@ -800,7 +813,7 @@ const persistenceFixture = Effect.gen(function* () {
 
 it.effect("migrates v3 history, persists cumulative updates and expirations, then compacts", () =>
   Effect.gen(function* () {
-    const { fs, base, changes, legacy, file, addStep, restart, initial } =
+    const { fs, dir, base, changes, legacy, file, addStep, restart, initial } =
       yield* persistenceFixture;
     const snapshot = yield* fs.stat(base);
     assert.isFalse(yield* fs.exists(legacy));
@@ -838,6 +851,16 @@ it.effect("migrates v3 history, persists cumulative updates and expirations, the
     });
     yield* fs.writeFileString(changes, stale);
     assert.deepStrictEqual(yield* restart(0, true), compacted);
+
+    const damaged = JSON.parse(yield* fs.readFileString(base));
+    damaged.databases[file("bad")] = null;
+    yield* fs.writeFileString(base, JSON.stringify(damaged));
+    const repaired = yield* scanUsage(dir, 0, false, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
+    assert.isTrue(repaired.some((record) => record.sessionId === "live"));
+    assert.deepStrictEqual(repaired, compacted);
+    assert.deepStrictEqual(yield* restart(), compacted);
   }).pipe(Effect.provide(hostLayer)),
 );
 
@@ -920,6 +943,28 @@ it.effect("keeps newer WAL history saved during a downgrade after a removal", ()
     );
     assert.isFalse(yield* fs.exists(legacy));
     assert.deepStrictEqual(yield* restart(), merged);
+  }).pipe(Effect.provide(hostLayer)),
+);
+
+it.effect("recovers downgrade history when the base fingerprint is invalid", () =>
+  Effect.gen(function* () {
+    const { fs, dir, base, legacy, file, restart, initial } = yield* persistenceFixture;
+    const snapshot = JSON.parse(yield* fs.readFileString(base));
+    const canonical = file("saved-0");
+    const { version, strings, databases } = snapshot;
+    yield* fs.writeFileString(
+      legacy,
+      JSON.stringify({ version, strings, databases: { [canonical]: databases[canonical] } }),
+    );
+    databases[canonical].f = "bad";
+    databases[canonical].c = [];
+    yield* fs.writeFileString(base, JSON.stringify(snapshot));
+    const recovered = yield* scanUsage(dir, 0, false, "partial").pipe(
+      Effect.provide(AntigravityUsage.layer),
+    );
+    assert.deepStrictEqual(recovered, initial);
+    assert.isFalse(yield* fs.exists(legacy));
+    assert.deepStrictEqual(yield* restart(), initial);
   }).pipe(Effect.provide(hostLayer)),
 );
 
