@@ -91,3 +91,53 @@ it.each([
     second: await popoverBadge(/100% left/, "100%"),
   }).toEqual({ default: defaultBadge, second: secondBadge });
 });
+
+it("shows a placeholder in the Session row when an account reports only a weekly window", async () => {
+  const withSession: ServerProvider = {
+    ...claude("claudeAgent", 40, "2026-01-07T00:00:00.000Z"),
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [
+        {
+          id: "five_hour",
+          kind: "session",
+          label: "Session",
+          usedPercent: 100,
+          resetsAt: "2026-01-01T04:00:00.000Z",
+          windowDurationMins: 5 * 60,
+        },
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 40,
+          resetsAt: "2026-01-07T00:00:00.000Z",
+          windowDurationMins: 7 * 24 * 60,
+        },
+      ],
+    },
+  };
+  const weeklyOnly = claude("claudeAgent_2", 10, "2026-01-07T00:00:00.000Z");
+
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <UsageLimitsPooled
+        now={now}
+        presentations={
+          new Map([
+            [
+              EnvironmentId.make("primary"),
+              {
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers: [withSession, weeklyOnly] },
+              },
+            ],
+          ])
+        }
+      />
+    </RegistryContext.Provider>,
+  );
+
+  await expect.element(screen.getByText(/No 5h window reported/)).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /\b0% left/ })).toBeVisible();
+});

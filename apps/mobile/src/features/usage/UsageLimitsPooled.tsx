@@ -306,13 +306,30 @@ function PoolWindowRow({
       onLayout={(event) => setBarWidth(event.nativeEvent.layout.width)}
     >
       {pool.columns.map((member, index) => {
-        if (!member.window)
+        if (!member.window) {
+          if (pool.kind === "session") {
+            return (
+              <View
+                key={member.account.key}
+                className={
+                  wide
+                    ? "h-9 min-w-0 flex-1 flex-row items-center justify-center overflow-hidden rounded-md border border-dashed border-border px-2"
+                    : "h-7 min-w-0 flex-1 flex-row items-center justify-center overflow-hidden rounded-md border border-dashed border-border px-1.5"
+                }
+              >
+                <Text numberOfLines={1} className="min-w-0 truncate text-xs text-foreground-muted">
+                  {gt`No 5h window reported`}
+                </Text>
+              </View>
+            );
+          }
           return (
             <View
               key={member.account.key}
               className={wide ? "h-9 min-w-0 flex-1" : "h-7 min-w-0 flex-1"}
             />
           );
+        }
         const { account, window } = member;
         const remaining = remainingPercent(window);
         const used = usageLimitDisplayPercent(remaining, true);
