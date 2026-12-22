@@ -401,46 +401,64 @@ it.effect.each([
 
 it.effect("starts the next CLI of a session once the closed one has exited", () =>
   Effect.gen(function* () {
-    const clis: Array<NodeEvents.EventEmitter> = [];
+    const clis: Array<NodeEvents.EventEmitter & { pid: number | undefined }> = [];
     const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
       Effect.provide(
         makeTestQueryRunner({
           query: ({ options }) => {
             const { signal } = new AbortController();
             options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
-            return { interrupt: async () => {}, close: () => {} } as unknown as ClaudeSdk.Query;
+            const init = { type: "system", subtype: "init", session_id: "cleared" };
+            return {
+              next: async () => ({ done: false, value: init }),
+              interrupt: async () => {},
+              close: () => {},
+            } as unknown as ClaudeSdk.Query;
           },
         }),
       ),
     );
     const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
     const spawnClaudeCodeProcess = () => {
-      const cli = Object.assign(new NodeEvents.EventEmitter(), { exitCode: null });
+      const pid: number | undefined = Number.MAX_SAFE_INTEGER;
+      const cli = Object.assign(new NodeEvents.EventEmitter(), { exitCode: null, pid });
       clis.push(cli);
       return cli as unknown as ClaudeSdk.SpawnedProcess;
     };
-    const open = runner.open({
-      ...resumedMcpQueryInput,
-      options: { ...options, spawnClaudeCodeProcess },
-    });
+    const open = (resume: string) =>
+      runner.open({
+        ...resumedMcpQueryInput,
+        options: { ...options, resume, spawnClaudeCodeProcess },
+      });
 
-    yield* (yield* open).close;
-    const second = yield* Effect.forkChild(open);
+    const closed = yield* open(FORK_SESSION_ID);
+    // After `/clear` it writes the transcript of another session.
+    yield* closed.messages.pipe(Stream.take(1), Stream.runDrain);
+    yield* closed.close;
+    const next = yield* Effect.forkChild(open("cleared"));
+    clis[0]!.emit("error", new Error("An aborted CLI still runs."));
     yield* TestClock.adjust("9 seconds");
     assert.lengthOf(clis, 1);
     clis[0]!.emit("exit", 0, null);
-    const stopped = yield* Fiber.join(second);
+    const stopped = yield* Fiber.join(next);
 
-    // The message after a Stop starts at once, even if the user forced it on a CLI that hangs.
+    // From here on no CLI exits. After a Stop, even a forced one, the next starts at once.
     yield* stopped.interrupt;
     yield* stopped.close;
-    const hanging = yield* open;
+    const hanging = yield* open("cleared");
 
     yield* hanging.close;
-    const last = yield* Effect.forkChild(open);
+    const late = yield* Effect.forkChild(open("cleared"));
     yield* TestClock.adjust("10 seconds");
-    yield* Fiber.join(last);
-    assert.lengthOf(clis, 4);
+    yield* Fiber.join(late);
+    // One wait is enough, for example when the open is retried.
+    const failed = yield* open("cleared");
+
+    clis[4]!.pid = undefined;
+    clis[4]!.emit("error", new Error("A CLI that never started emits no exit."));
+    yield* failed.close;
+    yield* open("cleared");
+    assert.lengthOf(clis, 6);
   }),
 );
 

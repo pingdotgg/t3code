@@ -1791,17 +1791,23 @@ export const makeClaudeQueryRunner = (
     };
 
     /** Closed CLIs by session. Until it has exited, a CLI can still write its transcript. */
-    const closing = new Map<string | undefined, Promise<void>>();
+    const closing = new Map<string, Promise<void>>();
+    const noteClosing = (sessionId: string, exit: Promise<void>) => {
+      closing.set(sessionId, exit);
+      void exit.then(() => closing.get(sessionId) === exit && closing.delete(sessionId));
+    };
 
     // The open span below is the tracing boundary for both attempts.
     const openQuery = Effect.fnUntraced(function* (input: ClaudeAgentSdkQueryOpenInput) {
-      const sessionId = input.options.resume ?? input.options.sessionId;
-      yield* Effect.promise(async () => closing.get(sessionId)).pipe(
-        Effect.timeoutOrElse({
-          duration: "10 seconds",
-          orElse: () => Effect.logWarning("orchestration-v2.claude-exit-timeout", { sessionId }),
-        }),
-      );
+      let sessionId = input.options.resume ?? input.options.sessionId ?? "";
+      const lastExit = closing.get(sessionId);
+      if (lastExit !== undefined) {
+        const exit = yield* Effect.promise(() => lastExit).pipe(Effect.timeoutOption("10 seconds"));
+        if (Option.isNone(exit)) {
+          if (closing.get(sessionId) === lastExit) closing.delete(sessionId);
+          yield* Effect.logWarning("orchestration-v2.claude-exit-timeout", { sessionId });
+        }
+      }
       const protocolLogger = makeClaudeAgentSdkProtocolLogger({
         nativeEventLogger,
         threadId: input.threadId,
@@ -2048,9 +2054,10 @@ export const makeClaudeQueryRunner = (
           else
             child.once("exit", () => {
               processExited = true;
-              if (closing.get(sessionId) === processExit) closing.delete(sessionId);
               resolve();
             });
+          // Without a pid it never started. An abort emits "error" too, and "exit" follows.
+          child.once("error", () => cliPid() === undefined && resolve());
         });
         return child;
       };
@@ -2229,6 +2236,9 @@ export const makeClaudeQueryRunner = (
           Stream.tap((message) =>
             Effect.sync(() => {
               answered = true;
+              // `/clear` starts a new session in the same CLI.
+              if (message.type === "system" && message.subtype === "init")
+                sessionId = message.session_id || sessionId;
               if (isClaudeConversationNotFoundResult(message)) {
                 conversationMissing = true;
               }
@@ -2499,12 +2509,11 @@ export const makeClaudeQueryRunner = (
             }),
           ),
         ),
+        // A job started since the last poll is recorded before the CLI is told to exit.
         close: Effect.suspend(() => {
-          if (processExited) return Effect.void;
           // A Stop waits for its own CLI, and a forced Stop gives it up.
-          if (processExit && !stopped) closing.set(sessionId, processExit);
-          // A job started since the last poll is recorded before the CLI is told to exit.
-          return descendants === undefined ? Effect.void : descendants.refresh;
+          if (processExit && sessionId && !stopped) noteClosing(sessionId, processExit);
+          return processExited || descendants === undefined ? Effect.void : descendants.refresh;
         }).pipe(
           Effect.andThen(Queue.shutdown(promptQueue)),
           Effect.andThen(closeStdio),
