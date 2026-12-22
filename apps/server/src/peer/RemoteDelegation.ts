@@ -852,6 +852,13 @@ const make = Effect.gen(function* () {
           ...(task.runId === null ? {} : { sourceRunId: task.runId }),
           outcome: "updated",
           summary: "Delegated task has a question",
+          threads: [
+            {
+              environmentId: remote.environmentId,
+              threadId: remote.threadId,
+              ...(remote.title === undefined ? {} : { title: remote.title }),
+            },
+          ],
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
