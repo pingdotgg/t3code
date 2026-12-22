@@ -45,6 +45,7 @@ import {
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
   pullRequestTabUsesActivity,
+  planPullRequestActivityRead,
   shouldLoadPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
   buildPullRequestTimeline,
@@ -1173,6 +1174,159 @@ describe("shouldLoadPullRequestActivity", () => {
         backgroundThread: true,
       }),
     ).toBe(false);
+  });
+});
+
+describe("planPullRequestActivityRead", () => {
+  const key = "env:project:owner/repo#1";
+  const settled = {
+    isPending: false,
+    isSuccess: true,
+    hasData: true,
+    updatedAt: 100,
+  };
+
+  it("advances the marker only for rendered activity and refreshes once per detail revision", () => {
+    const first = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T00:00:00Z",
+      marker: null,
+      attempt: null,
+      activity: settled,
+    });
+    expect(first).toEqual({
+      marker: { key, updatedAt: "2026-12-01T00:00:00Z" },
+      attempt: null,
+      refresh: false,
+    });
+
+    const cached = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker: first.marker,
+      attempt: null,
+      activity: settled,
+    });
+    expect(cached.refresh).toBe(true);
+    expect(cached.marker).toEqual(first.marker);
+    expect(cached.attempt).toEqual({
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      baselineUpdatedAt: 100,
+      pendingObserved: false,
+    });
+
+    const requested = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker: cached.marker,
+      attempt: cached.attempt,
+      activity: settled,
+    });
+    expect(requested).toEqual({
+      marker: cached.marker,
+      attempt: cached.attempt,
+      refresh: false,
+    });
+
+    const pending = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker: cached.marker,
+      attempt: requested.attempt,
+      activity: { ...settled, isPending: true, updatedAt: 200 },
+    });
+    expect(pending.marker).toEqual(cached.marker);
+    expect(pending.attempt).toEqual({ ...cached.attempt, pendingObserved: true });
+    expect(pending.refresh).toBe(false);
+
+    const refreshed = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker: cached.marker,
+      attempt: pending.attempt,
+      activity: { ...settled, updatedAt: 300 },
+    });
+    expect(refreshed).toEqual({
+      marker: { key, updatedAt: "2026-12-01T01:00:00Z" },
+      attempt: null,
+      refresh: false,
+    });
+  });
+
+  it("leaves the marker old when a refresh fails and retries on a later visit", () => {
+    const marker = { key, updatedAt: "2026-12-01T00:00:00Z" };
+    const failure = {
+      isPending: false,
+      isSuccess: false,
+      hasData: false,
+      updatedAt: 100,
+    };
+    const first = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker,
+      attempt: null,
+      activity: failure,
+    });
+    expect(first.refresh).toBe(true);
+    expect(first.marker).toEqual(marker);
+
+    const failed = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker,
+      attempt: first.attempt,
+      activity: failure,
+    });
+    expect(failed).toEqual({ marker, attempt: first.attempt, refresh: false });
+
+    const retried = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker,
+      attempt: null,
+      activity: failure,
+    });
+    expect(retried.refresh).toBe(true);
+    expect(retried.marker).toEqual(marker);
+  });
+
+  it("waits for an in-flight activity read and does not mark hidden panels read", () => {
+    const marker = { key, updatedAt: "2026-12-01T00:00:00Z" };
+    const pending = planPullRequestActivityRead({
+      loadActivity: true,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker,
+      attempt: null,
+      activity: { isPending: true, isSuccess: false, hasData: false, updatedAt: 0 },
+    });
+    expect(pending.refresh).toBe(false);
+    expect(pending.marker).toEqual(marker);
+    expect(pending.attempt).toMatchObject({
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      pendingObserved: true,
+    });
+
+    const hidden = planPullRequestActivityRead({
+      loadActivity: false,
+      key,
+      updatedAt: "2026-12-01T01:00:00Z",
+      marker,
+      attempt: pending.attempt,
+      activity: settled,
+    });
+    expect(hidden).toEqual({ marker, attempt: null, refresh: false });
   });
 });
 

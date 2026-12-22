@@ -13,7 +13,7 @@ import { useState } from "react";
 
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { useServerConfigs } from "~/state/entities";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import {
   newestDisplayedPullRequestSummary,
@@ -86,9 +86,16 @@ export function usePullRequestDetail(
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
-  const activityQuery = useEnvironmentQuery(
-    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
-  );
+  const activityAtom = loadActivity
+    ? pullRequestEnvironment.activity({ environmentId, input: reference })
+    : null;
+  const activityQuery = useEnvironmentQuery(activityAtom);
+  const activityRefresh = useEnvironmentQueryRefresh(activityAtom);
+  const refreshActivityIfIdle = () => {
+    if (activityRefresh.isPending()) return false;
+    activityRefresh.refresh();
+    return true;
+  };
   const serverConfigs = useServerConfigs();
   const supportsChecks =
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
@@ -252,6 +259,7 @@ export function usePullRequestDetail(
     canWriteSourceControl,
     detailQuery,
     activityQuery,
+    refreshActivityIfIdle,
     activity,
     sharedSummary,
     coreDetail,

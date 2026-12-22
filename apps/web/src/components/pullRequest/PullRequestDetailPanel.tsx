@@ -171,8 +171,10 @@ import {
   pullRequestTabUsesActivity,
   type PullRequestChatSubject,
   type PullRequestFinding,
+  type PullRequestActivityReadAttempt,
+  type PullRequestActivityReadMarker,
+  planPullRequestActivityRead,
   shouldLoadPullRequestActivity,
-  shouldRefreshPullRequestActivity,
   shouldRefreshPullRequestActivityRead,
 } from "./pullRequestDetail.logic";
 import {
@@ -401,6 +403,40 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 // restored position and its scroll compensation would move the view.
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
+// A closed panel's read marker survives with the cached result, so returning does not take unseen
+// comments as read.
+const ACTIVITY_READ_MARKER_TTL_MS = 5 * 60_000;
+const MAX_ACTIVITY_READ_MARKERS = 500;
+const activityReadMarkers = new Map<
+  string,
+  { readonly marker: PullRequestActivityReadMarker; readonly storedAt: number }
+>();
+
+function readActivityReadMarker(key: string): PullRequestActivityReadMarker | null {
+  const entry = activityReadMarkers.get(key);
+  if (entry === undefined) return null;
+  if (Date.now() - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) {
+    activityReadMarkers.delete(key);
+    return null;
+  }
+  return entry.marker;
+}
+
+function rememberActivityReadMarker(marker: PullRequestActivityReadMarker) {
+  const now = Date.now();
+  activityReadMarkers.delete(marker.key);
+  if (activityReadMarkers.size >= MAX_ACTIVITY_READ_MARKERS) {
+    for (const [key, entry] of activityReadMarkers) {
+      if (now - entry.storedAt >= ACTIVITY_READ_MARKER_TTL_MS) activityReadMarkers.delete(key);
+    }
+    if (activityReadMarkers.size >= MAX_ACTIVITY_READ_MARKERS) {
+      const oldest = activityReadMarkers.keys().next().value;
+      if (oldest !== undefined) activityReadMarkers.delete(oldest);
+    }
+  }
+  activityReadMarkers.set(marker.key, { marker, storedAt: now });
+}
+
 export function PullRequestDetailPanel({
   environmentId,
   shortcutsEnabled,
@@ -532,6 +568,7 @@ export function PullRequestDetailPanel({
     canWriteSourceControl,
     detailQuery,
     activityQuery,
+    refreshActivityIfIdle,
     activity,
     sharedSummary,
     coreDetail,
@@ -848,37 +885,65 @@ export function PullRequestDetailPanel({
   const shownHeadSha = seenHead.sha ?? detail?.headSha;
   const unseenHeadSha =
     detail?.state === "open" && detail.headSha !== shownHeadSha ? detail.headSha : undefined;
-  const [activityRevision, setActivityRevision] = useState<{
-    readonly key: string;
-    readonly updatedAt: string;
-  } | null>(null);
+  const [activityReadMarker, setActivityReadMarker] =
+    useState<PullRequestActivityReadMarker | null>(() => readActivityReadMarker(tabScopeKey));
+  const [activityAttempt, setActivityAttempt] = useState<PullRequestActivityReadAttempt | null>(
+    null,
+  );
   const [activityRevalidations, setActivityRevalidations] = useState(0);
+  const storedActivityReadMarker =
+    activityReadMarker?.key === tabScopeKey
+      ? activityReadMarker
+      : readActivityReadMarker(tabScopeKey);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
-  if (
-    loadActivity &&
-    coreUpdatedAt !== null &&
-    (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
-  ) {
-    const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
-    if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
-      setActivityRevision(next);
-    } else if (!activityQuery.isPending) {
-      // Interrupting a mutation's activity refresh can leave SWR displaying stale data.
-      setActivityRevision(next);
-      setActivityRevalidations((count) => count + 1);
-      setRefreshToken((token) => token + 1);
-    }
-  }
-  const revalidateActivity = useEffectEvent(() => {
-    if (loadActivity) activityQuery.refresh();
+  const activityReadPlan = planPullRequestActivityRead({
+    loadActivity,
+    key: tabScopeKey,
+    updatedAt: coreUpdatedAt,
+    marker: storedActivityReadMarker,
+    attempt: activityAttempt,
+    activity: {
+      isPending: activityQuery.isPending,
+      isSuccess: activityQuery.isSuccess,
+      hasData: activityQuery.data != null,
+      updatedAt: activityQuery.dataUpdatedAt,
+    },
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render counts a new detail revision
+  if (
+    (activityReadPlan.marker?.key ?? null) !== (activityReadMarker?.key ?? null) ||
+    (activityReadPlan.marker?.updatedAt ?? null) !== (activityReadMarker?.updatedAt ?? null)
+  ) {
+    setActivityReadMarker(activityReadPlan.marker);
+  }
+  if (
+    activityReadPlan.attempt?.key !== activityAttempt?.key ||
+    activityReadPlan.attempt?.updatedAt !== activityAttempt?.updatedAt ||
+    activityReadPlan.attempt?.baselineUpdatedAt !== activityAttempt?.baselineUpdatedAt ||
+    activityReadPlan.attempt?.pendingObserved !== activityAttempt?.pendingObserved
+  ) {
+    setActivityAttempt(activityReadPlan.attempt);
+  }
+  if (activityReadPlan.refresh) {
+    setActivityRevalidations((count) => count + 1);
+    setRefreshToken((token) => token + 1);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the closed panel's read marker with its cached query until the cache expires
+  useEffect(() => {
+    if (activityReadMarker !== null) rememberActivityReadMarker(activityReadMarker);
+    return () => {
+      if (activityReadMarker !== null) rememberActivityReadMarker(activityReadMarker);
+    };
+  }, [activityReadMarker]);
+  const revalidateActivity = useEffectEvent(() => {
+    if (loadActivity) refreshActivityIfIdle();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes the activity query after commit when render plans one for a new detail revision
   useEffect(() => {
     if (activityRevalidations > 0) revalidateActivity();
   }, [activityRevalidations]);
   useLiveRefresh(
     () => {
-      detailQuery.refresh();
+      if (!detailQuery.isPending) detailQuery.refresh();
     },
     { key: `pull-request:${environmentId}:${pullRequestKey}` },
   );

@@ -176,11 +176,102 @@ export function loadingPullRequestCheckoutCommand(
   return command;
 }
 
-export function shouldRefreshPullRequestActivity(
-  previous: { readonly key: string; readonly updatedAt: string } | null,
-  next: { readonly key: string; readonly updatedAt: string },
-): boolean {
-  return previous !== null && previous.key === next.key && previous.updatedAt !== next.updatedAt;
+export interface PullRequestActivityReadMarker {
+  readonly key: string;
+  readonly updatedAt: string;
+}
+
+export interface PullRequestActivityReadAttempt {
+  readonly key: string;
+  readonly updatedAt: string;
+  readonly baselineUpdatedAt: number;
+  readonly pendingObserved: boolean;
+}
+
+export interface PullRequestActivityReadPlan {
+  readonly marker: PullRequestActivityReadMarker | null;
+  readonly attempt: PullRequestActivityReadAttempt | null;
+  readonly refresh: boolean;
+}
+
+/**
+ * Keeps the detail revision whose comments were rendered as the read marker. A change refreshes
+ * activity once; the marker only moves after that read settles with rendered activity.
+ */
+export function planPullRequestActivityRead(input: {
+  readonly loadActivity: boolean;
+  readonly key: string;
+  readonly updatedAt: string | null;
+  readonly marker: PullRequestActivityReadMarker | null;
+  readonly attempt: PullRequestActivityReadAttempt | null;
+  readonly activity: {
+    readonly isPending: boolean;
+    readonly isSuccess: boolean;
+    readonly hasData: boolean;
+    readonly updatedAt: number;
+  };
+}): PullRequestActivityReadPlan {
+  const marker = input.marker?.key === input.key ? input.marker : null;
+  const attempt = input.attempt?.key === input.key ? input.attempt : null;
+  if (!input.loadActivity || input.updatedAt === null) {
+    return { marker, attempt: input.loadActivity ? attempt : null, refresh: false };
+  }
+  const updatedAt = input.updatedAt;
+  if (marker !== null && marker.updatedAt === updatedAt) {
+    return { marker, attempt: null, refresh: false };
+  }
+  const attemptMatches = attempt !== null && attempt.updatedAt === updatedAt;
+  const activity = input.activity;
+  if (activity.isPending) {
+    return {
+      marker,
+      attempt: {
+        key: input.key,
+        updatedAt,
+        baselineUpdatedAt: attemptMatches ? attempt.baselineUpdatedAt : activity.updatedAt,
+        pendingObserved: true,
+      },
+      refresh: false,
+    };
+  }
+  const settledSuccess = activity.isSuccess && activity.hasData;
+  if (settledSuccess) {
+    if (attemptMatches) {
+      if (attempt.pendingObserved || activity.updatedAt !== attempt.baselineUpdatedAt) {
+        return { marker: { key: input.key, updatedAt }, attempt: null, refresh: false };
+      }
+      return { marker, attempt, refresh: false };
+    }
+    if (marker === null) {
+      return { marker: { key: input.key, updatedAt }, attempt: null, refresh: false };
+    }
+    return {
+      marker,
+      attempt: {
+        key: input.key,
+        updatedAt,
+        baselineUpdatedAt: activity.updatedAt,
+        pendingObserved: false,
+      },
+      refresh: true,
+    };
+  }
+  if (attemptMatches) {
+    return { marker, attempt, refresh: false };
+  }
+  if (marker === null) {
+    return { marker: null, attempt: null, refresh: false };
+  }
+  return {
+    marker,
+    attempt: {
+      key: input.key,
+      updatedAt,
+      baselineUpdatedAt: activity.updatedAt,
+      pendingObserved: false,
+    },
+    refresh: true,
+  };
 }
 export function mergePullRequestThreadComments<T extends { readonly id: string }>(
   base: ReadonlyArray<T>,

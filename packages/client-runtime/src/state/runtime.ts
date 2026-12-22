@@ -24,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import { identity } from "effect/Function";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -596,10 +597,10 @@ function runInEnvironment<A, E, R>(
 }
 
 /**
- * `Atom.makeRefreshOnSignal` subscribes to the signal, so a query that outlives its view on an
- * idle TTL still re-runs on every change. Reading the signal as a dependency instead lets the
- * registry re-run a mounted query right away and only mark an idle one stale, which then
- * refreshes on its next read.
+ * `Atom.makeRefreshOnSignal` subscribes to the signal and the query. A subscription counts as a
+ * reader, so a query that outlives its view on an idle TTL still re-runs on every change, poll and
+ * reconnect. Reading both as dependencies instead lets the registry re-run a mounted query right
+ * away and only mark an idle one stale, which then refreshes on its next read.
  */
 const refreshOnSignalWhileRead =
   <V>(signal: Atom.Atom<unknown>, isFinal: (value: V) => boolean) =>
@@ -612,37 +613,40 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
-        const cacheAtom = self.initialValueTarget ?? self;
-        const wasLive = get.registry.getNodes().has(cacheAtom);
-        get.subscribe(self, (value) => get.setSelf(value));
+        const cache = get.registry.getNodes().get(self.initialValueTarget ?? self);
         const changed =
-          wasLive &&
+          cache !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) get.refresh(self);
-        return get.once(self);
+        // Checks the held value: reading a stale `self` runs it, and the refresh would run it again.
+        if (changed && !Option.exists(cache.valueOption(), isFinal)) get.refresh(self);
+        return get(self);
       },
       { initialValueTarget: self },
     );
   };
 
+/**
+ * Runs a query again `intervalMs` after each answer, until `isFinal` holds. The timer belongs to
+ * the cached answer, so one that lands after its last reader left expires too. An answer that
+ * nobody reads only turns stale, and the next read runs the query.
+ */
 const refreshEveryUntilFinal =
-  <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
-  <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
-    Atom.transform(
-      self,
-      (get) => {
-        const value = get(self);
-        if (!isFinal(value)) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
-          get.addFinalizer(() => clearTimeout(handle));
-        }
-        return value;
-      },
-      { initialValueTarget: self },
-    );
+  (get: Atom.AtomContext, intervalMs: number, isFinal: () => boolean) =>
+  <A, E, R>(run: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restart = Effect.sync(() => {
+      clearTimeout(timer);
+      // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- It outlives this run.
+      timer = setTimeout(() => {
+        if (!isFinal()) get.refreshSelf();
+      }, intervalMs);
+      get.addFinalizer(() => clearTimeout(timer));
+    });
+    // Started with the run too, so a request that never answers is sent again.
+    return restart.pipe(Effect.andThen(run), Effect.ensuring(restart));
+  };
 
 const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
@@ -807,6 +811,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = queryConnectionAtoms(runtime);
+  const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
+    options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -902,12 +908,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           }
         };
         const onAnswer = options.onAnswer;
+        const polled =
+          options.refreshIntervalMs === undefined
+            ? identity
+            : refreshEveryUntilFinal(get, options.refreshIntervalMs, () =>
+                Option.exists(get.self<AsyncResult.AsyncResult<A, unknown>>(), isFinal),
+              );
         const answer = () =>
           onAnswer === undefined
-            ? execute().pipe(Effect.map(share))
+            ? execute().pipe(Effect.map(share), polled)
             : execute().pipe(
                 Effect.map(share),
                 Effect.tap((value) => onAnswer(target, value, get.registry)),
+                polled,
               );
         if (!options.persistence) return answer();
         const persistence = options.persistence;
@@ -949,19 +962,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
     const cache = cacheFamily(key);
     let entry = entriesByCache.get(cache);
     if (entry === undefined) {
-      const isFinal = (result: AsyncResult.AsyncResult<A, unknown>) =>
-        options.isFinal !== undefined && Option.exists(AsyncResult.value(result), options.isFinal);
-      // Interval and trigger wrappers stay outside the cache TTL so unmounted queries stop
-      // polling and drop their subscription to `cache` immediately while `cache` stays warm.
-      const intervalQuery =
-        options.refreshIntervalMs === undefined
-          ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+      // The trigger wrapper stays outside the cache TTL so an unmounted query drops the signal
+      // immediately while `cache` stays warm.
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
-          ? intervalQuery
-          : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
+          ? cache
+          : cache.pipe(refreshOnSignalWhileRead(refreshTrigger, isFinal));
       entry = { active, members: new Map() };
       entriesByCache.set(cache, entry);
     }
