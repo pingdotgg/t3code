@@ -109,7 +109,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     AsyncResult.success({
       labels: [
         { name: "bug", color: "d73a4a", description: null },
-        { name: "docs", color: "0075ca", description: null },
+        { name: "docs", color: "0075ca", description: "API مفتاح الوصول إلى الخدمة" },
       ],
       assignees: [
         { id: "1", login: "alice", name: null, avatarUrl: null },
@@ -259,6 +259,17 @@ describe("IssueDetailPanel", () => {
     } finally {
       (detail as { title: string }).title = title;
     }
+  });
+
+  it("lays a mostly right-to-left label description out right to left", async () => {
+    setComments([]);
+    await using _screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    await page.getByRole("combobox", { name: "Change labels" }).click();
+    const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
+    await expect.element(description).toBeVisible();
+    expect(getComputedStyle(description.element()).direction).toBe("rtl");
   });
 
   it("offers the issue on GitHub when it fails to load", async () => {

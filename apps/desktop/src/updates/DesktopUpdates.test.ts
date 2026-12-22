@@ -227,6 +227,35 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
+  it.effect.each([
+    ["on a metered network", { metered: true }],
+    ["on a machine that is not always on", { alwaysOn: false }],
+  ] as const)("offers but does not download in the background %s", ([, options]) => {
+    const harness = makeHarness({
+      ...options,
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: "1.2.4" })),
+    });
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+
+        yield* TestClock.adjust("15 seconds");
+        harness.emit("resume");
+        yield* TestClock.adjust("1 hour");
+        assert.equal(harness.checkCount(), 3);
+        assert.equal(harness.downloadCount(), 0);
+        assert.equal((yield* updates.getState).availableVersion, "1.2.4");
+
+        assert.isTrue((yield* updates.download).completed);
+        assert.equal(harness.downloadCount(), 1);
+        assert.equal((yield* updates.getState).downloadedVersion, "1.2.4");
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
   it.effect("limits retries for alternating failed offers across restarts", () => {
     let version = "1.2.4";
     const harness = makeHarness({
