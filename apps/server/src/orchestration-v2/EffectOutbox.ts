@@ -302,6 +302,9 @@ export interface EffectOutboxV2Shape {
   readonly hasUnsettledCheckpointCapture: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly hasUnsettledContinuation: (
+    threadId: ThreadId,
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly listUnsettledCheckpointCaptureEffectIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
@@ -630,6 +633,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             ),
           ),
       ),
+      hasUnsettledContinuation: Effect.fn("EffectOutbox.hasUnsettledContinuation")(
+        (threadId) =>
+          sql`
+            SELECT 1
+            FROM orchestration_v2_effect_outbox
+            WHERE thread_id = ${threadId}
+              AND status IN ('pending', 'running')
+              AND effect_type = 'provider-runtime.continue'
+            LIMIT 1
+          `,
+        (effect) =>
+          effect.pipe(
+            NodeSqliteClient.readOnly,
+            Effect.map((rows) => rows.length > 0),
+            Effect.mapError(
+              (cause) => new EffectOutboxError({ operation: "has-unsettled-continuation", cause }),
+            ),
+          ),
+      ),
       listUnsettledCheckpointCaptureEffectIds: Effect.fn(
         "EffectOutbox.listUnsettledCheckpointCaptureEffectIds",
       )(
@@ -800,22 +822,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           RETURNING effect_id
         `;
         // Resuming every thread at once starts all their builds and tests together. A retry
-        // already waiting longer keeps its own backoff.
-        const continuations = yield* sql<{ readonly effect_id: string }>`
-          SELECT effect_id FROM orchestration_v2_effect_outbox
+        // already waiting longer keeps its own backoff and counts toward the batch it lands in.
+        const continuations = yield* sql<{
+          readonly effect_id: string;
+          readonly available_at: string;
+        }>`
+          SELECT effect_id, available_at FROM orchestration_v2_effect_outbox
           WHERE status = 'pending' AND effect_type = 'provider-runtime.continue'
-          ORDER BY created_at, effect_id
+          ORDER BY MAX(available_at, ${now}), created_at, effect_id
         `;
+        const resumeAt: Array<DateTime.Utc> = [];
         yield* Effect.forEach(
           continuations,
-          ({ effect_id }, index) => {
-            const delay = Duration.times(
-              RESTART_CONTINUATION_BATCH_INTERVAL,
-              Math.floor(index / RESTART_CONTINUATION_BATCH_SIZE),
+          ({ effect_id, available_at }, index) => {
+            const previousBatch = resumeAt[index - RESTART_CONTINUATION_BATCH_SIZE];
+            const at = DateTime.max(
+              DateTime.makeUnsafe(available_at),
+              previousBatch === undefined
+                ? startedAt
+                : DateTime.addDuration(previousBatch, RESTART_CONTINUATION_BATCH_INTERVAL),
             );
+            resumeAt.push(at);
             return sql`
               UPDATE orchestration_v2_effect_outbox
-              SET available_at = MAX(available_at, ${DateTime.formatIso(DateTime.addDuration(startedAt, delay))})
+              SET available_at = ${DateTime.formatIso(at)}
               WHERE effect_id = ${effect_id}
             `;
           },

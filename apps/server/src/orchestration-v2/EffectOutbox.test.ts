@@ -1293,8 +1293,9 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const commandId = CommandId.make("command:outbox-stagger");
       const effectId = (index: number) => `effect:outbox-stagger-${index}`;
       const threadIdAt = (index: number) => ThreadId.make(`thread:outbox-stagger-${index}`);
+      const now = yield* DateTime.now;
       yield* outbox.enqueue(
-        Array.from({ length: 6 }, (_, index) => ({
+        Array.from({ length: 10 }, (_, index) => ({
           id: effectId(index),
           commandId,
           threadId: threadIdAt(index),
@@ -1302,6 +1303,8 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
             type: "provider-runtime.continue" as const,
             sourceRunId: RunId.make(`run:outbox-stagger-${index}`),
           },
+          // The first three wait out a retry backoff and count toward the batch they land in.
+          ...(index < 3 ? { availableAt: DateTime.add(now, { seconds: 30 }) } : {}),
         })),
       );
       yield* outbox.reconcileAfterProcessLoss;
@@ -1315,20 +1318,22 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
           yield* outbox.succeed({ effectId: effect.value.id, workerId: "stagger" });
         }
       });
-      assert.deepEqual(yield* claimAll, [0, 1, 2, 3].map(effectId));
+      assert.deepEqual(yield* claimAll, [3, 4, 5, 6].map(effectId));
 
       yield* outbox.enqueue([
         {
           id: "effect:outbox-stagger-user-turn",
           commandId,
-          threadId: threadIdAt(5),
+          threadId: threadIdAt(9),
           request: { type: "provider-turn.start", runId: RunId.make("run:outbox-stagger-user") },
         },
       ]);
       assert.deepEqual(yield* claimAll, ["effect:outbox-stagger-user-turn"]);
 
       yield* TestClock.adjust("30 seconds");
-      assert.deepEqual(yield* claimAll, [4, 5].map(effectId));
+      assert.deepEqual(yield* claimAll, [0, 7, 8, 9].map(effectId));
+      yield* TestClock.adjust("30 seconds");
+      assert.deepEqual(yield* claimAll, [1, 2].map(effectId));
     }),
   );
 

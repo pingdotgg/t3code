@@ -5189,6 +5189,27 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      // A turn waiting to resume after a restart must not resume in another folder.
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* outbox.enqueue([
+        {
+          id: "effect:workspace-move-continuation",
+          commandId: CommandId.make("workspace-move-continuation"),
+          threadId,
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: RunId.make("workspace-move-interrupted"),
+          },
+          availableAt: DateTime.add(yield* DateTime.now, { hours: 1 }),
+        },
+      ]);
+      const resuming = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+      assert.match(resuming.message, /Finish or stop/);
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-runtime.continue"],
+        reason: "resume settled by fixture",
+      });
       const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
