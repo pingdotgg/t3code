@@ -421,23 +421,66 @@ describe("EnvironmentProviderSettings instance removal", () => {
       .toBeVisible();
   });
 
-  it("deletes a custom instance only once the user confirms", async () => {
+  it("deletes custom and configured default-off instances only once the user confirms", async () => {
     await setup();
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const customInstance = {
+      driver: ProviderDriverKind.make("codex"),
+      enabled: true,
+      displayName: "Work",
+    };
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
-        [customId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [customId]: customInstance,
+        [antigravityId]: {
+          driver: antigravity,
+          enabled: true,
+          config: { binaryPath: "/opt/antigravity/bin/agy" },
+        },
       },
     };
-    await using _screen = await render(panel({ targetInstanceId: customId }));
-    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
-    await userEvent.click(remove);
+    await setProviders([{ ...provider(), instanceId: antigravityId, driver: antigravity }]);
+    await using screen = await render(panel({ targetInstanceId: antigravityId }));
+
+    await expect
+      .element(page.getByRole("button", { name: /^Reset .* provider settings/ }))
+      .not.toBeInTheDocument();
+    const removeDefaultOff = page.getByRole("button", {
+      name: `Delete instance ${antigravityId}`,
+    });
+    await userEvent.click(removeDefaultOff);
 
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Remove the Antigravity provider instance?"),
+      {
+        variant: "destructive",
+      },
+    );
 
     state.confirm.mockResolvedValue(true);
-    await userEvent.click(remove);
+    await userEvent.click(removeDefaultOff);
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance).toHaveBeenCalledWith({
+        operation: "remove",
+        instanceId: antigravityId,
+      }),
+    );
+
+    // Retires the targeted default-off placeholder after deletion instead of showing an unconfigured slot.
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [customId]: customInstance },
+    };
+    await screen.rerender(panel({ targetInstanceId: antigravityId }));
+    await expect
+      .element(page.getByText("This provider instance is no longer available on this device."))
+      .toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Select Work" }));
+    await userEvent.click(page.getByRole("button", { name: `Delete instance ${customId}` }));
     await vi.waitFor(() =>
       expect(state.mutateProviderInstance).toHaveBeenCalledWith({
         operation: "remove",
