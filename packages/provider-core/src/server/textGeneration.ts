@@ -66,8 +66,6 @@ export interface BranchNameGenerationResult {
 
 export interface ThreadTitleGenerationInput {
   linkedContext?: string | undefined;
-  /** Names the group holding threads with these titles, instead of titling one thread. */
-  groupThreadTitles?: ReadonlyArray<string> | undefined;
   cwd: string;
   message: string;
   projectTitle?: string | undefined;

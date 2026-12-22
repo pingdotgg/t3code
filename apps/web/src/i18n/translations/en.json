@@ -3606,7 +3606,6 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
-  "1e5061cae42ac79e": "No connected environment can name this group.",
   "24d9cbd49d4a3685": "The connection dropped before this finished.",
   "99176868269d7231": "More",
   "768276567a03861e": "Settle",
@@ -7898,7 +7897,6 @@
   "4f55be1fe16f685e": "On another machine, so this machine's agent can't read it. Remove it or switch back to send.",
   "5bbac0e5afeec779": "Current thread",
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
-  "6ed54762d4e20404": "Could not regenerate title",
   "109d9b2e249f0b3b": "Some threads could not be updated",
   "44ef83b3044fe629": "Failed to update the thread group",
   "69b4919df47f81df": "Check the connection and try again.",
@@ -8570,7 +8568,6 @@
     ]
   ],
   "6176f0700c0ea7b8": "Title kept",
-  "c2271ba52b0c66ef": "The current title already fits this group.",
   "c85c92977dbafe5b": "The current title already fits this thread.",
   "ddad5f3e1b49fc82": "Titles kept",
   "ae3f2cf068bdab63": [
@@ -23324,8 +23321,6 @@
   "4ee6b4e9f9d6e111": "Change the group's name, icon, and color.",
   "6e2bc642c17e5d14": "Remove icon",
   "69d1141bccec3edb": "Edit group",
-  "b6562953fe1ebfca": "Regenerating…",
-  "c4bce5b488b861ee": "Regenerate title",
   "59ca3b2b117d0f54": "Work",
   "afbbef0baf3004c3": "Code",
   "24d6ed67b6dcbe09": "Files",

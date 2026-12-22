@@ -261,8 +261,8 @@ import { textDirection } from "../textDirection";
 import {
   joinableGroups,
   openThreadGroupDialog,
-  regenerateThreadGroupTitle,
   ungrouped,
+  useRegenerateThreadGroupTitle,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
 import {
@@ -1516,6 +1516,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
 
   const setThreadGroups = useSetThreadGroups();
+  const regenerateGroupTitle = useRegenerateThreadGroupTitle();
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
@@ -4292,15 +4293,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
                               if (!checkThreadOperations(members, undefined, messages)) return;
-                              if (kind === "regenerate-title") {
-                                void regenerateThreadGroupTitle(outline.group, messages);
-                                return;
-                              }
-                              openThreadGroupDialog({
-                                kind,
-                                group: outline.group,
-                                threads: members,
-                              });
+                              if (kind === "regenerate-title")
+                                void regenerateGroupTitle(outline.group);
+                              else
+                                openThreadGroupDialog({
+                                  kind,
+                                  group: outline.group,
+                                  threads: members,
+                                });
                             }}
                           />,
                         );

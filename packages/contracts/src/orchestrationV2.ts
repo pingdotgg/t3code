@@ -4677,24 +4677,6 @@ export const OrchestrationV2GetThreadTitlesInput = Schema.Struct({
 /** Titles of the requested threads that exist, archived ones included. Deleted and unknown ids are absent. */
 export const OrchestrationV2ThreadTitles = Schema.Record(ThreadId, Schema.String);
 
-export const THREAD_GROUP_NAME_MAX_TITLES = 100;
-export const THREAD_GROUP_NAME_MAX_TITLE_LENGTH = 200;
-
-/** The caller sends the titles because a group's threads may live on several environments. */
-export const OrchestrationV2GenerateThreadGroupNameInput = Schema.Struct({
-  currentName: ThreadGroup.fields.name,
-  threadTitles: Schema.Array(
-    TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_GROUP_NAME_MAX_TITLE_LENGTH)),
-  ).check(Schema.isMinLength(1), Schema.isMaxLength(THREAD_GROUP_NAME_MAX_TITLES)),
-});
-export type OrchestrationV2GenerateThreadGroupNameInput =
-  typeof OrchestrationV2GenerateThreadGroupNameInput.Type;
-
-/** `currentName` again when it already fits. Nothing is renamed until the caller sets the group. */
-export const OrchestrationV2GenerateThreadGroupNameResult = Schema.Struct({
-  name: ThreadGroup.fields.name,
-});
-
 export const OrchestrationV2ThreadLinkMetadata = Schema.Struct({
   title: Schema.String,
   projectId: Schema.NullOr(ProjectId),
@@ -5000,14 +4982,6 @@ export class OrchestrationV2GetThreadProjectionError extends Schema.TaggedError<
 
 export class OrchestrationV2GetShellSnapshotError extends Schema.TaggedError<OrchestrationV2GetShellSnapshotError>()(
   "OrchestrationV2GetShellSnapshotError",
-  {
-    message: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
-
-export class OrchestrationV2GenerateThreadGroupNameError extends Schema.TaggedError<OrchestrationV2GenerateThreadGroupNameError>()(
-  "OrchestrationV2GenerateThreadGroupNameError",
   {
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -5329,10 +5303,6 @@ export const OrchestrationV2RpcSchemas = {
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
     output: OrchestrationV2ThreadTitles,
-  },
-  generateThreadGroupName: {
-    input: OrchestrationV2GenerateThreadGroupNameInput,
-    output: OrchestrationV2GenerateThreadGroupNameResult,
   },
   getThreadLinkMetadata: {
     input: OrchestrationV2GetThreadTitlesInput,

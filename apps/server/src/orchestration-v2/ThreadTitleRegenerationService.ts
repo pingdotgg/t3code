@@ -48,6 +48,11 @@ export class ThreadTitleRegenerationService extends Context.Service<
       | ServerSettingsError
       | ThreadManagementService.ThreadManagementProviderInstanceDisabledError
     >;
+    /** Names a sidebar group after its threads' titles. Returns `currentName` when that still fits. */
+    readonly nameGroup: (input: {
+      readonly currentName: string;
+      readonly threadTitles: ReadonlyArray<string>;
+    }) => Effect.Effect<{ readonly name: string }, TextGenerationError>;
   }
 >()("t3/orchestration-v2/ThreadTitleRegenerationService") {}
 
@@ -67,7 +72,7 @@ const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limi
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
 
-export function titleGenerationFailureMessage(cause: Cause.Cause<unknown>): string {
+function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
   if (output.length === 0) return "Title generation failed.";
@@ -253,12 +258,7 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(
-              Effect.as({
-                status: "failed" as const,
-                message: titleGenerationFailureMessage(cause),
-              }),
-            ),
+            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
       ),
     );
 
@@ -268,7 +268,35 @@ const make = Effect.gen(function* () {
     yield* complete({ ...input, outcome });
   });
 
-  return ThreadTitleRegenerationService.of({ execute });
+  const nameGroup: ThreadTitleRegenerationService["Service"]["nameGroup"] = Effect.fn(
+    "ThreadTitleRegenerationService.nameGroup",
+  )(
+    function* ({ currentName, threadTitles }) {
+      const { message } = formatThreadTitleContext(
+        threadTitles.map((text) => ({ role: "user", text })),
+      );
+      const { title } = yield* textGeneration.generateThreadTitle({
+        // A group can span projects, so no checkout is the right one.
+        cwd: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-group-name-" }),
+        message: `Each USER message is the title of one thread in a sidebar group. Title the group.\n\n${message}`,
+        previousTitle: currentName,
+        linkedContext: "",
+        modelSelection: (yield* serverSettings.getSettings).textGenerationModelSelection,
+      });
+      return { name: title === "New thread" ? currentName : title };
+    },
+    Effect.scoped,
+    Effect.mapError(
+      (cause) =>
+        new TextGenerationError({
+          operation: "nameGroup",
+          detail: "The model did not return a name.",
+          cause,
+        }),
+    ),
+  );
+
+  return ThreadTitleRegenerationService.of({ execute, nameGroup });
 });
 
 export const layer = Layer.effect(ThreadTitleRegenerationService, make);

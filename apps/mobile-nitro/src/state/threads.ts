@@ -18,10 +18,10 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  createThreadGroupTitleAtoms,
   resolveListedAncestorThreadRef,
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
-import { createThreadGroupTitleAtoms } from "@t3tools/client-runtime/state/thread-group-titles";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -129,9 +129,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadGroupTitles = createThreadGroupTitleAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   generateGroupName: threadEnvironment.generateGroupName,
-  setGroup: threadEnvironment.setGroup,
 });
 
 // Kept outside the atom, so a rebuild of it does not look like a return to the steady rows.

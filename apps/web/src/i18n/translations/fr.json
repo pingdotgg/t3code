@@ -3716,7 +3716,6 @@
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Une erreur s’est produite.",
-  "1e5061cae42ac79e": "Aucun environnement connecté ne peut nommer ce groupe.",
   "24d9cbd49d4a3685": "La connexion a été interrompue avant la fin.",
   "99176868269d7231": "Plus",
   "768276567a03861e": "Clore",
@@ -8084,7 +8083,6 @@
   "4f55be1fe16f685e": "Sur une autre machine, l’agent de cette machine ne peut donc pas le lire. Retirez-le ou revenez en arrière pour envoyer.",
   "5bbac0e5afeec779": "Fil actuel",
   "1f5e04895bb5ed00": ["Fil, ", ["title"]],
-  "6ed54762d4e20404": "Impossible de régénérer le titre",
   "109d9b2e249f0b3b": "Certains fils n’ont pas pu être mis à jour",
   "44ef83b3044fe629": "Le groupe du fil n’a pas pu être mis à jour",
   "69b4919df47f81df": "Vérifiez la connexion et réessayez.",
@@ -8767,7 +8765,6 @@
     ]
   ],
   "6176f0700c0ea7b8": "Titre conservé",
-  "c2271ba52b0c66ef": "Le titre actuel convient déjà à ce groupe.",
   "c85c92977dbafe5b": "Le titre actuel convient déjà à ce fil.",
   "ddad5f3e1b49fc82": "Titres conservés",
   "ae3f2cf068bdab63": [
@@ -23740,8 +23737,6 @@
   "4ee6b4e9f9d6e111": "Modifiez le nom, l’icône et la couleur du groupe.",
   "6e2bc642c17e5d14": "Retirer l’icône",
   "69d1141bccec3edb": "Modifier le groupe",
-  "b6562953fe1ebfca": "Régénération…",
-  "c4bce5b488b861ee": "Régénérer le titre",
   "59ca3b2b117d0f54": "Travail",
   "afbbef0baf3004c3": "Code",
   "24d6ed67b6dcbe09": "Fichiers",

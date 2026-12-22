@@ -189,6 +189,7 @@ import {
   VcsStatusSubscriptionInput,
   VcsRefreshStatusResponse,
   VcsStatusStreamEvent,
+  TextGenerationError,
 } from "./git.ts";
 import {
   ReviewBranchCommitsInput,
@@ -313,7 +314,6 @@ import {
   OrchestrationV2StopWorkflowError,
   OrchestrationV2ForceStopThreadError,
   OrchestrationV2DispatchCommandError,
-  OrchestrationV2GenerateThreadGroupNameError,
   OrchestrationV2GetShellSnapshotError,
   OrchestrationV2CommandOutputError,
   OrchestrationV2GetThreadProjectionError,
@@ -2421,15 +2421,16 @@ const WsOrchestrationV2GetThreadTitlesRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
 });
 
+/** The client sends the titles because a group's threads can be on several servers. */
 const WsOrchestrationV2GenerateThreadGroupNameRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.generateThreadGroupName,
   {
-    payload: OrchestrationV2RpcSchemas.generateThreadGroupName.input,
-    success: OrchestrationV2RpcSchemas.generateThreadGroupName.output,
-    error: Schema.Union([
-      OrchestrationV2GenerateThreadGroupNameError,
-      EnvironmentAuthorizationError,
-    ]),
+    payload: Schema.Struct({
+      currentName: Schema.String,
+      threadTitles: Schema.Array(Schema.String),
+    }),
+    success: Schema.Struct({ name: Schema.String }),
+    error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
   },
 );
 

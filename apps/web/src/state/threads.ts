@@ -15,8 +15,8 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  createThreadGroupTitleAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import { createThreadGroupTitleAtoms } from "@t3tools/client-runtime/state/thread-group-titles";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -96,9 +96,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadGroupTitles = createThreadGroupTitleAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   generateGroupName: threadEnvironment.generateGroupName,
-  setGroup: threadEnvironment.setGroup,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

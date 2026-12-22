@@ -350,6 +350,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       }),
       (input) => input.threadId,
     ),
+    generateGroupName: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:generate-group-name",
+      tag: ORCHESTRATION_V2_WS_METHODS.generateThreadGroupName,
+    }),
     // Outside the thread's queue: finishing can wait on the agent, and messages must not.
     mcpSignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:mcp-sign-in-start",
@@ -385,23 +389,6 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: rowAction(sent.unpin),
   };
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
-  const failWhenConnectionDrops = <A, CE>(
-    environmentId: EnvironmentId,
-    effect: Effect.Effect<A, CE>,
-  ) =>
-    effect.pipe(
-      Effect.catchCauseIf(
-        (cause) => isLostTransportCause(cause),
-        () =>
-          Effect.fail(
-            new EnvironmentRpcUnavailableError({
-              environmentId,
-              outcomeUnknown: true,
-              ...translatableMessage(msg("The connection dropped before this finished.")),
-            }),
-          ),
-      ),
-    );
   /**
    * Shows `update` before the reply. A dropped connection interrupts the request, and callers say
    * nothing about an interrupt. Here the row goes back, so it fails with a reason.
@@ -418,7 +405,19 @@ export function createThreadEnvironmentAtoms<R, E>(
     return {
       label,
       run: (registry: AtomRegistry.AtomRegistry, target: Target<Input>) =>
-        failWhenConnectionDrops(target.environmentId, run(registry, target)),
+        run(registry, target).pipe(
+          Effect.catchCauseIf(
+            (cause) => isLostTransportCause(cause),
+            () =>
+              Effect.fail(
+                new EnvironmentRpcUnavailableError({
+                  environmentId: target.environmentId,
+                  outcomeUnknown: true,
+                  ...translatableMessage(msg("The connection dropped before this finished.")),
+                }),
+              ),
+          ),
+        ),
     };
   };
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -459,18 +458,9 @@ export function createThreadEnvironmentAtoms<R, E>(
         ),
       ),
   };
-  const generateGroupName = createEnvironmentRpcCommand(runtime, {
-    label: "environment-data:commands:thread:generate-group-name",
-    tag: ORCHESTRATION_V2_WS_METHODS.generateThreadGroupName,
-  });
   return {
     ...commands,
     regenerateTitle,
-    generateGroupName: {
-      label: generateGroupName.label,
-      run: (...[registry, target]: Parameters<typeof generateGroupName.run>) =>
-        failWhenConnectionDrops(target.environmentId, generateGroupName.run(registry, target)),
-    },
     rowActionsAtom,
     mcpSignedInAtom,
     snapshotAtom: optimistic.snapshotAtom,

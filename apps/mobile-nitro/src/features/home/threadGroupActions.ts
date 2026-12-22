@@ -148,17 +148,13 @@ export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>) {
   void setThreadGroups(changes);
 }
 
-/** Names the group after its threads; the heading shows progress. */
+/** Names the group after its threads. Its heading dims meanwhile. */
 export async function regenerateThreadGroupTitle(group: ThreadGroup) {
   if (!canChange(threadGroupEditTargets(liveThreads(), group.id))) return;
   impactHaptic();
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadGroupTitles.regenerateGroupTitle,
-    group,
-    { reportFailure: false },
-  );
-  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  const result = await runAtomCommand(appAtomRegistry, threadGroupTitles.regenerate, group);
+  if (result._tag === "Success") return setThreadGroups(result.value);
+  if (isAtomCommandInterrupted(result)) return;
   const error = Cause.squash(result.cause);
   alert(
     m(msg("Could not regenerate title")),

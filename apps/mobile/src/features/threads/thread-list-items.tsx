@@ -819,9 +819,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
-  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
-  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(heading.group.id));
-  const canRegenerateTitle = props.canEdit && canRegenerate;
+  const titleState = useAtomValue(threadGroupTitles.stateAtom(heading.group.id));
   const menuActions: MenuAction[] = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -874,9 +872,9 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
     },
     {
       id: GROUP_MENU_ACTION_IDS.regenerateTitle,
-      title: regenerating ? gt`Regenerating…` : gt`Regenerate title`,
+      title: titleState === "running" ? gt`Regenerating…` : gt`Regenerate title`,
       image: "arrow.clockwise",
-      attributes: { disabled: !canRegenerateTitle },
+      attributes: { disabled: !props.canEdit || titleState !== "ready" },
     },
     {
       id: GROUP_MENU_ACTION_IDS.ungroup,
@@ -890,7 +888,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const { event } = nativeEvent;
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
-    if (event === GROUP_MENU_ACTION_IDS.regenerateTitle && canRegenerateTitle)
+    if (event === GROUP_MENU_ACTION_IDS.regenerateTitle)
       void regenerateThreadGroupTitle(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
@@ -981,7 +979,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",
               heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
-              regenerating && "opacity-55",
+              titleState === "running" && "opacity-55",
             )}
             style={heading.active ? undefined : { color: inactiveNameColor }}
             numberOfLines={1}

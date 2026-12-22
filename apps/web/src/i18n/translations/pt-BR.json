@@ -3693,7 +3693,6 @@
   "b194c0c461e28712": ["Feedback enviado para a OpenAI.\n\nID da thread: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Não foi possível enviar o feedback para a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ocorreu um erro.",
-  "1e5061cae42ac79e": "Nenhum ambiente conectado pode dar nome a este grupo.",
   "24d9cbd49d4a3685": "A conexão caiu antes de isto terminar.",
   "99176868269d7231": "Mais",
   "768276567a03861e": "Concluir",
@@ -8037,7 +8036,6 @@
   "4f55be1fe16f685e": "Está em outra máquina, então o agente desta máquina não consegue lê-lo. Remova-o ou volte para enviar.",
   "5bbac0e5afeec779": "Thread atual",
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
-  "6ed54762d4e20404": "Não foi possível regenerar o título",
   "109d9b2e249f0b3b": "Não foi possível atualizar algumas threads",
   "44ef83b3044fe629": "Não foi possível atualizar o grupo da thread",
   "69b4919df47f81df": "Verifique a conexão e tente novamente.",
@@ -8748,7 +8746,6 @@
     ]
   ],
   "6176f0700c0ea7b8": "Título mantido",
-  "c2271ba52b0c66ef": "O título atual já combina com este grupo.",
   "c85c92977dbafe5b": "O título atual já combina com esta thread.",
   "ddad5f3e1b49fc82": "Títulos mantidos",
   "ae3f2cf068bdab63": [
@@ -23641,8 +23638,6 @@
   "4ee6b4e9f9d6e111": "Altere o nome, o ícone e a cor do grupo.",
   "6e2bc642c17e5d14": "Remover ícone",
   "69d1141bccec3edb": "Editar grupo",
-  "b6562953fe1ebfca": "Gerando novamente…",
-  "c4bce5b488b861ee": "Gerar título novamente",
   "59ca3b2b117d0f54": "Trabalho",
   "afbbef0baf3004c3": "Código",
   "24d6ed67b6dcbe09": "Arquivos",

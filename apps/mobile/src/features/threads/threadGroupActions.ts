@@ -144,22 +144,17 @@ export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M
   void setThreadGroups(changes);
 }
 
-/** Names the group after its threads; the heading shows progress. */
+/** Names the group after its threads. Its heading dims meanwhile. */
 export async function regenerateThreadGroupTitle(group: ThreadGroup, m: M) {
   if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadGroupTitles.regenerateGroupTitle,
-    group,
-    { reportFailure: false },
-  );
-  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  const result = await runAtomCommand(appAtomRegistry, threadGroupTitles.regenerate, group);
+  if (result._tag === "Success") return setThreadGroups(result.value);
+  if (isAtomCommandInterrupted(result)) return;
   const error = Cause.squash(result.cause);
-  const latest = await getMessages();
   Dialog.alert(
-    latest(msg("Could not regenerate title")),
-    (error instanceof Error ? errorDisplayMessage(error, latest) : null) ??
-      latest(msg("Check the connection and try again.")),
+    m(msg("Could not regenerate title")),
+    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+      m(msg("Check the connection and try again.")),
   );
 }
 

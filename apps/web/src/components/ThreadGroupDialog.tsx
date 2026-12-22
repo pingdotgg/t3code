@@ -11,7 +11,7 @@ import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { type M, msg, T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
@@ -33,7 +33,7 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { stackedThreadToast, toastManager } from "./ui/toast";
+import { toastManager } from "./ui/toast";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
@@ -84,36 +84,6 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
 }
 
-/** Names the group after its threads; the heading shows progress. */
-export async function regenerateThreadGroupTitle(group: ThreadGroup, m: M) {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    threadGroupTitles.regenerateGroupTitle,
-    group,
-    { reportFailure: false },
-  );
-  if (result._tag === "Failure") {
-    if (isAtomCommandInterrupted(result)) return;
-    toastManager.add(
-      stackedThreadToast({
-        type: "error",
-        title: m(msg("Could not regenerate title")),
-        description:
-          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-          m(msg("Check the connection and try again.")),
-      }),
-    );
-  } else if (result.value === "unchanged") {
-    toastManager.add(
-      stackedThreadToast({
-        type: "info",
-        title: m(msg("Title kept")),
-        description: m(msg("The current title already fits this group.")),
-      }),
-    );
-  }
-}
-
 /**
  * Moves threads into or out of groups, each on its own environment. A thread that changed group
  * since the caller read it keeps its newer group. Returns the changes that failed.
@@ -142,6 +112,23 @@ export function useSetThreadGroups() {
       });
     }
     return changes.filter((_, index) => results[index]?._tag === "Failure");
+  };
+}
+
+/** Names the group after its threads. Its heading dims meanwhile. */
+export function useRegenerateThreadGroupTitle() {
+  const gt = useGT();
+  const m = useMessages();
+  const setThreadGroups = useSetThreadGroups();
+  return async (group: ThreadGroup) => {
+    const result = await runAtomCommand(appAtomRegistry, threadGroupTitles.regenerate, group);
+    if (result._tag === "Success") return void setThreadGroups(result.value);
+    if (isAtomCommandInterrupted(result)) return;
+    toastManager.add({
+      type: "error",
+      title: gt`Failed to update the thread group`,
+      description: thrownErrorMessage(squashAtomCommandFailure(result), m),
+    });
   };
 }
 

@@ -24,9 +24,7 @@ import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { threadGroupTitles } from "../../state/threads";
-import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
@@ -324,9 +322,7 @@ export function SidebarThreadGroup(props: {
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
-  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(group.id));
-  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(group.id));
-  const canRegenerateTitle = props.canEdit && canRegenerate;
+  const titleState = useAtomValue(threadGroupTitles.stateAtom(group.id));
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -413,20 +409,11 @@ export function SidebarThreadGroup(props: {
             <span
               ref={(name) => {
                 if (name === null) return;
-                const stopResize = observeResize(name, () =>
+                return observeResize(name, () =>
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
                 );
-                if (!regenerating) return stopResize;
-                const stopAnimation = observeVisibleAnimation(name);
-                return () => {
-                  stopResize();
-                  stopAnimation?.();
-                };
               }}
-              className={cn(
-                "min-w-0 flex-1 truncate",
-                regenerating && "relative text-muted-foreground",
-              )}
+              className={cn("min-w-0 flex-1 truncate", titleState === "running" && "opacity-55")}
               dir={textDirection(group.name)}
             />
           }
@@ -435,9 +422,6 @@ export function SidebarThreadGroup(props: {
           disabled={cutOffName !== group.name || isDragging || menuOpen}
         >
           {group.name}
-          {regenerating ? (
-            <ActivityShimmerOverlay className="truncate">{group.name}</ActivityShimmerOverlay>
-          ) : null}
         </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
@@ -608,9 +592,12 @@ export function SidebarThreadGroup(props: {
             <PencilIcon />
             <T>Edit group</T>
           </MenuItem>
-          <MenuItem disabled={!canRegenerateTitle} onClick={() => props.onEdit("regenerate-title")}>
+          <MenuItem
+            disabled={!props.canEdit || titleState !== "ready"}
+            onClick={() => props.onEdit("regenerate-title")}
+          >
             <RefreshCwIcon />
-            {regenerating ? <T>Regenerating…</T> : <T>Regenerate title</T>}
+            {titleState === "running" ? gt`Regenerating…` : gt`Regenerate title`}
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />

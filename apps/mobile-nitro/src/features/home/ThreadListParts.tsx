@@ -109,8 +109,6 @@ const GROUP_MENU_ACTION_IDS = {
 } as const;
 const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
-const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
-const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
 const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
 const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
@@ -163,13 +161,11 @@ export function ThreadGroupHeader(props: {
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  const titleState = useAtomValue(threadGroupTitles.stateAtom(heading.group.id));
   const snoozeTitle = m(msg("Snooze group"));
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
-  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
-  const canRegenerate = useAtomValue(threadGroupTitles.canRegenerateAtom(heading.group.id));
-  const canRegenerateTitle = props.canEdit && canRegenerate;
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -197,9 +193,9 @@ export function ThreadGroupHeader(props: {
     },
     {
       id: GROUP_MENU_ACTION_IDS.regenerateTitle,
-      title: regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
+      title: titleState === "running" ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
       systemImage: "arrow.clockwise",
-      disabled: !canRegenerateTitle,
+      disabled: !props.canEdit || titleState !== "ready",
     },
     {
       id: GROUP_MENU_ACTION_IDS.ungroup,
@@ -271,9 +267,8 @@ export function ThreadGroupHeader(props: {
   }));
   const handleMenuAction = (id: string) => {
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
-    if (id === GROUP_MENU_ACTION_IDS.regenerateTitle && canRegenerateTitle) {
+    if (id === GROUP_MENU_ACTION_IDS.regenerateTitle)
       void regenerateThreadGroupTitle(heading.group);
-    }
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
       void runThreadGroupHeadingAction(heading, "pin");
@@ -342,7 +337,7 @@ export function ThreadGroupHeader(props: {
             numberOfLines={1}
             iosRenderer="core-text"
             layout={GROUP_TITLE_LAYOUT}
-            style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
+            style={{ opacity: titleState === "running" ? 0.55 : 1 }}
           >
             {heading.group.name}
           </Text>

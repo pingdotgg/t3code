@@ -10,8 +10,8 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  createThreadGroupTitleAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import { createThreadGroupTitleAtoms } from "@t3tools/client-runtime/state/thread-group-titles";
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -59,9 +59,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
 export const threadGroupTitles = createThreadGroupTitleAtoms({
   threadShellsAtom: environmentThreadShells.threadShellsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
-  connectionPhaseAtom: environmentPresentations.connectionPhaseAtom,
   generateGroupName: threadEnvironment.generateGroupName,
-  setGroup: threadEnvironment.setGroup,
 });
 /** Counts the app's returns from the background; `App.tsx` adds them. */
 export const foregroundReturnsAtom = Atom.make(0).pipe(
