@@ -7,6 +7,7 @@ import {
   assertSemanticProjectionIntegrity,
   assertUserMessagesInclude,
   assertVisibleTurnItemsMirrorLocalTurnItems,
+  assistantTexts,
   CLAUDE_LOCAL_BASH_TASK_PROMPT,
   projectionFor,
 } from "../shared.ts";
@@ -43,10 +44,7 @@ export function assertClaudeLocalBashTaskOutput(
     "Claude local_bash task lifecycle events must not project subagent nodes",
   );
 
-  const assistantTexts = projection.turnItems.flatMap((item) =>
-    item.type === "assistant_message" ? [item.text] : [],
-  );
-  assert.deepEqual(assistantTexts, [
+  assert.deepEqual(assistantTexts(projection.turnItems), [
     "I'll run the typecheck command now.",
     "claude local bash task fixture complete",
   ]);
