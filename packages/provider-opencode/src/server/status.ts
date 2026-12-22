@@ -35,6 +35,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import type { ProbedOpenCode } from "./versionProbe.ts";
+import { primaryAgents } from "./v2/agents.ts";
 import type { Agent, ProviderListResponse } from "@opencode-ai/sdk/v2";
 import * as Predicate from "effect/Predicate";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
@@ -937,8 +938,7 @@ const OPENCODE_2_PRESENTATION = {
 function openCode2AgentDescriptors(
   agents: ReadonlyArray<OpenCode2Agent>,
 ): ReadonlyArray<ProviderOptionDescriptor> {
-  const primary = agents.filter((agent) => !agent.hidden && agent.mode !== "subagent");
-  // OpenCode lists the agent it runs by default first, whether configured or built in.
+  const primary = primaryAgents(agents);
   const defaultAgent = primary[0]?.id;
   // The Plan toggle owns the plan agent; picked here it would run without T3's plan mode.
   const options = primary

@@ -17,7 +17,6 @@ import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { normalizeSelectionOptions } from "@t3tools/shared/model";
 import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
@@ -141,31 +140,6 @@ function isDriverDisallowed(config: T3ServerConfig | null | undefined, driver: s
     isProviderDriverKind(driver) &&
     !isManagedDriverAllowed(policy, driver)
   );
-}
-
-const configsForCwd = new WeakMap<T3ServerConfig, Map<string | null, T3ServerConfig>>();
-
-/**
- * The config as a project at `cwd` sees it, with that project's own provider models. The same
- * config and cwd give the same object, so options built from it stay cached.
- */
-export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
-  config: C,
-  cwd: string | null,
-): C {
-  if (!config) return config;
-  let byCwd = configsForCwd.get(config);
-  if (!byCwd) {
-    byCwd = new Map();
-    configsForCwd.set(config, byCwd);
-  }
-  let resolved = byCwd.get(cwd);
-  if (!resolved) {
-    const providers = resolveProvidersForCwd(config.providers, cwd);
-    resolved = providers === config.providers ? config : { ...config, providers };
-    byCwd.set(cwd, resolved);
-  }
-  return resolved as C;
 }
 
 /** A saved selection can name a model by an alias, such as Antigravity's default. */

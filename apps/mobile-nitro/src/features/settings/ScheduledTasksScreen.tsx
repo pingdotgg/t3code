@@ -1,3 +1,4 @@
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -562,9 +563,10 @@ function ScheduledTaskEditor(props: {
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
-  const modelOptions = buildModelOptions(config, shownSelection, draft.projectId);
+  const projectConfig = serverConfigForCwd(config, selectedProject?.workspaceRoot ?? null);
+  const modelOptions = buildModelOptions(projectConfig, shownSelection, draft.projectId);
   const modelLabel =
-    findModelOption(config, modelOptions, shownSelection)?.label ??
+    findModelOption(projectConfig, modelOptions, shownSelection)?.label ??
     shownSelection?.model ??
     (modelOptions.length > 0 ? m(msg("Choose model")) : m(msg("No models available")));
 
@@ -928,6 +930,7 @@ function ScheduledTaskEditor(props: {
             openModelPickerForDraft({
               environmentId,
               projectId: draft.projectId,
+              cwd: selectedProject?.workspaceRoot ?? null,
               selection: draft.modelSelection,
               runtimeMode: effectiveRuntimeMode,
               onSelectModel: (modelSelection) =>

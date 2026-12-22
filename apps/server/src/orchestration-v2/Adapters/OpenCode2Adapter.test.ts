@@ -911,6 +911,42 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("runs the default agent while OpenCode does not list the saved one", () =>
+    Effect.gen(function* () {
+      const modelSelection = { ...bigPickle, options: [{ id: "agent", value: "reviewer" }] };
+      const withReviewer = {
+        ...agentList,
+        data: [...agentList.data, { ...agentList.data[0], id: "reviewer", name: "Reviewer" }],
+      };
+      const harness = yield* openHarness([
+        ...opening,
+        ...Array.from({ length: 20 }, () => req("agent.list", "<any>", agentList)).flat(),
+        ...reqData(
+          "session.create",
+          { location: { directory: WORK }, model: "<any>", permissions: t3Rules },
+          sessionInfo(),
+        ),
+        ...withInstructions([
+          ...promptSeq(),
+          ev("agent.updated", {}),
+          execOk(),
+          ...req("agent.list", "<any>", withReviewer),
+          ...req("session.switchAgent", { sessionID: SESSION, agent: "reviewer" }),
+          ...promptSeq(),
+          execOk(),
+        ]),
+      ]);
+      const ensured = yield* harness
+        .ensureThread({ threadId, title: TITLE, modelSelection, runtimePolicy: policy() })
+        .pipe(Effect.forkScoped);
+      yield* TestClock.adjust("5 seconds");
+      const thread = yield* Fiber.join(ensured);
+      for (const text of ["hi", "hi"]) {
+        assert.equal((yield* thread.turn(text, { modelSelection })).terminal.status, "completed");
+      }
+    }),
+  );
+
   it.effect("omits unlisted catalog variants and preserves first-line prompt indentation", () =>
     Effect.gen(function* () {
       const fragment = '    if ready:\n        print("go")';

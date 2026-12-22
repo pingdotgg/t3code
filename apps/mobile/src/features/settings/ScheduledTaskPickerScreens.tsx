@@ -2,6 +2,7 @@ import { msg, T, useGT, useMessages } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
+import { serverConfigForCwd } from "@t3tools/client-runtime/providerSkills";
 import { scheduledTaskDestinationRows } from "@t3tools/client-runtime/scheduled-task-destination";
 import {
   scheduledTaskBaseBranches,
@@ -21,6 +22,7 @@ import { buildModelOptions, groupByProvider } from "../../lib/modelOptions";
 import {
   useDestinationThreadShells,
   useEnvironmentServerConfig,
+  useProject,
   useProjects,
 } from "../../state/entities";
 import { useDebouncedValue, usePaginatedBranches, useThreadSearch } from "../../state/queries";
@@ -43,7 +45,13 @@ function MissingTaskDraft() {
 export function ScheduledTaskModelPickerRouteScreen() {
   const navigation = useNavigation();
   const { editor, setEditor } = useScheduledTaskEditor();
-  const config = useEnvironmentServerConfig(editor?.environmentId ?? null);
+  const project = useProject(
+    editor?.draft.projectId
+      ? { environmentId: editor.environmentId, projectId: editor.draft.projectId }
+      : null,
+  );
+  const cwd = project?.workspaceRoot ?? null;
+  const config = serverConfigForCwd(useEnvironmentServerConfig(editor?.environmentId ?? null), cwd);
   const selectedModel = editor?.draft.modelSelection ?? null;
   const projectId = editor?.draft.projectId ?? null;
   const models = useMemo(
@@ -58,7 +66,7 @@ export function ScheduledTaskModelPickerRouteScreen() {
     <ThreadSettingsPickerScreen
       environmentId={editor.environmentId}
       projectId={projectId}
-      cwd={null}
+      cwd={cwd}
       providerGroups={providerGroups}
       selectedModel={selectedModel}
       prompt={editor.draft.prompt}
