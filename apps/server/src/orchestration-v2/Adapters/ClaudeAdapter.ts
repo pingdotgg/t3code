@@ -17278,11 +17278,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
         );
 
-        let closedCliExit: Effect.Effect<void> | undefined;
         const closeSession = Effect.fnUntraced(function* () {
           const existing = yield* Ref.get(queryContext);
           if (existing !== null) {
-            closedCliExit = existing.query.exited;
             // Marked first so a concurrent Stop skips or tolerates writes to the closing CLI;
             // the scope interrupts the stream fiber, so it may never mark its query closed.
             yield* Deferred.succeed(existing.closed, undefined);
@@ -17892,7 +17890,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           releaseOnNetworkChange: Effect.map(Ref.get(requestedContinuations), (requested) =>
             Array.from(requested.values()).every(({ retired }) => retired !== null),
           ),
-          exited: Effect.suspend(() => closedCliExit ?? Effect.void),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (

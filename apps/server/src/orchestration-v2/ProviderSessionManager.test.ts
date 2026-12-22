@@ -1464,8 +1464,6 @@ it.effect.each<{
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
     const address = yield* Ref.make<string | undefined>("10.0.1.2");
-    const openedAtExitWait: Array<number> = [];
-    const exited = yield* Deferred.make<void>();
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -1508,8 +1506,6 @@ it.effect.each<{
       }
       const { unloadedNativeThreadIds } = yield* Ref.get(state);
       assert.deepEqual(unloadedNativeThreadIds, row.shared && !row.working ? ["idle"] : []);
-      // The release forgets the old process when it is gone, and the replacement waits for that.
-      assert.deepEqual(openedAtExitWait, row.reopens ? [1, 1] : []);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -1519,11 +1515,6 @@ it.effect.each<{
           runtime: {
             ...(!row.unmarked && { releaseOnNetworkChange: Effect.succeed(!row.wakingUp) }),
             ...(row.working && { hasPendingBackgroundWorkForThread: () => Effect.succeed(true) }),
-            exited: Effect.flatMap(Ref.get(state), ({ openCount }) =>
-              openedAtExitWait.push(openCount) === 2
-                ? Effect.asVoid(Deferred.succeed(exited, undefined))
-                : Deferred.await(exited),
-            ),
           },
           portDiscoveryLayer: PortScanner.layerTestWith({
             hasAgentServerForThreads: () => Effect.succeed(row.listening === true),
