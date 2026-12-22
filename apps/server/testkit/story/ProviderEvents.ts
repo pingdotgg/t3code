@@ -839,6 +839,8 @@ export const ProviderEvents = {
       readonly child?: ThreadId;
       /** Streams the turn item alone, as Claude does, and leaves its message to ingestion. */
       readonly mirrored?: boolean;
+      /** Sends only one of the two events, so a step can come between them. */
+      readonly only?: "message" | "item";
     },
   ) =>
     builder(
@@ -869,43 +871,48 @@ export const ProviderEvents = {
             updatedAt: now,
           },
         };
+        const item: ProviderAdapter.ProviderAdapterEvent = {
+          type: "turn_item.updated",
+          driver: turn.driver,
+          ...(mirrored ? { mirrorAssistantMessage: true as const } : {}),
+          turnItem: {
+            id: itemId,
+            ...scope,
+            providerThreadId:
+              input.child === undefined
+                ? turn.providerThreadId
+                : childProviderThreadId(input.child),
+            providerTurnId: input.child === undefined ? turn.providerTurnId : null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: turn.runOrdinal * 100 + 10,
+            type: "assistant_message",
+            status: input.streaming ? "running" : "completed",
+            title: null,
+            messageId,
+            text: input.text,
+            streaming: input.streaming,
+            startedAt: now,
+            completedAt: input.streaming ? null : now,
+            updatedAt: now,
+          },
+        };
         return {
           events: [
-            ...(mirrored ? [] : [message]),
-            {
-              type: "turn_item.updated",
-              driver: turn.driver,
-              ...(mirrored ? { mirrorAssistantMessage: true as const } : {}),
-              turnItem: {
-                id: itemId,
-                ...scope,
-                providerThreadId:
-                  input.child === undefined
-                    ? turn.providerThreadId
-                    : childProviderThreadId(input.child),
-                providerTurnId: input.child === undefined ? turn.providerTurnId : null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: turn.runOrdinal * 100 + 10,
-                type: "assistant_message",
-                status: input.streaming ? "running" : "completed",
-                title: null,
-                messageId,
-                text: input.text,
-                streaming: input.streaming,
-                startedAt: now,
-                completedAt: input.streaming ? null : now,
-                updatedAt: now,
-              },
-            },
+            ...(mirrored || input.only === "item" ? [] : [message]),
+            ...(input.only === "message" ? [] : [item]),
           ],
           ...(input.streaming
             ? {}
             : {
                 ingested: (event: OrchestrationV2DomainEvent) =>
-                  event.type === "turn-item.updated" &&
-                  event.payload.id === itemId &&
-                  event.payload.status === "completed",
+                  input.only === "message"
+                    ? event.type === "message.updated" &&
+                      event.payload.id === messageId &&
+                      !event.payload.streaming
+                    : event.type === "turn-item.updated" &&
+                      event.payload.id === itemId &&
+                      event.payload.status === "completed",
               }),
         };
       }),
