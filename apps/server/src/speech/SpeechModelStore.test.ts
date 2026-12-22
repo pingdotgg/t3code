@@ -387,3 +387,60 @@ it.effect("discards an oversized partial file instead of sending an unsatisfiabl
     expect(yield* h.fs.exists(partial)).toBe(false);
   }).pipe(Effect.provide(dependencies)),
 );
+
+it.effect(
+  "checks direct files first, deduplicates symlinked folders, and keeps HF cache order",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const path = yield* Path.Path;
+      const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-search-" });
+      const writeEntries = (dir: string, count: number) =>
+        Effect.forEach(
+          Array.from({ length: count }, (_, i) => path.join(dir, `entry-${i}`)),
+          (file) => h.fs.writeFileString(file, ""),
+          { concurrency: 64, discard: true },
+        );
+      const voiceBytes = bytes.subarray(0, 32);
+      const voice = {
+        ...h.model,
+        filename: "voice.safetensors",
+        size: voiceBytes.length,
+        sha256: Hex.encode(
+          yield* (yield* Digest.Digest).digest(Digest.sha256, voiceBytes).pipe(Effect.orDie),
+        ),
+      };
+
+      const hfCache = path.join(elsewhere, "hf-cache");
+      const dataset = path.join(hfCache, "datasets--big");
+      const hfSnapshot = path.join(hfCache, "models--org", "snapshots", "rev");
+      yield* h.fs.makeDirectory(dataset, { recursive: true });
+      yield* h.fs.makeDirectory(hfSnapshot, { recursive: true });
+      yield* writeEntries(dataset, 5_100);
+      yield* h.fs.writeFile(path.join(hfSnapshot, "model.gguf"), bytes);
+      expect(yield* h.store.link([h.model], hfCache)).toEqual([h.model]);
+      yield* h.store.remove(h.model);
+
+      const direct = path.join(elsewhere, "direct");
+      yield* h.fs.makeDirectory(direct, { recursive: true });
+      const modelFile = path.join(direct, "model.gguf");
+      yield* h.fs.writeFile(modelFile, bytes);
+      yield* h.fs.symlink(dataset, path.join(direct, "z-big"));
+      expect(yield* h.store.link([h.model], direct)).toEqual([h.model]);
+      expect(yield* h.store.linkedFrom(h.model)).toBe(modelFile);
+
+      const noise = path.join(elsewhere, "noise");
+      const aliased = path.join(elsewhere, "aliased");
+      const nested = path.join(aliased, "a-d1", "d2");
+      yield* h.fs.makeDirectory(noise, { recursive: true });
+      yield* h.fs.makeDirectory(nested, { recursive: true });
+      yield* writeEntries(noise, 600);
+      yield* h.fs.writeFile(path.join(nested, "voice.safetensors"), voiceBytes);
+      yield* h.fs.symlink(aliased, path.join(aliased, "a-loop"));
+      for (let i = 0; i < 10; i += 1) {
+        yield* h.fs.symlink(noise, path.join(aliased, `z-link-${i}`));
+      }
+      expect(yield* h.store.link([voice], aliased)).toEqual([voice]);
+      expect(yield* h.store.installedPath(voice)).toBeDefined();
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
