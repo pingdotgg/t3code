@@ -1824,6 +1824,7 @@ const shellIndexLineage = (row: {
   readonly parent_thread_id: string | null;
   readonly root_thread_id: string;
   readonly side_chat: number | null;
+  readonly workflow_step: number | null;
 }): OrchestrationV2ThreadShell["lineage"] => ({
   parentThreadId: row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
   relationshipToParent:
@@ -1832,6 +1833,7 @@ const shellIndexLineage = (row: {
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
+  ...(row.workflow_step === null ? {} : { workflowStep: row.workflow_step === 1 }),
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -5266,6 +5268,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT run_id, user_message_id, completed_at, started_at,
             MIN(ordinal, COALESCE((
               SELECT MIN(ordinal) FROM orchestration_v2_projection_runs
+                INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE thread_id = ${threadId} AND status = 'queued'
             ), ordinal)) AS keep_from_ordinal
           FROM latest
@@ -5280,10 +5283,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status IN ('preparing', 'starting', 'running', 'waiting')
             )
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs AS run
+            -- Every run used this instance when the first and last in index order did; NULL sorts first.
+            AND provider_instance_id = (
+              SELECT run.provider_instance_id FROM orchestration_v2_projection_runs AS run
+                INDEXED BY orchestration_v2_projection_runs_thread_instance_idx
               WHERE run.thread_id = ${threadId}
-                AND run.provider_instance_id IS NOT latest.provider_instance_id
+              ORDER BY run.provider_instance_id LIMIT 1
+            )
+            AND provider_instance_id = (
+              SELECT run.provider_instance_id FROM orchestration_v2_projection_runs AS run
+                INDEXED BY orchestration_v2_projection_runs_thread_instance_idx
+              WHERE run.thread_id = ${threadId}
+              ORDER BY run.provider_instance_id DESC LIMIT 1
             )
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
@@ -5315,6 +5326,46 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : undefined;
       },
     );
+
+    // One index seek per reason to keep a run: as a single OR these read every run of the thread.
+    const runIdsFromFloor = (
+      threadId: ThreadId,
+      floor: {
+        readonly keep_from_ordinal: number;
+        readonly completed_at: string;
+        readonly started_at: string;
+      },
+    ) => sql`
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_turn_start_idx
+      WHERE thread_id = ${threadId} AND ${turnStartExceptions}
+        AND (status <> 'completed' OR json_extract(payload_json, '$.freshContext') IS 1)
+      UNION
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+      WHERE thread_id = ${threadId} AND ordinal = 1
+      UNION
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+      WHERE thread_id = ${threadId} AND ordinal >= ${floor.keep_from_ordinal}
+      UNION
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+      WHERE thread_id = ${threadId} AND (completed_at IS NULL) = 1
+        AND status <> 'queued'
+        AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+      UNION
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_last_executed_idx
+      WHERE thread_id = ${threadId} AND (completed_at IS NULL) = 0
+        AND completed_at > ${floor.completed_at}
+        AND status <> 'queued'
+        AND NOT (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL)
+      UNION
+      SELECT run_id FROM orchestration_v2_projection_runs
+        INDEXED BY orchestration_v2_projection_runs_started_idx
+      WHERE thread_id = ${threadId} AND status = 'completed' AND json_valid(payload_json)
+        AND json_extract(payload_json, '$.startedAt') > ${floor.started_at}`;
 
     /**
      * What a command reads of prompts and errors: the failed errors of every run, and the prompts
@@ -5751,7 +5802,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : sql``
             }
             WHERE ${threadColumn(
-              filter?.latestRunLimit === undefined &&
+              completedRunFloor === undefined &&
+                filter?.latestRunLimit === undefined &&
                 filter?.includeLatestExecutedRun !== true &&
                 !(filter?.runStatuses !== undefined && filter.includeLatestRun === true)
                 ? (selectedRunIds ?? (filter?.runForMessageId === undefined ? undefined : []))
@@ -5760,12 +5812,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${
                 completedRunFloor === undefined
                   ? sql``
-                  : sql`AND (
-                    status <> 'completed' OR ordinal >= ${completedRunFloor.keep_from_ordinal}
-                    OR completed_at IS NULL OR completed_at > ${completedRunFloor.completed_at}
-                    OR json_extract(payload_json, '$.startedAt') > ${completedRunFloor.started_at}
-                    OR json_extract(payload_json, '$.freshContext') IS 1 OR ordinal = 1
-                    OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
+                  : sql`AND run_id IN (${runIdsFromFloor(threadId, completedRunFloor)}
+                    UNION SELECT value FROM json_each(${recentRunIds})
                   )`
               }
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
@@ -13637,12 +13685,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
     `;
 
-    // Match the active shell index, whose lineage omits workflowStep.
     const activeListedShellSql = sql`
       t.deleted_at IS NULL
       AND t.archived_at IS NULL
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+      AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
     `;
 
     const getAgentAwarenessSnapshot = Effect.fn("ProjectionStore.getAgentAwarenessSnapshot")(
@@ -13880,6 +13928,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
         readonly side_chat: number | null;
+        readonly workflow_step: number | null;
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
         readonly delegated_from_title: string | null;
@@ -13898,6 +13947,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
+          ${indexedField("$.lineage.workflowStep")} AS workflow_step,
           ${indexedField("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
           ${indexedField("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
@@ -14006,10 +14056,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
-        lineage: {
-          ...shellIndexLineage(row),
-          ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
-        },
+        lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {
@@ -14098,6 +14145,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
+          AND ${field("$.lineage.workflowStep")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
