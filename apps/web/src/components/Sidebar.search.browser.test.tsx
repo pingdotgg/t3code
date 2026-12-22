@@ -85,6 +85,15 @@ it("keeps the search query and results after opening a result", async () => {
   });
   await expect.element(search).toHaveValue("search-");
   await expect.element(results.getByRole("option")).toHaveLength(2);
+
+  // The mounted second row moves up, and a click on it must use its new place and query.
+  await userEvent.fill(search, "search-second");
+  await expect.element(results.getByRole("option")).toHaveLength(1);
+  await results.getByRole("option", { name: new RegExp(second.title) }).click();
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${second.id}`);
+  });
+  expect(useSearchQueryHistoryStore.getState().queries[0]).toBe("search-second");
 });
 
 it("reopens and clears recent searches", async () => {
