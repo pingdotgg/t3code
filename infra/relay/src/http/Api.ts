@@ -1520,12 +1520,6 @@ export const layerServerApi = HttpApiBuilder.group(
               reason: "invalid_signature_or_payload",
               traceId,
             }),
-          DpopProofReplayPersistenceError: (_error, traceId) =>
-            new RelayInternalError({
-              code: "internal_error",
-              reason: "persistence_failed",
-              traceId,
-            }),
           ApnsDeliveryJobQueuePayloadInvalid: (_error, traceId) =>
             new RelayInternalError({
               code: "internal_error",
