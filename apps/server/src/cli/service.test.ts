@@ -25,20 +25,13 @@ const status = {
 
 const newerServiceStatus = { ...status, current: false, installedVersion: "999.0.0" };
 
-function makeTestService(
-  serviceStatus: BootService.BootServiceStatus,
-  restartOutcome: "restarted" | "queued" | "skipped" = "restarted",
-) {
+function makeTestService(serviceStatus: BootService.BootServiceStatus) {
   const installOptions: Array<Parameters<BootService.BootService["Service"]["install"]>[0]> = [];
-  const restarts: Array<true> = [];
   const uninstalls: Array<true> = [];
   const service = BootService.BootService.of({
     status: Effect.succeed(serviceStatus),
     withStopped: (operation) => operation,
-    restart: Effect.sync(() => {
-      restarts.push(true);
-      return serviceStatus.installed ? restartOutcome : "skipped";
-    }),
+    restart: Effect.succeed(serviceStatus.installed ? "restarted" : "skipped"),
     install: (options) =>
       Effect.sync(() => {
         installOptions.push(options);
@@ -54,7 +47,7 @@ function makeTestService(
       return serviceStatus.installed;
     }),
   });
-  return { service, installOptions, restarts, uninstalls };
+  return { service, installOptions, uninstalls };
 }
 
 const layerTest = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
@@ -150,8 +143,8 @@ it.layer(layerTest)("service commands", (it) => {
   );
 
   it.effect.each([
-    { label: "this home's service", otherHome: false, unreadable: false, removed: [true] },
-    { label: "another home's service", otherHome: true, unreadable: false, removed: [] },
+    { label: "this home's service", otherHome: false, removed: [true] },
+    { label: "another home's service", otherHome: true, removed: [] },
   ])("uninstall removes only $label", (input) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -161,12 +154,6 @@ it.layer(layerTest)("service commands", (it) => {
         installedBaseDir: input.otherHome ? "/home/me/.t3" : baseDir,
         ...(input.otherHome ? { otherBaseDir: "/home/me/.t3" } : {}),
       });
-      const bootService = input.unreadable
-        ? {
-            ...service,
-            status: Effect.fail(new BootService.BootServiceInstallError({ cause: "EACCES" })),
-          }
-        : service;
 
       const output = yield* Command.runWith(serviceCommand, { version: packageJson.version })([
         "uninstall",
@@ -175,7 +162,7 @@ it.layer(layerTest)("service commands", (it) => {
       ]).pipe(
         Effect.andThen(TestConsole.logLines),
         Effect.map((lines) => lines.join("\n")),
-        Effect.provideService(BootService.BootService, bootService),
+        Effect.provideService(BootService.BootService, service),
         Effect.provideService(HostProcess.Environment, {}),
         Effect.provide(
           Layer.mergeAll(
