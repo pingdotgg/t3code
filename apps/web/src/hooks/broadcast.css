@@ -9,9 +9,15 @@
   color: transparent;
   background-color: #808080;
   text-shadow: none;
+  /* themePalette.ts sets the stripe when the gray alone would vanish into a theme surface. */
+  text-decoration: line-through var(--broadcast-mask-stripe, transparent) 0.3em;
 }
 
 @media (forced-colors: active) {
+  [data-broadcast-highlight]::highlight(broadcast) {
+    text-decoration: none;
+  }
+
   [data-broadcast-highlight] {
     forced-color-adjust: none;
     color: CanvasText;

@@ -489,16 +489,22 @@ const CONTEXT_CHIP_CONTRAST = 5;
 const CONTEXT_CHIP_MESSAGE_VARIABLE = "--context-chip-message";
 const CONTEXT_CHIP_INVALID_VARIABLE = "--context-chip-invalid";
 
+// CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
+function themeCanvas(colors: ThemeColors): ThemeRgbColor {
+  const parsed = parseThemeColor(colors.canvas);
+  return parsed ? themeOklchToRgb(parsed.color, false) : THEME_WHITE_FOREGROUND;
+}
+
+function paintThemeColor(value: string, backdrop: ThemeRgbColor): ThemeRgbColor {
+  const parsed = parseThemeColor(value);
+  return parsed
+    ? mixThemeRgbColors(backdrop, themeOklchToRgb(parsed.color, false), parsed.alpha)
+    : backdrop;
+}
+
 function contextChipVariables(colors: ThemeColors): Readonly<Record<string, string>> {
-  // CSS paints surfaces from their unrounded OKLCH, so measure them unrounded.
-  const parsedCanvas = parseThemeColor(colors.canvas);
-  const canvas = parsedCanvas ? themeOklchToRgb(parsedCanvas.color, false) : THEME_WHITE_FOREGROUND;
-  const onCanvas = (value: string) => {
-    const parsed = parseThemeColor(value);
-    return parsed
-      ? mixThemeRgbColors(canvas, themeOklchToRgb(parsed.color, false), parsed.alpha)
-      : canvas;
-  };
+  const canvas = themeCanvas(colors);
+  const onCanvas = (value: string) => paintThemeColor(value, canvas);
   const isDark = (color: ThemeRgbColor) => themeRelativeLuminance(color) < 0.179;
   const messageMatchesCanvas = isDark(onCanvas(colors.messageSurface)) === isDark(canvas);
   const surfaces = [canvas, onCanvas(colors.surface), onCanvas(colors.surfaceRaised)];
@@ -534,6 +540,75 @@ function applyContextChipVariables(root: HTMLElement, colors: ThemeColors): void
   for (const [variable, value] of Object.entries(variables)) {
     root.style.setProperty(variable, value);
   }
+}
+
+const BROADCAST_MASK_STRIPE_VARIABLE = "--broadcast-mask-stripe";
+const BROADCAST_MASK_GRAY: ThemeRgbColor = { r: 128, g: 128, b: 128 };
+// Below this the mask reads as a blank gap. Every built-in theme clears it.
+const BROADCAST_MASK_MIN_CONTRAST = 1.5;
+const BROADCAST_MASK_PANELS = [
+  "canvas",
+  "chrome",
+  "toolbar",
+  "surface",
+  "surfaceRaised",
+  "surfaceOverlay",
+  "messageSurface",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+const BROADCAST_MASK_PANEL_FILLS = [
+  "toolbarControl",
+  "secondary",
+  "muted",
+  "accentSurface",
+  "errorSurface",
+  "warningSurface",
+  "updateSurface",
+  "codeBackground",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+const BROADCAST_MASK_SIDEBAR_FILLS = [
+  "sidebarControlSurface",
+  "sidebarRowHover",
+  "sidebarRowActive",
+  "sidebarRowSelected",
+] as const satisfies ReadonlyArray<ThemeColorRole>;
+
+/** The theme's surfaces as painted. Fills may be translucent, so each is painted on its panel. */
+function broadcastMaskSurfaces(colors: ThemeColors): ReadonlyArray<ThemeRgbColor> {
+  const canvas = themeCanvas(colors);
+  const withFills = (panel: ThemeRgbColor, fills: ReadonlyArray<ThemeColorRole>) => [
+    panel,
+    ...fills.map((role) => paintThemeColor(colors[role], panel)),
+  ];
+  return [
+    ...BROADCAST_MASK_PANELS.flatMap((role) =>
+      withFills(paintThemeColor(colors[role], canvas), BROADCAST_MASK_PANEL_FILLS),
+    ),
+    ...withFills(paintThemeColor(colors.sidebar, canvas), BROADCAST_MASK_SIDEBAR_FILLS),
+  ];
+}
+
+/**
+ * The stripe broadcast.css draws through the gray mask, or null when the gray shows on every
+ * surface. The gray itself never changes: components blend these surfaces in ways no list here
+ * can follow, and a replacement gray would vanish into one of those blends instead.
+ */
+function broadcastMaskStripe(colors: ThemeColors): string | null {
+  const graySurfaces = broadcastMaskSurfaces(colors).filter(
+    (surface) => themeContrastRatio(BROADCAST_MASK_GRAY, surface) < BROADCAST_MASK_MIN_CONTRAST,
+  );
+  if (graySurfaces.length === 0) return null;
+  const contrastOnGraySurfaces = (color: ThemeRgbColor) =>
+    Math.min(...graySurfaces.map((surface) => themeContrastRatio(color, surface)));
+  return contrastOnGraySurfaces(THEME_BLACK_FOREGROUND) >=
+    contrastOnGraySurfaces(THEME_WHITE_FOREGROUND)
+    ? "#000000"
+    : "#ffffff";
+}
+
+function applyBroadcastMaskStripe(root: HTMLElement, colors: ThemeColors): void {
+  const stripe = broadcastMaskStripe(colors);
+  if (stripe) root.style.setProperty(BROADCAST_MASK_STRIPE_VARIABLE, stripe);
+  else root.style.removeProperty(BROADCAST_MASK_STRIPE_VARIABLE);
 }
 
 const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEMES;
@@ -830,6 +905,7 @@ export function applyThemeColorPreview(
     if (isThemeColor(value)) root.style.setProperty(APP_THEME_VARIABLES[role], value);
   }
   applyContextChipVariables(root, colors);
+  applyBroadcastMaskStripe(root, colors);
   applyThemeCss(css);
   // A draft has no published wallpaper, so the stored theme's must not show under it.
   applyThemeBackground(undefined);
@@ -857,6 +933,7 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
       root.style.setProperty(APP_THEME_VARIABLES[role], value);
     }
     applyContextChipVariables(root, colors);
+    applyBroadcastMaskStripe(root, colors);
     return;
   }
 
@@ -864,7 +941,9 @@ export function applyThemePalette(theme: ThemePreference, appearance?: ThemeAppe
   for (const variable of Object.values(APP_THEME_VARIABLES)) {
     root.style.removeProperty(variable);
   }
-  applyContextChipVariables(root, getStandardPaintedThemeColors(appearance ?? "light"));
+  const standardColors = getStandardPaintedThemeColors(appearance ?? "light");
+  applyContextChipVariables(root, standardColors);
+  applyBroadcastMaskStripe(root, standardColors);
 }
 
 export function resolveThemeAppearance(

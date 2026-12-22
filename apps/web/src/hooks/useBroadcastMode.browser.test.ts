@@ -1,4 +1,8 @@
 import { expect, it, vi } from "vite-plus/test";
+import { getStandardThemeColors } from "@t3tools/shared/themeColors";
+import { getThemeModes } from "@t3tools/shared/themeFile";
+import { BUILT_IN_THEMES, type ThemeColors } from "@t3tools/shared/themePalettes";
+import { applyThemeColorPreview, applyThemePalette } from "~/themePalette";
 import { maskBroadcastText } from "./useBroadcastMode";
 
 it("masks pasted and streamed credentials without editing the underlying message", async () => {
@@ -60,4 +64,44 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("192.0.2.1");
   preview.remove();
   await expectMasked();
+});
+
+it("stripes the gray mask only on themes with a surface the gray would vanish into", () => {
+  const message = document.createElement("p");
+  message.textContent = "Contact demo@example.org";
+  document.body.append(message);
+  using _message = { [Symbol.dispose]: () => message.remove() };
+  using _theme = { [Symbol.dispose]: () => applyThemePalette("light") };
+  const stop = maskBroadcastText(document);
+  using _mask = { [Symbol.dispose]: () => stop?.() };
+  const mask = () => {
+    const style = getComputedStyle(message, "::highlight(broadcast)");
+    return { gray: style.backgroundColor, stripe: style.textDecorationColor };
+  };
+  const preview = (colors: Partial<ThemeColors>) => {
+    applyThemeColorPreview({ ...getStandardThemeColors("light"), ...colors }, "light", undefined);
+    return mask();
+  };
+  const unstriped = { gray: "rgb(128, 128, 128)", stripe: "rgba(0, 0, 0, 0)" };
+
+  for (const appearance of ["light", "dark"] as const) {
+    applyThemePalette(appearance, appearance);
+    expect(mask(), appearance).toEqual(unstriped);
+  }
+  for (const theme of BUILT_IN_THEMES) {
+    for (const appearance of getThemeModes(theme)) {
+      applyThemePalette(theme.id, appearance);
+      expect(mask(), `${theme.id} ${appearance}`).toEqual(unstriped);
+    }
+  }
+
+  // The gray stays, so the mask still shows on blends of these surfaces that no role names.
+  expect(preview({ surface: "#868686" })).toEqual({ ...unstriped, stripe: "rgb(0, 0, 0)" });
+  expect(preview({ surface: "#6a6a6a" })).toEqual({ ...unstriped, stripe: "rgb(255, 255, 255)" });
+  // A translucent row paints #797979 on this sidebar, and near white on the canvas.
+  expect(preview({ sidebar: "#202020", sidebarRowActive: "#ffffff66" })).toEqual({
+    ...unstriped,
+    stripe: "rgb(0, 0, 0)",
+  });
+  expect(preview({})).toEqual(unstriped);
 });
