@@ -14,13 +14,16 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { IndirectUploadRoute } from "../connection/routes.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
+import { translatableDetail } from "../errors/translatable.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   currentSession,
   environmentRpcUnavailable,
+  isLostTransportCause,
   requestInSession,
   type EnvironmentRpcInput,
 } from "../rpc/client.ts";
@@ -103,6 +106,16 @@ export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   );
 }
 
+/** Typed as transient, so a send that needs the upload keeps its message and tries again. */
+const notConnected = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    ...translatableDetail(msg("The environment is not connected.")),
+  });
+
+const requestError = (cause: Cause.Cause<unknown>): unknown =>
+  isLostTransportCause(cause) ? notConnected() : Cause.squash(cause);
+
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
   | { readonly status: "missing" }
@@ -133,7 +146,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
+        const error = requestError(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -206,7 +219,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: requestError(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;
@@ -218,7 +231,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
               status: "failed",
               step: "resolve-url",
               attachmentId,
-              error: new Error("The environment is not connected."),
+              error: notConnected(),
             });
           }
           return input.transport(url).pipe(

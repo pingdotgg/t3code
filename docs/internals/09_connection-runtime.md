@@ -78,5 +78,8 @@ active connections stay manageable without extending the credential's lifetime.
 - Commit cached state and replay cursor together only after an update completes. Cancellation must
   not advance the cursor past applied data, and an old scope must not overwrite a newer scope's
   cache.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.
