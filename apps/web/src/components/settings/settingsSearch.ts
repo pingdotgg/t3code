@@ -716,6 +716,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     searchTerms: [
       msg("tts text to speech speak read aloud Grok OpenRouter ElevenLabs voice playback"),
+      msg("Speech provider"),
       msg("Speed"),
       msg("Skip code blocks"),
       msg("Word timing"),

@@ -365,6 +365,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`dictation`,
             msg({ context: "settings search keyword" })`transcription`,
             msg({ context: "settings search keyword" })`transcription model`,
+            msg("Local model"),
             msg({ context: "settings search keyword" })`on-device`,
           ],
           open: openPage("Voice"),

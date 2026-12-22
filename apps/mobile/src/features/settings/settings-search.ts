@@ -113,7 +113,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Speed"),
     msg("Background playback"),
     msg("Skip code blocks"),
+    msg("Local model"),
     msg("Word timing"),
+    msg("Speech API key"),
   ],
   SettingsTools: [
     "mcp",
