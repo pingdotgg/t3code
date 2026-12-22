@@ -47,6 +47,7 @@ import type {
   OrchestrationV2PendingRuntimeRequestSummary,
   PlanId,
   OrchestrationV2ConversationMessage,
+  OrchestrationV2ContextHandoff,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DelegatedCompletionTaskDeliveryState,
   OrchestrationV2DomainEvent,
@@ -449,17 +450,34 @@ const HANDOFF_HISTORY_ITEM_TYPES = [
 
 const HANDOFF_HISTORY_ITEM_TYPES_LIST = `(${HANDOFF_HISTORY_ITEM_TYPES.map((type) => `'${type}'`).join(",")})`;
 
+// Whole inputs of a long thread can exceed the heap before the handoff budget picks any.
+const HANDOFF_COMMAND_INPUT_CHARS = 2_000;
+
+// V8 slices retain the whole source string until selection finishes; a copy does not.
+const copyText = (text: string) => Buffer.from(text, "utf16le").toString("utf16le");
+
+const limitCommandInput = (text: string) =>
+  text.length <= HANDOFF_COMMAND_INPUT_CHARS
+    ? text
+    : copyText(
+        `${text.slice(0, HANDOFF_COMMAND_INPUT_CHARS).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`,
+      );
+
 // Fork visibility and coverage still need item identities, including items with no historical message.
 function compactHandoffItem(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "command_execution": {
-      // Keep one extra unit so limitCommandOutput still detects truncation. Copy the slice:
-      // V8 otherwise retains the entire output until selection finishes.
+      // Keep one extra unit so limitCommandOutput still detects truncation.
       const keep = HANDOFF_COMMAND_OUTPUT_CHARS + 1;
-      if (item.output === undefined || item.output.length <= keep) return item;
+      const { input, output, title } = item;
       return {
         ...item,
-        output: Buffer.from(item.output.slice(-keep), "utf16le").toString("utf16le"),
+        input: limitCommandInput(input),
+        // Some agents title a command with its whole text.
+        title: title === null ? null : limitCommandInput(title),
+        ...(output !== undefined && output.length > keep
+          ? { output: copyText(output.slice(-keep)) }
+          : {}),
       };
     }
     case "file_change": {
@@ -1043,7 +1061,7 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
-  /** Handoff candidates with command tails only. Full outputs stay in the timeline. */
+  /** Handoff candidates with command text shortened. Full inputs and outputs stay in the timeline. */
   readonly getTurnStartHistory: (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -1463,6 +1481,19 @@ function preserveCompletionDelivery(
   return { ...next, completionDelivery: current.completionDelivery };
 }
 
+function withStoredHandoffBody(
+  current: OrchestrationV2ContextHandoff | undefined,
+  next: OrchestrationV2ContextHandoff,
+): OrchestrationV2ContextHandoff {
+  const { bodyOmitted, ...record } = next;
+  if (bodyOmitted !== true || current === undefined) return record;
+  return {
+    ...record,
+    summaryText: current.summaryText,
+    ...(current.history === undefined ? {} : { history: current.history }),
+  };
+}
+
 export function emptyProjection<
   Init extends Pick<
     Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
@@ -1687,7 +1718,13 @@ export function applyToProjection(
     case "context-handoff.updated":
       return {
         ...base,
-        contextHandoffs: upsertById(base.contextHandoffs, event.payload),
+        contextHandoffs: upsertById(
+          base.contextHandoffs,
+          withStoredHandoffBody(
+            base.contextHandoffs.find((handoff) => handoff.id === event.payload.id),
+            event.payload,
+          ),
+        ),
       };
     case "context-transfer.created":
     case "context-transfer.updated":
@@ -1824,6 +1861,7 @@ const shellIndexLineage = (row: {
   readonly parent_thread_id: string | null;
   readonly root_thread_id: string;
   readonly side_chat: number | null;
+  readonly workflow_step: number | null;
 }): OrchestrationV2ThreadShell["lineage"] => ({
   parentThreadId: row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
   relationshipToParent:
@@ -1832,6 +1870,7 @@ const shellIndexLineage = (row: {
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
+  ...(row.workflow_step === null ? {} : { workflowStep: row.workflow_step === 1 }),
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -4114,8 +4153,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "checkpoint.rollback-requested":
               break;
             case "context-handoff.updated": {
-              const payloadJson = yield* encodeContextHandoffPayload(event.payload);
+              const { bodyOmitted, ...record } = event.payload;
+              const payloadJson = yield* encodeContextHandoffPayload(record);
               const payload = parseEncodedPayload(payloadJson);
+              if (bodyOmitted === true) {
+                const withSummary = sql`json_set(${payloadJson}, '$.summaryText', payload_json -> '$.summaryText')`;
+                writes.push(sql`
+                UPDATE orchestration_v2_projection_context_handoffs
+                SET target_run_id = ${record.targetRunId},
+                  to_provider_thread_id = ${record.toProviderThreadId},
+                  strategy = ${record.strategy},
+                  status = ${record.status},
+                  updated_at = ${stringField(payload, "updatedAt")},
+                  payload_json = CASE
+                    WHEN json_type(payload_json, '$.history') IS NULL THEN ${withSummary}
+                    ELSE json_set(${withSummary}, '$.history', payload_json -> '$.history')
+                  END
+                WHERE context_handoff_id = ${record.id} AND thread_id = ${record.threadId}
+              `);
+                break;
+              }
               writes.push(sql`
               INSERT INTO orchestration_v2_projection_context_handoffs (
                 context_handoff_id,
@@ -8362,7 +8419,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   (node.run_id IS NULL AND node.kind = 'root_turn')
                   OR node.node_id IN (
                     SELECT node_id FROM orchestration_v2_projection_runtime_requests
-                    WHERE thread_id = ${threadId} AND status = 'pending' AND kind = 'user_input'
+                    WHERE thread_id = ${threadId} AND status = 'pending'
                   )
                   OR node.run_id IN (
                     SELECT run_id FROM orchestration_v2_projection_runs
@@ -8559,10 +8616,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                   OR item.type IN ('command_execution', 'dynamic_tool', 'subagent')
                   OR (
-                    item.type = 'user_input_request'
+                    item.type IN ('approval_request', 'user_input_request')
                     AND json_extract(item.payload_json, '$.requestId') IN (
                       SELECT runtime_request_id FROM orchestration_v2_projection_runtime_requests
-                      WHERE thread_id = ${threadId} AND status = 'pending' AND kind = 'user_input'
+                      WHERE thread_id = ${threadId} AND status = 'pending'
                     )
                   )
                   OR (
@@ -13683,12 +13740,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )
     `;
 
-    // Match the active shell index, whose lineage omits workflowStep.
     const activeListedShellSql = sql`
       t.deleted_at IS NULL
       AND t.archived_at IS NULL
       AND ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
       AND ${indexedField("$.lineage.sideChat")} IS NOT 1
+      AND ${indexedField("$.lineage.workflowStep")} IS NOT 1
     `;
 
     const getAgentAwarenessSnapshot = Effect.fn("ProjectionStore.getAgentAwarenessSnapshot")(
@@ -13926,6 +13983,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
         readonly side_chat: number | null;
+        readonly workflow_step: number | null;
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
         readonly delegated_from_title: string | null;
@@ -13944,6 +14002,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
+          ${indexedField("$.lineage.workflowStep")} AS workflow_step,
           ${indexedField("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
           ${indexedField("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
@@ -14052,10 +14111,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
-        lineage: {
-          ...shellIndexLineage(row),
-          ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
-        },
+        lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {
@@ -14144,6 +14200,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
           AND ${field("$.lineage.relationshipToParent")} IS NOT 'subagent'
           AND ${field("$.lineage.sideChat")} IS NOT 1
+          AND ${field("$.lineage.workflowStep")} IS NOT 1
           AND ${field("$.settledOverride")} = 'settled'
           ${projectIds === undefined ? sql`` : sql`AND t.project_id IN ${sql.in(projectIds)}`}
       `;
