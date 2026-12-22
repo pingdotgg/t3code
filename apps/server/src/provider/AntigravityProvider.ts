@@ -426,7 +426,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((result: AntigravityUsageResult) => {
           const { cliEmail, signInRequired, ...probed } = result;
-          if (signInRequired) return clearAccountMetadata(probed);
+          // A sign-in interrupts this read. Once the draft is reset, a later session sees no mode
+          // change and skips the write, so the reset and the write must happen together.
+          if (signInRequired) return Effect.uninterruptible(clearAccountMetadata(probed));
           return SubscriptionRef.update(metadata, (state) => {
             const { draft } = state;
             const cliRead = "cliEmail" in result && canReadUsage(draft);
@@ -820,9 +822,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
-    // A concurrent sign-in cancels the quota read. The draft already reflects the reset,
-    // so the next session may skip writing the same modes.
-    yield* Effect.uninterruptible(rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO));
+    yield* rememberRuntimeModes(previousModes, RUNTIME_MODES_WITHOUT_AUTO);
   });
 
   const signedOut = resetUsage.pipe(
