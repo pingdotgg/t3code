@@ -2,87 +2,82 @@ import type * as NodeNet from "node:net";
 import type { HostPowerSnapshot } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { Message, MessageFlag, systemBus, Variant, type MessageBus } from "dbus-next";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 
 type LowPowerMode = HostPowerSnapshot["lowPowerMode"];
-const PROBE_TIMEOUT_MS = 1_500;
 
-// dbus-next only half-closes the stream on disconnect. A stalled peer may
-// never close its end, leaving the socket alive after the probe times out.
+const PROBE_TIMEOUT_MS = 1_500;
+const PROFILE_SERVICES = ["org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"];
+const ACPI_PROFILE_PATH = "/sys/firmware/acpi/platform_profile";
+
+export class DesktopLowPowerMode extends Context.Service<
+  DesktopLowPowerMode,
+  { readonly read: Effect.Effect<LowPowerMode> }
+>()("@t3tools/desktop/telemetry/DesktopLowPowerMode") {}
+
+// dbus-next only half-closes its stream on disconnect, so a stalled peer would keep the socket open.
 type PowerBus = MessageBus & {
   readonly _connection?: { readonly stream?: NodeNet.Socket };
 };
 
-async function readActiveProfile(connection: PowerBus, signal: AbortSignal) {
-  // Transport errors are emitted separately and leave call() pending.
-  const failed = Promise.withResolvers<null>();
-  const fail = () => failed.resolve(null);
-  const stream = connection._connection?.stream;
-  connection.once("error", fail);
-  stream?.once("end", fail);
-  signal.addEventListener("abort", fail);
-  try {
-    for (const name of ["org.freedesktop.UPower.PowerProfiles", "net.hadess.PowerProfiles"]) {
-      const request = new Message({
-        destination: name,
-        path: "/" + name.replaceAll(".", "/"),
-        interface: "org.freedesktop.DBus.Properties",
-        member: "Get",
-        flags: MessageFlag.NO_AUTO_START,
-        signature: "ss",
-        body: [name, "ActiveProfile"],
-      });
-      const reply = await Promise.race([
-        connection.call(request).catch(() => undefined),
-        failed.promise,
-      ]);
-      if (reply === null) break;
-      const profile = reply?.body[0];
-      if (profile instanceof Variant && typeof profile.value === "string") return profile.value;
-    }
-    return "";
-  } finally {
-    connection.off("error", fail);
-    stream?.off("end", fail);
-    signal.removeEventListener("abort", fail);
+function openBus(connect: () => MessageBus) {
+  const bus: PowerBus = connect();
+  // Transport failures are emitted on the bus and leave call() pending.
+  const lost = new Promise<null>((resolve) => {
+    bus.on("error", () => resolve(null));
+    bus._connection?.stream?.once("end", () => resolve(null));
+  });
+  return { bus, lost };
+}
+
+function closeBus({ bus }: ReturnType<typeof openBus>) {
+  bus.disconnect();
+  bus._connection?.stream?.destroy();
+}
+
+async function readActiveProfile({ bus, lost }: ReturnType<typeof openBus>) {
+  for (const name of PROFILE_SERVICES) {
+    const request = new Message({
+      destination: name,
+      path: `/${name.replaceAll(".", "/")}`,
+      interface: "org.freedesktop.DBus.Properties",
+      member: "Get",
+      flags: MessageFlag.NO_AUTO_START,
+      signature: "ss",
+      body: [name, "ActiveProfile"],
+    });
+    const reply = await Promise.race([bus.call(request).catch(() => undefined), lost]);
+    if (reply === null) return null;
+    const profile: unknown = reply?.body[0];
+    if (profile instanceof Variant && typeof profile.value === "string") return profile.value;
   }
+  return null;
 }
 
 export const make = Effect.fnUntraced(function* (connect: () => MessageBus = systemBus) {
-  if ((yield* HostProcess.Platform) !== "linux") return Effect.succeed("unknown" as const);
+  if ((yield* HostProcess.Platform) !== "linux") {
+    return DesktopLowPowerMode.of({ read: Effect.succeed("unknown") });
+  }
   const fs = yield* FileSystem.FileSystem;
-  let bus: PowerBus | undefined;
-  const disconnect = () => {
-    const current = bus;
-    bus = undefined;
-    current?.disconnect();
-    current?._connection?.stream?.destroy();
-  };
-  yield* Effect.addFinalizer(() => Effect.sync(disconnect));
 
-  const activeProfile = Effect.tryPromise({
-    try: (signal) => {
-      if (!bus) {
-        const connection: PowerBus = connect();
-        const dropConnection = () => {
-          if (bus === connection) disconnect();
-        };
-        connection.on("error", dropConnection);
-        connection._connection?.stream?.once("end", dropConnection);
-        bus = connection;
-      }
-      return readActiveProfile(bus, signal);
-    },
-    catch: () => undefined,
-  }).pipe(
-    // dbus-next retains pending reply handlers until a reply arrives.
-    Effect.onInterrupt(() => Effect.sync(disconnect)),
+  const activeProfile = Effect.acquireUseRelease(
+    Effect.try({ try: () => openBus(connect), catch: () => null }),
+    (connection) => Effect.promise(() => readActiveProfile(connection)),
+    (connection) => Effect.sync(() => closeBus(connection)),
+  ).pipe(
     Effect.timeout(PROBE_TIMEOUT_MS),
+    Effect.orElseSucceed(() => null),
+  );
+  const acpiProfile = fs.readFileString(ACPI_PROFILE_PATH).pipe(
+    Effect.map((profile) => profile.trim()),
     Effect.orElseSucceed(() => ""),
   );
 
-  return Effect.gen(function* (): Effect.fn.Return<LowPowerMode> {
+  // Untraced: this is polled for the life of the app.
+  const read = Effect.gen(function* (): Effect.fn.Return<LowPowerMode> {
     switch (yield* activeProfile) {
       case "power-saver":
         return "true";
@@ -90,12 +85,13 @@ export const make = Effect.fnUntraced(function* (connect: () => MessageBus = sys
       case "performance":
         return "false";
     }
-    const fallback = yield* fs.readFileString("/sys/firmware/acpi/platform_profile").pipe(
-      Effect.timeout(PROBE_TIMEOUT_MS),
-      Effect.orElseSucceed(() => ""),
-    );
-    // Only low-power denotes battery saving. Quiet and cool are separate thermal profiles.
-    const value = fallback.trim();
-    return value === "" ? "unknown" : value === "low-power" ? "true" : "false";
+    const profile = yield* acpiProfile;
+    if (profile === "") return "unknown";
+    // "quiet" and "cool" are thermal profiles, not battery saving.
+    return profile === "low-power" ? "true" : "false";
   });
+
+  return DesktopLowPowerMode.of({ read });
 });
+
+export const layer = Layer.effect(DesktopLowPowerMode, make());

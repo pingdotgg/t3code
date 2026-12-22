@@ -9,7 +9,6 @@ import {
   type HostPowerSnapshot,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -42,6 +41,7 @@ type PowerEvent =
   | { readonly type: "locked"; readonly value: boolean }
   | { readonly type: "suspended"; readonly value: boolean }
   | { readonly type: "onBattery"; readonly value: boolean }
+  | { readonly type: "lowPowerMode"; readonly value: HostPowerSnapshot["lowPowerMode"] }
   | { readonly type: "thermal"; readonly value: HostPowerSnapshot["thermalState"] }
   | { readonly type: "speedLimit"; readonly value: number };
 
@@ -52,8 +52,8 @@ interface PowerState {
   readonly suspended: boolean;
   readonly suspendedEventPending: boolean;
   readonly onBattery: HostPowerSnapshot["onBattery"];
-  readonly lowPowerMode: HostPowerSnapshot["lowPowerMode"];
   readonly onBatteryEventPending: boolean;
+  readonly lowPowerMode: HostPowerSnapshot["lowPowerMode"];
   readonly thermalState: HostPowerSnapshot["thermalState"];
   readonly speedLimitPercent: Option.Option<number>;
 }
@@ -117,6 +117,8 @@ function updatePowerState(state: PowerState, event: PowerEvent): PowerState {
         onBattery: booleanState(event.value),
         onBatteryEventPending: true,
       };
+    case "lowPowerMode":
+      return { ...state, lowPowerMode: event.value };
     case "thermal":
       return { ...state, thermalState: event.value };
     case "speedLimit":
@@ -148,11 +150,10 @@ function sampleInterval(
 }
 
 /** @public */
-export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
-  readLowPowerMode: Effect.Effect<HostPowerSnapshot["lowPowerMode"]>,
-) {
+export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const lowPowerMode = yield* DesktopLowPowerMode.DesktopLowPowerMode;
   const shell = yield* ElectronShell.ElectronShell;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
@@ -165,8 +166,8 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
     suspended: false,
     suspendedEventPending: false,
     onBattery: booleanState(yield* powerMonitor.isOnBatteryPower),
-    lowPowerMode: "unknown",
     onBatteryEventPending: false,
+    lowPowerMode: "unknown",
     thermalState: yield* powerMonitor.getCurrentThermalState,
     speedLimitPercent: Option.none(),
   };
@@ -177,6 +178,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
   });
   const powerEvents = yield* Queue.unbounded<PowerEvent>();
   const sampleTriggers = yield* Queue.sliding<void>(1);
+  const lowPowerTriggers = yield* Queue.sliding<void>(1);
   const diagnosticsDemandSources = yield* Ref.make<ReadonlySet<string>>(new Set());
   const latest = yield* Ref.make(Option.none<DesktopHostTelemetrySnapshot>());
   const changes = yield* PubSub.sliding<DesktopHostTelemetrySnapshot>(8);
@@ -187,19 +189,7 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
   const updateCommitQueue = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
   const updateCancellationQueue = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
 
-  // A monotonic clock can pause during sleep. Power transitions also change
-  // OS saver settings independently of the regular probe interval.
-  let lastProbeNanos: bigint | undefined;
-  let offeredPowerGeneration = 0;
-  let appliedPowerGeneration = 0;
-  let suspendRecoveryPending = false;
-  const isPowerTransition = (event: PowerEvent) =>
-    event.type === "suspended" || event.type === "onBattery";
   const offer = (event: PowerEvent): void => {
-    if (isPowerTransition(event)) {
-      offeredPowerGeneration++;
-      lastProbeNanos = undefined;
-    }
     Queue.offerUnsafe(powerEvents, event);
   };
   yield* Effect.all(
@@ -217,41 +207,34 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
   );
   yield* Effect.forever(
     Queue.take(powerEvents).pipe(
-      Effect.flatMap((event) =>
-        Ref.update(powerState, (state) => {
-          if (isPowerTransition(event)) appliedPowerGeneration++;
-          return updatePowerState(state, event);
-        }),
+      Effect.tap((event) => Ref.update(powerState, (state) => updatePowerState(state, event))),
+      Effect.tap(() => Queue.offer(sampleTriggers, undefined)),
+      Effect.tap((event) =>
+        event.type === "onBattery" || (event.type === "suspended" && !event.value)
+          ? Queue.offer(lowPowerTriggers, undefined)
+          : Effect.void,
       ),
-      Effect.andThen(Queue.offer(sampleTriggers, undefined)),
     ),
   ).pipe(Effect.forkScoped);
+
+  // Separate from sampling: a stalled system bus must not hold back suspend or lock snapshots.
+  yield* Effect.gen(function* () {
+    while (true) {
+      const value = yield* lowPowerMode.read;
+      const currentPower = yield* Ref.get(powerState);
+      if (value !== currentPower.lowPowerMode) offer({ type: "lowPowerMode", value });
+      const interval = sampleInterval(currentPower, false, yield* Ref.get(hostPowerIntervals));
+      yield* Effect.raceFirst(
+        Queue.take(lowPowerTriggers),
+        Effect.sleep(Duration.max(interval, CONSTRAINED_SAMPLE_INTERVAL)),
+      );
+    }
+  }).pipe(Effect.forkScoped);
 
   const sampleOnce =
     /* Periodic telemetry sampling should not generate its own tracing traffic. */
     Effect.fnUntraced(
       function* (allowSuspendRecovery: boolean) {
-        // A queued transition can interrupt a timer sample. Its retry still
-        // needs to recover from a missed resume without another idle interval.
-        suspendRecoveryPending ||= allowSuspendRecovery;
-        const sampleGeneration = appliedPowerGeneration;
-        if (sampleGeneration !== offeredPowerGeneration) return;
-        const beforeProbe = yield* Ref.get(powerState);
-        const now = yield* Clock.monotonicTimeNanos;
-        const { active } = yield* Ref.get(hostPowerIntervals);
-        const probeInterval = Duration.max(active, CONSTRAINED_SAMPLE_INTERVAL);
-        let lowPowerMode = beforeProbe.lowPowerMode;
-        const recovering = suspendRecoveryPending && !beforeProbe.suspendedEventPending;
-        if (beforeProbe.suspended && !recovering) {
-          lastProbeNanos = undefined;
-        } else if (
-          beforeProbe.suspended ||
-          lastProbeNanos === undefined ||
-          now - lastProbeNanos >= Duration.toNanosUnsafe(probeInterval)
-        ) {
-          lastProbeNanos = now;
-          lowPowerMode = yield* readLowPowerMode;
-        }
         const sampledAt = yield* DateTime.now;
         const sampledAtUnixMs = DateTime.toEpochMillis(sampledAt);
         const demand = (yield* Ref.get(diagnosticsDemandSources)).size > 0;
@@ -273,8 +256,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
             : booleanState(systemIdleState === "locked");
         const polledOnBattery = booleanState(onBattery);
         const observedPower = yield* Ref.modify(powerState, (latestPower) => {
-          // A transition queued a fresh sample. Never combine its state with an older probe.
-          if (sampleGeneration !== offeredPowerGeneration) return [undefined, latestPower] as const;
           const preserveEventLocked =
             latestPower.lockedEventPending ||
             latestPower.locked !== currentPower.locked ||
@@ -289,13 +270,13 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
             latestPower.suspendedEventPending !== currentPower.suspendedEventPending;
           const next: PowerState = {
             ...latestPower,
-            lowPowerMode,
             idle: idleState(systemIdleState),
             locked: preserveEventLocked ? latestPower.locked : polledLocked,
             lockedEventPending:
               latestPower.lockedEventPending &&
               (systemIdleState === "unknown" || polledLocked !== latestPower.locked),
-            suspended: recovering && !preserveEventSuspended ? false : latestPower.suspended,
+            suspended:
+              allowSuspendRecovery && !preserveEventSuspended ? false : latestPower.suspended,
             suspendedEventPending: false,
             onBattery: preserveEventOnBattery ? latestPower.onBattery : polledOnBattery,
             onBatteryEventPending:
@@ -303,11 +284,6 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
           };
           return [next, next] as const;
         });
-        if (observedPower === undefined) {
-          lastProbeNanos = undefined;
-          return;
-        }
-        suspendRecoveryPending = false;
         const nextSequence = yield* Ref.modify(sequence, (current) => [current + 1, current + 1]);
         const snapshot: DesktopHostTelemetrySnapshot = {
           version: 1,
@@ -484,7 +460,4 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* (
   });
 });
 
-export const layer = Layer.effect(
-  DesktopTelemetryPublisher,
-  DesktopLowPowerMode.make().pipe(Effect.flatMap(make)),
-);
+export const layer = Layer.effect(DesktopTelemetryPublisher, make());
