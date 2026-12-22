@@ -5231,6 +5231,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
         .pipe(Effect.flip);
       assert.instanceOf(direct, Orchestrator.OrchestratorDispatchError);
       assert.equal(direct.cause, refused.message);
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const release = yield* tracker.holdWorkspace(threadId);
+      const blocked = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+      assert.match(blocked.message, /Finish or stop/);
+      assert.equal((yield* shellOf(threadId))?.projectId, SCRATCH_PROJECT_ID);
+      yield* tracker.failWorkspace(threadId, "Worktree creation failed.");
+      yield* release;
       const moved = yield* workspace.moveWorkspace({ threadId, target });
       assert.equal((yield* shellOf(sideId))?.projectId, SCRATCH_PROJECT_ID);
       assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });

@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thumbnailAssetUrl } from "@t3tools/client-runtime/state/assets";
-import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
+import {
+  resolveViewedImageAsset,
+  type ViewedImage as ViewedImageEntry,
+} from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
@@ -76,6 +79,7 @@ export function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
   readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
   readonly width: number;
+  readonly storedSize?: ImageDimensions | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -90,7 +94,8 @@ export function ViewedImage(props: {
   const size = displaySize(
     props.width,
     (state._tag === "Success" ? state.imageDimensions : undefined) ??
-      cachedImageDimensions(cacheKey),
+      cachedImageDimensions(cacheKey) ??
+      props.storedSize,
   );
   const frame = { layout: size, style: { background: theme.codeBackground, cornerRadius: 10 } };
   if (state._tag !== "Success") {
@@ -121,7 +126,7 @@ export function ViewedImage(props: {
 /** apps/mobile's viewed-images row: images a tool read, two to a row. */
 export function ViewedImages(props: {
   readonly threadRef: ScopedThreadRef;
-  readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
+  readonly images: ReadonlyArray<ViewedImageEntry>;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -153,7 +158,7 @@ export function ViewedImages(props: {
         paddingBottom: 8,
       }}
     >
-      {resolved.map(({ path, pending, asset }) => {
+      {resolved.map(({ path, pending, asset, dimensions }) => {
         const galleryIndex =
           asset === null
             ? -1
@@ -187,7 +192,12 @@ export function ViewedImages(props: {
                   }
                 }}
               >
-                <ViewedImage environmentId={environmentId} asset={asset} width={width} />
+                <ViewedImage
+                  environmentId={environmentId}
+                  asset={asset}
+                  width={width}
+                  storedSize={dimensions}
+                />
               </Pressable>
             ) : pending ? (
               <View
