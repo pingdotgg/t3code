@@ -433,6 +433,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return;
     }
     lastUsageReadAt = now;
+    const { authRevision: readRevision } = yield* SubscriptionRef.get(metadata);
     yield* FiberHandle.run(
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
@@ -440,7 +441,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           const { cliEmail, signInRequired, ...probed } = result;
           // A sign-in interrupts this read. Finish the reset and its save, so a restart cannot
           // offer the previous account's modes.
-          if (signInRequired) return Effect.uninterruptible(clearAccountMetadata(probed));
+          if (signInRequired) {
+            return Effect.uninterruptible(clearAccountMetadata(probed, readRevision));
+          }
           return SubscriptionRef.update(metadata, (state) => {
             const { draft } = state;
             const cliRead = "cliEmail" in result && canReadUsage(draft);
@@ -802,13 +805,18 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   const clearAccountMetadata = Effect.fn("AntigravityProvider.clearAccountMetadata")(function* (
     usageLimits?: ServerProviderUsageLimits,
+    readRevision?: number,
   ) {
     if (!settings.enabled) return;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
-    yield* SubscriptionRef.update(
-      metadata,
-      (state) =>
-        ({
+    const cleared = yield* SubscriptionRef.modifySome(metadata, (state) => {
+      // A session signed in after this quota read began, so its sign-in request is stale.
+      if (readRevision !== undefined && state.authRevision !== readRevision) {
+        return [false, Option.none()];
+      }
+      return [
+        true,
+        Option.some({
           authRevision: state.authRevision + 1,
           supportsAudioInput: false,
           draft: {
@@ -828,8 +836,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             supportsTextGeneration: false,
             usageLimits,
           },
-        }) satisfies AntigravityProviderState,
-    );
+        } satisfies AntigravityProviderState),
+      ];
+    });
+    if (!cleared) {
+      // The session's own read joined this one, so let the next health check read again.
+      lastUsageReadAt = undefined;
+      return;
+    }
     discoveredSkills.clear();
     workspaceCommands.clear();
     thinkingLevels.clear();

@@ -984,6 +984,41 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("keeps a session's sign-in when an older quota read asks for sign-in", () =>
+    Effect.gen(function* () {
+      const readStarted = yield* Deferred.make<void>();
+      const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      let reads = 0;
+      const harness = yield* makeHarness({
+        probeUsage: Effect.suspend(() => {
+          reads += 1;
+          return Deferred.succeed(readStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(readResult)),
+          );
+        }),
+      });
+      yield* harness.initialize;
+      yield* Deferred.await(readStarted);
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* Deferred.succeed(readResult, {
+        checkedAt: "2026-10-09T12:00:00.000Z",
+        windows: [],
+        signInRequired: true,
+      } as ServerProviderUsageLimits);
+      yield* TestClock.adjust(0);
+      const snapshot = yield* harness.provider.snapshot.getSnapshot;
+      expect(snapshot.auth.status).toBe("authenticated");
+      expect(snapshot.models).not.toEqual([]);
+      expect(snapshot.workspaceSnapshots?.map((entry) => entry.cwd)).toEqual(["/workspace"]);
+
+      // The dropped read does not count against the refresh interval.
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* harness.provider.snapshot.refresh;
+      yield* TestClock.adjust(0);
+      expect(reads).toBe(2);
+    }),
+  );
+
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>
     Effect.gen(function* () {
       const limits = (usedPercent: number) =>
