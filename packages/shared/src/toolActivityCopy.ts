@@ -31,10 +31,11 @@ export function formatSearchToolLabel(
   resolve: M = mSource,
 ): string | undefined {
   const { query, glob, target } = searchToolLabelParts(data);
-  if (query && target) return resolve(msg`Searched ${{ query }} in ${{ target }}`);
+  const scope = target ?? glob;
+  if (query && scope) return resolve(msg`Searched ${{ query }} in ${{ target: scope }}`);
   if (glob && target) return resolve(msg`Searched files ${{ glob }} in ${{ target }}`);
-  if (query) return resolve(msg`Searched ${{ query }}`);
   if (glob) return resolve(msg`Searched files ${{ glob }}`);
+  if (query) return resolve(msg`Searched ${{ query }}`);
   if (target) return resolve(msg`Searched in ${{ target }}`);
   return undefined;
 }
