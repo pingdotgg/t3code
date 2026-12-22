@@ -111,6 +111,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "scheduled-tasks";
     case "Tools":
       return "tools";
+    case "ModelRouter":
+    case "ModelTier":
+      return "model-router";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -161,6 +164,7 @@ function settingsSections(input: {
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
   readonly hasToolsSettings: boolean;
+  readonly hasModelRouter: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -439,6 +443,22 @@ function settingsSections(input: {
               },
             ]
           : []),
+        ...(input.hasModelRouter
+          ? [
+              {
+                id: "model-router",
+                icon: "arrow.triangle.branch",
+                title: m(msg("Model router")),
+                terms: [
+                  msg({ context: "settings search keyword" })`model tiers`,
+                  msg({ context: "settings search keyword" })`subagents`,
+                  msg({ context: "settings search keyword" })`delegate`,
+                  msg({ context: "settings search keyword" })`route tasks`,
+                ],
+                open: openPage("ModelRouter"),
+              },
+            ]
+          : []),
         {
           id: "home-widgets",
           icon: "square.grid.2x2",
@@ -591,7 +611,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback, hasToolsSettings } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasToolsSettings, hasModelRouter } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -602,6 +622,7 @@ export function SettingsScreen() {
         noServerTargets,
         hasAgentFeedback,
         hasToolsSettings,
+        hasModelRouter,
         m,
       }),
     [
@@ -612,6 +633,7 @@ export function SettingsScreen() {
       noServerTargets,
       hasAgentFeedback,
       hasToolsSettings,
+      hasModelRouter,
       m,
     ],
   );

@@ -159,6 +159,7 @@ describe("T3 device instructions", () => {
     const fullRuntimeBlock = buildRuntimeInstructions({
       harness: "acpRegistry",
       agentFeedback: "auto",
+      modelRouter: true,
       runtimePolicy: {
         cwd: "/repo/a",
         workspace: {
@@ -169,6 +170,8 @@ describe("T3 device instructions", () => {
     });
     assert.equal(stripT3PromptInstructions(`Continue.${fullRuntimeBlock}`), "Continue.");
     assert.equal(stripT3PromptInstructions(`Continue.\n${fullRuntimeBlock}`), "Continue.");
+    const routerBlock = buildRuntimeInstructions({ harness: "acpRegistry", modelRouter: true });
+    assert.equal(stripT3PromptInstructions(`Continue.\n${routerBlock}`), "Continue.");
     const quotedRuntimeBlock = `${fullRuntimeBlock}\nWhy is this in my prompt?`;
     assert.equal(stripT3PromptInstructions(quotedRuntimeBlock), quotedRuntimeBlock);
     const quotedWithFeedback = `Please explain this output: ${buildRuntimeInstructions({

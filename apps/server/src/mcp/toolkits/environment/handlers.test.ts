@@ -328,3 +328,22 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
     truncated: true,
   });
 });
+
+it.effect("t3_environment_preferences_update turns the model router on and keeps its tiers", () => {
+  const tiers = [
+    {
+      name: "Quick",
+      description: "Lookups",
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "luna" },
+    },
+  ];
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_environment_preferences_update", { modelRouter: { enabled: true } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(result.at(-1)?.result).toMatchObject({ modelRouter: { enabled: true, tiers } });
+  }).pipe(
+    Effect.provide(layerEnvironment({ settings: { modelRouter: { enabled: false, tiers } } })),
+  );
+});

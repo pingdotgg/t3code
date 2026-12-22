@@ -50,6 +50,13 @@ describe("buildRuntimeInstructions", () => {
         },
       }).startsWith(`${withFeedback}\n\n<workspace_folders>\n`),
     );
+    // Codex truncates a context entry over 4,000 bytes.
+    assert.isBelow(
+      new TextEncoder().encode(
+        buildRuntimeInstructions({ harness: "Codex", agentFeedback: "auto", modelRouter: true }),
+      ).length,
+      4000,
+    );
     assert.deepEqual(
       listed
         .slice(single.length + 2)

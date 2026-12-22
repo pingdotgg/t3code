@@ -11,6 +11,8 @@ import {
   type OrchestrationV2PromptSuggestion,
   type OrchestrationV2RestartCancelledBackgroundWork as Work,
   type OrchestrationV2ProviderThread,
+  isDelegatedAppThread,
+  modelRouterOffersTiers,
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
@@ -601,6 +603,15 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      const modelRouterFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) =>
+        modelRouterOffersTiers(settings.modelRouter) && !isDelegatedAppThread(thread);
+      const modelRouterForTurn = (thread: OrchestrationV2AppThread) =>
+        Option.isNone(serverSettings)
+          ? Effect.succeed(false)
+          : serverSettings.value.getSettings.pipe(
+              Effect.map((settings) => modelRouterFor(settings, thread)),
+              Effect.orElseSucceed(() => false),
+            );
       const mcpProjectFor = (settings: ServerSettingsValue, thread: OrchestrationV2AppThread) => ({
         id: thread.projectId,
         servers: new Set(
@@ -614,6 +625,7 @@ export const layerWithOptions = (
           if (Option.isNone(serverSettings))
             return {
               mcpProject: undefined,
+              modelRouter: false,
               mcpGatewayEnabled: false,
               browser: true,
               device: false,
@@ -626,6 +638,7 @@ export const layerWithOptions = (
             const thread = yield* projectionStore.getThread(threadId);
             const mcp = {
               mcpProject: mcpProjectFor(settings, thread),
+              modelRouter: modelRouterFor(settings, thread),
               mcpGatewayEnabled: settings.mcpGatewayEnabled,
               tools: resolveAgentTools(settings, thread.projectId, thread.toolOverrides),
             };
@@ -685,6 +698,7 @@ export const layerWithOptions = (
                   browser: false,
                   device: false,
                   mcpProject: undefined,
+                  modelRouter: false,
                   mcpGatewayEnabled: settingsRead?.mcpGatewayEnabled ?? false,
                   tools: agentTools([], [...lastKnown, ...threadOff], serversOff),
                 };
@@ -872,6 +886,7 @@ export const layerWithOptions = (
             // Live providers build MCP clients once; reuse credentials across workspace handoffs.
             const {
               mcpProject,
+              modelRouter,
               mcpGatewayEnabled,
               browser: browserToolsAvailable,
               device: deviceToolsAvailable,
@@ -935,6 +950,7 @@ export const layerWithOptions = (
                   yield* mcpSessions.set({
                     ...existing,
                     mcpProject,
+                    modelRouter,
                     ...gatewayHooks(threadId, routedFingerprint),
                     tools: yield* routeThroughGateway(existing, tools, mcpGatewayEnabled),
                   });
@@ -970,6 +986,7 @@ export const layerWithOptions = (
               ...credential.config,
               subagent,
               mcpProject,
+              modelRouter,
               ...gatewayHooks(threadId, routedFingerprint),
               tools: yield* routeThroughGateway(credential.config, tools, mcpGatewayEnabled),
               hasPendingWake: Effect.gen(function* () {
@@ -3131,8 +3148,13 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               prepareTextCache(input.message.attachments).pipe(
-                Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.andThen(
+                  Effect.all({
+                    agentFeedback: agentFeedbackMode,
+                    modelRouter: modelRouterForTurn(input.appThread),
+                  }),
+                ),
+                Effect.flatMap((instructions) => runtime.startTurn({ ...input, ...instructions })),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3141,7 +3163,10 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    modelRouterForTurn(input.appThread).pipe(
+                      Effect.flatMap((modelRouter) =>
+                        runtime.resumeTurn!({ ...input, modelRouter }),
+                      ),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),

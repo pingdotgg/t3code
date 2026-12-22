@@ -124,6 +124,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   threadRows: "text.alignleft",
   environments: "desktopcomputer",
   scheduledTasks: "clock",
+  modelRouter: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   triage: "stethoscope",
@@ -465,6 +466,13 @@ function OpenCommandPaletteContent() {
         title: m(msg("MCP servers")),
         searchTerms: ["tools", "mcp", "sign in", "oauth"],
         run: () => openAppLink({ kind: "settings", screen: { name: "Tools" } }),
+      },
+      {
+        key: "modelRouter",
+        kind: "action",
+        title: m(msg("Model router")),
+        searchTerms: ["model tiers", "subagents", "delegate"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "ModelRouter" } }),
       },
       {
         key: "homeWidgets",

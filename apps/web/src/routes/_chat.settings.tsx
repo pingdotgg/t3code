@@ -161,7 +161,8 @@ function SettingsContentLayout() {
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
     pathname === "/settings/providers" ||
-    pathname === "/settings/tools"
+    pathname === "/settings/tools" ||
+    pathname === "/settings/model-router"
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
@@ -204,7 +205,8 @@ function SettingsRouteLayout() {
       singleEnvironment={
         pathname === "/settings/providers" ||
         pathname === "/settings/secrets" ||
-        pathname === "/settings/tools"
+        pathname === "/settings/tools" ||
+        pathname === "/settings/model-router"
       }
       deviceOnly={SETTINGS_DEVICE_ONLY_PATHS.has(pathname)}
       onChange={(next) => {

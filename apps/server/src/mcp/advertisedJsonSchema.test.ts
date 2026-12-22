@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
@@ -126,6 +127,17 @@ it("advertises instanceId as a required string wherever an agent picks a model",
       model: "gpt-6-astra",
     });
   }
+});
+
+it("advertises a tier's modelSelection in the canonical shape", () => {
+  const schema = JSON.stringify(
+    advertisedOptions(EnvironmentToolkit.tools.t3_environment_preferences_update, [
+      "modelRouter",
+      "tiers",
+    ]),
+  );
+  expect(schema).toContain('"required":["instanceId","model"]');
+  expect(schema).not.toContain('"provider"');
 });
 
 it("advertises null for t3_queue beforeRunId, which moves a queued message to the end", () => {

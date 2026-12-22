@@ -888,6 +888,10 @@
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
     },
+    "./model-router-settings": {
+      "types": "./src/modelRouterSettings.ts",
+      "default": "./src/modelRouterSettings.ts"
+    },
     "./model-traits": {
       "types": "./src/modelTraits.ts",
       "default": "./src/modelTraits.ts"

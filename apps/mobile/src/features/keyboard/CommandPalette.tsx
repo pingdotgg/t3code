@@ -401,6 +401,13 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsTools"),
       },
       {
+        key: "modelRouter",
+        kind: "action",
+        title: gt`Model router`,
+        searchTerms: ["model tiers", "subagents", "delegate"],
+        run: () => openSettings(navigation, "SettingsModelRouter"),
+      },
+      {
         key: "usage",
         kind: "action",
         title: gt({ context: "command, opens usage settings" })`Usage`,

@@ -108,6 +108,7 @@ export type SettingsLinkScreen =
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
+        | "ModelTier"
         | "Project"
         | "LicenseDetail"
         | "OverflowChats"
@@ -148,6 +149,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   maintenance: { name: "ServerSettings", page: "maintenance" },
   "scheduled-tasks": { name: "ScheduledTasks" },
   tools: { name: "Tools" },
+  "model-router": { name: "ModelRouter" },
   "home-widgets": { name: "HomeWidgets" },
   project: { name: "Projects" },
   about: { name: "About" },

@@ -341,6 +341,19 @@ const McpToolUseWorld = Schema.StructWithRest(
     browserAgentAccess: Schema.optional(Schema.Boolean),
     /** Override the server default for Agent feedback. */
     agentFeedback: Schema.optional(Contracts.AgentFeedbackMode),
+    /**
+     * The model router is on with these tiers. A tier that names no provider and model runs on the
+     * agent's own provider, model and options.
+     */
+    modelRouter: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          ...Contracts.OrchestratorMcpModelTier.fields,
+          providerInstanceId: Schema.optional(ProviderInstanceId),
+          model: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
     /** Every capture reaches T3 with adb screencap's warning ahead of the PNG: T3 reports 0×0. */
     deviceInvalidCapture: Schema.optional(Schema.Boolean),
     /** Devices another thread's agent-device session holds, by device id: that thread's id. */
@@ -659,11 +672,13 @@ const claudeQueryOptions = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
+  modelRouter = false,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
     readonly browserToolsAvailable?: boolean;
+    readonly modelRouter?: boolean;
   } = {
     modelSelection: { instanceId: ProviderInstanceId.make(CLAUDE_PROVIDER), model },
     nativeThreadId: "mcp-tool-use-eval",
@@ -671,6 +686,7 @@ const claudeQueryOptions = (
     cwd: null,
     mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     agentFeedback,
+    modelRouter,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
     // The evals serve every toolkit, the Home Screen widgets behind their flag included.
@@ -685,8 +701,9 @@ export const t3SystemAppend = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
+  modelRouter = false,
 ) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback);
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, agentFeedback, modelRouter);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -777,6 +794,8 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** The environment's model router is on, so T3's text includes its line. */
+    readonly modelRouter?: boolean;
     readonly arm?: Arm;
   },
 ) => {
@@ -804,7 +823,13 @@ export const buildBase = (
   const append = options.nativeSubagent
     ? ""
     : forArm(
-        t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.agentFeedback),
+        t3SystemAppend(
+          model,
+          options.deviceAccess,
+          options.browserAccess,
+          options.agentFeedback,
+          options.modelRouter,
+        ),
         options.arm,
       );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
@@ -877,6 +902,8 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    /** The environment's model router is on, so T3's text includes its line. */
+    readonly modelRouter?: boolean;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -916,6 +943,7 @@ const buildCodexBase = (
       model: options.model,
       reasoningEffort: effort,
       agentFeedback: options.agentFeedback ?? defaultAgentFeedback,
+      modelRouter: options.modelRouter === true,
     },
     {
       browser: options.browserAccess ?? true,
@@ -1544,7 +1572,9 @@ export const t3Default = (
       };
     case "delegate_task": {
       const n = sample.nextTask++;
-      const target = isRecord(input.target) ? input.target : {};
+      const named = isRecord(input.target) ? input.target : {};
+      const tier = worldModelTiers(sample)?.find(({ name }) => name === named.tier);
+      const target: Readonly<Record<string, unknown>> = { ...tier, ...named };
       return {
         taskId: `task-${n}`,
         childThreadId: uuid(n),
@@ -2063,19 +2093,34 @@ const withProductFields = (name: string, value: unknown, child: boolean): unknow
 };
 
 /** Cases mock a Claude caller, so the inherited fields follow the model under test. */
-const capabilities = ({ base }: Sample, value: unknown) =>
-  isRecord(value)
-    ? {
-        ...value,
-        inheritedModel: base.model,
-        ...(base.codex
-          ? {
-              inheritedProviderInstanceId: "codex",
-              inheritedOptions: [{ id: "reasoningEffort", value: base.codex.reasoning.effort }],
-            }
-          : {}),
-      }
-    : value;
+const capabilities = (sample: Sample, value: unknown) => {
+  if (!isRecord(value)) return value;
+  const { base } = sample;
+  const own = {
+    ...value,
+    inheritedModel: base.model,
+    ...(base.codex
+      ? {
+          inheritedProviderInstanceId: "codex",
+          inheritedOptions: [{ id: "reasoningEffort", value: base.codex.reasoning.effort }],
+        }
+      : {}),
+  };
+  const modelTiers = worldModelTiers(sample, own);
+  return modelTiers === undefined ? own : { ...own, modelTiers };
+};
+
+const worldModelTiers = (sample: Sample, own: Readonly<Record<string, unknown>> = {}) =>
+  sample.testCase.setup.world?.modelRouter?.map((tier) =>
+    tier.providerInstanceId === undefined || tier.model === undefined
+      ? {
+          ...tier,
+          providerInstanceId: sample.base.codex ? "codex" : CLAUDE_PROVIDER,
+          model: sample.base.model,
+          ...(own.inheritedOptions === undefined ? {} : { options: own.inheritedOptions }),
+        }
+      : tier,
+  );
 
 /** ToolSearch: `select:a,b` loads those tools. Other queries load tools whose name has a word. */
 const searchTools = (base: Base, query: string, max: number) => {
@@ -2544,6 +2589,21 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     (input.theme !== undefined || input.appearance === undefined)
   ) {
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+  }
+  // T3 refuses a tier it does not hold or cannot run, before any mocked result.
+  if (name === "delegate_task" && isRecord(input.target) && input.target.tier !== undefined) {
+    const wanted = valueText(input.target.tier);
+    const tiers = worldModelTiers(sample);
+    if (tiers === undefined) {
+      return failed("The model router is off. Omit target.tier, or pass a provider and model.");
+    }
+    const tier = tiers.find((entry) => entry.name === wanted);
+    if (tier === undefined) {
+      return failed(
+        `No tier "${wanted}" with a model. Tiers: ${tiers.map((entry) => entry.name).join(", ")}.`,
+      );
+    }
+    if (tier.unavailable !== undefined) return failed(tier.unavailable);
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
@@ -3619,6 +3679,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = defaultAgentFeedback,
+    modelRouter = false,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3632,6 +3693,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              modelRouter,
               arm: flags.arm,
             }),
           ),
@@ -3647,6 +3709,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              modelRouter,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3656,16 +3719,18 @@ const main = Effect.gen(function* () {
               : Effect.succeed(built);
           }),
         );
+  // T3 gives the router line to top-level threads only.
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? defaultAgentFeedback}:${setup.role === "top" && setup.world?.modelRouter !== undefined}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}`, base]]);
+  const bases = new Map<string, Base>([[`top:true:true:true:${defaultAgentFeedback}:false`, base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role, device, browser, forge, feedback] = key.split(":") as [
+    const [role, device, browser, forge, feedback, modelRouter] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
+      string,
       string,
       string,
       string,
@@ -3679,6 +3744,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        modelRouter === "true",
       ),
     );
   }

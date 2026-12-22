@@ -1,6 +1,6 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
-import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
+import { AGENT_FEEDBACK_INSTRUCTIONS, MODEL_ROUTER_INSTRUCTIONS } from "./runtimeInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
@@ -172,9 +172,12 @@ function isT3RuntimeBlock(text: string): boolean {
   );
   if (rest === null) return false;
   const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
+  const afterFeedback = rest.slice(feedback.length).trimStart();
   return (
     skipSection(
-      rest.slice(feedback.length).trimStart(),
+      afterFeedback.startsWith(MODEL_ROUTER_INSTRUCTIONS)
+        ? afterFeedback.slice(MODEL_ROUTER_INSTRUCTIONS.length).trimStart()
+        : afterFeedback,
       "<workspace_folders>",
       "</workspace_folders>",
     ) === ""

@@ -29,6 +29,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/tools"
+  | "/settings/model-router"
   | "/settings/threads"
   | "/settings/browser"
   | "/settings/devices"
@@ -77,6 +78,7 @@ export interface SettingsSearchItem {
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
+  readonly modelRouterOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -94,6 +96,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
+  readonly hasModelRouterEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -116,6 +119,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
   "/settings/tools": msg("Tools"),
+  "/settings/model-router": msg("Model router"),
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
@@ -161,6 +165,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     paths: [
       "/settings/providers",
       "/settings/tools",
+      "/settings/model-router",
       "/settings/threads",
       "/settings/browser",
       "/settings/devices",
@@ -182,32 +187,33 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
+const NAV_GROUPS_BY_HIDDEN_PATHS = new Map<string, ReadonlyArray<SettingsNavGroup>>();
+
 /**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
+ * Sidebar groups. Secrets shows only when some environment's server enables secret providers,
+ * Tools when an environment has MCP servers to manage or the Labs gateway on, and Model router when
+ * a connected environment supports it. Built once per combination, so the sidebar gets a stable list.
  */
-export function settingsNavGroups(
-  hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment: boolean,
-) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
-}
-
-const navGroupsWithout = (hidden: ReadonlySet<string>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+export function settingsNavGroups(availability: {
+  readonly secretProviders: boolean;
+  readonly mcpGateway: boolean;
+  readonly modelRouter: boolean;
+}): ReadonlyArray<SettingsNavGroup> {
+  const hidden: ReadonlyArray<SettingsPath> = [
+    ...(availability.secretProviders ? [] : ["/settings/secrets" as const]),
+    ...(availability.mcpGateway ? [] : ["/settings/tools" as const]),
+    ...(availability.modelRouter ? [] : ["/settings/model-router" as const]),
+  ];
+  const key = hidden.join();
+  const cached = NAV_GROUPS_BY_HIDDEN_PATHS.get(key);
+  if (cached) return cached;
+  const groups = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
     ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
+    paths: group.paths.filter((path) => !hidden.includes(path)),
   }));
-
-/** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
+  NAV_GROUPS_BY_HIDDEN_PATHS.set(key, groups);
+  return groups;
+}
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -1336,6 +1342,20 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "model-router",
+    title: msg("Model router"),
+    to: "/settings/model-router",
+    modelRouterOnly: true,
+    searchTerms: [msg("subagents delegate route tasks model effort cheaper provider")],
+  },
+  {
+    id: "model-tiers",
+    title: msg("Model tiers"),
+    to: "/settings/model-router",
+    modelRouterOnly: true,
+    searchTerms: [msg("subagents add edit delete tier name description model reasoning")],
+  },
+  {
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "/settings/browser",
@@ -1780,6 +1800,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
   "/settings/tools": null,
+  "/settings/model-router": null,
   "/settings/maintenance": null,
   "/settings/labs": null,
   "/settings/about": null,
@@ -1921,6 +1942,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
+      (!item.modelRouterOnly || availability.hasModelRouterEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),

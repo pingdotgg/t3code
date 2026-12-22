@@ -12,6 +12,8 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  decodeSparseServerSettings,
+  encodeSparseServerSettings,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -367,6 +369,39 @@ describe("requiredScopesForProjectMutation", () => {
         scripts: [],
       }),
     ).toEqual(["orchestration:operate", "settings:write"]);
+  });
+});
+
+describe("model router settings", () => {
+  const tier = {
+    name: "Quick",
+    description: "Renames and lookups",
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "luna" },
+  };
+
+  it("an unreadable router does not reject the other settings", () => {
+    const settings = decodeServerSettings({
+      responseStreamingMode: "turn",
+      modelRouter: { enabled: true, tiers: [{ name: 1 }] },
+    });
+    expect(settings.responseStreamingMode).toBe("turn");
+    expect(settings.modelRouter).toEqual({ enabled: false, tiers: [] });
+  });
+
+  it.each([
+    { enabled: true, tiers: [] },
+    { enabled: false, tiers: [tier] },
+  ])("round-trips over the sparse wire", (modelRouter) => {
+    const settings = decodeServerSettings({ modelRouter });
+    expect(decodeSparseServerSettings(encodeSparseServerSettings(settings)).modelRouter).toEqual(
+      modelRouter,
+    );
+  });
+
+  it("refuses tier names that differ only by case", () => {
+    expect(() =>
+      decodeServerSettingsPatch({ modelRouter: { tiers: [tier, { ...tier, name: " quick " }] } }),
+    ).toThrow(/unique/);
   });
 });
 

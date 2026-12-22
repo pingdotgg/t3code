@@ -274,6 +274,11 @@ function useSettingsIndexSections(): SettingsListSection[] {
         ...(selectedTargets.some((target) => hasToolsSettings(target.serverConfig.settings))
           ? [serverPage("SettingsTools", "wrench.and.screwdriver", gt`Tools`)]
           : []),
+        ...(selectedTargets.some(
+          (target) => target.serverConfig.environment.capabilities.modelRouter === true,
+        )
+          ? [serverPage("SettingsModelRouter", "arrow.triangle.branch", gt`Model router`)]
+          : []),
       ],
     },
     {

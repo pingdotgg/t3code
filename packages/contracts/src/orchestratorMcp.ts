@@ -151,6 +151,17 @@ export const OrchestratorMcpTarget = Schema.Struct({
 });
 export type OrchestratorMcpTarget = typeof OrchestratorMcpTarget.Type;
 
+export const OrchestratorMcpDelegateTarget = Schema.Struct({
+  tier: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Name from `modelTiers` in `orchestrator_capabilities`. Sets provider, model and options.",
+    }),
+  ),
+  ...OrchestratorMcpTarget.fields,
+});
+export type OrchestratorMcpDelegateTarget = typeof OrchestratorMcpDelegateTarget.Type;
+
 export const OrchestratorMcpRuntimeMode = Schema.Union([Schema.Literal("inherit"), RuntimeMode]);
 export type OrchestratorMcpRuntimeMode = typeof OrchestratorMcpRuntimeMode.Type;
 
@@ -195,7 +206,10 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   task: OrchestratorMcpPrompt,
   // Some providers send the whole target object as JSON text.
   target: Schema.optional(
-    Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
+    Schema.Union([
+      OrchestratorMcpDelegateTarget,
+      Schema.fromJsonString(OrchestratorMcpDelegateTarget),
+    ]),
   ),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
@@ -908,6 +922,18 @@ export const OrchestratorMcpEnvironmentLinksResult = Schema.Struct({
 export type OrchestratorMcpEnvironmentLinksResult =
   typeof OrchestratorMcpEnvironmentLinksResult.Type;
 
+/** A model router tier, resolved to the target `target.tier` stands for. */
+export const OrchestratorMcpModelTier = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  /** Why a task on this tier would be refused now. */
+  unavailable: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpModelTier = typeof OrchestratorMcpModelTier.Type;
+
 export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   inheritedProviderInstanceId: Schema.NullOr(ProviderInstanceId),
@@ -915,6 +941,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   inheritedOptions: Schema.optional(Schema.Array(ProviderOptionSelection)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  /** Present while the model router is on. Older environments never send it. */
+  modelTiers: Schema.optional(Schema.Array(OrchestratorMcpModelTier)),
   providers: Schema.Array(OrchestratorMcpProviderCapability),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,

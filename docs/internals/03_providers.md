@@ -74,6 +74,12 @@ and permission claims match what the protocol can enforce.
   bypass a provider's sandbox or approval rules.
 - **T3 MCP tools.** Inject the thread's authenticated MCP server so agents can reach T3 tools, and
   keep turns working if that server is unreachable.
+- **The model router sends same-provider work through `delegate_task` only when a tier changes
+  something.** Delegating to the parent's own provider can use far more of the user's allowance than
+  a native subagent, so a tier equal to the parent's provider, model and options stays native. The
+  instruction line exists only while the router has a usable tier; with it off, the text every other
+  thread gets must stay byte-identical. Tier expansion belongs to the server, so clients and agents
+  never copy a tier's model into a request.
 
 ## Model manifest
 

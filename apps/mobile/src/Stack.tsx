@@ -132,6 +132,11 @@ import {
   SettingsScheduledTaskNewRouteScreen,
   SettingsScheduledTaskEditRouteScreen,
 } from "./features/settings/SettingsScheduledTasksRouteScreen";
+import {
+  ModelTierModelPickerRouteScreen,
+  SettingsModelRouterRouteScreen,
+  SettingsModelTierRouteScreen,
+} from "./features/settings/SettingsModelRouterRouteScreen";
 import { SettingsToolsRouteScreen } from "./features/settings/SettingsToolsRouteScreen";
 import {
   ScheduledTaskModelPickerRouteScreen,
@@ -212,6 +217,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsFollowUp: msg({ context: "noun, settings page title" })`Chat`,
   SettingsScheduledTasks: msg("Scheduled tasks"),
   SettingsTools: msg("Tools"),
+  SettingsModelRouter: msg("Model router"),
+  SettingsModelTier: msg("Model tier"),
   SettingsScheduledTaskNew: msg("New scheduled task"),
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
@@ -404,6 +411,19 @@ const SETTINGS_SCREENS = {
     screen: SettingsToolsRouteScreen,
     linking: "settings/tools",
     options: settingsPage(),
+  }),
+  SettingsModelRouter: createNativeStackScreen({
+    screen: SettingsModelRouterRouteScreen,
+    linking: "settings/model-router",
+    options: settingsPage(),
+  }),
+  SettingsModelTier: createNativeStackScreen({
+    screen: SettingsModelTierRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsModelTierModel: createNativeStackScreen({
+    screen: ModelTierModelPickerRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsScheduledTasks: createNativeStackScreen({
     screen: SettingsScheduledTasksRouteScreen,

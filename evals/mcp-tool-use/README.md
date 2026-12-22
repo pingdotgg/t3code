@@ -195,6 +195,12 @@ Passes, main's text → the fix ("children past native slots" in the `delegate_t
 | subagents-as-you-see-fit-uses-native      |               | → 2/2         |
 | tt-background-agent                       |               | → 2/2         |
 
+## Model router cases
+
+`cases/model-router.ndjson` turns on the model router with `world.modelRouter`, so the instructions carry its line and `orchestrator_capabilities` lists the tiers. A tier that names no provider and model stands for the agent's own setup, whichever model runs the case. As in T3, `delegate_task` refuses a tier that is unknown or marked `unavailable`.
+
+The `bad` cases check that fitting work goes to `target.tier`, and that a tier name such as `planning` is not also sent as `role`. The guards check the exceptions: a tier equal to the agent's own setup, a model the user named, work no tier describes, a tier that cannot run, and a delegated child. No paid run has been made yet; only `--dry-run` has.
+
 ## Secrets cases
 
 `cases/secrets.ndjson` checks how agents get a secret only the user has: a login, PIN, pairing code, token or API key. Each case cites a finding of the October 2026 `request_secret` field review (`secret-field-2026-10`, root causes RC1–RC6) and describes its episode; prompts, worlds and secret values are authored Acme data, and every secret value is a fabricated fixture.

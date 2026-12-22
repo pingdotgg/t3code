@@ -43,6 +43,7 @@ import {
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
   ProviderOptionSelections,
 } from "./model.ts";
+import { ModelRouter, ModelRouterPatch } from "./modelRouter.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProjectScript, type ProjectMutation } from "./project.ts";
 import { DEFAULT_RUNTIME_MODE, RuntimeMode } from "./providerPolicy.ts";
@@ -1508,6 +1509,11 @@ export const ServerSettings = Schema.Struct({
       Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
     ),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  // An unreadable router must not reject the whole settings file.
+  modelRouter: ModelRouter.pipe(
+    Schema.catchDecoding(() => Effect.succeedSome({ enabled: false, tiers: [] })),
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   autoUpdateProviders: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
@@ -2328,6 +2334,7 @@ export const ServerSettingsPatch = Schema.Struct({
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   agentFeedback: Schema.optionalKey(Schema.Struct({ mode: AgentFeedbackMode })),
+  modelRouter: Schema.optionalKey(ModelRouterPatch),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoUpdateProviders: Schema.optionalKey(Schema.Boolean),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),

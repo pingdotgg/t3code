@@ -16,7 +16,7 @@ import {
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpThreadListResult,
   type Project,
-  OrchestratorMcpTarget,
+  OrchestratorMcpDelegateTarget,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -102,7 +102,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
+const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpDelegateTarget);
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -4144,7 +4144,68 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           ],
         } as const;
         const override = [{ id: "reasoningEffort", value: "max" }] as const;
+        const low = { id: "reasoningEffort", value: "low" } as const;
+        const fast = { id: "serviceTier", value: "priority" } as const;
+        const settings = {
+          modelRouter: {
+            enabled: true,
+            tiers: [
+              {
+                name: "Deep",
+                description: "Hard bugs",
+                modelSelection: { instanceId: peerId, model: "peer-second", options: [low, fast] },
+              },
+              {
+                name: "Plain",
+                description: "Lookups",
+                modelSelection: { instanceId: codexInstanceId, model: inherited.model },
+              },
+            ],
+          },
+        };
+        const deep = { instanceId: peerId, model: "peer-second" };
         const cases = [
+          {
+            name: "tier matched ignoring case",
+            settings,
+            target: { tier: " deep " },
+            expected: { ...deep, options: [low, fast] },
+          },
+          {
+            name: "tier on the parent's own model does not take the parent's options",
+            settings,
+            target: { tier: "Plain" },
+            expected: { instanceId: codexInstanceId, model: inherited.model },
+          },
+          {
+            name: "tier with one option overridden and matching explicit fields",
+            settings,
+            target: {
+              tier: "Deep",
+              providerInstanceId: peerId,
+              model: "peer-second-previous",
+              options: { reasoningEffort: "max" },
+            },
+            expected: { ...deep, options: [...override, fast] },
+          },
+          {
+            name: "tier with options cleared",
+            settings,
+            target: { tier: "Deep", options: {} },
+            expected: { ...deep, options: [] },
+          },
+          {
+            name: "explicit model wins over a tier that names another",
+            settings,
+            target: { tier: "Deep", providerInstanceId: peerId, model: "peer-third" },
+            expected: { instanceId: peerId, model: "peer-third" },
+          },
+          {
+            name: "a retry survives its tier being deleted",
+            retry: true,
+            target: { tier: "Gone" },
+            expected: inherited,
+          },
           {
             name: "partial override",
             target: { options: override },
@@ -4404,6 +4465,71 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           );
         }
       }),
+  );
+
+  it.effect("refuses a tier it cannot resolve and names the tiers it has", () =>
+    Effect.gen(function* () {
+      const tiers = [
+        {
+          name: "Quick",
+          description: "Lookups",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+        },
+        { name: "Draft", description: "Not set up", modelSelection: null },
+        {
+          name: "Gone",
+          description: "Removed model",
+          modelSelection: { instanceId: codexInstanceId, model: "removed" },
+        },
+      ];
+      const parent = parentProjection([], { instanceId: codexInstanceId, model: "gpt-5.4" });
+      const run = (enabled: boolean, target: typeof OrchestratorMcpDelegateTarget.Encoded) =>
+        Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const { modelTiers } = yield* service.capabilities(scope);
+          const error = yield* service
+            .delegateTask(scope, { task: "Look it up.", target: yield* decodeTarget(target) })
+            .pipe(Effect.flip);
+          return { modelTiers, error };
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              settings: { modelRouter: { enabled, tiers } },
+              providers: [
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ],
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: () => Effect.succeed(parent),
+                }),
+            }),
+          ),
+        );
+
+      const draft = yield* run(true, { tier: "Draft" });
+      assert.equal(draft.error.code, "invalid_request");
+      assert.include(draft.error.message, "Tiers: Quick, Gone.");
+      assert.deepEqual(
+        draft.modelTiers?.map((tier) => [tier.name, tier.unavailable]),
+        [
+          ["Quick", undefined],
+          ["Gone", "Model removed is not advertised."],
+        ],
+      );
+      assert.equal((yield* run(true, { tier: "Gone" })).error.code, "model_unavailable");
+      const elsewhere = yield* run(true, { tier: "Quick", environmentId: "environment:other" });
+      assert.include(elsewhere.error.message, "Tiers belong to this environment.");
+      const off = yield* run(false, { tier: "Quick" });
+      assert.include(off.error.message, "model router is off");
+      assert.isUndefined(off.modelTiers);
+    }),
   );
 
   it.effect("a task may pick the agent's own mode only from a full-access parent", () =>

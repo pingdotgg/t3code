@@ -213,6 +213,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           [removed]: { hiddenModels: ["openai/o3"], modelOrder: ["anthropic/claude-fable-5-2"] },
           [kept]: { hiddenModels: ["astra"], modelOrder: [] },
         },
+        modelRouter: {
+          tiers: [
+            {
+              name: "Deep",
+              description: "Hard bugs",
+              modelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
+            },
+            {
+              name: "Quick",
+              description: "Lookups",
+              modelSelection: createModelSelection(kept, "luna"),
+            },
+          ],
+        },
         projectSettingsOverrides: {
           [projectId]: {
             defaultModelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
@@ -231,6 +245,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },
       });
       assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
+      // Turning the router on keeps the tiers, and a removed instance leaves the tier's text.
+      const { modelRouter } = yield* service.updateSettings({ modelRouter: { enabled: true } });
+      assert.isTrue(modelRouter.enabled);
+      assert.deepEqual(modelRouter.tiers, [
+        { name: "Deep", description: "Hard bugs", modelSelection: null },
+        {
+          name: "Quick",
+          description: "Lookups",
+          modelSelection: createModelSelection(kept, "luna"),
+        },
+      ]);
     }).pipe(Effect.provide(layerServerSettings())),
   );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>

@@ -25,6 +25,7 @@ import {
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
+  type OrchestratorMcpDelegateTarget,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
@@ -68,6 +69,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   ThreadId,
+  findModelTier,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   orchestratorMcpThreadReadOnly,
@@ -1975,6 +1977,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** A tier names its whole setup, so it must not pick up the parent's effort on the same model. */
+    readonly skipOptionInheritance?: boolean;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2101,6 +2105,7 @@ const make = Effect.gen(function* () {
     }
 
     const inheritsOptions =
+      input.skipOptionInheritance !== true &&
       instanceId === inheritedSelection.instanceId &&
       (advertised?.slug ?? model) ===
         (advertisedModel(provider, inheritedSelection.model)?.slug ?? inheritedSelection.model);
@@ -2128,6 +2133,68 @@ const make = Effect.gen(function* () {
     return {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
+    };
+  });
+
+  /** Replaces `tier` with the target it names; explicit fields that name another target win. */
+  const expandTier = Effect.fn("OrchestratorMcpService.expandTier")(function* (
+    target: OrchestratorMcpDelegateTarget | undefined,
+    providers: ReadonlyArray<ServerProvider>,
+  ): Effect.fn.Return<
+    { readonly target: OrchestratorMcpTarget | undefined; readonly skipOptionInheritance: boolean },
+    OrchestratorMcpFailure
+  > {
+    if (target?.tier === undefined) return { target, skipOptionInheritance: false };
+    const { tier: name, ...explicit } = target;
+    const { modelRouter } = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+    );
+    if (!modelRouter.enabled) {
+      return yield* failure(
+        "invalid_request",
+        "The model router is off. Omit target.tier, or pass a provider and model.",
+      );
+    }
+    const selection = findModelTier(modelRouter.tiers, name)?.modelSelection ?? null;
+    if (selection === null) {
+      const names = modelRouter.tiers
+        .filter((tier) => tier.modelSelection !== null)
+        .map((tier) => tier.name);
+      return yield* failure(
+        "invalid_request",
+        `No tier "${name}" with a model. ${names.length === 0 ? "No tier has a model yet." : `Tiers: ${names.join(", ")}.`}`,
+      );
+    }
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const slug = (model: string) =>
+      (provider === undefined ? undefined : advertisedModel(provider, model)?.slug) ?? model;
+    if (
+      (explicit.providerInstanceId !== undefined &&
+        explicit.providerInstanceId !== selection.instanceId) ||
+      (explicit.driverKind !== undefined && explicit.driverKind !== provider?.driver) ||
+      (explicit.model !== undefined && slug(explicit.model) !== slug(selection.model))
+    ) {
+      return { target: explicit, skipOptionInheritance: false };
+    }
+    const options =
+      explicit.options?.length === 0
+        ? explicit.options
+        : [
+            ...new Map(
+              [...(selection.options ?? []), ...(explicit.options ?? [])].map((option) => [
+                option.id,
+                option,
+              ]),
+            ).values(),
+          ];
+    return {
+      target: {
+        ...explicit,
+        providerInstanceId: selection.instanceId,
+        model: selection.model,
+        options: explicit.options === undefined && options.length === 0 ? undefined : options,
+      },
+      skipOptionInheritance: true,
     };
   });
 
@@ -3240,6 +3307,20 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const tierUnavailable = (selection: ModelSelection): string | undefined => {
+        const provider = providers.find(({ instanceId }) => instanceId === selection.instanceId);
+        if (provider === undefined) return "Provider instance is not registered.";
+        const constraints = providerConstraints(
+          enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+          orchestrationCapableInstanceIds.has(provider.instanceId),
+        );
+        if (constraints.length > 0) return constraints.join(" ");
+        return provider.models.length === 0 ||
+          advertisedModel(provider, selection.model) !== undefined ||
+          modelCatalogSwitchedByOptions(provider, selection.model, selection.options) !== undefined
+          ? undefined
+          : `Model ${selection.model} is not advertised.`;
+      };
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
@@ -3256,6 +3337,28 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
+        ...(parent === undefined || !settings.modelRouter.enabled
+          ? {}
+          : {
+              modelTiers: settings.modelRouter.tiers.flatMap(
+                ({ name, description, modelSelection }) => {
+                  if (modelSelection === null) return [];
+                  const unavailable = tierUnavailable(modelSelection);
+                  return [
+                    {
+                      name,
+                      description,
+                      providerInstanceId: modelSelection.instanceId,
+                      model: modelSelection.model,
+                      ...(modelSelection.options === undefined
+                        ? {}
+                        : { options: modelSelection.options }),
+                      ...(unavailable === undefined ? {} : { unavailable }),
+                    },
+                  ];
+                },
+              ),
+            }),
         providers: providers.map((provider) => {
           // Snapshots list instances any project enables; delegate_task checks the caller's project.
           const constraints = providerConstraints(
@@ -3322,12 +3425,19 @@ const make = Effect.gen(function* () {
           : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
+        const { tier, ...remoteTarget } = input.target;
+        if (tier !== undefined) {
+          return yield* failure(
+            "invalid_request",
+            "Tiers belong to this environment. With another target.environmentId, pass providerInstanceId and model instead of tier.",
+          );
+        }
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
+          target: { ...remoteTarget, environmentId },
         });
         return yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
@@ -3364,9 +3474,15 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // The receipt already holds the target an accepted tier resolved to; the tier may be gone.
+      const replaysTier = isRetryOfAcceptedDelegation && input.target?.tier !== undefined;
+      const expanded = yield* expandTier(
+        replaysTier ? { ...input.target, tier: undefined } : input.target,
+        providers,
+      );
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        ...expanded,
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
@@ -3375,7 +3491,7 @@ const make = Effect.gen(function* () {
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
-        target,
+        replaysTier ? undefined : target,
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,

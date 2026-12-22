@@ -4,13 +4,16 @@ import {
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
+  ModelRouter,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
+  OrchestratorMcpModelSelection,
   ProjectId,
   ServerSettings,
   SecretRef,
   ServerSettingsPatch,
   TrimmedNonEmptyString,
+  modelRouterPatchOf,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
@@ -36,6 +39,8 @@ const PreferenceFields = {
     customInstructions: Schema.String,
     truncated: Schema.Boolean,
   }),
+  /** Absent from older servers. */
+  modelRouter: Schema.optionalKey(ModelRouter),
 };
 const shared = {
   failure: OrchestratorMcpFailure,
@@ -86,7 +91,7 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
+    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears. `modelRouter.tiers` replaces the whole list: read it first.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     environmentName: ServerSettingsPatch.fields.environmentName,
@@ -95,6 +100,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    modelRouter: Schema.optionalKey(modelRouterPatchOf(OrchestratorMcpModelSelection)),
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);

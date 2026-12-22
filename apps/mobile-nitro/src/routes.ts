@@ -351,6 +351,12 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   Tools: undefined;
+  ModelRouter: undefined;
+  ModelTier: {
+    readonly environmentId: EnvironmentId;
+    /** The saved name of the tier to edit, or null for a new one. */
+    readonly name: string | null;
+  };
   HomeWidgets: undefined;
   ScheduledTask: {
     readonly environmentId: EnvironmentId;

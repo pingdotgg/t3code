@@ -455,6 +455,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly runtimeIdleTimeoutMs?: number;
     readonly hangSessionScopeClose?: boolean;
     readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+    readonly startedTurns?: Ref.Ref<ReadonlyArray<ProviderAdapter.ProviderAdapterTurnInput>>;
     readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
@@ -607,7 +608,11 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ),
               Effect.as(threadInput.providerThread),
             ),
-          startTurn: () => options.startTurn ?? Effect.void,
+          startTurn: (turn) =>
+            (options.startedTurns === undefined
+              ? Effect.void
+              : Ref.update(options.startedTurns, (turns) => [...turns, turn])
+            ).pipe(Effect.andThen(options.startTurn ?? Effect.void)),
           resumeTurn: () => options.startTurn ?? Effect.void,
           compactThread: () => options.startTurn ?? Effect.void,
           ...(options.prepareCompaction === undefined
@@ -703,6 +708,7 @@ function layerTest(input: {
   readonly runtimeIdleTimeoutMs?: number;
   readonly hangSessionScopeClose?: boolean;
   readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+  readonly startedTurns?: Ref.Ref<ReadonlyArray<ProviderAdapter.ProviderAdapterTurnInput>>;
   readonly prepareCompaction?: ProviderAdapter.ProviderAdapterSessionRuntime["prepareCompaction"];
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
@@ -774,6 +780,7 @@ function layerTest(input: {
         ? {}
         : { hangSessionScopeClose: input.hangSessionScopeClose }),
       ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
+      ...(input.startedTurns === undefined ? {} : { startedTurns: input.startedTurns }),
       ...(input.prepareCompaction === undefined
         ? {}
         : { prepareCompaction: input.prepareCompaction }),
@@ -2267,6 +2274,100 @@ it.effect(
             mcpConfigs,
             serverSettingsLayer: ServerSettings.layerTest({
               enableAgentBrowserAccess: false,
+            }).pipe(Layer.orDie),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 offers the model router only to threads that pick subagents",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const startedTurns = yield* Ref.make<ReadonlyArray<ProviderAdapter.ProviderAdapterTurnInput>>(
+        [],
+      );
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-model-router");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const { thread } = yield* projectionStore.getThreadProjection(threadId);
+        for (const [index, appThread] of [
+          thread,
+          { ...thread, lineage: { ...thread.lineage, relationshipToParent: "subagent" as const } },
+          {
+            ...thread,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("environment:other"),
+              threadId: ThreadId.make("thread-parent"),
+            },
+          },
+        ].entries()) {
+          const runOrdinal = index + 1;
+          const runId = idAllocator.derive.run({ threadId, ordinal: runOrdinal });
+          yield* runtime.startTurn({
+            appThread: appThread as typeof thread,
+            threadId,
+            runId,
+            runOrdinal,
+            providerTurnOrdinal: runOrdinal,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread: makeProviderThread({
+              idAllocator,
+              threadId,
+              providerSessionId,
+              now,
+              nativeThreadId: "native-model-router",
+            }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: runOrdinal }),
+              text: "turn",
+              attachments: [],
+            },
+            modelSelection,
+            runtimePolicy,
+          });
+        }
+        assert.deepEqual(
+          (yield* Ref.get(startedTurns)).map((turn) => turn.modelRouter),
+          [true, false, false],
+        );
+        assert.isTrue((yield* Ref.get(mcpConfigs))[0]?.modelRouter);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            startedTurns,
+            mcpConfigs,
+            serverSettingsLayer: ServerSettings.layerTest({
+              modelRouter: {
+                enabled: true,
+                tiers: [{ name: "Quick", description: "Lookups", modelSelection }],
+              },
             }).pipe(Layer.orDie),
           }),
         ),

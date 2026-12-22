@@ -3107,6 +3107,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           }
           const runtimeInstructions = buildRuntimeInstructions({
             agentFeedback: mcpServers === undefined ? "off" : (turnInput.agentFeedback ?? "off"),
+            modelRouter: mcpServers !== undefined && turnInput.modelRouter === true,
             harness: "Cursor",
             model: turnInput.modelSelection.model,
             reasoningEffort: cursorSdkReasoningEffort(

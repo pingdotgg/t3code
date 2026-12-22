@@ -146,6 +146,10 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Diagnostics" },
     });
+    expect(parseAppLink("t3code://settings/model-router")).toEqual({
+      kind: "settings",
+      screen: { name: "ModelRouter" },
+    });
     expect(parseAppLink("t3code://settings/scheduled-tasks/new")).toEqual({
       kind: "settings",
       screen: { name: "ScheduledTaskNew" },

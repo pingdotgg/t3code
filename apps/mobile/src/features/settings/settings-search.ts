@@ -118,6 +118,12 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`gateway`,
     msg({ context: "settings search keyword" })`connector`,
   ],
+  SettingsModelRouter: [
+    msg({ context: "settings search keyword" })`model tiers`,
+    msg({ context: "settings search keyword" })`subagents`,
+    msg({ context: "settings search keyword" })`delegate`,
+    msg({ context: "settings search keyword" })`route tasks`,
+  ],
   SettingsScheduledTasks: [
     msg({ context: "settings search keyword" })`automations`,
     msg({ context: "settings search keyword" })`schedule`,

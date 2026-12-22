@@ -25,7 +25,7 @@ type ProviderSettings = Pick<
  * A provider whose first check has not finished. Placeholders report it as not installed, or, for
  * one bundled with the server, without a version.
  */
-const isAwaitingFirstCheck = ({ installed, status, version }: ServerProvider) =>
+export const isAwaitingFirstCheck = ({ installed, status, version }: ServerProvider) =>
   status === "disabled" || (status === "warning" && (!installed || version === null));
 
 /**

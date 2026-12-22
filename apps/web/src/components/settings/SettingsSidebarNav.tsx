@@ -14,6 +14,7 @@ import {
   FlaskConicalIcon,
   BotIcon,
   PlugIcon,
+  RouteIcon,
   createLucideIcon,
   CalendarClockIcon,
   FileDiffIcon,
@@ -70,6 +71,7 @@ import {
 import {
   useAvailableSettingsSearchItems,
   useHasMcpGatewayEnvironment,
+  useHasModelRouterEnvironment,
   useHasSecretProvidersEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -112,6 +114,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/snap-shot": SnapShotIcon,
   "/settings/providers": BotIcon,
   "/settings/tools": PlugIcon,
+  "/settings/model-router": RouteIcon,
   "/settings/threads": MessagesSquareIcon,
   "/settings/browser": GlobeIcon,
   "/settings/devices": SmartphoneIcon,
@@ -160,10 +163,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(
-    useHasSecretProvidersEnvironment(),
-    useHasMcpGatewayEnvironment(),
-  );
+  const navGroups = settingsNavGroups({
+    secretProviders: useHasSecretProvidersEnvironment(),
+    mcpGateway: useHasMcpGatewayEnvironment(),
+    modelRouter: useHasModelRouterEnvironment(),
+  });
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

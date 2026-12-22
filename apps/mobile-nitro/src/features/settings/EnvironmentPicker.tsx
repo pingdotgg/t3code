@@ -186,6 +186,7 @@ export function useSettingsEnvironmentMenu(): {
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
   readonly hasToolsSettings: boolean;
+  readonly hasModelRouter: boolean;
 } {
   const m = useMessages();
   const {
@@ -246,6 +247,9 @@ export function useSettingsEnvironmentMenu(): {
     // As on web, Tools shows once an environment has MCP servers or the Labs gateway on.
     hasToolsSettings: selectedTargets.some((target) =>
       hasToolsSettings(target.serverConfig.settings),
+    ),
+    hasModelRouter: selectedTargets.some(
+      (target) => target.serverConfig.environment.capabilities.modelRouter === true,
     ),
     hasAgentFeedback:
       selectedProjectKey === null &&

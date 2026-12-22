@@ -19,3 +19,20 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 - **Permissions**: A delegated subagent can never exceed its parent thread's [permission mode](./permission-modes.md).
 - **PR watching**: Subagents cannot watch pull requests—the parent thread watches PRs instead.
 - **Linked machines**: Delegating to a linked machine runs a regular thread on that host and wakes the parent when done; you can watch it live (read-only) without pairing directly ([Read a linked machine's threads](./remote-access.md#read-a-linked-machines-threads)).
+
+## Choose models with your own tiers
+
+The model router lets you name the kinds of work you hand to subagents and pick a provider, model and reasoning level for each. For example, a `quick-fixes` tier can run on a small, cheap model while `architecture` runs on your strongest one, even when that is another provider.
+
+1. Open **Settings → Agents → Model router**. Tiers belong to one environment, so choose the environment first if you have several.
+2. Add a tier with a name, a description of the work it is for, and a model. **Add suggested tiers** fills in names and descriptions to start from; choose a model for each one you want to use.
+3. Turn on **Use model tiers for subagents**. Your threads pick it up on their next message.
+
+Agents choose a tier by its description, so write it like an instruction: "Renames, formatting, lint fixes, and quick lookups." A few things to know:
+
+- **It guides agents, it doesn't force them.** An agent can still use its own subagents when no tier fits. Name a model in your prompt to override the tiers.
+- **Tiers apply to subagents, not to the thread you are typing in.** Subagents that are already running keep their model.
+- **A tier without a model is ignored**, and agents are told when a tier's provider is off or signed out.
+- **Delegating to a linked machine** uses that machine's models, not your tiers.
+
+If you already route Claude Code subagents with your own hook, it keeps running inside T3 Code and can give Claude different advice. Turn off one of the two for that Claude account.

@@ -43,6 +43,7 @@ import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { ModelRouterScreen, ModelTierScreen } from "./ModelRouterScreen.tsx";
 import {
   CloudVoiceScreen,
   VoiceAdvancedScreen,
@@ -83,6 +84,7 @@ const StandardProvidersScreen = standardSettings(ProvidersScreen);
 const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
 const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
 const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
+const StandardModelTierScreen = standardSettings(ModelTierScreen);
 const StandardHomeWidgetsScreen = standardSettings(HomeWidgetsScreen);
 const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
 const StandardProjectsScreen = standardSettings(ProjectsScreen);
@@ -231,6 +233,19 @@ export function SettingsTab() {
         component={ToolsScreen}
         getId={() => "Tools"}
         options={{ title: m(TOOLS_TITLE) }}
+      />
+      <SettingsStack.Screen
+        name="ModelRouter"
+        component={ModelRouterScreen}
+        getId={() => "ModelRouter"}
+        options={{ title: m(msg("Model router")) }}
+      />
+      <SettingsStack.Screen
+        name="ModelTier"
+        component={StandardModelTierScreen}
+        options={({ route }) => ({
+          title: route.params.name === null ? m(msg("Add a tier")) : m(msg("Edit tier")),
+        })}
       />
       <SettingsStack.Screen
         name="HomeWidgets"
