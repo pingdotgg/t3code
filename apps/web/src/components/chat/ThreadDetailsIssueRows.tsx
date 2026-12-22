@@ -173,8 +173,9 @@ function LinkedIssueRow({
         side="left"
         align="start"
         variant="glass"
-        // Without room on the left, the card falls back over other rows; the pointer must still reach them.
-        className="w-80 max-w-[calc(100vw-2rem)] not-data-[side=left]:pointer-events-none"
+        // Without room on the left, open above, clear of the row's own status line.
+        collisionAvoidance={{ fallbackAxisSide: "start" }}
+        className="w-80 max-w-[calc(100vw-2rem)]"
       >
         {glyph}
         <span
