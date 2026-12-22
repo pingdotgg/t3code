@@ -7,9 +7,9 @@ import { expect as expectElement } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { PdfPreview } from "./PdfPreview.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 /** Page 1's title is drawn in two runs with a font change, so pdf.js splits it into two spans. */
 const PLANNING_PAGES = [
@@ -145,7 +145,7 @@ it.live("pages a PDF and finds split runs, marking them, as apps/web", () =>
       expectElement.poll(() => region?.querySelectorAll(".pdf-find-match").length).toBe(0),
     );
     expect(document.activeElement).toBe(region);
-  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.provide(makeBrowserApp())),
 );
 
 it.live("Shift+Enter goes back through matching pages, as apps/web", () =>
@@ -179,5 +179,5 @@ it.live("Shift+Enter goes back through matching pages, as apps/web", () =>
     yield* Effect.promise(() => expectElement.poll(status).toBe("1/3"));
     yield* Effect.promise(() => userEvent.keyboard("{Enter}"));
     yield* Effect.promise(() => expectElement.poll(status).toBe("2/3"));
-  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.provide(makeBrowserApp())),
 );

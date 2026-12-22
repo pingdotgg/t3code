@@ -8,10 +8,10 @@ import { expect as expectElement } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { AttachmentPreview } from "./AttachmentPreview.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 const file = new Blob(
   ["# Notes\n\nThe **quarter**master signs.\n\nA second quartermaster waits.\n"],
@@ -106,5 +106,5 @@ it.live(
           .element(page.getByRole("button", { name: "Show markdown source" }))
           .toHaveFocus(),
       );
-    }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+    }).pipe(Effect.provide(makeBrowserApp())),
 );

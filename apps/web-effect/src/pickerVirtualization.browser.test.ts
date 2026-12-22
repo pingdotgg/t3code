@@ -1,4 +1,3 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { BrowserHost } from "effect/ui/html";
 import { expect, it } from "@effect/vitest";
@@ -7,48 +6,26 @@ import * as Layer from "effect/Layer";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
-import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { LOCAL_ENVIRONMENT_ID } from "../testkit/fixtures/ViewModels.ts";
+import { project as projectRow, thread as threadRow } from "../testkit/FakeServer.ts";
+import { makeBrowserApp } from "../testkit/PlayApp.ts";
 
 const COUNT = 300;
 const pad = (index: number) => String(index).padStart(3, "0");
 
 // Hundreds of projects, as a long-lived install collects them.
-const shell: ShellState = {
-  projects: Array.from({ length: COUNT }, (_, index) => ({
-    id: ProjectId.make(`p${index}`),
-    environmentId: LOCAL_ENVIRONMENT_ID,
-    title: `project-${pad(index)}`,
-    workspaceRoot: `/workspace/project-${pad(index)}`,
-    defaultProvider: ProviderInstanceId.make("devReplay"),
-    defaultModel: "showcase",
-  })),
-  threads: [
-    {
-      id: ThreadId.make("thread"),
-      environmentId: LOCAL_ENVIRONMENT_ID,
-      projectId: ProjectId.make("p0"),
-      title: "A thread",
-      status: "idle",
-      provider: ProviderInstanceId.make("devReplay"),
-      model: "showcase",
-      interactionMode: "default",
-      runtimeMode: "full-access",
-      branch: "main",
-      updatedAt: "2026-11-25T21:00:00.000Z",
-      latestMessagePreview: null,
-      hasPendingApproval: false,
-      lastError: null,
-    },
-  ],
+const shell = {
+  projects: Array.from({ length: COUNT }, (_, index) =>
+    projectRow({
+      id: `p${index}`,
+      title: `project-${pad(index)}`,
+      workspaceRoot: `/workspace/project-${pad(index)}`,
+    }),
+  ),
+  threads: [threadRow({ id: "thread", projectId: "p0", title: "A thread", branch: "main" })],
 };
 
-const layer = Layer.merge(
-  LayersFixtures.makeBrowser({ url: "/", server: { shell } }),
-  appHostLayer,
-);
+const layer = Layer.merge(makeBrowserApp({ url: "/", primary: { shell } }), appHostLayer);
 
 const mountApp = (go: (router: Router.Router) => Effect.Effect<void>) =>
   Effect.gen(function* () {

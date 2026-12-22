@@ -210,6 +210,9 @@ const servers = (options: PlayAppOptions) =>
     const fetch: typeof globalThis.fetch = (input, init) => {
       const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       const url = new URL(raw, primary.host.httpBaseUrl);
+      // The page's own blobs and data never leave it.
+      if (url.protocol === "blob:" || url.protocol === "data:")
+        return globalThis.fetch(input, init);
       if (url.origin === relay.origin) return relay.handleFetch(url, init ?? {});
       const host = byOrigin.get(url.origin);
       if (host === undefined) return Promise.reject(new TypeError(`No fake server for ${raw}`));
@@ -324,11 +327,7 @@ const layerWindowReferences = Layer.mergeAll(
 // `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
 const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 
-/**
- * The app's real services over client-runtime's fake servers, with a memory Router and the
- * test host beneath, so a Play exercises the same code the app runs down to the wire.
- */
-export const makePlayApp = (options: PlayAppOptions = {}) =>
+const appOver = (options: PlayAppOptions) =>
   Layer.unwrap(servers(options)).pipe(
     Layer.merge(
       Router.memory({
@@ -342,6 +341,20 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
         initialValues: [[desktopWindowAtom, options.desktop !== undefined]],
       }),
     ),
+  );
+
+const desktopOf = (options: PlayAppOptions) =>
+  Layer.succeed(
+    DesktopBridgeRef,
+    options.desktop === undefined ? undefined : fakeDesktopBridge(options.desktop),
+  );
+
+/**
+ * The app's real services over client-runtime's fake servers, with a memory Router and the
+ * test host beneath, so a Play exercises the same code the app runs down to the wire.
+ */
+export const makePlayApp = (options: PlayAppOptions = {}) =>
+  appOver(options).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         testHost,
@@ -354,10 +367,16 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
         ),
         layerStartTime,
         layerWindowReferences,
-        Layer.succeed(
-          DesktopBridgeRef,
-          options.desktop === undefined ? undefined : fakeDesktopBridge(options.desktop),
-        ),
+        desktopOf(options),
       ),
     ),
+  );
+
+/**
+ * `makePlayApp` for a browser test, which mounts with `BrowserHost` into the real page: the same
+ * services and fake servers over the page's own window and clock, with no test host.
+ */
+export const makeBrowserApp = (options: Omit<PlayAppOptions, "storage"> = {}) =>
+  appOver(options).pipe(
+    Layer.provideMerge(Layer.mergeAll(layerWindowReferences, desktopOf(options))),
   );

@@ -1,4 +1,4 @@
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { BrowserHost } from "effect/ui/html";
 import { expect, it } from "@effect/vitest";
@@ -7,10 +7,9 @@ import * as Layer from "effect/Layer";
 import { type Locator, page, userEvent } from "vite-plus/test/browser";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
-import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { LOCAL_ENVIRONMENT_ID } from "../testkit/fixtures/ViewModels.ts";
+import { project as projectRow, thread as threadRow } from "../testkit/FakeServer.ts";
+import { makeBrowserApp } from "../testkit/PlayApp.ts";
 
 // One repository, cloned on this machine and on the build box, so either can run its threads.
 const repository = {
@@ -23,56 +22,36 @@ const repository = {
   displayName: "t3code",
 };
 
-const shellOn = (environmentId: EnvironmentId, project: string, title: string): ShellState => ({
+const shellOn = (project: string, title: string) => ({
   projects: [
-    {
-      id: ProjectId.make(project),
-      environmentId,
+    projectRow({
+      id: project,
       title,
       repositoryIdentity: repository,
       workspaceRoot: `/workspace/${title}`,
-      defaultProvider: ProviderInstanceId.make("devReplay"),
-      defaultModel: "showcase",
-    },
+    }),
   ],
   threads: [
-    {
-      id: ThreadId.make(`${project}-thread`),
-      environmentId,
-      projectId: ProjectId.make(project),
+    threadRow({
+      id: `${project}-thread`,
+      projectId: project,
       title: `${title} thread`,
-      status: "idle",
-      provider: ProviderInstanceId.make("devReplay"),
-      model: "showcase",
-      interactionMode: "default",
-      runtimeMode: "full-access",
       branch: "main",
-      updatedAt: "2026-11-25T21:00:00.000Z",
-      latestMessagePreview: null,
-      hasPendingApproval: false,
-      lastError: null,
-    },
+      modelSelection: { instanceId: "devReplay", model: "showcase" },
+      providerInstanceId: "devReplay",
+    }),
   ],
 });
 
 const remote = EnvironmentId.make("remote-env");
 
 const twoMachines = Layer.merge(
-  LayersFixtures.makeBrowser({
+  makeBrowserApp({
     url: "/",
-    environments: [
-      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-      {
-        environmentId: remote,
-        label: "Build box",
-        primary: false,
-        phase: "connected",
-        error: null,
-        address: "https://build-box.example",
-      },
+    primary: { shell: shellOn("proj-local", "t3code") },
+    saved: [
+      { environmentId: remote, label: "Build box", shell: shellOn("proj-box", "t3code-box") },
     ],
-    seeds: { "remote-env": { shell: shellOn(remote, "proj-box", "t3code-box") } },
-    server: { shell: shellOn(LOCAL_ENVIRONMENT_ID, "proj-local", "t3code") },
   }),
   appHostLayer,
 );

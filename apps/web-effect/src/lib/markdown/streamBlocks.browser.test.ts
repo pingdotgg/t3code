@@ -7,7 +7,6 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it as vitestIt } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown, renderWordsHtml, shiftSpeechOffsets } from "../wordsMarkdown.ts";
@@ -15,6 +14,7 @@ import {
   splitMarkdownBlocks,
   splitMarkdownStreamBlocks,
 } from "@t3tools/shared/markdownStreamBlocks";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 // Whitespace between top-level blocks collapses in the rendered message.
 const html = (source: string, offset = 0) => {
@@ -169,5 +169,5 @@ it.live("a streamed reply keeps its finished blocks drawn, so a selection in the
         expect(document.getSelection()?.toString()).toBe("Preserve");
       }
     }),
-  ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  ).pipe(Effect.provide(makeBrowserApp())),
 );

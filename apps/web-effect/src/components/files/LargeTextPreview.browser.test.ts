@@ -7,10 +7,10 @@ import * as Schema from "effect/Schema";
 import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { LargeTextPreview } from "./LargeTextPreview.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 
 const LINES = 30_000;
 const text = Array.from(
@@ -114,7 +114,7 @@ it.live("draws only the lines in view of a large file, and all of it once downlo
     expect(container.querySelector('[aria-label="File contents"]')).toBe(scroller);
     expect(container.querySelector("diffs-container")).toBe(file);
     expect(scroller?.scrollTop).toBe(top);
-  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.provide(makeBrowserApp())),
 );
 
 const csv = "name,count\n" + Array.from({ length: 500 }, (_, i) => `item,${i}`).join("\n");
@@ -201,7 +201,7 @@ it.live("copies offscreen CSV rows with Select All on a non-Latin layout, as app
     const { clipboardData, event } = copyEvent();
     expect(table.dispatchEvent(event)).toBe(false);
     expect(clipboardData.getData("text/plain")).toBe(csv);
-  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.provide(makeBrowserApp())),
 );
 
 it.live("Select All then Copy reads every row of a downloaded CSV through the worker", () =>
@@ -240,5 +240,5 @@ it.live("Select All then Copy reads every row of a downloaded CSV through the wo
     const second = copyEvent();
     expect(table.dispatchEvent(second.event)).toBe(false);
     expect(second.clipboardData.getData("text/plain")).toBe(csv);
-  }).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.provide(makeBrowserApp())),
 );

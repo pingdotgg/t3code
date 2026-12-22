@@ -7,7 +7,6 @@ import { expect as expectElement } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 import { messagesFor } from "../../i18n/messages.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { NoticeCard } from "./ComposerBanner.ts";
 
 const NoticeProps = Schema.Struct({
@@ -65,7 +64,7 @@ it.live("a clipped notice title offers its details, as apps/web", () =>
     yield* Effect.promise(() =>
       expectElement.element(details("Show full title: Offline")).not.toBeInTheDocument(),
     );
-  }).pipe(Effect.scoped, Effect.provide(LayersFixtures.makeBrowser())),
+  }).pipe(Effect.scoped, Effect.provide(Layer.empty)),
 );
 
 it.live(
@@ -81,5 +80,5 @@ it.live(
       yield* Effect.promise(() =>
         expectElement.element(details("Show details: Offline")).not.toBeInTheDocument(),
       );
-    }).pipe(Effect.scoped, Effect.provide(LayersFixtures.makeBrowser())),
+    }).pipe(Effect.scoped, Effect.provide(Layer.empty)),
 );
