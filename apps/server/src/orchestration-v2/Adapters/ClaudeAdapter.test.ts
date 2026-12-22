@@ -43,6 +43,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -371,6 +372,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       readonly modelSelection?: ModelSelection;
       readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
       readonly creationSource?: ProviderAdapter.ProviderAdapterTurnMessage["creationSource"];
+      readonly scheduledTaskId?: ScheduledTaskId;
       readonly requeuedIfUnread?: boolean;
     } = {},
   ) =>
@@ -386,6 +388,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
       message: {
         createdBy: "user",
         creationSource: opts.creationSource ?? "web",
+        ...(opts.scheduledTaskId === undefined ? {} : { scheduledTaskId: opts.scheduledTaskId }),
         messageId:
           opts.messageId ??
           MessageId.make(`steer-${turn.attemptId}-${fake.controller.offers().length}`),
@@ -4179,12 +4182,17 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
     },
     {
       readBy: "none",
+      scheduledTaskId: ScheduledTaskId.make("scheduled-task:web"),
+      title: "keeps the grace period for a scheduled steer created on the web",
+    },
+    {
+      readBy: "none",
       requeuedIfUnread: true,
       title: "asks nobody to resend an unread steer the orchestrator requeues",
     },
     {
       readBy: "started",
-      title: "leaves a command alone once Claude has read the steer",
+      title: "stops retrying a background move once Claude has read the steer",
     },
     {
       readBy: "assistant",
@@ -4205,6 +4213,12 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         },
       });
       const turn = yield* h.startTurn("Run the slow curl in the foreground.");
+      const messageId = "msg-curl";
+      if (readBy === "assistant") {
+        yield* h.claude.emitAndWait(
+          F.streamDelta({ type: "message_start", message: { id: messageId } }),
+        );
+      }
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
           {
@@ -4212,24 +4226,32 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
             name: "Bash",
             input: { command: "curl http://127.0.0.1:9/hang" },
           },
-          { userMessageUuids: [h.claude.promptUuid(0)] },
+          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
-      yield* TestClock.adjust("2 seconds");
       yield* h.steerTurn(turn, "Codeword: PELICAN. Remember it, I will ask for it later.", {
         ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
-        ...(requeued ? { requeuedIfUnread: true } : {}),
+        ...("scheduledTaskId" in row ? { scheduledTaskId: row.scheduledTaskId } : {}),
+        ...(requeued ? { requeuedIfUnread: true, creationSource: "server" as const } : {}),
       });
       const steerUuid = h.claude.promptUuid(1);
       assert.equal(h.claude.offers()[1]?.priority, "next");
-      yield* TestClock.adjust(999);
-      assert.deepEqual(moves, []);
+      if ("creationSource" in row || "scheduledTaskId" in row) {
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(moves, []);
+        yield* h.steerTurn(turn, "Please answer now.", { creationSource: "mobile" });
+      }
+      if (readBy === "assistant") {
+        yield* TestClock.adjust(0);
+        assert.deepEqual(moves, []);
+        yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
+      }
+      yield* TestClock.adjust(requeued ? "3 seconds" : 0);
+      assert.deepEqual(moves, [toolUseId]);
       if (readBy === "started") {
         yield* h.claude.emitAndWait(F.commandLifecycle(steerUuid, "started"));
       }
-      // The first move can race task registration three seconds after the tool call.
-      yield* TestClock.adjust(1);
-      assert.deepEqual(moves, readBy === "started" ? [] : [toolUseId]);
+      // The first move can race task registration.
       yield* h.claude.emitAndWait(
         F.taskStarted({
           taskId: "task-unread-steer-bash",
@@ -4246,7 +4268,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }
       if (readBy === "started") {
         yield* TestClock.adjust("2 seconds");
-        assert.deepEqual(moves, []);
+        assert.deepEqual(moves, [toolUseId]);
       }
       const eventsBefore = h.harness.events().length;
       yield* h.runtime.interruptTurn({
@@ -4289,20 +4311,30 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
       });
       const turn = yield* h.startTurn("Write result.txt, then read it.");
+      const messageId = "msg-write-read";
+      yield* h.claude.emitAndWait(
+        F.streamDelta({ type: "message_start", message: { id: messageId } }),
+      );
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
-          [
-            {
-              id: "toolu-batch-write",
-              name: "Bash",
-              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
-            },
-            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
-          ],
-          { userMessageUuids: [h.claude.promptUuid(0)] },
+          {
+            id: "toolu-batch-write",
+            name: "Bash",
+            input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+          },
+          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
       yield* h.steerTurn(turn, "hi");
+      yield* TestClock.adjust(0);
+      assert.deepEqual(moves, []);
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+          { messageId },
+        ),
+      );
+      yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       yield* TestClock.adjust("10 seconds");
       assert.deepEqual(moves, []);
     }).pipe(Effect.provide(layerAdapterTest)),
