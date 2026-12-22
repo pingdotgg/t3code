@@ -276,6 +276,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedDeleteThreads: { threads: Schema.Array(ScopedThreadRef) },
   RequestedForkThread: { thread: ScopedThreadRef },
   RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  /** The palette's unpin, which asks first when the confirm-unpin setting is on. */
+  RequestedConfirmUnpinThread: { thread: ScopedThreadRef, title: Schema.String },
   /** apps/web openThreadWorkspaceDialog: a folder pick opens the palette, the rest the dialog. */
   RequestedThreadWorkspace: {
     thread: ScopedThreadRef,

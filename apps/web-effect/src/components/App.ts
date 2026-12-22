@@ -61,6 +61,7 @@ import {
   CheckAuth,
   CreateThread,
   OpenAskDraft,
+  ConfirmUnpinThread,
   DeleteThread,
   ForkThread,
   LaunchCheckoutThread,
@@ -1193,6 +1194,15 @@ export const AppNoDeps = Html.component({
       RequestedForkThread: ($, { thread }) => $.run(ForkThread.make({ thread })),
       RequestedTogglePinThread: ($, { thread, pinned }) =>
         $.run(RunThreadAction.make({ thread, action: pinned ? "pin" : "unpin" })),
+      RequestedConfirmUnpinThread: ($, { thread, title }) => {
+        const confirm = Option.match(AsyncResult.value($.queries.clientSettings), {
+          onNone: () => false,
+          onSome: (settings) => settings.confirmThreadUnpin,
+        });
+        return confirm
+          ? $.run(ConfirmUnpinThread.make({ thread, title, locale: $.model.locale }))
+          : $.run(RunThreadAction.make({ thread, action: "unpin" }));
+      },
       RequestedThreadWorkspace: ($, { thread, mode, projectId }) =>
         mode === "directory" || mode === "project-directory"
           ? $.evolve({
@@ -2471,7 +2481,12 @@ export const AppNoDeps = Html.component({
       PairFromWebLink.layer,
       OpenWebLinkInBrowser.layer,
     ]),
-    Component.provide([RunThreadAction.layer, DeleteThread.layer, RevealDesktopWindow.layer]),
+    Component.provide([
+      RunThreadAction.layer,
+      DeleteThread.layer,
+      ConfirmUnpinThread.layer,
+      RevealDesktopWindow.layer,
+    ]),
     Component.provide([ForkThread.layer, MoveThreadToMachine.layer]),
     Component.provide([UpdateTheme.layer, SetBoringSidebar.layer]),
     Component.provide(LaunchCheckoutThread.layer),

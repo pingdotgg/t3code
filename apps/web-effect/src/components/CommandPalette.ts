@@ -582,6 +582,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedSettleThread: { thread: ScopedThreadRef },
   RequestedUnsettleThread: { thread: ScopedThreadRef },
   RequestedTogglePinThread: { thread: ScopedThreadRef, pinned: Schema.Boolean },
+  /** Asks first when the confirm-unpin setting is on, as apps/web's palette. */
+  RequestedUnpinThread: { thread: ScopedThreadRef, title: Schema.String },
   RequestedArchiveThread: { thread: ScopedThreadRef },
   RequestedDeleteThread: { thread: ScopedThreadRef },
   RequestedMarkThreadUnread: { thread: ScopedThreadRef },
@@ -1798,9 +1800,10 @@ function resolveThreadAction(
           )
         : { kind: "none" };
     case "pin":
+      return events(CommandPaletteEvents.RequestedTogglePinThread({ thread: ref, pinned: true }));
     case "unpin":
       return events(
-        CommandPaletteEvents.RequestedTogglePinThread({ thread: ref, pinned: action === "pin" }),
+        CommandPaletteEvents.RequestedUnpinThread({ thread: ref, title: thread?.title ?? "" }),
       );
     case "settle":
       return events(CommandPaletteEvents.RequestedSettleThread({ thread: ref }));
