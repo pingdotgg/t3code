@@ -6,7 +6,6 @@ import {
   initialDraft,
   keepsSavedValue,
   newVariableDraft,
-  plainTypedText,
   saveServerDraft,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
@@ -15,6 +14,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

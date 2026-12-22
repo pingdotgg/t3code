@@ -5,7 +5,6 @@ import {
   initialDraft,
   keepsSavedValue,
   newVariableDraft,
-  plainTypedText,
   saveServerDraft,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
@@ -14,6 +13,7 @@ import {
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
+import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { T3UIKit } from "app-t3uikit";

@@ -100,6 +100,10 @@
       "types": "./src/mcpServerForm.ts",
       "default": "./src/mcpServerForm.ts"
     },
+    "./typed-text": {
+      "types": "./src/typedText.ts",
+      "default": "./src/typedText.ts"
+    },
     "./tools-settings": {
       "types": "./src/toolsSettings.ts",
       "default": "./src/toolsSettings.ts"
