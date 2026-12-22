@@ -789,7 +789,9 @@ export const makeOpenCode2CatalogWatch = Effect.fn(
           Effect.tap(() => settleMachine),
           Effect.flatMap((events) =>
             events.pipe(
-              Stream.filter((event) => event.type === "model.updated"),
+              Stream.filter(
+                (event) => event.type === "model.updated" || event.type === "agent.updated",
+              ),
               Stream.merge(Stream.fromQueue(reads), { haltStrategy: "left" }),
               // OpenCode announces one change as a burst of events.
               Stream.debounce("250 millis"),
@@ -938,8 +940,7 @@ function openCode2ModelCapabilities(
   const primaryAgents = agents.filter(
     (agent) => !agent.hidden && (agent.mode === "primary" || agent.mode === "all"),
   );
-  const defaultAgent =
-    primaryAgents.find((agent) => agent.id === "build")?.id ?? primaryAgents[0]?.id;
+  const defaultAgent = primaryAgents.find((agent) => agent.id === "build")?.id;
   const agentDescriptor =
     primaryAgents.length > 0
       ? {

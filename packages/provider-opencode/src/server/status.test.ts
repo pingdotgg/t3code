@@ -935,4 +935,25 @@ it("exposes primary and all agents, but not subagent-only agents, as a model opt
       : undefined,
     ["build", "plan", "security-researcher"],
   );
+  NodeAssert.equal(
+    agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
+    "build",
+  );
+});
+
+it("does not default to a non-build agent when build is absent", () => {
+  const catalog: ReadonlyArray<OpenCode2Model> = [
+    { providerID: "openai", id: "gpt-5.5", name: "GPT 5.5", variants: [] },
+  ];
+  const models = openCode2ProviderModels({ customModels: [] }, catalog, [
+    { id: "plan", name: "Plan", mode: "primary", hidden: false },
+    { id: "security-researcher", name: "Security Researcher", mode: "all", hidden: false },
+  ]);
+  const agentDescriptor = models[0]?.capabilities?.optionDescriptors?.find(
+    (descriptor) => descriptor.id === "agent",
+  );
+  NodeAssert.equal(
+    agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
+    undefined,
+  );
 });
