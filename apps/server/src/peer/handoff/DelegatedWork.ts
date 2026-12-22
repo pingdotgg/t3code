@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -33,6 +34,8 @@ import * as PeerLinks from "../PeerLinks.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 
+const REMOTE_REFRESH_TIMEOUT = Duration.seconds(30);
+
 export const delegatedBranch = (workId: string) =>
   GitRefName.make(`${HandoffGit.DELEGATED_BRANCH_PREFIX}${workId}`);
 
@@ -45,6 +48,15 @@ export interface OfferedWork {
   readonly tip: string;
   readonly snapshot: string;
 }
+
+/**
+ * `task` with every path to the checkout `from` leading to `to`. A sibling folder whose name only
+ * starts like the checkout's keeps its path.
+ */
+export const withCheckoutPath = (task: string, from: string, to: string) =>
+  task
+    .split(from)
+    .reduce((text, rest) => `${text}${/^(?:[\w-]|\.\w)/.test(rest) ? from : to}${rest}`);
 
 const refused = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -80,6 +92,12 @@ export class DelegatedWork extends Context.Service<
       { readonly branch: string | null; readonly uncommitted: boolean },
       OrchestratorMcpFailure
     >;
+    /**
+     * Whether a checkout of `cwd`'s commit elsewhere, next to the branches of its remotes, holds
+     * all that `task` can mean here: nothing uncommitted, and no commit, branch or ignored file it
+     * names stays behind.
+     */
+    readonly copySuffices: (cwd: string, task: string) => Effect.Effect<boolean>;
     /**
      * Checks out here the commit a linked environment sent for its subagent, or returns the
      * checkout an earlier request for the same work made.
@@ -184,6 +202,55 @@ const make = Effect.gen(function* () {
       snapshot: packed.snapshot,
     };
   }, Effect.scoped);
+
+  const copySuffices: DelegatedWork["Service"]["copySuffices"] = Effect.fn(
+    "DelegatedWork.copySuffices",
+  )(
+    function* (cwd, task) {
+      const run = (args: ReadonlyArray<string>, stdin?: string) =>
+        driver.execute({
+          operation: "DelegatedWork.copySuffices",
+          cwd,
+          args,
+          allowNonZeroExit: stdin !== undefined,
+          ...(stdin === undefined ? {} : { stdin }),
+        });
+      if ((yield* run(["status", "--porcelain"])).stdout !== "") return false;
+      // A project in a folder of its repository would be elsewhere in the copy.
+      if ((yield* run(["rev-parse", "--show-prefix"])).stdout.trim() !== "") return false;
+      const named = task
+        .split(`${cwd}/`)
+        .slice(1)
+        .flatMap((rest) => /^[^\s"'`()[\]<>,;:]+/.exec(rest)?.[0].replace(/\.+$/, "") || []);
+      if (named.length > 0) {
+        const ignored = yield* run(["check-ignore", "--stdin", "-z"], named.join("\0"));
+        // Exits 1 when it ignores none of them.
+        if (Number(ignored.exitCode) !== 1) return false;
+      }
+      const words = new Set(task.split(/[^\w./-]+|\.{2,}/).map((word) => word.replace(/\.$/, "")));
+      const branches = (yield* driver.listLocalBranchNames(cwd)).filter((name) => words.has(name));
+      const revisions = [
+        ...branches.map((name) => `refs/heads/${name}`),
+        ...new Set(task.match(/\b[0-9a-f]{7,40}\b/g)),
+      ];
+      if (revisions.length === 0) return true;
+      const left = yield* run([
+        "rev-list",
+        "--ignore-missing",
+        "--max-count=1",
+        ...revisions,
+        "--not",
+        "HEAD",
+        "--remotes",
+      ]);
+      return left.stdout === "";
+    },
+    Effect.catch((error) =>
+      Effect.logDebug("A subagent stays: its checkout could not be read", {
+        reason: error.message,
+      }).pipe(Effect.as(false)),
+    ),
+  );
 
   const receive: DelegatedWork["Service"]["receive"] = Effect.fn("DelegatedWork.receive")(
     function* (environmentId, { cwd, workId, work }) {
@@ -318,6 +385,13 @@ const make = Effect.gen(function* () {
         bundle: { ...bundle, branch: delegatedBranch(workId) },
       });
       yield* prepared.commit ?? Effect.void;
+      // The bundle brings the parent's commits only. A diff against a stale `origin/main` would
+      // show the work of others as the parent's.
+      yield* driver.resolvePrimaryRemoteName(repoRoot).pipe(
+        Effect.flatMap((remoteName) => driver.fetchRemote({ cwd: repoRoot, remoteName })),
+        Effect.timeout(REMOTE_REFRESH_TIMEOUT),
+        Effect.ignoreCause({ log: true }),
+      );
       return { worktreePath: prepared.worktreePath };
     },
     (effect, { workId }) => checkouts.withLock(workId, effect),
@@ -343,7 +417,7 @@ const make = Effect.gen(function* () {
     (effect, { workId }) => checkouts.withLock(workId, effect),
   );
 
-  return DelegatedWork.of({ send, receive, prepare, discard, offer });
+  return DelegatedWork.of({ send, copySuffices, receive, prepare, discard, offer });
 });
 
 export const layer = Layer.effect(DelegatedWork, make).pipe(

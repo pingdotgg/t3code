@@ -128,11 +128,11 @@ class PeerGatewayError extends Schema.TaggedError<PeerGatewayError>()("PeerGatew
   toolRequestSent: Schema.Boolean,
 }) {}
 
-/** A peer link problem, as the agent that asked hears it. */
+/** A peer link problem, as the agent that asked hears it. The link is resolved before a call leaves. */
 const fromLinkError = (error: PeerLinkError) =>
   error.reason === "unreachable"
     ? transportFailure.unreachable(error.message)
-    : new OrchestratorMcpFailure({
+    : new PeerCallNotSent({
         code:
           error.reason === "unknown_link"
             ? "invalid_request"
