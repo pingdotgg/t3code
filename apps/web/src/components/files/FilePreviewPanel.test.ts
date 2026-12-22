@@ -1495,6 +1495,39 @@ describe("document preview contents", () => {
     expect(book.contents).toEqual([{ index: 0, title: "Choosing (6 3)" }]);
   });
 
+  it("keeps the rows and cells of a MathML matrix apart in EPUB chapter titles", async () => {
+    // Pandoc writes $\begin{pmatrix}1 & 23\\ 4 & 5\end{pmatrix}$ this way.
+    const matrix =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd><mn>1</mn></mtd><mtd><mn>23</mn></mtd></mtr><mtr><mtd><mn>4</mn></mtd><mtd><mn>5</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">A</annotation></semantics></math>';
+    // Its $\begin{aligned}a &= b\\ c &= d\end{aligned}$ closes the gap before each equals sign.
+    const aligned =
+      '<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><mtable><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>a</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>b</mi></mtd></mtr><mtr><mtd columnalign="right" style="text-align: right; padding-right: 0"><mi>c</mi></mtd><mtd columnalign="left" style="text-align: left; padding-left: 0"><mo>=</mo><mi>d</mi></mtd></mtr></mtable></math>';
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="a.xhtml">The matrix ${matrix} when ${aligned}</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>One.</p></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([{ index: 0, title: "The matrix (1 23; 4 5) when a=b; c=d" }]);
+  });
+
   it("ignores formatting whitespace inside MathML scripts in EPUB chapter titles", async () => {
     const power = `<math xmlns="http://www.w3.org/1998/Math/MathML"><msup><mn>10</mn><mrow>
       <mo>−</mo>
