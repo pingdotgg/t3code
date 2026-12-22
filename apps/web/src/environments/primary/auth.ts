@@ -379,13 +379,16 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   stripPairingTokenFromUrl();
 }
 
+export function isExplicitPairingPage(): boolean {
+  return (
+    window.location.pathname.replace(/\/+$/, "") === "/pair" &&
+    (explicitPairingRequested || peekPairingTokenFromUrl() !== null)
+  );
+}
+
 export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGateState> {
   // Preserve explicit grant replacement across the auth-gate reload triggered by token removal.
-  if (window.location.pathname.replace(/\/+$/, "") !== "/pair") {
-    explicitPairingRequested = false;
-  } else if (peekPairingTokenFromUrl()) {
-    explicitPairingRequested = true;
-  }
+  explicitPairingRequested = isExplicitPairingPage();
   if (explicitPairingRequested) {
     const currentSession = await fetchSessionState();
     return { status: "requires-auth", auth: currentSession.auth };
