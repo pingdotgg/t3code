@@ -12918,7 +12918,15 @@
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Envolvimento",
-  "5bcb1854d06fdb27": [["hidden"], " ocultos"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ocultos"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Qualquer",
   "2b234896c0ffea22": [
     [
@@ -13935,7 +13943,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ arquivos"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ arquivos"],
+        "other": [["count"], "+ arquivos"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["vistos no ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcações ficam aqui, não no host",
