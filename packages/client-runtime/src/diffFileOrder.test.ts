@@ -195,13 +195,16 @@ describe("orderDiffFilesForReview", () => {
   });
 
   it("follows a relative require.resolve call only where it is code", () => {
-    for (const line of [
+    for (const lines of [
       'const p = require.resolve("./z.js");',
       "new Worker(require.resolve('./z'))",
       "const s = `${[1].map((n) => `${n}`)}`; require.resolve('./z');",
       "const ticks = /[`/]/g; require.resolve('./z');",
-    ]) {
-      expect(order([file("src/a.js", [line]), file("src/z.js")]), line).toEqual([
+      "require.resolve('./z' /* worker */, { paths: [root] });",
+      // The hunk begins inside a comment that ends above the call.
+      [" * Starts the worker.", " */", "const p = require.resolve('./z');"],
+    ].map((row) => [row].flat())) {
+      expect(order([file("src/a.js", lines), file("src/z.js")]), lines.join("\n")).toEqual([
         "src/z.js",
         "src/a.js",
       ]);
@@ -212,6 +215,7 @@ describe("orderDiffFilesForReview", () => {
       ["/*", "require.resolve('./a')", "*/"],
       ["const s = \"require.resolve('./a')\";"],
       ["run(); // require.resolve('./a')"],
+      ["module.exports = require.resolve('./a' + '.json');"],
       ["const ticks = /`/g;", "const example = `", "require.resolve('./a')", "`;"],
       [
         "const open = /`/;",

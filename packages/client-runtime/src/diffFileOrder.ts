@@ -74,6 +74,9 @@ const COMMENT_LINE = new RegExp(
 );
 const REQUIRE_RESOLVE = /^require\s*\./;
 const JSDOC_LINE = /^\s*\*\s/;
+// What follows a call's only argument or the first of two. Anything else, such as `+`, means the
+// quoted text is part of a computed path.
+const ARGUMENT_END = new RegExp(String.raw`${COMMENT_GAP}[),]`, "y");
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
@@ -109,8 +112,8 @@ type LexicalMode =
 
 // The targets of the calls (in reading order) that one hunk shows to be code. A hunk may begin
 // inside a comment or template literal opened above it, and no token rule is exact without a
-// parser. Either leaves a `*/` with no opening or the hunk ending outside code; then none of its
-// calls is trusted.
+// parser. The calls before a `*/` with no opening are not trusted, and none is when the hunk ends
+// outside code.
 function targetsCalledInCode(
   lines: ReadonlyArray<string>,
   start: number,
@@ -161,7 +164,10 @@ function targetsCalledInCode(
         mode = "blockComment";
         column++;
       } else if (char === "*" && after === "/") {
-        return [];
+        // The hunk began inside this comment, so what was read as code before here was not.
+        targets.length = 0;
+        expressions.length = 0;
+        column++;
       } else if (char === "/" && (previous === "" || BEFORE_REGEX.test(previous))) {
         mode = "regex";
       } else if (char === '"' || char === "'") {
@@ -197,14 +203,19 @@ function importedPaths(
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
     if (COMMENT_LINE.test(line)) return;
+    let isJsdocLine: boolean | undefined;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
       const isResolve = REQUIRE_RESOLVE.test(match[0]);
-      // A package name is not followed, and neither is a line of a block comment whose opening
-      // may lie before the hunk.
-      if (isResolve && (!isRelative || JSDOC_LINE.test(line))) continue;
+      if (isResolve) {
+        // A package name is not followed, and neither is a computed path or a line of a block
+        // comment whose opening may lie before the hunk.
+        ARGUMENT_END.lastIndex = match.index + match[0].length;
+        if (!isRelative || !ARGUMENT_END.test(line)) continue;
+        if ((isJsdocLine ??= JSDOC_LINE.test(line))) continue;
+      }
       const isRelativeRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
       const specifier = isRelative && !isRelativeRequire ? request.replace(/#.*$/, "") : request;
