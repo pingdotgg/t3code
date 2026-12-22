@@ -273,16 +273,17 @@ type PendingCall = CallStarts & {
   readonly fiber: Fiber.Fiber<Exit.Exit<unknown, unknown>>;
 };
 
+interface RequestGate {
+  readonly requests: Queue.Queue<number>;
+  readonly gate: Deferred.Deferred<void>;
+}
+
 const httpAuthStore = createStoryStore(() => ({
   stalePrepared: new Map<EnvironmentId, PreparedConnection>(),
   capturedPrepared: new Map<EnvironmentId, PreparedConnection>(),
-  endpointGates: new Map<
-    string,
-    { readonly requests: Queue.Queue<number>; readonly gate: Deferred.Deferred<void> }
-  >(),
+  endpointGates: new Map<string, RequestGate>(),
   pendingCalls: new Map<string, PendingCall>(),
   descriptorBaselines: new Map<EnvironmentId, number>(),
-  stallGates: new Map<string, Deferred.Deferred<void>>(),
   registryLock: undefined as { readonly release: Effect.Effect<void> } | undefined,
   lastCall: undefined as RecordedCall | undefined,
 }));
@@ -312,19 +313,19 @@ const updateStallGate = Effect.fn("HttpAuthStory.updateStallGate")(function* (
   ctx: HttpAuthContext,
   key: string,
   stall: boolean,
-  apply: (gate: Deferred.Deferred<void> | undefined) => void,
+  apply: (gate: RequestGate | undefined) => void,
 ) {
   if (stall) {
-    const gate = yield* Deferred.make<void>();
-    ctx.stallGates.set(key, gate);
+    const gate = { requests: yield* Queue.unbounded<number>(), gate: yield* Deferred.make<void>() };
+    ctx.endpointGates.set(key, gate);
     apply(gate);
     return;
   }
   apply(undefined);
-  const existing = ctx.stallGates.get(key);
+  const existing = ctx.endpointGates.get(key);
   if (existing !== undefined) {
-    ctx.stallGates.delete(key);
-    yield* Deferred.succeed(existing, undefined);
+    ctx.endpointGates.delete(key);
+    yield* Deferred.succeed(existing.gate, undefined);
   }
 });
 
@@ -395,6 +396,7 @@ const assertDpopProofs = (
     requests.map((req) => ({
       method,
       url: req.url,
+      proof: req.headers.dpop,
       accessToken: firstToken ?? extractDpopToken(req.headers.authorization),
     })),
   );
@@ -660,15 +662,13 @@ export const HttpAuth = {
     step(`host ${host.environmentId} sets /oauth/token behavior`, (state, ctx) =>
       updateStallGate(
         ctx,
-        `token:${host.environmentId}`,
+        `${host.environmentId}:token`,
         behavior !== null && "stall" in behavior,
         (gate) =>
           state
             .host(host)
             .setTokenExchangeBehavior(
-              gate !== undefined
-                ? { gate }
-                : (behavior as Exclude<TokenExchangeArg, { stall: true }>),
+              gate ?? (behavior as Exclude<TokenExchangeArg, { stall: true }>),
             ),
       ),
     ),
@@ -687,7 +687,7 @@ export const HttpAuth = {
         (gate) => {
           record.connectFault =
             gate !== undefined
-              ? { kind: "gate", gate }
+              ? { kind: "gate", gate: gate.gate }
               : (fault as Exclude<RelayConnectFaultArg, { readonly kind: "stall" }>);
         },
       );
@@ -735,7 +735,7 @@ export const HttpAuth = {
 
   awaitRequest: (
     host: HostRef,
-    kind: LoaderKind,
+    kind: LoaderKind | "token",
     options?: {
       readonly racePending?: { readonly name: string; readonly expect: "sent" | "settled" };
     },

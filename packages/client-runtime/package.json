@@ -48,6 +48,10 @@
       "types": "./src/zip/zipErrorMessages.ts",
       "default": "./src/zip/zipErrorMessages.ts"
     },
+    "./zip/tree": {
+      "types": "./src/zip/zipTree.ts",
+      "default": "./src/zip/zipTree.ts"
+    },
     "./project-entry-path": {
       "types": "./src/projectEntryPath.ts",
       "default": "./src/projectEntryPath.ts"
@@ -399,6 +403,10 @@
     "./state/models": {
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
+    },
+    "./state/new-thread-project": {
+      "types": "./src/state/newThreadProject.ts",
+      "default": "./src/state/newThreadProject.ts"
     },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",

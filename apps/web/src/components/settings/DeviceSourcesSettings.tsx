@@ -788,7 +788,9 @@ function PlatformIcon(props: {
                             : undefined;
                         return (
                           <dd key={environment.environmentId}>
-                            <span className="block truncate">{environment.label}</span>
+                            <span dir="auto" className="block truncate">
+                              {environment.label}
+                            </span>
                             {reason ? (
                               <span className="block text-muted-foreground">{reason}</span>
                             ) : null}
