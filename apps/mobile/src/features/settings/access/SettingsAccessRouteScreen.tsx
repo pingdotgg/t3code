@@ -33,6 +33,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListActionRow } from "../../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../../components/ui/ListChoiceRow";
+import { ListRow } from "../../../components/ui/ListRow";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { authEnvironment } from "../../../state/auth";
 import { environmentPresentations } from "../../../state/presentation";
@@ -236,7 +237,7 @@ function EnvironmentAccess({
             }
           >
             {access.canWrite ? (
-              <ListActionRow
+              <ListRow
                 icon="plus"
                 label={gt`New pairing link`}
                 disabled={access.pairingDenial !== undefined}

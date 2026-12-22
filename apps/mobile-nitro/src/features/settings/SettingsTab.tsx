@@ -71,7 +71,6 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
 
 const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
 const StandardAccessScreen = standardSettings(AccessScreen);
-const StandardPairingLinkScreen = standardSettings(PairingLinkScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -131,7 +130,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="PairingLink"
-        component={StandardPairingLinkScreen}
+        component={PairingLinkScreen}
         options={{ title: m(msg("New pairing link")) }}
       />
       <SettingsStack.Screen

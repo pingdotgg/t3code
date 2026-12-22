@@ -352,6 +352,22 @@ export function pairingScopePreset(
   return scopes.filter((scope) => delegatable.includes(scope));
 }
 
+/** The preset `selected` amounts to, or null for a selection of the user's own. */
+export function matchingPairingScopePreset(
+  selected: ReadonlyArray<AuthGrantScope>,
+  delegatable: ReadonlyArray<AuthEnvironmentScope>,
+): "standard" | "read-only" | null {
+  const matches = (preset: "standard" | "read-only") => {
+    const scopes = pairingScopePreset(preset, delegatable);
+    return (
+      scopes.length > 0 &&
+      scopes.length === selected.length &&
+      scopes.every((scope) => selected.includes(scope))
+    );
+  };
+  return matches("standard") ? "standard" : matches("read-only") ? "read-only" : null;
+}
+
 /** Keep terminal:read with terminal:operate to avoid creating unseen shells on every script run. */
 export function togglePairingScopeSelection(
   current: ReadonlyArray<AuthGrantScope>,

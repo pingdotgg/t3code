@@ -1,6 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   delegatableScopes,
+  matchingPairingScopePreset,
   pairingScopePreset,
   pairingScopeWarning,
   selectPairingShareOption,
@@ -30,9 +31,9 @@ import type { SettingsRoutes } from "../../routes.ts";
 import { authEnvironment } from "../../state/auth.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
-import { rasterizeSvg, shareUrl } from "../../ui/uikit.ts";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { dismissKeyboard, rasterizeSvg, shareUrl } from "../../ui/uikit.ts";
 import {
   ActionRow,
   ChoiceRow,
@@ -58,6 +59,7 @@ export function PairingLinkScreen() {
   const navigation = useNavigation();
   const [created, setCreated] = useState<CreatedLink | null>(null);
   const [ended, setEnded] = useState(false);
+  const [scrollTo, setScrollTo] = useState<{ readonly key: "label" } | null>(null);
   // A link that arrives after the page was left belongs to nobody on screen, so it is dropped.
   const visit = useRef(0);
   useEffect(
@@ -68,43 +70,133 @@ export function PairingLinkScreen() {
       }),
     [navigation],
   );
+  const form = usePairingLinkForm({
+    environmentId,
+    visit,
+    onCreated: (link) => {
+      setEnded(false);
+      setCreated(link);
+    },
+    // The error is in the first section, which the permissions can have scrolled away.
+    onFailed: () => setScrollTo({ key: "label" }),
+  });
+  const { creating, delegatable, selected, setSelected } = form;
+  const preset = matchingPairingScopePreset(selected, delegatable);
   return (
-    <SettingsPage>
+    <View layout={{ flex: 1 }}>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: m(msg("New pairing link")) }}
+        {...(created !== null || form.unavailable !== null
+          ? {}
+          : {
+              confirm: {
+                label: m(msg("Create link")),
+                disabled: selected.length === 0,
+                busyLabel: creating ? m(msg("Creating…")) : undefined,
+                onPress: () => void form.create(),
+              },
+            })}
+      />
       {created !== null ? (
-        <SharePairingLink
-          key={created.id}
-          environmentId={environmentId}
-          created={created}
-          onEnded={() => {
-            setCreated(null);
-            setEnded(true);
-          }}
-        />
-      ) : (
-        <>
-          {ended ? <Note>{m(msg("That link was used, revoked or has expired."))}</Note> : null}
-          <PairingLinkForm
+        <SettingsPage key="share">
+          <SharePairingLink
+            key={created.id}
             environmentId={environmentId}
-            visit={visit}
-            onCreated={(link) => {
-              setEnded(false);
-              setCreated(link);
+            created={created}
+            onEnded={() => {
+              setCreated(null);
+              setEnded(true);
             }}
           />
-        </>
+        </SettingsPage>
+      ) : form.unavailable !== null ? (
+        <SettingsPage key="unavailable">
+          <Note>{form.unavailable}</Note>
+        </SettingsPage>
+      ) : (
+        <SettingsPage key="form" lazy scrollTo={scrollTo}>
+          {ended ? (
+            <Note key="ended">{m(msg("That link was used, revoked or has expired."))}</Note>
+          ) : null}
+          {/* Sections stay direct children: `scrollTo` finds them by key. */}
+          <GroupedSection
+            key="label"
+            problem={form.error ?? undefined}
+            footer={m(
+              msg(
+                "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
+              ),
+            )}
+          >
+            <FieldRow
+              label={m(msg("Label"))}
+              placeholder={m(msg("Optional"))}
+              defaultValue={form.label}
+              disabled={creating}
+              onChange={form.setLabel}
+            />
+          </GroupedSection>
+          <GroupedSection
+            key="preset"
+            title={m(msg("Permissions"))}
+            footer={m(msg("Limit what the paired client can do."))}
+            separated
+          >
+            <ChoiceRow
+              title={m(msg({ context: "standard permission preset" })`Standard`)}
+              selected={preset === "standard"}
+              disabled={creating}
+              onPress={() => setSelected(pairingScopePreset("standard", delegatable))}
+            />
+            <ChoiceRow
+              title={m(msg("Read only"))}
+              selected={preset === "read-only"}
+              disabled={creating}
+              onPress={() => setSelected(pairingScopePreset("read-only", delegatable))}
+            />
+          </GroupedSection>
+          <GroupedSection
+            key="scopes"
+            separated
+            problem={selected.length === 0 ? m(msg("Select at least one permission.")) : undefined}
+          >
+            {AUTH_SCOPE_OPTIONS.filter(({ scope }) => delegatable.includes(scope)).map(
+              ({ scope, title, description }) => {
+                const on = selected.includes(scope);
+                const warning = on ? pairingScopeWarning(scope, m) : null;
+                return (
+                  <ToggleRow
+                    key={scope}
+                    title={m(title)}
+                    description={[m(description), warning].filter(Boolean).join("\n")}
+                    value={on}
+                    disabled={creating}
+                    onChange={(checked) =>
+                      setSelected(togglePairingScopeSelection(selected, scope, checked))
+                    }
+                  />
+                );
+              },
+            )}
+          </GroupedSection>
+        </SettingsPage>
       )}
-    </SettingsPage>
+    </View>
   );
 }
 
-function PairingLinkForm({
+/** What the new link will be, held by the page so its header can create it. */
+function usePairingLinkForm({
   environmentId,
   visit,
   onCreated,
+  onFailed,
 }: {
   readonly environmentId: EnvironmentId;
   readonly visit: { readonly current: number };
   readonly onCreated: (link: CreatedLink) => void;
+  readonly onFailed: () => void;
 }) {
   const m = useMessages();
   const access = useEnvironmentAccess(environmentId);
@@ -121,16 +213,17 @@ function PairingLinkForm({
     access.unavailable ??
     access.pairingDenial ??
     (access.canWrite ? null : m(msg("This connection does not have permission to manage access.")));
-  if (unavailable !== null) return <Note>{unavailable}</Note>;
 
   const create = async () => {
     if (
       creating ||
+      unavailable !== null ||
       selected.length === 0 ||
       !readEnvironmentScope(environmentId, AuthAccessWriteScope) ||
       !selected.every((scope) => readEnvironmentScope(environmentId, scope))
     )
       return;
+    dismissKeyboard();
     const startedOn = visit.current;
     setCreating(true);
     setError(null);
@@ -145,91 +238,29 @@ function PairingLinkForm({
     if (result._tag === "Success") {
       if (startedOn !== visit.current) return;
       const { id, credential, expiresAt } = result.value;
+      setLabel("");
+      setPicked(null);
       onCreated({ id, credential, expiresAt: DateTime.formatIso(expiresAt) });
     } else if (!isAtomCommandInterrupted(result)) {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), mNow) ??
           mNow(msg("Failed to create pairing URL.")),
       );
+      onFailed();
     }
   };
 
-  return (
-    <>
-      <Note>
-        {m(
-          msg(
-            "Generate a one-time link that another device can use to pair with this backend as an authorized client.",
-          ),
-        )}
-      </Note>
-      <GroupedSection title={m(msg("Client label (optional)"))}>
-        <FieldRow
-          placeholder={m(msg("e.g. Living room iPad"))}
-          defaultValue=""
-          onChange={setLabel}
-        />
-      </GroupedSection>
-      <GroupedSection
-        title={m(msg("Permissions"))}
-        footer={
-          selected.length === 0
-            ? m(msg("Select at least one permission."))
-            : m(msg("Limit what the paired client can do."))
-        }
-      >
-        <View
-          layout={{
-            flexDirection: "row",
-            gap: 8,
-            paddingLeft: 18,
-            paddingRight: 18,
-            paddingTop: 12,
-            paddingBottom: 4,
-          }}
-        >
-          <Button
-            compact
-            label={m(msg("Read only"))}
-            disabled={creating}
-            onPress={() => setPicked(pairingScopePreset("read-only", delegatable))}
-          />
-          <Button
-            compact
-            label={m(msg({ context: "standard permission preset" })`Standard`)}
-            disabled={creating}
-            onPress={() => setPicked(pairingScopePreset("standard", delegatable))}
-          />
-        </View>
-        {AUTH_SCOPE_OPTIONS.filter(({ scope }) => delegatable.includes(scope)).map(
-          ({ scope, title, description }) => {
-            const on = selected.includes(scope);
-            const warning = on ? pairingScopeWarning(scope, m) : null;
-            return (
-              <ToggleRow
-                key={scope}
-                title={m(title)}
-                description={[m(description), warning].filter(Boolean).join("\n")}
-                value={on}
-                disabled={creating}
-                onChange={(checked) =>
-                  setPicked(togglePairingScopeSelection(selected, scope, checked))
-                }
-              />
-            );
-          },
-        )}
-      </GroupedSection>
-      {error === null ? null : <Note tone="danger">{error}</Note>}
-      <Button
-        fullWidth
-        tone="primary"
-        label={creating ? m(msg("Creating…")) : m(msg("Create link"))}
-        disabled={creating || selected.length === 0}
-        onPress={() => void create()}
-      />
-    </>
-  );
+  return {
+    label,
+    setLabel,
+    selected,
+    setSelected: setPicked,
+    delegatable,
+    unavailable,
+    creating,
+    error,
+    create,
+  };
 }
 
 function SharePairingLink({
@@ -277,7 +308,7 @@ function SharePairingLink({
         <>
           <PairingQrCode url={option.url} />
           {options.length > 1 ? (
-            <GroupedSection title={m(msg("Reach this machine via"))}>
+            <GroupedSection title={m(msg("Reach this machine via"))} separated>
               {options.map((candidate) => (
                 <ChoiceRow
                   key={candidate.id}
@@ -303,6 +334,7 @@ function SharePairingLink({
         </Note>
       )}
       <GroupedSection
+        separated
         title={formatExpiresInLabel(created.expiresAt, nowMs, m)}
         footer={m(
           msg(
