@@ -2135,6 +2135,68 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("suggests after a human turn whose last steer is a delegated completion", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "suggestion-after-completion-notice",
+        promptSuggestions: Effect.succeed(true),
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Deferred.await(release).pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
+          onRequest: (method, params, ctrl, fallback) => {
+            if (method === "thread/sample") return Effect.succeed({ text: "Run tests" });
+            if (method !== "turn/steer") return fallback();
+            const { threadId, expectedTurnId, clientUserMessageId } = params as {
+              readonly threadId: string;
+              readonly expectedTurnId: string;
+              readonly clientUserMessageId: string;
+            };
+            return ctrl
+              .emitItem({
+                phase: "completed",
+                threadId,
+                turnId: expectedTurnId,
+                item: {
+                  type: "userMessage",
+                  id: `item-${clientUserMessageId}`,
+                  clientId: clientUserMessageId,
+                  content: [],
+                },
+              })
+              .pipe(Effect.andThen(fallback()));
+          },
+        },
+      });
+      const turn = yield* thread.startTurn("Delegate the review and keep working.");
+      const { id: providerTurnId } = yield* turn.awaitStarted();
+      yield* turn.steer("Also check the docs.");
+      yield* harness.session.steerTurn({
+        threadId: thread.threadId,
+        runId: turn.runId,
+        providerThread: thread.currentProviderThread(),
+        providerTurnId,
+        message: AdapterHarness.turnMessage("Delegated task finished.", {
+          messageId: MessageId.make("message-delegated-completion"),
+          createdBy: "agent",
+          creationSource: "server",
+        }),
+      });
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(
+        harness.eventsOf("steer.updated").filter((event) => event.status === "completed"),
+        2,
+      );
+      // A later eligible turn keeps a missing suggestion from waiting for the test timeout.
+      yield* thread.turn("Continue the task.");
+      const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
+      assert.equal(suggestion.runId, turn.runId);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps suggestions when recording usage fails", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
