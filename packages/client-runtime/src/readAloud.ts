@@ -37,6 +37,24 @@ import { mSource, msg, type M } from "gt-i18n";
 const WARM_INTERVAL_MS = 4 * 60_000;
 
 /**
+ * Scales playback speed above 1× for Apple WebKit (`0.5 + (rate - 1) * 0.5`) and `expo-speech` on
+ * iOS (`0.5 * rate`), which both map `rate` straight onto `AVSpeechUtterance.rate` (~3× steeper
+ * than linear above 0.5, matching Chromium's `1..4 -> 0.5..1.0` `tts_mac` curve).
+ */
+export function appleSystemSpeechRate(speed: number): number {
+  return speed > 1 ? 1 + (Math.min(speed, 4) - 1) / 3 : speed;
+}
+
+/** Whether `userAgent` is Apple WebKit (Safari, WKWebView, or iOS browsers), excluding Blink/GTK. */
+export function isAppleWebKit(userAgent: string): boolean {
+  return (
+    /AppleWebKit\//i.test(userAgent) &&
+    !/Chrome\/|Chromium\/|Edg\/|OPR\/|Android/i.test(userAgent) &&
+    /iPhone|iPad|iPod|Macintosh|Mac OS X/i.test(userAgent)
+  );
+}
+
+/**
  * Asks an environment to load its local model before playback, at most once per interval for each
  * environment and model. A failed request is retried the next time.
  */
@@ -353,6 +371,8 @@ function spokenWordStart(speech: ReadAloudSpeech, from: number, resumeAt?: numbe
 export interface ReadAloudHost {
   /** The host's `windowsDrivePaths` capability; on `false` a `C:\x` in prose is read as written. */
   readonly windowsDrivePaths?: boolean | undefined;
+  /** Origins whose thread routes the reply shows as the thread's title, not as an address. */
+  readonly appOrigins?: ReadonlyArray<string> | undefined;
 }
 
 /** Whether a reading is idle, making speech, playing, paused, or failed, and for which message. */
@@ -497,6 +517,7 @@ export function createReadAloudController(
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
       windowsDrivePaths: host.windowsDrivePaths,
+      appOrigins: host.appOrigins,
     };
     if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);

@@ -140,7 +140,7 @@ import {
 } from "./PullRequestTimeline.tsx";
 import { PullRequestAgentCard } from "./PullRequestAgentCard.tsx";
 import { PullRequestFilesScreen } from "./PullRequestFilesScreen.tsx";
-import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { CardGroup, CardRow, DiffStats, PrimaryButton, SectionHeading } from "./PullRequestUI.tsx";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout.tsx";
 import {
@@ -1441,43 +1441,45 @@ export function PullRequestScreen() {
   };
 
   return (
-    <OverviewContext.Provider value={overview}>
-      <ActionsContext.Provider value={actions}>
-        <OpenFileContext.Provider value={openFile}>
-          {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
-          <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-            <NavigationBar
-              title={{
-                text: `#${params.number}`,
-                subtitle: connected
-                  ? params.repository
-                  : m(msg`${{ repository: params.repository }} · Offline`),
-              }}
-              {...(canUseInspector
-                ? {
-                    actions: {
-                      items: [
-                        {
-                          id: "files",
-                          title: m(msg("Files changed")),
-                          systemImage: "sidebar.right",
-                        },
-                      ],
-                      onSelect: toggleFilesInspector,
-                    },
-                  }
-                : {})}
-              menu={{
-                title: m(
-                  msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
-                ),
-                items: menuItems,
-              }}
-            />
-            {detailList}
-          </View>
-        </OpenFileContext.Provider>
-      </ActionsContext.Provider>
-    </OverviewContext.Provider>
+    <ForgeChangeRequest changeRequest={link}>
+      <OverviewContext.Provider value={overview}>
+        <ActionsContext.Provider value={actions}>
+          <OpenFileContext.Provider value={openFile}>
+            {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+            <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+              <NavigationBar
+                title={{
+                  text: `#${params.number}`,
+                  subtitle: connected
+                    ? params.repository
+                    : m(msg`${{ repository: params.repository }} · Offline`),
+                }}
+                {...(canUseInspector
+                  ? {
+                      actions: {
+                        items: [
+                          {
+                            id: "files",
+                            title: m(msg("Files changed")),
+                            systemImage: "sidebar.right",
+                          },
+                        ],
+                        onSelect: toggleFilesInspector,
+                      },
+                    }
+                  : {})}
+                menu={{
+                  title: m(
+                    msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
+                  ),
+                  items: menuItems,
+                }}
+              />
+              {detailList}
+            </View>
+          </OpenFileContext.Provider>
+        </ActionsContext.Provider>
+      </OverviewContext.Provider>
+    </ForgeChangeRequest>
   );
 }
