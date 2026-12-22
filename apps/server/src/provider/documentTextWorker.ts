@@ -1124,10 +1124,17 @@ function formatMathmlFence(node: XmlNode) {
   node.mathmlFenced = Boolean(open && close);
 }
 
+// The Wingdings marks people type or insert in Word: check boxes, ticks, arrows such as "-->" and faces.
+const WINGDINGS_BYTES = "JKLo\xa8\xdf\xe0\xe7\xe8\xf3\xfb\xfc\xfd\xfe";
+const WINGDINGS_GLYPHS = [..."☺😐☹☐☐←→⬅➡⬄✗✓☒☑"];
+
 function wordSymbolText(font: string | undefined, char: string | undefined) {
   // Word stores either the font byte itself or its F000-offset private-use form.
-  if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
-  return symbolGlyph(0xf000 + Number.parseInt(char.slice(2), 16));
+  if (!char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
+  const byte = Number.parseInt(char.slice(2), 16);
+  if (font?.toLowerCase() === "wingdings")
+    return WINGDINGS_GLYPHS[WINGDINGS_BYTES.indexOf(String.fromCharCode(byte))];
+  if (font?.toLowerCase() === "symbol") return symbolGlyph(0xf000 + byte);
 }
 
 function isSpreadsheetElement(node: XmlNode) {
