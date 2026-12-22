@@ -9,8 +9,8 @@ type HeldBytes = string | Uint8Array<ArrayBuffer>;
 /** Files the server takes and serves. */
 export interface AttachmentsOptions {
   /**
-   * Attachments the server holds, by id, served from their asset URLs; an Effect stands for a
-   * read that takes time. None unless set.
+   * Attachments the server holds, by id, and workspace files by path, served from their asset
+   * URLs; an Effect stands for a read that takes time. None unless set.
    */
   readonly held?: Readonly<Record<string, HeldBytes | Effect.Effect<HeldBytes>>>;
   /** The status the upload endpoint answers each upload with; 200 unless set. */
@@ -46,10 +46,20 @@ export const install = (ctx: ServerContext, options: AttachmentsOptions = {}) =>
       contentType: headers.get("content-type"),
       size: Number(headers.get("content-length") ?? 0),
     }));
-  answer(ctx.host, WS_METHODS.assetsCreateUrl, ({ resource }) => ({
-    relativeUrl: `/api/assets/token/${resource._tag === "attachment" ? resource.attachmentId : "asset"}`,
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  }));
+  answer(ctx.host, WS_METHODS.assetsCreateUrl, ({ resource }) => {
+    const id =
+      resource._tag === "attachment"
+        ? resource.attachmentId
+        : resource._tag === "workspace-file" ||
+            resource._tag === "media-file" ||
+            resource._tag === "draft-workspace-file"
+          ? resource.path
+          : "asset";
+    return {
+      relativeUrl: `/api/assets/token/${encodeURIComponent(id)}`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+  });
   const deleted = answer(ctx.host, WS_METHODS.attachmentsDelete, () => undefined);
   const assetRequests = ctx.route("/api/assets/token/:id", ({ params: { id = "" } }) => {
     const held = options.held?.[id];
