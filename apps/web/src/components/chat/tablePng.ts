@@ -65,6 +65,23 @@ interface Scope {
   /** Decorations propagate to descendant text without being inherited in computed style. */
   readonly decorations: readonly CSSStyleDeclaration[];
   readonly ellipsis: Ellipsis | null;
+  readonly list: { next: number } | null;
+}
+
+const ROMAN = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+const SYMS = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"];
+
+function listMarkerText(type: string, value: number): string | null {
+  if (type === "decimal") return `${value}.`;
+  let out = "";
+  if (/^(?:lower|upper)-(?:alpha|latin)$/.test(type)) {
+    for (let n = value; n > 0; n = Math.floor((n - 1) / 26))
+      out = String.fromCharCode(97 + ((n - 1) % 26)) + out;
+  } else if (type === "lower-roman" || type === "upper-roman") {
+    for (let n = value, i = 0; n > 0 && n < 4000 && i < ROMAN.length; i++)
+      for (; n >= ROMAN[i]!; n -= ROMAN[i]!) out += SYMS[i]!;
+  } else return null;
+  return `${out ? (type[0] === "u" ? out.toUpperCase() : out) : value}.`;
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
@@ -600,15 +617,74 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     });
   };
 
+  const pushListMarker = (el: Element, style: CSSStyleDeclaration, alpha: number, idx: number) => {
+    const type = style.listStyleType;
+    if (type === "none") return;
+    const liRect = el.getBoundingClientRect();
+    const ms = getComputedStyle(el, "::marker");
+    const fontStyle = ms.fontFamily ? ms : style;
+    const font = canvasFont(fontStyle);
+    const fs = Number.parseFloat(fontStyle.fontSize) || 16;
+    const isList = (n: Node) => n instanceof HTMLUListElement || n instanceof HTMLOListElement;
+    const acceptNode = (n: Node) =>
+      isList(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode,
+    });
+    let lineRect: DOMRect | null = null;
+    for (let n = walker.nextNode(); n && !lineRect; n = walker.nextNode()) {
+      let rect: DOMRect | undefined;
+      if (n instanceof HTMLBRElement) rect = n.getClientRects()[0];
+      else if (n instanceof Text) {
+        const s = n.textContent?.search(/\S/) ?? -1;
+        if (s < 0) continue;
+        range.setStart(n, s);
+        range.setEnd(n, s + 1);
+        rect = range.getClientRects()[0];
+      }
+      if (rect?.height) lineRect = rect;
+    }
+    const h = Math.min(liRect.height, Number.parseFloat(style.lineHeight) || fs * 1.2);
+    lineRect ??= new DOMRect(liRect.left, liRect.top, liRect.width, h);
+    if (lineRect.height <= 0) return;
+    const rtl = style.direction === "rtl";
+    const anchor = rtl ? liRect.right : liRect.left;
+    const color = ms.color || style.color;
+    const y = baselineIn(lineRect, font);
+    if (type === "disc" || type === "circle" || type === "square") {
+      const s = Math.max(4, fs * 0.35);
+      const x = (rtl ? anchor + fs * 0.75 : anchor - fs * 0.75 - s) - originX;
+      const box = { x, y: y - fs * 0.3 - s / 2, width: s, height: s };
+      const [radius, width] = [type === "square" ? 0 : s / 2, Math.max(1, s * 0.16)];
+      const op: DrawOp =
+        type === "circle"
+          ? { kind: "stroke", box, color, width, radius, alpha }
+          : { kind: "fill", box, color, radius, alpha };
+      contentOps.push(op);
+      return;
+    }
+    const text = listMarkerText(type, idx);
+    if (!text) return;
+    context.font = font;
+    const gap = context.measureText(" ").width;
+    const x = (rtl ? anchor + gap : anchor - gap - context.measureText(text).width) - originX;
+    const letterSpacing = fontStyle.letterSpacing === "normal" ? "0px" : fontStyle.letterSpacing;
+    const direction = rtl ? "rtl" : "ltr";
+    contentOps.push({ kind: "text", text, x, y, font, color, direction, letterSpacing, alpha });
+  };
+
   const visitElement = (element: Element, parent: Scope | null) => {
     const style = getComputedStyle(element);
+    if (style.display === "none") return;
+    let listIdx = 1;
+    if (element instanceof HTMLLIElement && style.display === "list-item" && parent?.list) {
+      const val = Number.parseInt(element.getAttribute("value") ?? "", 10);
+      if (!Number.isNaN(val)) parent.list.next = val;
+      listIdx = parent.list.next++;
+    }
     // Clipping hides visually hidden labels; other clip shapes are skipped too.
     const clipRect = style.getPropertyValue("clip");
-    if (
-      style.display === "none" ||
-      style.clipPath !== "none" ||
-      (clipRect !== "" && clipRect !== "auto")
-    ) {
+    if (style.clipPath !== "none" || (clipRect !== "" && clipRect !== "auto")) {
       return;
     }
     const alpha = (parent?.alpha ?? 1) * (Number.parseFloat(style.opacity) || 0);
@@ -672,6 +748,16 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         ellipsis = { right: contentRight + originX, done: false };
       }
     }
+    if (visible && element instanceof HTMLLIElement && style.display === "list-item") {
+      pushListMarker(element, style, alpha, listIdx);
+    }
+    let list = parent?.list ?? null;
+    if (element instanceof HTMLOListElement) {
+      const start = Number.parseInt(element.getAttribute("start") ?? "", 10);
+      list = { next: Number.isNaN(start) ? 1 : start };
+    } else if (element instanceof HTMLUListElement) {
+      list = { next: 1 };
+    }
     const scope: Scope = {
       style,
       alpha,
@@ -681,6 +767,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
           ? (parent?.decorations ?? [])
           : [...(parent?.decorations ?? []), style],
       ellipsis,
+      list,
     };
     for (const child of element.childNodes) {
       if (child instanceof Element) visitElement(child, scope);

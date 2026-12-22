@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { renderTablePng } from "./tablePng";
 
@@ -169,5 +169,95 @@ describe("renderTablePng", () => {
     expect(pixels.at(chainSvg.left + 12, chainSvg.top + 12)).toEqual([90, 220, 140]);
     expect(pixels.at(useRuleSvg.left + 6, useRuleSvg.top + 12)).toEqual([180, 110, 255]);
     expect(pixels.at(useRuleSvg.left + 18, useRuleSvg.top + 12)).toEqual([255, 190, 60]);
+  });
+
+  it("draws bullet, ordered, nested, padded, clipped, and RTL list markers while skipping list-style: none", async () => {
+    using mounted = mountTable(
+      `<tr>
+        <td style="padding: 8px; vertical-align: top">
+          <ul style="margin: 0; padding-left: 24px; list-style-type: disc">
+            <li id="li-disc">Disc
+              <ul style="margin: 0; padding-left: 24px; list-style-type: circle">
+                <li id="li-circle">Circle
+                  <ul style="margin: 0; padding-left: 24px; list-style-type: square">
+                    <li id="li-square">Square</li>
+                  </ul>
+                </li>
+              </ul>
+            </li>
+            <li id="li-padded" style="padding-left: 12px; border-left: 2px solid rgb(255, 0, 0)">Pad</li>
+            <li id="li-clipped" style="overflow: hidden">Clip</li>
+            <li id="li-br"><br>Second</li>
+            <li id="li-none" style="list-style-type: none">None</li>
+          </ul>
+          <ol start="3" style="margin: 4px 0 0; padding-left: 28px; list-style-type: decimal">
+            <li id="li-start">Third</li>
+            <li style="opacity: 0">Hidden</li>
+            <li id="li-after-hidden">Fifth</li>
+            <li id="li-value" value="8">Eighth
+              <ol style="margin: 0; padding-left: 24px; list-style-type: lower-alpha">
+                <li id="li-alpha">Alpha</li>
+              </ol>
+            </li>
+            <details><summary id="sum">Toggle</summary>Body</details>
+            <li id="li-after-sum">Ninth</li>
+          </ol>
+        </td>
+        <td dir="rtl" style="padding: 8px; vertical-align: top; min-width: 90px">
+          <ol start="3" style="margin: 0; padding-inline-start: 28px; list-style-type: decimal">
+            <li id="li-rtl">أول</li>
+          </ol>
+        </td>
+      </tr>`,
+    );
+    const { table } = mounted;
+    const drawn: string[] = [];
+    const proto = OffscreenCanvasRenderingContext2D.prototype;
+    const realFillText = proto.fillText;
+    const fillSpy = vi.spyOn(proto, "fillText").mockImplementation(function (
+      this: OffscreenCanvasRenderingContext2D,
+      text: string,
+      x: number,
+      y: number,
+      maxWidth?: number,
+    ) {
+      drawn.push(`${this.direction}:${text}`);
+      return realFillText.call(this, text, x, y, maxWidth);
+    });
+    let pixels: Pixels;
+    try {
+      pixels = await readPng(await renderTablePng(table), table);
+    } finally {
+      fillSpy.mockRestore();
+    }
+    const gutter = (id: string, side: "left" | "right" = "left", h = 20) => {
+      const rect = document.getElementById(id)!.getBoundingClientRect();
+      return side === "left"
+        ? new DOMRect(rect.left - 22, rect.top, 20, h)
+        : new DOMRect(rect.right + 2, rect.top, 24, h);
+    };
+    const countInk = (rect: DOMRect) => {
+      let count = 0;
+      for (let y = rect.top; y < rect.bottom; y += 1) {
+        for (let x = rect.left; x < rect.right; x += 1) {
+          if (pixels.at(x, y).some((ch, i) => Math.abs(ch - BACKDROP[i]!) > 24)) count++;
+        }
+      }
+      return count;
+    };
+    for (const expected of ["ltr:3.", "ltr:5.", "ltr:8.", "ltr:a.", "ltr:9.", "rtl:3."]) {
+      expect(drawn).toContain(expected);
+    }
+    for (const id of ["li-disc", "li-circle", "li-square", "li-padded", "li-br"]) {
+      expect(pixels.hasInk(gutter(id)), `expected marker ink for #${id}`).toBe(true);
+    }
+    const paddedRect = document.getElementById("li-padded")!.getBoundingClientRect();
+    expect(pixels.hasInk(new DOMRect(paddedRect.left - 18, paddedRect.top, 10, 20))).toBe(true);
+    expect(pixels.hasInk(new DOMRect(paddedRect.left + 3, paddedRect.top, 9, 20))).toBe(false);
+    expect(pixels.hasInk(gutter("li-clipped"))).toBe(false);
+    expect(pixels.hasInk(gutter("li-none"))).toBe(false);
+    expect(pixels.hasInk(gutter("li-rtl", "right"))).toBe(true);
+    expect(pixels.hasInk(gutter("li-rtl", "left"))).toBe(false);
+    expect(countInk(gutter("li-disc"))).toBeGreaterThan(countInk(gutter("li-circle")));
   });
 });
