@@ -9,11 +9,13 @@ import {
 } from "@betteroffice/xlsx/headless";
 
 /**
- * Whether a numeric cell's signed text can skip TSV formula escaping. The file chooses the text, so
- * calls, DDE links, other sheets and cell references such as "-A1" stay escaped.
+ * Whether a numeric cell's signed text can skip TSV formula escaping: one number with an optional
+ * currency, exponent and unit. The file chooses the text, so "+1+1" or "-A1" stays escaped.
  */
 export function isSignedNumberDisplay(text: string): boolean {
-  return /^[-+]/.test(text) && !/[(|!]|(?<![\d.,])[a-z]+\$?\d/i.test(text);
+  return /^[-+][\s\p{Sc}]*\.?\d[\d\s.,]*(?:e[-+]?\d+)?(?:[%\p{L}\p{Sc}][\s%\p{L}\p{Sc}]*)?$/iu.test(
+    text,
+  );
 }
 
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */

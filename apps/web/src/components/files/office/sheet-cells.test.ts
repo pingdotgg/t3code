@@ -37,7 +37,16 @@ describe("extendSelection", () => {
 });
 
 it("copies signed numbers as numbers unless their text could run as a formula", () => {
-  const numbers = ["-12.50", "-€5.00", "-50 %", "-1.2E5", "+1.5e+3", "-1.E5", "-5 kg", "-1:30"];
-  const formulas = ["=1+1", "@A1", "-A1", "-$E1", "-1+A$1", "-1-SUM(1)", "-1+cmd|' /C calc'!A0"];
+  const numbers = [
+    "-12.50",
+    "-€.50",
+    "-1 234,50 €",
+    "-50 %",
+    "-1.2E5",
+    "+1.5e+3",
+    "-1.E5",
+    "-5 kg",
+  ];
+  const formulas = ["=1+1", "+1+1", "-A1", "-$E1", "+Budget", "- Budget", "-1-SUM(1)", "-1!A1"];
   expect([...numbers, ...formulas].filter(isSignedNumberDisplay)).toEqual(numbers);
 });
