@@ -5,6 +5,7 @@ import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
 interface OrderableDiffFile {
   readonly hunks?: ReadonlyArray<{
     readonly collapsedBefore?: number;
+    readonly hunkContext?: string;
     readonly additionLineIndex: number;
     readonly deletionLineIndex: number;
   }>;
@@ -67,9 +68,8 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
 const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
 const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
 
-// Git can omit the beginning of a template literal or a named import.
+// Git can omit the beginning of a template literal.
 const TEMPLATE_END = /^(?:[^`=({]*\n)?[ \t]*(?:\w*`[ \t]*;|`[ \t]*\r?\n)/;
-const BINDING_LIST_END = /^[^{}();=]*\}/;
 
 function skipTemplateTail(hunk: string) {
   const tick = hunk.indexOf("`");
@@ -84,6 +84,26 @@ function skipTemplateTail(hunk: string) {
 
 function isTrivia(type: string) {
   return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
+}
+
+// A single name followed by "}" could also end a block. Git sometimes keeps
+// the opening import in the hunk heading. Otherwise look for list syntax.
+function startsInBindingList(source: string, heading: string) {
+  let listed = /^(?:import|export)\b\s*(?:type\s*)?(?:[\w$]+\s*,\s*)?\{[^}]*$/.test(heading);
+  let sawName = false;
+  for (const { value, type } of jsTokens(source)) {
+    if (isTrivia(type)) continue;
+    if (value === "}") return listed || (!sawName && !heading.endsWith("{"));
+    if (value === "," || value === "as" || (!sawName && value === "type")) {
+      listed = true;
+      sawName = false;
+    } else if (!sawName && (type === "IdentifierName" || type === "StringLiteral")) {
+      sawName = true;
+    } else {
+      break;
+    }
+  }
+  return false;
 }
 
 function maskTypeParameter(head: string) {
@@ -131,10 +151,10 @@ function nextModuleClause(clause: string, value: string, identifier: boolean) {
   return clause !== "export" && identifier ? "binding" : "";
 }
 
-function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
+function* moduleSpecifiers(hunk: string, path: string, heading: string | undefined) {
   // Most hunks have no imports, and in large ones they usually end near the top.
   if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
-  const text = partial ? skipTemplateTail(hunk) : hunk;
+  const text = heading !== undefined ? skipTemplateTail(hunk) : hunk;
   const source = text.replace(JSDOC_DECLARATION, "//$&");
   let lastCandidate = -1;
   for (const match of source.matchAll(MODULE_CANDIDATE)) lastCandidate = match.index;
@@ -146,7 +166,10 @@ function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   let member = false;
   let keyword = "";
   let inCall = false;
-  let clause = partial && BINDING_LIST_END.test(source) ? "{" : "";
+  let clause =
+    heading !== undefined && source.includes("from") && startsInBindingList(source, heading)
+      ? "{"
+      : "";
   for (const token of jsTokens(code, { jsx })) {
     if (offset > lastCandidate && !keyword) break;
     offset += token.value.length;
@@ -197,8 +220,8 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  const scan = (hunk: string, partial: boolean) => {
-    for (const spec of moduleSpecifiers(hunk, path, partial)) {
+  const scan = (hunk: string, heading: string | undefined) => {
+    for (const spec of moduleSpecifiers(hunk, path, heading)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = spec.path.replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
@@ -238,15 +261,15 @@ function importedPaths(
     hunkStart: "additionLineIndex" | "deletionLineIndex",
   ) => {
     let start = 0;
-    let partial = false;
+    let heading: string | undefined;
     for (const hunk of [...(file.hunks ?? []), undefined]) {
       const end = hunk?.[hunkStart] ?? lines.length;
       if (end > start) {
         const separator = lines[start]?.endsWith("\n") ? "" : "\n";
-        scan(lines.slice(start, end).join(separator), partial);
+        scan(lines.slice(start, end).join(separator), heading);
       }
       start = end;
-      partial = (hunk?.collapsedBefore ?? 0) > 0;
+      heading = (hunk?.collapsedBefore ?? 0) > 0 ? (hunk?.hunkContext ?? "") : undefined;
     }
   };
   for (const file of files) {
