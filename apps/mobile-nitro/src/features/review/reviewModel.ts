@@ -851,6 +851,20 @@ const appliedMetadata = new WeakMap<
   }
 >();
 
+/** Every field `withReviewDiffMetadata` reads. A refetched preview decodes into a new array. */
+function hasSameFileStats(a: ReviewSectionItem["files"], b: ReviewSectionItem["files"]): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.length !== b.length) return false;
+  return a.every((file, index) => {
+    const other = b[index];
+    return (
+      file.path === other?.path &&
+      file.additions === other.additions &&
+      file.deletions === other.deletions
+    );
+  });
+}
+
 /** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
@@ -861,9 +875,9 @@ export function applyReviewDiffMetadata(
   const truncated = selectedSection?.truncated;
   const applied = appliedMetadata.get(previewDiff);
   if (
-    applied?.files === files &&
-    applied?.truncated === truncated &&
-    applied?.resolve === resolve
+    applied?.resolve === resolve &&
+    applied.truncated === truncated &&
+    hasSameFileStats(applied.files, files)
   ) {
     return applied.result;
   }

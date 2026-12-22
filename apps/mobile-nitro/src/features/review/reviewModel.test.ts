@@ -66,10 +66,12 @@ function open({ scope, diff, resolve = m, comments = [], ...metadata }: Section)
 
 it("rebuilds no diff rows when a reviewed section is opened again", () => {
   const seen = new Set<unknown>([...open(changes).rows, ...open(uncommitted).rows]);
-  const rebuilt = [changes, uncommitted, changes].map(
+  // An expired preview is fetched again and decodes into equal, new file totals.
+  const refetched = { ...changes, files: changes.files?.map((file) => ({ ...file })) };
+  const rebuilt = [changes, uncommitted, changes, refetched].map(
     (section) => open(section).rows.filter((row) => !seen.has(row)).length,
   );
-  expect(rebuilt, "diff rows rebuilt on a warm Review return").toEqual([0, 0, 0]);
+  expect(rebuilt, "diff rows rebuilt on a warm Review return").toEqual([0, 0, 0, 0]);
 });
 
 it("shows what a fresh parse gives after a section's text, totals, language or comments change", () => {
@@ -90,6 +92,8 @@ it("shows what a fresh parse gives after a section's text, totals, language or c
     { ...changes, comments: [comment] },
     { ...changes, comments: [{ ...comment, text: "Edited" }] },
     { ...changes, files: [stat("a.ts", 9)] },
+    { ...changes, files: [stat("a.ts", 9), stat("b.ts", 1)] },
+    { ...changes, files: [stat("a.ts", 9), stat("b.ts", 2)] },
     { ...changes, truncated: true },
     { ...changes, truncated: true, resolve: german },
     { ...changes, diff: `${changes.diff}\n[truncated]` },
