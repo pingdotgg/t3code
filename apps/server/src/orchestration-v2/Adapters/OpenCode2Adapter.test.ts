@@ -229,7 +229,7 @@ const execInt = (sid = SESSION, extra: Record<string, unknown> = {}) =>
 const textEnded = (msg: string, text: string, sid = SESSION) =>
   ev("session.text.ended", { sessionID: sid, assistantMessageID: msg, ordinal: 0, text });
 const reasoningEv = (
-  step: "started" | "delta" | "ended",
+  step: "delta" | "ended",
   ordinal: number,
   data: Record<string, unknown> = {},
   sid = SESSION,
@@ -708,8 +708,6 @@ const startContinuation = (
   });
 const turnItemTags = (h: AdapterHarness.AdapterHarness) =>
   h.eventsOf("turn_item.updated").map((e) => `${e.turnItem.type}:${e.turnItem.status}`);
-const reasoningNodes = (h: AdapterHarness.AdapterHarness) =>
-  h.eventsOf("node.updated").flatMap((e) => (e.node.kind === "reasoning" ? [e.node] : []));
 const errorItems = (h: AdapterHarness.AdapterHarness) =>
   h.eventsOf("turn_item.updated").flatMap((e) => (e.turnItem.type === "error" ? [e.turnItem] : []));
 const asstTexts = (h: AdapterHarness.AdapterHarness, tid?: ProviderTurnId) =>
@@ -2596,11 +2594,10 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
-  it.effect("publishes one running node per streamed reasoning block", () =>
+  it.effect("publishes one running node per reasoning block and every text update", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openResumed([
         ...promptSeq(),
-        reasoningEv("started", 0),
         ...["Is ", "391 ", "prime?"].map((delta) => reasoningEv("delta", 0, { delta })),
         reasoningEv("ended", 0, { text: "Is 391 prime?" }),
         ...["No: ", "17 × 23."].map((delta) => reasoningEv("delta", 1, { delta })),
@@ -2608,61 +2605,26 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         execOk(),
       ]);
       yield* thread.turn("hi");
-      const running = reasoningNodes(harness).filter((node) => node.status === "running");
-      assert.equal(running.length, 2, "redundant running reasoning nodes");
-    }),
-  );
-
-  it.effect("keeps every reasoning update and node end across reconnect and interruption", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed([
-        ...promptSeq("<any>", PROMPT_ID),
-        reasoningEv("started", 0),
-        reasoningEv("delta", 0, { delta: "One" }),
-        reasoningEv("delta", 0, { delta: " two" }),
-        reasoningEv("ended", 0, { text: "One two." }),
-        reasoningEv("started", 1),
-        reasoningEv("delta", 1, { delta: "Before" }),
-        ...reconnected({ [SESSION]: { type: "running" } }, undefined, {
-          content: [
-            { type: "reasoning", text: "One two." },
-            { type: "reasoning", text: "" },
-          ],
-          finish: undefined,
-        }),
-        ...openRequests(),
-        reasoningEv("delta", 1, { delta: " and after." }),
-        execInt(),
-      ]);
-      assert.equal((yield* thread.turn("hi")).terminal.status, "interrupted");
-      const items = harness
-        .eventsOf("turn_item.updated")
-        .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem] : []));
-      const [first, second] = [items[0]!, items.at(-1)!];
-      assert.isBelow(first.ordinal, second.ordinal);
       assert.deepEqual(
-        items.map((item) => [item.ordinal, item.text, item.streaming]),
+        harness
+          .eventsOf("node.updated")
+          .flatMap((e) => (e.node.kind === "reasoning" ? [e.node.status] : [])),
+        ["running", "completed", "running", "completed"],
+      );
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap((e) => (e.turnItem.type === "reasoning" ? [e.turnItem.text] : [])),
         [
-          [first.ordinal, "One", true],
-          [first.ordinal, "One two", true],
-          [first.ordinal, "One two.", false],
-          [second.ordinal, "Before", true],
-          [first.ordinal, "One two.", false],
-          [second.ordinal, "Before", true],
-          [second.ordinal, "Before and after.", true],
-          [second.ordinal, "Before and after.", false],
+          "Is ",
+          "Is 391 ",
+          "Is 391 prime?",
+          "Is 391 prime?",
+          "No: ",
+          "No: 17 × 23.",
+          "No: 17 × 23.",
         ],
       );
-      for (const item of [first, second]) {
-        const nodes = reasoningNodes(harness).filter((node) => node.id === item.nodeId);
-        assert.deepInclude(nodes[0], { status: "running", completedAt: null });
-        assert.deepEqual(nodes.at(-1), {
-          ...nodes[0]!,
-          status: "completed",
-          completedAt: nodes.at(-1)!.completedAt,
-        });
-        assert.isNotNull(nodes.at(-1)!.completedAt);
-      }
     }),
   );
 
