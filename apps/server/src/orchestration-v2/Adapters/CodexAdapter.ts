@@ -11042,6 +11042,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+              // The reload response can precede a failed startup. Only "ready" clears the warning.
+              return "pending" as const;
             }),
             start: Effect.fn("CodexAdapter.mcpSignIn.start")(
               function* ({ providerThread, server }) {

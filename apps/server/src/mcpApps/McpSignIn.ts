@@ -9,6 +9,7 @@ import {
   type McpServerConfig,
   type McpServerTransport,
   type McpServerName,
+  type McpStartupFailure,
   type ServerSettings as ServerSettingsValue,
   mcpServerTransportSummary,
   mcpServerVariableRecord,
@@ -99,12 +100,13 @@ export class McpSignIn extends Context.Service<
   }
 >()("t3/mcpApps/McpSignIn") {}
 
-/** How long a server may take to say whether it takes a sign-in before the page shows none. */
+/** Limit best-effort gateway status and background connection attempts. */
 const GATEWAY_STATUS_WAIT = "10 seconds";
 
 const isSignInError = Schema.is(ProviderMcpSignInError);
 
 const make = Effect.gen(function* () {
+  const serviceScope = yield* Effect.scope;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
 
@@ -143,6 +145,18 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const notices = yield* McpSignInNotices.McpSignInNotices;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const clearDismissal = Effect.fn("McpSignIn.clearDismissal")(
+    function* (server: string) {
+      if (Option.isNone(settings)) return;
+      const current = yield* settings.value.getSettings;
+      if (current.dismissedMcpSignIns.includes(server)) {
+        yield* settings.value.updateSettings({
+          dismissedMcpSignIns: current.dismissedMcpSignIns.filter((name) => name !== server),
+        });
+      }
+    },
+    Effect.ignoreCause({ log: true }),
+  );
   const signedIn = Effect.fn("McpSignIn.signedIn")(
     function* (server: string, target: ProviderMcpSignInStartInput | McpGatewayServerInput) {
       yield* mcpSessions.clearStartupFailures(
@@ -155,13 +169,7 @@ const make = Effect.gen(function* () {
             : entry.signIn?.threadId === target.threadId &&
               entry.signIn.providerThreadId === target.providerThreadId),
       );
-      if (Option.isNone(settings)) return;
-      const current = yield* settings.value.getSettings;
-      if (current.dismissedMcpSignIns.includes(server)) {
-        yield* settings.value.updateSettings({
-          dismissedMcpSignIns: current.dismissedMcpSignIns.filter((name) => name !== server),
-        });
-      }
+      yield* clearDismissal(server);
     },
     Effect.ignoreCause({ log: true }),
   );
@@ -267,14 +275,18 @@ const make = Effect.gen(function* () {
           )
         );
       }).pipe(Effect.orElseSucceed(() => true));
-      const released = yield* providerSessions.releaseUnlessBusy({
-        providerSessionId,
-        ownProviderThreadIds: [],
-        throughRunOrdinal: 0,
-        keepIf: unfinished,
-        reason: "manual_shutdown",
-        detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
-      });
+      // Once release has removed the live entry, finish closing it and recording the change
+      // even if the background reconnect deadline expires.
+      const released = yield* providerSessions
+        .releaseUnlessBusy({
+          providerSessionId,
+          ownProviderThreadIds: [],
+          throughRunOrdinal: 0,
+          keepIf: unfinished,
+          reason: "manual_shutdown",
+          detail: `Signed in to ${input.server}; reopening through T3's MCP gateway.`,
+        })
+        .pipe(Effect.uninterruptible);
       if (!released) {
         yield* Effect.logInfo("mcp-sign-in.reopen-deferred", {
           threadId: input.threadId,
@@ -365,11 +377,6 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
   );
 
-  /**
-   * After T3 signs a server in: a server already routed takes the new grant on its next request,
-   * but a provider that failed it at startup has to connect it again, in the same session. One the
-   * agent still holds natively needs its session reopened through the gateway.
-   */
   /** Whether the thread's recorded route to the server still matches its current config. */
   const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
     function* (input: ProviderMcpSignInStartInput) {
@@ -396,6 +403,11 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
 
+  /**
+   * After T3 signs a server in: a server already routed takes the new grant on its next request,
+   * but a provider that failed it at startup has to connect it again, in the same session. One the
+   * agent still holds natively needs its session reopened through the gateway.
+   */
   const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
     input: ProviderMcpSignInStartInput,
   ) {
@@ -408,28 +420,38 @@ const make = Effect.gen(function* () {
     if (Option.isNone(live)) return false;
     const reconnect = live.value.mcpSignIn.reconnect;
     if (reconnect === undefined) return yield* reopenThroughGateway(input);
-    yield* reconnect({ providerThread: live.value.providerThread, server: input.server });
-    return true;
+    const result = yield* reconnect({
+      providerThread: live.value.providerThread,
+      server: input.server,
+    });
+    return result !== "pending";
+  });
+
+  const recoverThread = Effect.fn("McpSignIn.recoverThread")(function* (
+    input: ProviderMcpSignInStartInput,
+    signIn: McpStartupFailure["signIn"],
+  ) {
+    const connected = yield* connectSignedIn(input);
+    // A later failure for this thread can replace the action while the provider reconnects.
+    if (connected && signIn) {
+      yield* mcpSessions.clearStartupFailures(
+        (entry) => entry.name === input.server && entry.signIn === signIn,
+      );
+    }
   });
 
   // A single gateway grant can serve several waiting threads. Do not start a
   // second sign-in or assume that a same-named server uses the same grant.
   const connectWaitingThreads = Effect.fn("McpSignIn.connectWaitingThreads")(function* (
     server: ResolvedMcpServer,
-    source: ProviderMcpSignInStartInput,
+    waiting: ReadonlyArray<NonNullable<McpStartupFailure["signIn"]>>,
   ) {
     if (server.transport.type !== "http") return;
     const url = server.transport.url;
-    const waiting = yield* mcpSessions.pendingStartupSignIns(server.name);
     yield* Effect.forEach(
       waiting,
       (signIn) =>
         Effect.gen(function* () {
-          if (
-            signIn.threadId === source.threadId &&
-            signIn.providerThreadId === source.providerThreadId
-          )
-            return;
           const input = { ...signIn, server: server.name };
           const target = yield* gatewayTarget(input);
           if (
@@ -438,11 +460,10 @@ const make = Effect.gen(function* () {
             !(yield* target.oauth.holdsToken(target.server))
           )
             return;
-          if (!(yield* connectSignedIn(input))) return;
-          yield* mcpSessions.clearStartupFailures(
-            (entry) => entry.name === server.name && entry.signIn === signIn,
-          );
-        }).pipe(Effect.ignoreCause),
+          // A waiting thread may have recovered or unloaded since the grant check began.
+          if (!(yield* mcpSessions.pendingStartupSignIns(server.name)).includes(signIn)) return;
+          yield* recoverThread(input, signIn);
+        }).pipe(Effect.timeoutOption(GATEWAY_STATUS_WAIT), Effect.ignoreCause),
       { discard: true },
     );
   });
@@ -468,10 +489,19 @@ const make = Effect.gen(function* () {
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
         forget();
-        yield* signedIn(input.server, input);
-        // The grant is shared even if this thread cannot reconnect.
-        const source = yield* connectSignedIn(input).pipe(Effect.result);
-        yield* connectWaitingThreads(target.server, input);
+        yield* clearDismissal(input.server);
+        const pending = yield* mcpSessions.pendingStartupSignIns(input.server);
+        const signIn = pending.find(
+          (entry) =>
+            entry.threadId === input.threadId && entry.providerThreadId === input.providerThreadId,
+        );
+        const source = yield* recoverThread(input, signIn).pipe(Effect.result);
+        // Other sessions can use the grant even if this one failed. Never hold the caller
+        // open on another provider's RPC. Shutdown interrupts the bounded background work.
+        const others = pending.filter((entry) => entry !== signIn);
+        if (others.length > 0) {
+          yield* connectWaitingThreads(target.server, others).pipe(Effect.forkIn(serviceScope));
+        }
         yield* Effect.fromResult(source);
         return { signedInAt: DateTime.formatIso(yield* DateTime.now) };
       }

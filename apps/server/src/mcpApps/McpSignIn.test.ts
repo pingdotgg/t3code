@@ -24,9 +24,13 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import * as Tracer from "effect/Tracer";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
@@ -231,7 +235,7 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
-    readonly sourceReconnectFails?: boolean;
+    readonly reconnect?: ProviderAdapter.ProviderAdapterMcpSignIn["reconnect"];
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
     readonly secondServerUrl?: string;
@@ -266,15 +270,10 @@ const withHarness = <A, E>(
     ...(options.noReconnect
       ? {}
       : {
-          reconnect: ({ providerThread, server }) =>
-            Effect.gen(function* () {
-              calls.reconnected.push([providerThread.id, server]);
-              if (options.sourceReconnectFails && providerThread.id === providerThreadId) {
-                return yield* new ProviderMcpSignInError({
-                  server,
-                  detail: "Source reconnect failed",
-                });
-              }
+          reconnect: (request) =>
+            Effect.suspend(() => {
+              calls.reconnected.push([request.providerThread.id, request.server]);
+              return options.reconnect?.(request) ?? Effect.void;
             }),
         }),
   };
@@ -540,6 +539,40 @@ it.effect("checks the server against current settings, and spares a session alre
   }),
 );
 
+const source = { threadId, providerThreadId };
+const other = {
+  threadId: otherThreadId,
+  providerThreadId: ProviderThreadId.make("provider-thread-b"),
+};
+
+const reportBoth = (sessions: McpProviderSessions.McpProviderSessions["Service"]) =>
+  Effect.forEach([other, source], (signIn) =>
+    sessions.reportStartup(signIn.threadId, claude, input.server, { canDisable: false, signIn }),
+  );
+
+// The response no longer waits for other threads. Observe the end of the background
+// pass so even negative assertions (busy, different address) check the finished work.
+const afterWaitingThreads = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const done = yield* Deferred.make<void>();
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        if (span.name === "McpSignIn.connectWaitingThreads") {
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            Deferred.doneUnsafe(done, Effect.void);
+          };
+        }
+        return span;
+      },
+    });
+    const result = yield* effect.pipe(Effect.withTracer(tracer));
+    yield* Deferred.await(done);
+    return result;
+  });
+
 it.effect("one gateway sign-in reconnects other waiting threads only at the same address", () =>
   Effect.gen(function* () {
     for (const { same, routed, sourceReconnectFails = false } of [
@@ -550,21 +583,24 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
     ]) {
       const secondServerUrl = same ? "https://logs.example/mcp" : "https://other.example/mcp";
       yield* withHarness(
-        { enabled: true, routed, secondServerUrl, sourceReconnectFails },
+        {
+          enabled: true,
+          routed,
+          secondServerUrl,
+          reconnect: ({ providerThread, server }) =>
+            sourceReconnectFails && providerThread.id === providerThreadId
+              ? Effect.fail(
+                  new ProviderMcpSignInError({ server, detail: "Source reconnect failed" }),
+                )
+              : Effect.void,
+        },
         ({ service, calls, sessions }) =>
           Effect.gen(function* () {
-            const other = {
-              threadId: otherThreadId,
-              providerThreadId: ProviderThreadId.make("provider-thread-b"),
-            };
-            for (const signIn of [other, { threadId, providerThreadId }]) {
-              yield* sessions.reportStartup(signIn.threadId, claude, input.server, {
-                canDisable: false,
-                signIn,
-              });
-            }
+            yield* reportBoth(sessions);
             yield* service.start(input);
-            const result = yield* service.complete({ ...input, callbackUrl }).pipe(Effect.result);
+            const result = yield* service
+              .complete({ ...input, callbackUrl })
+              .pipe(Effect.result, afterWaitingThreads);
             if (sourceReconnectFails) {
               if (result._tag !== "Failure")
                 return assert.fail("Expected source reconnect to fail");
@@ -587,7 +623,7 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
             );
             assert.deepStrictEqual(
               (yield* sessions.startupFailures).map((f) => f.signIn),
-              same ? [] : [other],
+              sourceReconnectFails ? [source] : same ? [] : [other],
             );
           }),
       );
@@ -595,27 +631,64 @@ it.effect("one gateway sign-in reconnects other waiting threads only at the same
   }),
 );
 
-it.effect("keeps a busy provider session and the waiting thread's sign-in action", () =>
+it.effect("keeps both sign-in actions when the shared session is busy", () =>
   withHarness(
     { enabled: true, othersWorking: true, secondServerUrl: "https://logs.example/mcp" },
     ({ service, calls, sessions }) =>
       Effect.gen(function* () {
-        const signIn = {
-          threadId: otherThreadId,
-          providerThreadId: ProviderThreadId.make("provider-thread-b"),
-        };
-        yield* sessions.reportStartup(otherThreadId, claude, input.server, {
-          canDisable: false,
-          signIn,
-        });
+        yield* reportBoth(sessions);
         yield* service.start(input);
-        yield* service.complete({ ...input, callbackUrl });
+        yield* service.complete({ ...input, callbackUrl }).pipe(afterWaitingThreads);
         assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
         assert.strictEqual(calls.released(), 0);
         assert.deepStrictEqual(calls.reconnected, []);
-        assert.deepStrictEqual(yield* sessions.pendingStartupSignIns(input.server), [signIn]);
+        assert.deepStrictEqual(yield* sessions.pendingStartupSignIns(input.server), [
+          other,
+          source,
+        ]);
       }),
   ),
+);
+
+it.effect("a stalled sibling cannot hold up sign-in or clear a pending reload", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    yield* withHarness(
+      {
+        enabled: true,
+        routed: true,
+        secondServerUrl: "https://logs.example/mcp",
+        reconnect: ({ providerThread }) =>
+          providerThread.id === providerThreadId
+            ? Effect.succeed("pending" as const)
+            : Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Effect.never),
+                Effect.ensuring(Deferred.succeed(stopped, undefined)),
+              ),
+      },
+      ({ service, sessions }) =>
+        Effect.gen(function* () {
+          yield* reportBoth(sessions);
+          yield* service.start(input);
+          const completion = yield* service
+            .complete({ ...input, callbackUrl })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          yield* TestClock.adjust("1 second");
+          assert.isDefined(completion.pollUnsafe());
+          yield* Fiber.join(completion);
+          assert.deepStrictEqual(yield* sessions.pendingStartupSignIns(input.server), [
+            other,
+            source,
+          ]);
+          yield* sessions.reportStartup(threadId, claude, input.server, null);
+          yield* TestClock.adjust("10 seconds");
+          assert.isTrue(yield* Deferred.isDone(stopped));
+          assert.deepStrictEqual(yield* sessions.pendingStartupSignIns(input.server), [other]);
+        }),
+    );
+  }),
 );
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */

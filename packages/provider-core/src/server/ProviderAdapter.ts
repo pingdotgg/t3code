@@ -847,12 +847,13 @@ export interface ProviderAdapterMcpSignIn {
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
   /**
    * Connects a server again in the live session, after T3 signed it in for the gateway. A
-   * provider without it reopens the session instead.
+   * provider without it reopens the session instead. Return "pending" when only the request
+   * was acknowledged and a later startup event will report the actual connection state.
    */
   readonly reconnect?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
-  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
+  }) => Effect.Effect<void | "pending", ProviderMcpSignInError | ProviderAdapterError>;
 }
 
 export type ProviderAdapterSubagentOutcome = {

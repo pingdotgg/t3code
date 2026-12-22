@@ -2309,6 +2309,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         scenario: "codex-mcp-sign-in",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if (method === "config/mcpServer/reload") return Effect.succeed({});
             if (method === "mcpServerStatus/list") {
               statusCalls += 1;
               return Effect.succeed({
@@ -2348,6 +2349,7 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
         ...input,
         callbackUrl: "127.0.0.1:50123/callback/abc?code=c1&state=s1",
       });
+      assert.strictEqual(yield* mcpSignIn.reconnect!(input), "pending");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
