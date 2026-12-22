@@ -2851,11 +2851,15 @@ const LISTED_BACKGROUND_TASK_IDS_MAX = 256;
 // Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
 // to reach for t3_background_wait.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
+### Waiting
 
-### Background work you wait on
-
-To wait for a background command or Monitor, call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. If only the user can end it (a sign-in), add \`needsUserAction: true\`. Do not mark work you leave running, or PRs.
+To wait for background work (not dev servers), call \`t3_background_wait\` before your turn ends. If only the user can end it (sign-in), add \`needsUserAction: true\`.
 `;
+
+// Claude Code words every `Query.backgroundTasks` move as the user's, and only T3 calls it.
+const CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS = `
+
+"Manually backgrounded by user" means T3 Code moved it to deliver a message, not the user.`;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
 // returns only as a summary.
@@ -3074,6 +3078,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
+          CLAUDE_BACKGROUND_MOVE_INSTRUCTIONS +
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : t3CodeOrchestrationInstructions({
@@ -6017,6 +6022,8 @@ interface ActiveClaudeTurnContext {
   unansweredRequestSince?: DateTime.Utc | undefined;
   // Interrupted once the silence clears, so the session scope stops holding this context.
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
+  // A background subagent reported and no request has carried that yet. Claude wakes up for it.
+  owesSubagentWake?: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   input: ProviderAdapter.ProviderAdapterTurnInput;
   // Loaded at turn start; a catalog refresh applies from the next turn.
@@ -13140,6 +13147,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               message.parent_tool_use_id == null &&
               claudeToolResultBlocksFromUserMessage(message).length > 0
             ) {
+              context.owesSubagentWake = false;
               const held = heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId);
               if (held !== undefined) {
                 for (const [taskId, entry] of held) {
@@ -14237,6 +14245,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 });
               }
             }
+            // A wake replays the notice that it answers.
+            if (
+              !bufferedWakeSources.has(message) &&
+              (yield* Ref.get(backgroundedSubagentTaskIds)).has(message.task_id)
+            )
+              context.owesSubagentWake = true;
             yield* Ref.update(backgroundedSubagentTaskIds, (current) => {
               if (!current.has(message.task_id)) return current;
               const updated = new Set(current);
@@ -18005,6 +18019,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          // Finished background work owes Claude a wake. From waking up to its first answer, only the
+          // turn it asked for shows that Claude works.
+          releaseOnNetworkChange: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            if (live?.lastTurn?.owesSubagentWake) return false;
+            if (live && (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0)
+              return false;
+            const requested = yield* Ref.get(requestedContinuations);
+            return Array.from(requested.values()).every(({ retired }) => retired !== null);
+          }),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (

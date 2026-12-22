@@ -133,6 +133,21 @@ describe("Spec: Webhook Forwarding and Offline Hook Inbox", () => {
         ),
         Story.status(200, { manifests: [] }),
 
+        // An environment reports only for itself; "not yet" is the answer until the relay rotates.
+        ...[box.id, "someone-else"].flatMap((id) => [
+          Story.do(`report mint key readiness as ${id}`, (state) => {
+            const linked = state.getLinkedHost(box);
+            return state.http("POST", `/v1/environments/${id}/mint-key-readiness`, {
+              headers: {
+                authorization: `Bearer ${linked.environmentCredential}`,
+                "content-type": "application/json",
+              },
+              body: JSON.stringify({ generation: 1, keys: ["old", "new"] }),
+            });
+          }),
+          id === "someone-else" ? Story.status(401) : Story.status(200, { manifests: [] }),
+        ]),
+
         // Alternate router spellings also redact tokens from spans.
         ...[
           "/V1/Hooks/:key/hook-1/super-secret",
