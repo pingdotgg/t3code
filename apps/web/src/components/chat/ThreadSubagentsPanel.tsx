@@ -143,7 +143,12 @@ function formatCompactPreview(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const cleaned = raw
     .replace(/^Requested model [^;\n]+;\s*the provider reported running [^\n]+?\.(?=\s|$)\s*/i, "")
-    .replace(/\[([^\]]+)\]\([^)\s]*(?:\)|$)/g, "$1")
+    // Brackets that are no link are matched and kept whole, up to the last `](` that the same
+    // whitespace breaks: retrying from each `[` is quadratic.
+    .replace(
+      /\[([^\]]+)(?:$|\](?:(\([^)\s]*(?:\)|$))|\((?:[^)\s]*\]\()?)?)/g,
+      (match, label: string, destination?: string) => (destination === undefined ? match : label),
+    )
     .replace(/[*`#]+/g, "")
     .trim();
   return subagentCardDetail(cleaned.length > 0 ? cleaned : raw);
@@ -414,6 +419,7 @@ function RemoteSubagentRow(props: {
         meta={
           preview ? (
             <span
+              dir="auto"
               className={cn(
                 "min-w-0 flex-1 truncate",
                 row.status === "failed" ? "text-destructive/90" : "text-muted-foreground/85",
@@ -580,6 +586,7 @@ function SubagentRowItem(props: {
                 meta={
                   detail ? (
                     <span
+                      dir="auto"
                       className={cn(
                         "min-w-0 flex-1 truncate",
                         memberFailed ? "text-destructive/90" : "text-muted-foreground/85",
@@ -806,7 +813,9 @@ function SubagentRowItem(props: {
                     aria-hidden
                     className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
                   />
-                  <span className="min-w-0 flex-1 truncate">{phase.title}</span>
+                  <span dir="auto" className="min-w-0 flex-1 truncate">
+                    {phase.title}
+                  </span>
                   <span className="shrink-0 tabular-nums">
                     {phase.settledCount}/{phase.members.length}
                   </span>
