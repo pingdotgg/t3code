@@ -240,8 +240,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     [pending, section?.id],
   );
   const data = useMemo(
-    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments }),
-    [parsed, comments],
+    () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments, locale, resolve: m }),
+    [parsed, comments, locale, m],
   );
 
   const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
