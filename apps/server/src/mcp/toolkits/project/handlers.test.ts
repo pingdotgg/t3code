@@ -712,6 +712,7 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       const { projectId, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "auto",
         launched,
+        defaultWorktreeBaseBranch: "develop",
       });
       const launch = (clientRequestId: string | undefined) =>
         call("t3_thread_launch", {
@@ -734,6 +735,19 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
       expect(ids[2]).not.toEqual(ids[0]);
       // Without a key every launch is new.
       expect(ids[3]).not.toEqual(ids[4]);
+
+      // Without a message no run records the base, so the retry resolves it again.
+      const empty = {
+        title: "Empty",
+        projectId,
+        clientRequestId: "empty",
+        workspaceStrategy: { type: "worktree" as const },
+      };
+      yield* call("t3_thread_launch", empty);
+      yield* call("t3_thread_launch", empty);
+      const [first, retried] = launched.slice(-2);
+      expect(first?.workspaceStrategy).toMatchObject({ baseRef: "develop", startFromOrigin: true });
+      expect(retried?.workspaceStrategy).toEqual(first?.workspaceStrategy);
     }),
   ),
 );

@@ -443,16 +443,13 @@ const launchesThread = McpToolAccess.startsThreads(
                 }),
               ),
             );
+      const readProjectSettings = ServerSettings.ServerSettingsService.pipe(
+        Effect.flatMap((settings) => settings.getSettings),
+        Effect.mapError(unavailable),
+        Effect.map((settings) => resolveProjectSettings(settings, projectId, project).settings),
+      );
       const projectSettings =
-        replaying || project === undefined
-          ? undefined
-          : yield* ServerSettings.ServerSettingsService.pipe(
-              Effect.flatMap((settings) => settings.getSettings),
-              Effect.mapError(unavailable),
-              Effect.map(
-                (settings) => resolveProjectSettings(settings, projectId, project).settings,
-              ),
-            );
+        replaying || project === undefined ? undefined : yield* readProjectSettings;
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       if (project !== undefined && input.workspaceStrategy?.type === "existing_worktree") {
         workspaceStrategy = {
@@ -471,10 +468,18 @@ const launchesThread = McpToolAccess.startsThreads(
             baseRef: requestedBase,
           };
         } else if (replaying) {
-          workspaceStrategy = {
-            ...input.workspaceStrategy,
-            baseRef: GitRefName.make("HEAD"),
-          };
+          // Only a run records the base it launched with; a thread without a message has none.
+          const { defaultWorktreeBaseBranch, newWorktreesStartFromOrigin } =
+            yield* readProjectSettings;
+          workspaceStrategy =
+            defaultWorktreeBaseBranch === null
+              ? { ...input.workspaceStrategy, baseRef: GitRefName.make("HEAD") }
+              : {
+                  ...input.workspaceStrategy,
+                  baseRef: defaultWorktreeBaseBranch,
+                  startFromOrigin:
+                    input.workspaceStrategy.startFromOrigin ?? newWorktreesStartFromOrigin,
+                };
         } else if (project !== undefined) {
           const git = yield* GitVcsDriver.GitVcsDriver;
           const remoteDefault = yield* git.resolvePrimaryRemoteName(project.workspaceRoot).pipe(

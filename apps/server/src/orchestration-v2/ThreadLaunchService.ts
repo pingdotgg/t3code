@@ -2112,6 +2112,16 @@ const make = Effect.gen(function* () {
       }
       const selected = baseRef ?? (plainFolder ? plainProjectBaseRef : undefined);
       if (selected !== undefined) return { ...worktree, baseRef: selected };
+      const settings = yield* projectSettings(input.projectId).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (settings?.defaultWorktreeBaseBranch != null) {
+        return {
+          ...worktree,
+          baseRef: settings.defaultWorktreeBaseBranch,
+          startFromOrigin: worktree.startFromOrigin ?? settings.newWorktreesStartFromOrigin,
+        };
+      }
       if (input.commandId !== undefined) {
         const receipt = yield* receipts
           .getByCommandId(
@@ -2128,18 +2138,8 @@ const make = Effect.gen(function* () {
           return { ...worktree, baseRef: plainProjectBaseRef ?? "HEAD" };
         }
       }
-      const settings = yield* projectSettings(input.projectId).pipe(
-        Effect.orElseSucceed(() => null),
-      );
-      if (settings?.defaultWorktreeBaseBranch == null) {
-        if (plainFolder) return { ...worktree, baseRef: "HEAD" };
-        return yield* new ThreadLaunchBaseRefRequiredError();
-      }
-      return {
-        ...worktree,
-        baseRef: settings.defaultWorktreeBaseBranch,
-        startFromOrigin: worktree.startFromOrigin ?? settings.newWorktreesStartFromOrigin,
-      };
+      if (plainFolder) return { ...worktree, baseRef: "HEAD" };
+      return yield* new ThreadLaunchBaseRefRequiredError();
     });
 
   const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
