@@ -18,6 +18,10 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowAgents } from "../workflows/WorkflowAgents.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
+import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -4603,7 +4607,23 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
 const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(
   layerThreadLaunchBase,
-  ThreadIssueService.layer,
+  // These steps link what the forge already read, so no tracker is consulted.
+  ThreadIssueService.layer.pipe(
+    Layer.provide(
+      IssueService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(
+              IssueTrackerRegistry.IssueTrackerRegistry,
+              IssueTrackerRegistry.fromTrackers([]),
+            ),
+            IssueTrackerBindings.layer,
+            RepositoryIdentityResolver.layer,
+          ),
+        ),
+      ),
+    ),
+  ),
   PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer)),
 ).pipe(
   Layer.provideMerge(

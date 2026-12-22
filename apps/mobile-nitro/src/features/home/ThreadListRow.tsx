@@ -1,3 +1,4 @@
+import { openUrl } from "../../platform/native.ts";
 import { ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -51,6 +52,7 @@ import {
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import {
+  URL_ISSUE_TRACKER,
   type EnvironmentId,
   type EnvironmentMachineKind,
   type ThreadGroup,
@@ -1593,6 +1595,7 @@ function ThreadListRowView(props: ThreadRowData) {
       ? undefined
       : () => {
           if (thread.issues?.length !== 1) return openThread();
+          if (firstIssue.tracker === URL_ISSUE_TRACKER) return openUrl(firstIssue.url);
           navigation.push("Issue", {
             environmentId: thread.environmentId,
             projectId: firstIssue.projectId,

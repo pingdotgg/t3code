@@ -1,13 +1,11 @@
 import {
-  IssueOperationError,
-  threadIssueKeysEqual,
   type IssueDetail,
+  type IssueError,
   type IssueRef,
   type OrchestrationV2ThreadShell,
   type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -150,11 +148,18 @@ const make = Effect.gen(function* () {
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined ? issues.detail(refOf(target)) : Effect.succeed(target.issue);
 
-  /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
-  const linkFailure = <E>(cause: Cause.Cause<E>) =>
-    Cause.hasInterruptsOnly(cause)
-      ? Effect.failCause(cause as Cause.Cause<never>)
-      : Effect.fail(new IssueLinkFailedError({ cause }));
+  /** A thread update that failed is reported as such; a tracker's own error says more as it is. */
+  const linkFailure = (error: IssueError | Orchestrator.OrchestratorV2Error) =>
+    error._tag === "IssueOperationError" || error._tag === "IssueUnavailableError"
+      ? error
+      : new IssueLinkFailedError({ cause: error });
+
+  const referenceOf = (input: IssueTargetInput) =>
+    input.url !== undefined
+      ? Effect.succeed({ url: input.url })
+      : input.key !== undefined
+        ? Effect.succeed({ key: input.key })
+        : Effect.fail(new IssueTargetIncompleteError());
 
   /** A tool that changes `threadId`, or the caller's own thread when it is omitted. */
   const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A, E, R>(
@@ -272,45 +277,26 @@ const make = Effect.gen(function* () {
     link_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const projectId = input.projectId ?? thread.projectId;
-        const target: ResolvedTarget = yield* resolveTarget({ ...input, projectId });
-        // A project that only lent its tracker to read the issue does not own the link: the
-        // asked-for project's issues would never show it.
-        if (!target.writable && target.projectId !== projectId) {
-          return yield* new IssueOperationError({
-            operation: "link",
-            detail: `Project ${projectId} has no ${target.host} issue tracker for ${target.scope}.`,
-          });
-        }
-        // Reading the issue proves it exists and names it for the thread's row.
-        const issue = target.issue ?? (yield* issues.linkMetadata(refOf(target)));
-        const url = target.url ?? issue.url;
-        const { alreadyLinked } = yield* threadIssues
-          .link({
+        return yield* threadIssues
+          .linkReference({
             threadId: thread.id,
-            ref: refOf(target),
-            url,
-            displayKey: issue.displayKey,
-            title: issue.title,
+            projectId: input.projectId ?? thread.projectId,
+            reference: yield* referenceOf(input),
             source: "agent",
           })
-          .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url, alreadyLinked };
+          .pipe(Effect.mapError(linkFailure));
       }),
     ),
     unlink_issue: writesThread((input) =>
       Effect.gen(function* () {
         const thread = yield* requireThread(input.threadId);
-        const target = yield* resolveTarget({
-          ...input,
-          projectId: input.projectId ?? thread.projectId,
-        });
-        const existing = (thread.issues ?? []).find((link) => threadIssueKeysEqual(link, target));
-        if (existing === undefined) return { ...identityOf(target), wasLinked: false };
-        const { wasLinked } = yield* threadIssues
-          .unlink({ threadId: thread.id, key: target })
-          .pipe(Effect.catchCause(linkFailure));
-        return { ...identityOf(target), url: existing.url, wasLinked };
+        return yield* threadIssues
+          .unlinkReference({
+            threadId: thread.id,
+            projectId: input.projectId ?? thread.projectId,
+            reference: yield* referenceOf(input),
+          })
+          .pipe(Effect.mapError(linkFailure));
       }),
     ),
     list_thread_issues: McpToolAccess.reads((input) =>

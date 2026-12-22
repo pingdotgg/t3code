@@ -595,9 +595,28 @@ export const ThreadIssueLink = Schema.Struct({
 });
 export type ThreadIssueLink = typeof ThreadIssueLink.Type;
 
-/** Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case. */
+/**
+ * The tracker of a link saved by its URL alone, when nothing here could read the issue. It has no
+ * live state and no detail to open: clients open `url` instead.
+ */
+export const URL_ISSUE_TRACKER = IssueTrackerKind.make("url");
+
+/** The identity a URL-only link is saved under, or null unless `url` is HTTP(S) without credentials. */
+export function urlIssueKey(url: string): ThreadIssueKey | null {
+  const parsed = URL.parse(url);
+  if (parsed === null || !/^https?:$/.test(parsed.protocol)) return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  return { tracker: URL_ISSUE_TRACKER, host: parsed.host, scope: parsed.host, key: parsed.href };
+}
+
+/**
+ * Issue keys are numbers or case-insensitive like ENG-7, and older links may store either case.
+ * A URL-only link's key is its URL, whose path is case-sensitive.
+ */
 export function threadIssueKeyOf(key: ThreadIssueKey): string {
-  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${key.key.trim().toLowerCase()}`;
+  const issueKey =
+    key.tracker === URL_ISSUE_TRACKER ? key.key.trim() : key.key.trim().toLowerCase();
+  return `${key.tracker}\u0000${key.host.trim().toLowerCase()}\u0000${key.scope.trim().toLowerCase()}\u0000${issueKey}`;
 }
 
 export function threadIssueKeysEqual(left: ThreadIssueKey, right: ThreadIssueKey): boolean {
