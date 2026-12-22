@@ -80,6 +80,7 @@ import {
 import { useSidebarRowThreadKey } from "../threads/useSidebarRowThreadKey";
 import { useThreadListNow } from "../threads/use-thread-list-now";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
+import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { relayEnvironmentDiscovery } from "../../state/relay";
@@ -655,7 +656,12 @@ export function HomeScreen(props: HomeScreenProps) {
     scopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
   );
-  useThreadJumpShortcuts(threadListItems, selectThread, props.onSelectPendingTask);
+  const jumpHintByKey = useThreadJumpShortcuts(
+    threadListItems,
+    props.visible && tabActive,
+    selectThread,
+    props.onSelectPendingTask,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(homeListItems);
@@ -672,6 +678,17 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   const renderItem = ({ item }: { readonly item: HomeListItem }) => {
+    // Pending rows place their own hint, below the section divider they may start with.
+    const jumpHint = item.type === "list-pending" ? undefined : jumpHintByKey?.get(item.key);
+    // Always a fragment, so the hint coming and going never remounts the row under it.
+    return (
+      <>
+        {renderRow(item)}
+        {jumpHint ? <ThreadJumpHintBadge label={jumpHint} /> : null}
+      </>
+    );
+  };
+  const renderRow = (item: HomeListItem) => {
     if (item.type === "list-shelf-spacer") {
       return <ThreadListShelfSpacer store={shelfAnchor.store} />;
     }
@@ -700,6 +717,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
+          jumpHint={jumpHintByKey?.get(item.key)}
           showTrailingDivider={item.showTrailingDivider}
           onSelectPendingTask={props.onSelectPendingTask}
           onDeletePendingTask={props.onDeletePendingTask}
@@ -785,6 +803,14 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     const thread = item.item.thread;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
+    const searchMatchKey = threadSearchMatchKey({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+    });
+    // Only rows listed for their messages show one and open at it.
+    const searchMatch = contentOnlyThreadKeys.has(searchMatchKey)
+      ? threadSearchMatchByKey.get(searchMatchKey)
+      : undefined;
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (
@@ -827,17 +853,9 @@ export function HomeScreen(props: HomeScreenProps) {
             : null
         }
         environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
-        searchMatch={
-          // Only rows listed for their messages show one and open at it.
-          contentOnlyThreadKeys.has(
-            threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-          )
-            ? threadSearchMatchByKey.get(
-                threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-              )
-            : undefined
-        }
-        searchQuery={threadSearch.query}
+        searchMatch={searchMatch}
+        // Only rows that show the query get it, so a new one does not render the others.
+        searchQuery={searchMatch ? threadSearch.query : ""}
         onSelectThread={selectThread}
         onOpenThreadPullRequests={handleOpenThreadPullRequests}
         onDeleteThread={handleDeleteThread}
@@ -876,6 +894,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   // extraData changes invalidate every visible row; keep reorder support on items and the snooze minute in rows to limit updates.
   const extraData = {
+    jumpHintByKey,
     listedThreadGroups,
     snoozeMenuLocale,
     activeNewTask,
