@@ -1092,9 +1092,19 @@ export const make = Effect.gen(function* () {
       const active = new Set<string>();
       const merged = new Map<string, { hasSidecar: boolean }>();
       let historyChanged = false;
-      const merge = (path: string, entry: CachedFile, original?: CachedFile) => {
+      const merge = (
+        path: string,
+        entry: CachedFile,
+        original?: CachedFile,
+        skipPrunedOriginal = false,
+      ) => {
         const existing = decoded.get(path);
-        if (existing === undefined && original !== undefined && !isLaterRead(entry, original))
+        if (
+          skipPrunedOriginal &&
+          existing === undefined &&
+          original !== undefined &&
+          !isLaterRead(entry, original)
+        )
           return;
         const next = existing === undefined ? entry : mergeCachedFile(existing, entry, original);
         if (next === existing) return;
@@ -1115,8 +1125,11 @@ export const make = Effect.gen(function* () {
           continue;
         }
         const legacy = decodeSnapshot(saved.document);
-        const snapshotAlreadyImported = legacy.id !== undefined && imported.has(legacy.id);
-        if (legacy.id !== undefined) active.add(legacy.id);
+        const importId =
+          legacy.id ??
+          `legacy:${fileName}:${hashCacheDiscriminator(encodeUsageRecordKey(legacy.paths))}`;
+        const snapshotAlreadyImported = imported.has(importId);
+        active.add(importId);
         let legacyDocument = saved.document;
         const sidecar =
           legacy.id !== undefined &&
@@ -1124,23 +1137,28 @@ export const make = Effect.gen(function* () {
             ? yield* readDocument(`${legacyPath}.changes`)
             : { status: "missing" as const };
         let changesDone = sidecar.status === "missing";
+        let patched: ScanCache | undefined;
         if (sidecar.status === "ok" && typeof sidecar.document.baseId === "string") {
           if (sidecar.document.baseId !== legacy.id) {
             changesDone = true;
           } else {
             const patch = decodeSnapshot(sidecar.document);
-            for (const [path, entry] of patch.files) {
-              // A matching sidecar replaces its own snapshot even if the transcript shrank.
-              if (snapshotAlreadyImported) merge(path, entry, legacy.files.get(path));
-              else legacy.files.set(path, entry);
-            }
+            patched = patch.files;
             legacyDocument = sidecar.document;
             changesDone = patch.complete;
           }
         }
         if (!snapshotAlreadyImported) {
-          for (const [path, entry] of legacy.files) merge(path, entry);
+          for (const [path, entry] of legacy.files) {
+            if (!patched?.has(path)) merge(path, entry);
+          }
           document ??= legacyDocument;
+        }
+        if (patched !== undefined) {
+          // A matching sidecar replaces its own snapshot even if the transcript shrank.
+          for (const [path, entry] of patched) {
+            merge(path, entry, legacy.files.get(path), snapshotAlreadyImported);
+          }
         }
         if (legacy.complete && changesDone) {
           merged.set(legacyPath, { hasSidecar: sidecar.status !== "missing" });

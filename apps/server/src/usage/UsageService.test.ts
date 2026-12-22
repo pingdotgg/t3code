@@ -3140,7 +3140,54 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect.each(["readable", "malformed", "unreadable", "null"] as const)(
+  it.effect("keeps pruned v19 history out after interrupted cleanup and drops its import ID", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* TestClock.setTime(Date.parse("2026-08-03T12:00:00Z"));
+      yield* Effect.promise(() => seedOldTranscript(transcript, 1, 11));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v19.json");
+        const fs = yield* FileSystem.FileSystem;
+        const writer = yield* UsageService.make;
+        yield* writer.readSummary(HOURLY);
+        yield* writer.awaitPersisted;
+        const saved = decodeUnknownJsonString(yield* fs.readFileString(cachePath)) as object;
+        const legacy = encodeUnknownJsonString({ ...saved, version: 19, baseId: undefined });
+        yield* fs.writeFileString(legacyPath, legacy);
+        yield* fs.remove(cachePath);
+        yield* fs.remove(transcript);
+
+        const upgraded = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(HOURLY)), 11);
+        yield* upgraded.awaitPersisted;
+        // Restore the file as if the process stopped before unlinking it.
+        yield* fs.writeFileString(legacyPath, legacy);
+        const config = yield* ServerSettings.ServerSettingsService;
+        yield* config.updateSettings({ usageHistoryRetentionDays: 1 });
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(HOURLY)), 0);
+        yield* upgraded.awaitPersisted;
+        yield* config.updateSettings({ usageHistoryRetentionDays: "unlimited" });
+        const widened = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* widened.readSummary(HOURLY)), 0);
+        yield* widened.awaitPersisted;
+        assert.isFalse(yield* fs.exists(legacyPath));
+        const cleaned = yield* UsageService.make;
+        yield* cleaned.readSummary(HOURLY);
+        yield* cleaned.awaitPersisted;
+        assert.notProperty(
+          decodeUnknownJsonString(yield* fs.readFileString(cachePath)) as object,
+          "importedLegacyBaseIds",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v19-prune", home, settings })),
+      );
+    }),
+  );
+
+  it.effect.each(["readable", "overlapping", "malformed", "unreadable", "null"] as const)(
     "merges deleted history from v21 and v20 caches and their %s changes files",
     (changesFile) =>
       Effect.gen(function* () {
@@ -3165,13 +3212,15 @@ describe("UsageService", () => {
           yield* service.readSummary(WINDOW);
           yield* service.awaitPersisted;
           yield* Effect.promise(async () => {
-            // The same mtime and a smaller size still replace the v21 snapshot.
+            // The same mtime and a smaller size still replace the snapshot.
             await seedOldTranscript(paths[0]!, 0, 3);
             await NodeFSP.appendFile(paths[1]!, claudeLine(21, 4));
           });
           assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 22);
           yield* service.awaitPersisted;
 
+          const overlapping = changesFile === "overlapping";
+          const readable = changesFile === "readable" || overlapping;
           const patches = yield* Effect.promise(async () => {
             const saved = new Map<string, string>();
             for (const suffix of ["", ".changes"]) {
@@ -3180,9 +3229,12 @@ describe("UsageService", () => {
               ) as { files: Record<string, unknown>; orderHash?: string };
               delete document.orderHash;
               for (const version of [21, 20]) {
+                // v21 copied v20's base before v20 saved the smaller replacement.
+                if (overlapping && version === 21 && suffix === ".changes") continue;
                 const files = Object.fromEntries(
                   Object.entries(document.files).filter(
                     ([path]) =>
+                      overlapping ||
                       (NodePath.basename(path) === "session-0.jsonl") === (version === 21),
                   ),
                 );
@@ -3196,7 +3248,7 @@ describe("UsageService", () => {
                   stateDir,
                   `usage-scan-cache-v${version}.json${suffix}`,
                 );
-                if (suffix === ".changes" && changesFile !== "readable") {
+                if (suffix === ".changes" && !readable) {
                   saved.set(target, text);
                   if (changesFile === "null") await NodeFSP.writeFile(target, "null");
                   else if (changesFile === "malformed") await NodeFSP.writeFile(target, "{");
@@ -3209,7 +3261,7 @@ describe("UsageService", () => {
             return saved;
           });
 
-          if (changesFile !== "readable") {
+          if (!readable) {
             const upgraded = yield* UsageService.make;
             assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 115);
             yield* upgraded.awaitPersisted;
