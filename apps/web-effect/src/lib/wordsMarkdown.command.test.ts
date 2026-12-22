@@ -1,12 +1,15 @@
-import { ThreadId } from "@t3tools/contracts";
+import {
+  type AssetCreateUrlInput,
+  type AssetCreateUrlResult,
+  AssetWorkspaceAssetNotFoundError,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import * as Environments from "../services/Environments.ts";
-import * as ThreadApi from "../services/ThreadApi.ts";
-import { playAppWithThreadApi } from "../../testkit/PlayApp.ts";
-import type { MintedAsset } from "../services/ThreadApi.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -22,86 +25,92 @@ const threadId = ThreadId.make("thread-1");
 // A Play's clock starts at 2026-01-01T00:00:00Z, so the shown URLs have an hour left.
 const LATER = Date.UTC(2026, 0, 1, 1);
 
-// The host's media files, and the mints a changed file returns one after another.
-const mediaFiles: Readonly<
-  Record<
-    string,
-    { readonly url: string; readonly imageDimensions?: { width: number; height: number } }
-  >
-> = {
+// The host's media files, and the mints a changed file returns one after another, as the
+// environment's asset URLs answer them.
+type Mint = Omit<AssetCreateUrlResult, "expiresAt"> & { readonly expiresAt?: number };
+const mediaFiles: Readonly<Record<string, Mint>> = {
   "/repo/shot.png": {
-    url: "/api/assets/a/shot.png",
+    relativeUrl: "/api/assets/a/shot.png",
     imageDimensions: { width: 1200, height: 800 },
   },
-  "/repo/logo.svg": { url: "/api/assets/b/logo.svg" },
+  "/repo/logo.svg": { relativeUrl: "/api/assets/b/logo.svg" },
 };
-const mediaFileMints: Readonly<Record<string, ReadonlyArray<MintedAsset>>> = {
+const mediaFileMints: Readonly<Record<string, ReadonlyArray<Mint>>> = {
   "/repo/rewritten.png": [
-    { url: "/api/assets/c2/rewritten.png", fileRevision: "v2", expiresAt: LATER },
+    { relativeUrl: "/api/assets/c2/rewritten.png", fileRevision: "v2", expiresAt: LATER },
   ],
-  "/repo/same.png": [{ url: "/api/assets/d2/same.png", fileRevision: "v1", expiresAt: LATER }],
+  "/repo/same.png": [
+    { relativeUrl: "/api/assets/d2/same.png", fileRevision: "v1", expiresAt: LATER },
+  ],
 };
 const mintCounts = new Map<string, number>();
-const mintedAsset: ThreadApi.ThreadApi["Service"]["mintedAsset"] = (resource) => {
+const assetUrls = (resource: AssetCreateUrlInput["resource"]) => {
   const path = resource._tag === "media-file" ? resource.path : "";
   const mints = mediaFileMints[path];
   if (mints !== undefined) {
     const count = mintCounts.get(path) ?? 0;
     mintCounts.set(path, count + 1);
     const mint = mints[Math.min(count, mints.length - 1)];
-    if (mint !== undefined) return Effect.succeed(mint);
+    if (mint !== undefined) return Effect.succeed({ expiresAt: LATER, ...mint });
   }
   const file = mediaFiles[path];
   return file === undefined
-    ? Effect.fail(new Environments.RpcUnavailableError())
-    : Effect.succeed(file);
+    ? Effect.fail(new AssetWorkspaceAssetNotFoundError({ resource }))
+    : Effect.succeed({ expiresAt: LATER, ...file });
 };
 
-layer(ResolveMarkdownImages.layer.pipe(Layer.provideMerge(playAppWithThreadApi({ mintedAsset }))))(
-  "ResolveMarkdownImages",
-  (it) => {
-    it.effect(
-      "a re-mint keeps the shown URL of a file whose revision is unchanged, and takes a rewritten file's, as apps/web",
-      () =>
-        Effect.gen(function* () {
-          const resolved = yield* ResolveMarkdownImages.make({
-            threadId,
-            requests: [
-              { path: "/repo/rewritten.png", hostOnly: false },
-              { path: "/repo/same.png", hostOnly: false },
-            ],
-            shown: {
-              "/repo/rewritten.png": {
-                url: "/api/assets/c1/rewritten.png",
-                fileRevision: "v1",
-                expiresAt: LATER,
-              },
-              "/repo/same.png": {
-                url: "/api/assets/d1/same.png",
-                fileRevision: "v1",
-                expiresAt: LATER,
-              },
+layer(
+  ResolveMarkdownImages.layer.pipe(
+    Layer.provideMerge(
+      makePlayApp({
+        primary: {
+          answers: { [WS_METHODS.assetsCreateUrl]: ({ resource }) => assetUrls(resource) },
+        },
+      }),
+    ),
+  ),
+)("ResolveMarkdownImages", (it) => {
+  it.effect(
+    "a re-mint keeps the shown URL of a file whose revision is unchanged, and takes a rewritten file's, as apps/web",
+    () =>
+      Effect.gen(function* () {
+        const resolved = yield* ResolveMarkdownImages.make({
+          threadId,
+          requests: [
+            { path: "/repo/rewritten.png", hostOnly: false },
+            { path: "/repo/same.png", hostOnly: false },
+          ],
+          shown: {
+            "/repo/rewritten.png": {
+              url: "/api/assets/c1/rewritten.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
             },
-          }).effect;
-          assert.deepStrictEqual(resolved, {
-            _tag: "ResolvedImages",
-            images: {
-              "/repo/rewritten.png": {
-                url: "/api/assets/c2/rewritten.png",
-                fileRevision: "v2",
-                expiresAt: LATER,
-              },
-              "/repo/same.png": {
-                url: "/api/assets/d1/same.png",
-                fileRevision: "v1",
-                expiresAt: LATER,
-              },
+            "/repo/same.png": {
+              url: "/api/assets/d1/same.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
             },
-          });
-        }),
-    );
-  },
-);
+          },
+        }).effect;
+        assert.deepStrictEqual(resolved, {
+          _tag: "ResolvedImages",
+          images: {
+            "/repo/rewritten.png": {
+              url: "/api/assets/c2/rewritten.png",
+              fileRevision: "v2",
+              expiresAt: LATER,
+            },
+            "/repo/same.png": {
+              url: "/api/assets/d1/same.png",
+              fileRevision: "v1",
+              expiresAt: LATER,
+            },
+          },
+        });
+      }),
+  );
+});
 
 it.each([
   ['title="src/a.ts"', "src/a.ts"],

@@ -1,11 +1,11 @@
-import { ThreadId } from "@t3tools/contracts";
+import { GitCommandError, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { assert, describe, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Component, Router } from "effect/ui";
 
 import { AppRoute } from "../routes.ts";
-import { makePlayApp, playAppWithThreadApi } from "../../testkit/PlayApp.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import { ResolveRelatedThread, RestoreThreadBranch, ThreadViewMessage } from "./ThreadView.ts";
 
@@ -14,14 +14,20 @@ const threadId = ThreadId.make("thread-1");
 layer(
   RestoreThreadBranch.layer.pipe(
     Layer.provideMerge(
-      playAppWithThreadApi({
-        switchRef: () =>
-          Effect.fail(
-            new ThreadApi.ThreadApiRequestError({
-              operation: "switchRef",
-              cause: new Error("local changes"),
-            }),
-          ),
+      makePlayApp({
+        primary: {
+          answers: {
+            [WS_METHODS.vcsSwitchRef]: ({ cwd }) =>
+              Effect.fail(
+                new GitCommandError({
+                  operation: "switchRef",
+                  command: "git switch feature",
+                  cwd,
+                  detail: "local changes",
+                }),
+              ),
+          },
+        },
       }),
     ),
   ),
@@ -35,7 +41,10 @@ layer(
       }).effect;
       assert.deepStrictEqual(
         result,
-        ThreadViewMessage.FailedRestoreBranch({ stage: "checkout", description: "local changes" }),
+        ThreadViewMessage.FailedRestoreBranch({
+          stage: "checkout",
+          description: "Git command failed in switchRef (/repo): local changes",
+        }),
       );
     }),
   );

@@ -1,3 +1,4 @@
+import { WS_METHODS } from "@t3tools/contracts";
 import { GitRefName, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -7,7 +8,7 @@ import { Story } from "effect/ui/testing";
 import { I18n } from "../../../i18n/I18n.ts";
 import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
-import { playAppWithThreadApi } from "../../../../testkit/PlayApp.ts";
+import { makePlayApp } from "../../../../testkit/PlayApp.ts";
 import { OpenChangedFile } from "../gitRun.ts";
 import { RepositoryRow, RepositoryRowEvents } from "./RepositoryRow.ts";
 
@@ -50,14 +51,17 @@ it.effect("opens a commit dialog's changed file in the editor the card picked", 
 it.effect("opens a changed file named like `notes:12` as that file, not line 12 (#52094)", () =>
   Effect.gen(function* () {
     const opened: Array<unknown> = [];
-    const api = playAppWithThreadApi({
-      openInEditor: (input) => Effect.sync(() => void opened.push(input)),
+    const api = makePlayApp({
+      primary: {
+        answers: { [WS_METHODS.shellOpenInEditor]: (input) => void opened.push(input) },
+      },
     });
     yield* OpenChangedFile.make({ editor: "zed", path: "/workspace/api/notes:12" }).effect.pipe(
       Effect.provide(OpenChangedFile.layer.pipe(Layer.provide(api))),
     );
+    // An explicit empty position tells the server the path holds no line to read off it.
     assert.deepStrictEqual(opened, [
-      { cwd: "/workspace/api/notes:12", editor: "zed", exactPath: true },
+      { cwd: "/workspace/api/notes:12", editor: "zed", position: {} },
     ]);
   }),
 );

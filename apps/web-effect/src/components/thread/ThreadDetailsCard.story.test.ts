@@ -1,14 +1,19 @@
-import { GitCommandError, GitRefName, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
+import {
+  GitCommandError,
+  GitRefName,
+  ThreadId,
+  type VcsStatusResult,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Ref from "effect/Ref";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
-import { playAppWithThreadApi } from "../../../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers } from "../../../testkit/PlayApp.ts";
 import { Toast } from "../../ui/index.ts";
 import { gitFailureMessage, RunGitAction } from "./gitRun.ts";
 import {
@@ -212,27 +217,30 @@ describe("ThreadDetailsCard", () => {
   );
 });
 
+const feature = {
+  name: GitRefName.make("feature"),
+  current: true,
+  isDefault: false,
+  worktreePath: "/worktrees/feature",
+};
+/** A checkout whose `feature` ref is checked out in its own worktree. */
+const refsApp = makePlayApp({
+  primary: {
+    answers: {
+      [WS_METHODS.vcsListRefs]: () => ({
+        refs: [feature],
+        isRepo: true,
+        hasPrimaryRemote: false,
+        nextCursor: null,
+        totalCount: 1,
+      }),
+    },
+  },
+});
+
 describe("SwitchThreadRef", () => {
   it.effect("moves the thread into the worktree that has the picked ref checked out", () =>
     Effect.gen(function* () {
-      const moves = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const feature = {
-        name: GitRefName.make("feature"),
-        current: true,
-        isDefault: false,
-        worktreePath: "/worktrees/feature",
-      };
-      const api = playAppWithThreadApi({
-        vcsRefs: () =>
-          Effect.succeed({
-            refs: [feature],
-            isRepo: true,
-            hasPrimaryRemote: false,
-            nextCursor: null,
-            totalCount: 1,
-          }),
-        moveThreadCheckout: (input) => Ref.update(moves, (all) => [...all, input]),
-      });
       const result = yield* SwitchThreadRef.make({
         threadId: ThreadId.make("thread-1"),
         cwd: "/workspace/codething-mvp",
@@ -242,7 +250,7 @@ describe("SwitchThreadRef", () => {
         stopSession: true,
         turnRunning: false,
         locale: "en",
-      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer).pipe(Layer.provide(api))));
+      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer)));
       assert.deepStrictEqual(result, ThreadDetailsCardMessage.CompletedAction());
 
       // During a turn the move is refused, as apps/web's branch picker refuses it.
@@ -255,22 +263,28 @@ describe("SwitchThreadRef", () => {
         stopSession: true,
         turnRunning: true,
         locale: "en",
-      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer).pipe(Layer.provide(api))));
+      }).effect.pipe(Effect.provide(Layer.fresh(SwitchThreadRef.layer)));
       assert.deepStrictEqual(
         blocked,
         ThreadDetailsCardMessage.FailedAction({
           message: "Stop the current turn to switch worktrees.",
         }),
       );
-      assert.deepStrictEqual(yield* Ref.get(moves), [
-        {
-          threadId: "thread-1",
-          branch: "feature",
-          worktreePath: "/worktrees/feature",
-          stopSession: true,
-        },
-      ]);
-    }),
+      // The thread moved once, into the worktree that has the ref (it has no session to stop).
+      const log = (yield* PlayServers).primary.commands.log;
+      assert.deepStrictEqual(
+        log.flatMap((command) =>
+          command.type === "thread.metadata.update" || command.type === "provider-session.detach"
+            ? [
+                command.type === "thread.metadata.update"
+                  ? { branch: command.branch, worktreePath: command.worktreePath }
+                  : "stop",
+              ]
+            : [],
+        ),
+        [{ branch: "feature", worktreePath: "/worktrees/feature" }],
+      );
+    }).pipe(Effect.provide(refsApp)),
   );
 });
 
