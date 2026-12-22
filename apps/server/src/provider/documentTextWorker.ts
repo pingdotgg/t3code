@@ -1408,11 +1408,12 @@ function xml(
       attrs: Object.fromEntries(
         Object.entries(tag.attributes).flatMap(([key, value]) => {
           const local = key.split(":").at(-1)!;
-          // Foreign attributes must not shadow table spans, MathML flags, slide numbers or namespaces.
+          // Foreign attributes must not shadow table spans, list types, MathML flags, slide numbers or namespaces.
           return (extension === ".epub" &&
             (local === "colspan" ||
               local === "rowspan" ||
               local === "xmlns" ||
+              local === "type" ||
               local === "accent" ||
               local === "accentunder" ||
               local === "form" ||
@@ -2959,12 +2960,13 @@ function hasVisibleText(node: XmlNode): boolean {
   });
 }
 
+const OTHER_LIST_MARKER = /(?:^|;)\s*list-style(?:-type)?\s*:(?![^;]*\bdecimal\b(?!-))/iu;
 // A reader draws the numbers that steps and cross-references name; the file only has their items.
 // Contents lists in a <nav> show no numbers.
 function numberListItems(root: XmlNode) {
   for (const list of all(root, "ol", ["nav"])) {
     numberListItems(list);
-    if ((list.attrs.type ?? "1") !== "1" || /list-style[^;]*none/iu.test(list.attrs.style ?? ""))
+    if ((list.attrs.type ?? "1") !== "1" || OTHER_LIST_MARKER.test(list.attrs.style ?? ""))
       continue;
     const items = children(list).filter((child) => child.name === "li");
     const step = list.attrs.reversed === undefined ? 1 : -1;
