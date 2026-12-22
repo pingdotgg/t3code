@@ -441,6 +441,7 @@ function CredentialFieldRows({
       control={
         <div className="w-full min-w-0 @min-[32rem]/settings-row:w-56">
           <Input
+            dir="ltr"
             id={`${inputId}-${field.key}`}
             size="sm"
             autoComplete="off"

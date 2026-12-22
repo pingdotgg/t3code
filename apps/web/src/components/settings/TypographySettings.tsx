@@ -486,6 +486,7 @@ function FontFamilySettingsRow({
       />
     ) : (
       <Input
+        dir="ltr"
         size="sm"
         aria-label={gt`${{ title }} family`}
         aria-invalid={draftPending || undefined}

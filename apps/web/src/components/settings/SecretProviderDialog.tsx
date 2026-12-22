@@ -120,6 +120,7 @@ export function SecretProviderDialog({
                 <T>Account</T>
               </Label>
               <Input
+                dir="ltr"
                 id="secret-provider-account"
                 placeholder="my.1password.com"
                 value={draft.account}

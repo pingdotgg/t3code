@@ -340,6 +340,7 @@ export function McpConsent({
               <T>Sign-in code</T>
             </label>
             <Input
+              dir="ltr"
               id="connect-agent-pairing-code"
               autoCapitalize="none"
               autoComplete="one-time-code"

@@ -10,6 +10,8 @@ type InputProps = Omit<InputPrimitive.Props & React.RefAttributes<HTMLInputEleme
   nativeInput?: boolean;
 };
 
+const TEXT_INPUT_TYPES: ReadonlySet<string | undefined> = new Set([undefined, "text", "search"]);
+
 function Input({
   className,
   size = "default",
@@ -30,6 +32,9 @@ function Input({
     props.type === "file" &&
       "text-muted-foreground file:me-3 file:bg-transparent file:font-medium file:text-foreground file:text-sm",
   );
+  // Typed prose follows its own first letter, so right-to-left text keeps its punctuation in
+  // place. Monospace and typed values (URLs, numbers, secrets) are not prose and stay as they are.
+  const dir = font === "default" && TEXT_INPUT_TYPES.has(props.type) ? "auto" : undefined;
   let inputElement: React.ReactElement;
 
   if (nativeInput) {
@@ -40,6 +45,7 @@ function Input({
       <input
         className={inputClassName}
         data-slot="input"
+        dir={dir}
         size={typeof size === "number" ? size : undefined}
         style={nativeStyle}
         {...(nativeInputProps as React.ComponentProps<"input">)}
@@ -50,6 +56,7 @@ function Input({
       <InputPrimitive
         className={inputClassName}
         data-slot="input"
+        dir={dir}
         size={typeof size === "number" ? size : undefined}
         {...props}
       />

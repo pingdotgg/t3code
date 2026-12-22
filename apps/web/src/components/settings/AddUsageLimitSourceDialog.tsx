@@ -121,6 +121,7 @@ export function AddUsageLimitSourceDialog({
                 {http ? <T>Endpoint URL</T> : <T>Hub URL</T>}
               </Label>
               <Input
+                dir="ltr"
                 id="usage-source-url"
                 placeholder="https://hub.example.ts.net:8318"
                 value={url}

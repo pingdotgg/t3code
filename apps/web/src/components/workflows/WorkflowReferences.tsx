@@ -83,7 +83,11 @@ export function WorkflowReferenceChip({
     >
       <WorkflowReferenceMark reference={reference} />
       <span className="shrink-0 text-muted-foreground">{label}</span>
-      {small || title === "" ? null : <span className="min-w-0 truncate">{title}</span>}
+      {small || title === "" ? null : (
+        <span dir="auto" className="min-w-0 truncate">
+          {title}
+        </span>
+      )}
     </button>
   );
 }

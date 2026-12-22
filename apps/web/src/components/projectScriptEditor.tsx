@@ -527,6 +527,7 @@ function ProjectScriptEditorForm({
                 <T>Keybinding</T>
               </Label>
               <Input
+                dir="ltr"
                 data-keybinding-capture=""
                 disabled={!canWriteSettings}
                 id="script-keybinding"
@@ -547,6 +548,7 @@ function ProjectScriptEditorForm({
                 <T>Command</T>
               </Label>
               <Textarea
+                dir="ltr"
                 id="script-command"
                 data-script-command-input
                 // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
@@ -560,6 +562,7 @@ function ProjectScriptEditorForm({
                 <T>Preview URL (optional)</T>
               </Label>
               <Input
+                dir="ltr"
                 id="script-preview-url"
                 placeholder="http://localhost:5173"
                 value={previewUrl}

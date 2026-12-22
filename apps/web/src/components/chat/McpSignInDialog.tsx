@@ -138,6 +138,7 @@ export function useMcpSignInDialog(
               <label className="grid gap-1.5 text-sm">
                 <T>Address of the page your browser opened</T>
                 <Input
+                  dir="ltr"
                   // Browsers can hide `http://`, which the environment adds back.
                   inputMode="url"
                   autoComplete="off"

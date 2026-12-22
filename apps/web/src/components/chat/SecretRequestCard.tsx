@@ -287,9 +287,12 @@ function PendingSecretRequestForm(props: {
       <div className="flex min-h-9 min-w-0 items-center gap-2 px-2.5 py-1.5">
         <KeyRoundIcon aria-hidden className="size-4 shrink-0 text-warning" />
         {multiple ? (
-          <p className="flex-1 truncate text-sm font-medium text-foreground">{item.label}</p>
+          <p dir="auto" className="flex-1 truncate text-sm font-medium text-foreground">
+            {item.label}
+          </p>
         ) : (
           <label
+            dir="auto"
             htmlFor={inputId(0)}
             className="flex-1 truncate text-sm font-medium text-foreground"
           >
@@ -442,6 +445,7 @@ function SecretRequestField(props: {
     <InputGroup>
       {props.prefix !== null ? <SecretVariablePrefix prefix={props.prefix} /> : null}
       <InputGroupInput
+        dir="ltr"
         ref={inputRef}
         id={props.id}
         // A CSS-masked text field still exposes its value to screen readers.

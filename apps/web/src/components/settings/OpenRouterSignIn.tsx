@@ -114,6 +114,7 @@ export function OpenRouterSignIn({
         <Label htmlFor={codeId}>{gt`Code from OpenRouter`}</Label>
         <div className="flex gap-2">
           <Input
+            dir="ltr"
             id={codeId}
             autoFocus
             autoComplete="off"

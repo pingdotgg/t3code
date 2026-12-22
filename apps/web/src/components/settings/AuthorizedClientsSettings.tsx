@@ -377,6 +377,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
               </DialogHeader>
               <DialogPanel>
                 <Textarea
+                  dir="ltr"
                   data-broadcast-field
                   readOnly
                   value={revealValue}

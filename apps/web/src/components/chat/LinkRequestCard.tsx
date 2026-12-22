@@ -402,6 +402,7 @@ function LinkRequestDialog(props: {
                       <T>Address</T>
                     </span>
                     <Input
+                      dir="ltr"
                       value={address}
                       onChange={(event) => setAddress(event.target.value)}
                       placeholder="https://machine.tailnet.ts.net"
@@ -452,6 +453,7 @@ function LinkRequestDialog(props: {
                           <T>Pairing code</T>
                         </span>
                         <Input
+                          dir="ltr"
                           data-broadcast-field
                           value={pairingCode}
                           onChange={(event) =>
@@ -572,7 +574,9 @@ function MachinePicker(props: {
               kind={machine.machine}
               className="size-4 shrink-0 text-muted-foreground"
             />
-            <span className="min-w-0 flex-1 truncate font-medium">{machine.label}</span>
+            <span dir="auto" className="min-w-0 flex-1 truncate font-medium">
+              {machine.label}
+            </span>
             <LinkMachineBadge machine={machine} />
           </label>
         ))}

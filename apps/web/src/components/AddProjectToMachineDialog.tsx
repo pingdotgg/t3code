@@ -412,6 +412,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                   : gt`Folder on the other machine`}
               </Label>
               <Input
+                dir="ltr"
                 id={`${id}-path`}
                 value={destinationPath}
                 onChange={(event) => {
@@ -446,6 +447,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                 {canSearchFiles && (allIgnoredFiles.data?.truncated || fileQuery.length > 0) ? (
                   // Native search inputs clear on Escape even during IME composition.
                   <Input
+                    dir="ltr"
                     size="sm"
                     type="text"
                     role="searchbox"

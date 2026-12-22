@@ -42,6 +42,7 @@ export function SecretInput({
   if (onCommit) {
     return (
       <DraftInput
+        dir="ltr"
         {...shared}
         onCommit={(next) => {
           if (configured && next === "") return;
@@ -50,5 +51,5 @@ export function SecretInput({
       />
     );
   }
-  return <Input {...shared} />;
+  return <Input dir="ltr" {...shared} />;
 }

@@ -716,6 +716,7 @@ export function AddProviderInstanceDialog({
                   }
                   control={
                     <Input
+                      dir="ltr"
                       id="add-provider-instance-id"
                       aria-describedby={
                         showInstanceIdError

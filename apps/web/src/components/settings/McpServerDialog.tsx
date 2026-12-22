@@ -230,6 +230,7 @@ function McpServerForm({
           {http ? (
             <Field label={<T>URL</T>} problem={problem?.field === "url" ? problem : undefined}>
               <Input
+                dir="ltr"
                 value={draft.url}
                 inputMode="url"
                 autoComplete="off"
@@ -246,6 +247,7 @@ function McpServerForm({
                 problem={problem?.field === "command" ? problem : undefined}
               >
                 <Input
+                  dir="ltr"
                   value={draft.command}
                   autoComplete="off"
                   spellCheck={false}
@@ -256,6 +258,7 @@ function McpServerForm({
               </Field>
               <Field label={<T>Arguments, one per line</T>}>
                 <Textarea
+                  dir="ltr"
                   value={draft.args}
                   rows={3}
                   spellCheck={false}
@@ -344,6 +347,7 @@ function McpServerForm({
                     problem={problem?.field === "clientId" ? problem : undefined}
                   >
                     <Input
+                      dir="ltr"
                       value={draft.oauth.clientId}
                       autoComplete="off"
                       spellCheck={false}
@@ -374,6 +378,7 @@ function McpServerForm({
                     problem={problem?.field === "issuer" ? problem : undefined}
                   >
                     <Input
+                      dir="ltr"
                       value={draft.oauth.issuer}
                       inputMode="url"
                       autoComplete="off"
@@ -390,6 +395,7 @@ function McpServerForm({
                     problem={problem?.field === "tokenEndpoint" ? problem : undefined}
                   >
                     <Input
+                      dir="ltr"
                       value={draft.oauth.tokenEndpoint}
                       inputMode="url"
                       autoComplete="off"
@@ -510,6 +516,7 @@ function VariableRow({
     <div className="grid gap-1">
       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-nowrap">
         <Input
+          dir="ltr"
           size="sm"
           className="sm:w-44 sm:shrink-0"
           value={variable.name}
@@ -522,6 +529,7 @@ function VariableRow({
           onChange={(event) => onChange({ name: event.target.value })}
         />
         <Input
+          dir="ltr"
           size="sm"
           className="min-w-0 flex-1"
           type={variable.sensitive ? "password" : "text"}

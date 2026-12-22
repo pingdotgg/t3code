@@ -2166,6 +2166,7 @@ export function ThreadsSettingsPanel() {
           }
           control={
             <DraftInput
+              dir="ltr"
               size="sm"
               className="w-full sm:w-72"
               value={mixedAddProjectBaseDirectory ? "" : settings.addProjectBaseDirectory}

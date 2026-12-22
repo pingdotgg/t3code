@@ -373,11 +373,15 @@ export function TimelineMinimap({
               style={{ top: `${activeTopPercent}%` }}
             >
               <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
-                <span className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5">
+                <span
+                  dir="auto"
+                  className="block max-w-full overflow-hidden text-ellipsis whitespace-nowrap text-sm font-medium leading-5"
+                >
                   {activeItem.userText ?? <T>User message</T>}
                 </span>
                 {activeItem.assistantText ? (
                   <span
+                    dir="auto"
                     className="mt-1 max-h-[3.75rem] overflow-hidden text-muted-foreground text-sm leading-5"
                     style={{
                       display: "-webkit-box",

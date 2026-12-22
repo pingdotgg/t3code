@@ -314,6 +314,7 @@ function WebhookFiltersField({
           <div className="flex items-center gap-2">
             <div className="grid min-w-0 flex-1 grid-cols-1">
               <Input
+                dir="ltr"
                 aria-label={gt`Filter ${{ number: index + 1 }} path`}
                 placeholder="body.action"
                 value={filter.path}
@@ -355,6 +356,7 @@ function WebhookFiltersField({
             {filter.op === "exists" ? null : (
               <div className="grid min-w-0 flex-1 grid-cols-1">
                 <Input
+                  dir="ltr"
                   aria-label={gt`Filter ${{ number: index + 1 }} value`}
                   // oxlint-disable-next-line t3code/no-untranslated-copy -- webhook action values, matched literally
                   placeholder={filter.op === "in" ? "opened, reopened" : "opened"}
@@ -993,7 +995,11 @@ function ScheduledTaskRow({
   return (
     <SettingsRow
       title={<span dir={textDirection(task.title)}>{task.title}</span>}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      description={
+        <span dir="auto" className="line-clamp-2">
+          {task.prompt}
+        </span>
+      }
       status={
         <div className="flex flex-wrap items-center gap-2">
           <span>
@@ -1374,6 +1380,7 @@ function WebhookEndpointField({
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
         <Input
+          dir="ltr"
           readOnly
           aria-label={gt`Webhook URL`}
           value={url}
@@ -2144,6 +2151,7 @@ function ScheduledTaskEditorForm({
           {draft.workspaceMode === "existing_worktree" ? (
             <Field label={gt`Checkout path`} htmlFor="scheduled-task-checkout">
               <Input
+                dir="ltr"
                 id="scheduled-task-checkout"
                 value={draft.existingWorktreePath}
                 placeholder="/path/to/checkout"
@@ -2330,6 +2338,7 @@ function ScheduledTaskEditorForm({
                   htmlFor="scheduled-task-replay-key"
                 >
                   <Input
+                    dir="ltr"
                     id="scheduled-task-replay-key"
                     placeholder="{{headers.delivery-id}}"
                     value={draft.replayKey}
@@ -2347,6 +2356,7 @@ function ScheduledTaskEditorForm({
                   htmlFor="scheduled-task-coalesce-key"
                 >
                   <Input
+                    dir="ltr"
                     id="scheduled-task-coalesce-key"
                     placeholder="{{body.id}}"
                     value={draft.coalesceKey}
@@ -2403,6 +2413,7 @@ function ScheduledTaskEditorForm({
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label={gt`Header`} htmlFor="scheduled-task-signature-header">
                       <Input
+                        dir="ltr"
                         id="scheduled-task-signature-header"
                         value={draft.signatureHeader}
                         onChange={(event) =>
@@ -2415,6 +2426,7 @@ function ScheduledTaskEditorForm({
                     </Field>
                     <Field label={gt`Prefix`} htmlFor="scheduled-task-signature-prefix">
                       <Input
+                        dir="ltr"
                         id="scheduled-task-signature-prefix"
                         value={draft.signaturePrefix}
                         placeholder={gt`None`}
@@ -2572,6 +2584,7 @@ function ScheduledTaskEditorForm({
             <div className="space-y-2">
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
                 <Input
+                  dir="ltr"
                   id="scheduled-task-gate"
                   // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
                   placeholder='test -n "$(git status --porcelain)"'

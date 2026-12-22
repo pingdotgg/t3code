@@ -530,6 +530,7 @@ export function ProviderAuthCredentialsForm({
         <label key={field.name} className="grid gap-1">
           {field.label}
           <Input
+            dir="ltr"
             size="sm"
             type={field.secret ? "password" : "text"}
             autoComplete="off"

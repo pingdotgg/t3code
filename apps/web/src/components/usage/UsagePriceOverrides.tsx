@@ -374,7 +374,9 @@ export function UsagePriceOverrides({
                       }}
                     >
                       <span className="flex min-w-0 items-center gap-3">
-                        <span className="min-w-0 flex-1 truncate">{environment.label}</span>
+                        <span dir="auto" className="min-w-0 flex-1 truncate">
+                          {environment.label}
+                        </span>
                         {environment.unavailable ? (
                           <span className="text-xs text-muted-foreground">
                             {environment.unavailable}
@@ -471,6 +473,7 @@ export function UsagePriceOverrides({
                             <TableCell className="whitespace-normal">
                               {row.isNew ? (
                                 <Input
+                                  dir="ltr"
                                   size="compact"
                                   value={row.model}
                                   ref={(node) => {
@@ -515,6 +518,7 @@ export function UsagePriceOverrides({
                             ) : (
                               <TableCell>
                                 <Input
+                                  dir="ltr"
                                   size="compact"
                                   value={row.alias ?? aliasCell.value}
                                   aria-label={gt`Map ${{ model: row.model || gt`new model` }} to model`}
@@ -647,7 +651,9 @@ export function UsagePriceOverrides({
                 const result = attempt.results.get(destination.environmentId);
                 return (
                   <div key={destination.environmentId} className="flex justify-between gap-3">
-                    <span className="truncate text-muted-foreground">{destination.label}</span>
+                    <span dir="auto" className="truncate text-muted-foreground">
+                      {destination.label}
+                    </span>
                     <span
                       className={
                         result?.status === "failed"

@@ -282,6 +282,7 @@ export function PullRequestThreadDialog({
               )}`}
             </span>
             <Input
+              dir="ltr"
               ref={referenceInputRef}
               placeholder={gt`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} URL, checkout command, or #42`}
               value={reference}

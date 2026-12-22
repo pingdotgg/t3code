@@ -438,6 +438,7 @@ export function AddEnvironmentDialog({
             <T>Host</T>
           </span>
           <Input
+            dir="ltr"
             value={savedBackendHost}
             onChange={(event) => handleSavedBackendHostChange(event.target.value)}
             placeholder="backend.example.com"
@@ -450,6 +451,7 @@ export function AddEnvironmentDialog({
             <T>Pairing code</T>
           </span>
           <Input
+            dir="ltr"
             data-broadcast-field
             value={savedBackendPairingCode}
             onChange={(event) => setSavedBackendPairingCode(event.target.value)}
@@ -564,6 +566,7 @@ export function AddEnvironmentDialog({
             }}
           >
             <AutocompleteInput
+              dir="ltr"
               id="saved-backend-ssh-host"
               onKeyDown={handleSavedBackendSshHostKeyDown}
               placeholder={gt`Search hosts or type devbox`}
@@ -624,6 +627,7 @@ export function AddEnvironmentDialog({
               <T>Username</T>
             </span>
             <Input
+              dir="ltr"
               value={savedBackendSshUsername}
               onChange={(event) => setSavedBackendSshUsername(event.target.value)}
               onKeyDown={handleSavedBackendSshFieldKeyDown}
@@ -637,6 +641,7 @@ export function AddEnvironmentDialog({
               <T>Port</T>
             </span>
             <Input
+              dir="ltr"
               value={savedBackendSshPort}
               onChange={(event) => setSavedBackendSshPort(event.target.value)}
               onKeyDown={handleSavedBackendSshFieldKeyDown}

@@ -24,6 +24,21 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+## Text direction
+
+Names, titles and messages can be right to left in any interface language. `Input` and `Textarea`
+follow the first letter of what is typed (`dir="auto"`), except monospace and typed (`url`,
+`password`, `number`) inputs.
+
+- A field that holds a path, branch, command, host, id or secret sets `dir="ltr"`, and so does a
+  search over them. Otherwise a right-to-left folder name moves the file name in front of it.
+- An input's own side padding flips with its text, while the icon beside it stays put. Space
+  reserved on an input for an icon or button uses `pl`/`pr`, not `ps`/`pe`.
+- Cut-off text has no such default, on purpose: a line that joins several values ("#12 · head to
+  base", "machine · 3h ago") would reorder around the first right-to-left one. Set `dir="auto"` on
+  a truncated element that holds one name or sentence, `dir={textDirection(text)}` on titles, which
+  often open with an English term, and wrap a name inside a longer line in `<bdi>`.
+
 ## Composition
 
 The composer banners are the reference.

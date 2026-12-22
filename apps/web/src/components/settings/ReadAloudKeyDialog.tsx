@@ -204,6 +204,7 @@ export function ReadAloudKeyDialog({
                     <div className="min-w-0 flex-1">
                       {sourceId !== null ? (
                         <Input
+                          dir="ltr"
                           key={sourceId}
                           id="read-aloud-cloud-key"
                           aria-label={gt`${{ company }} API key reference`}

@@ -481,6 +481,7 @@ export function ProviderModelsSection({
       {driverKind === "antigravity" || !canManageCustomModels ? null : isAdding ? (
         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
           <Input
+            dir="ltr"
             id={`provider-instance-${instanceId}-custom-model`}
             aria-label={gt`Model ID`}
             aria-invalid={error !== null}

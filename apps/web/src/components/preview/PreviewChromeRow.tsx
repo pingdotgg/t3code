@@ -163,6 +163,7 @@ export function PreviewChromeRow({
             <TooltipTrigger
               render={
                 <InputGroupInput
+                  dir="ltr"
                   ref={inputRef}
                   value={inputFocused ? draft : url}
                   onChange={(event) => setDraft(event.target.value)}

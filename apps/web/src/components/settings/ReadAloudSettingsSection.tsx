@@ -428,6 +428,7 @@ function LocalSpeechModelLink({
     >
       <div className="w-full min-w-0 flex-1">
         <Input
+          dir="ltr"
           size="compact"
           aria-label={gt`Path to a model file or folder already on this environment`}
           placeholder={gt`Already downloaded elsewhere? Paste the model file or folder path`}
@@ -941,6 +942,7 @@ export function ReadAloudSettingsSection() {
                     />
                   ) : (
                     <Input
+                      dir="ltr"
                       aria-label={gt`Read-aloud voice`}
                       placeholder={gt`Default voice`}
                       value={settings.voice}

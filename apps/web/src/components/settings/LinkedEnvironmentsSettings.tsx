@@ -630,6 +630,7 @@ export function LinkEnvironmentDialog({
                   <T>Address</T>
                 </span>
                 <Input
+                  dir="ltr"
                   value={address}
                   onChange={(event) => {
                     setAddress(event.target.value);
@@ -669,6 +670,7 @@ export function LinkEnvironmentDialog({
                   <T>Pairing code</T>
                 </span>
                 <Input
+                  dir="ltr"
                   data-broadcast-field
                   value={pairingCode}
                   onChange={(event) => setPasted({ key: targetKey, code: event.target.value })}

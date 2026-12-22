@@ -816,6 +816,7 @@ function BrowserSearchEngineSetting() {
           }
           control={
             <DraftInput
+              dir="ltr"
               nativeInput
               size="sm"
               className="w-full sm:w-64"
@@ -1474,6 +1475,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
               <span className="flex min-w-0 flex-1 items-center gap-2">
                 {builtIn ? (
                   <span
+                    dir="auto"
                     className={cn(
                       "truncate text-sm text-foreground",
                       profileWritesDisabled && "opacity-64",
