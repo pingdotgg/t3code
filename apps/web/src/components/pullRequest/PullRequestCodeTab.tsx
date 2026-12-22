@@ -55,8 +55,7 @@ import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-reac
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
-  createContext,
-  use,
+  memo,
   useContext,
   useEffect,
   useEffectEvent,
@@ -304,30 +303,62 @@ function reviewThreadsByPath(threads: ReadonlyArray<PullRequestReviewThread>) {
   return byPath;
 }
 
-interface FileViewedToggleState {
-  readonly enabled: boolean;
-  readonly isViewed: (path: string) => boolean;
-  readonly isStale: (path: string) => boolean;
-  readonly setFileViewed: (fileKey: string, viewed: boolean, extendRange: boolean) => void;
-}
-
-// Context updates viewed toggles without invalidating memoized header portals.
-const FileViewedToggleContext = createContext<FileViewedToggleState | null>(null);
-
-function FileViewedToggle({
+// The diff view calls its header slots again for every mounted file whenever the tab renders;
+// memo keeps a file's header from rendering again while its own props are unchanged.
+const FileCollapseToggle = memo(function FileCollapseToggle({
   fileKey,
-  path,
-  stat,
+  collapsed,
+  onToggle,
 }: {
   readonly fileKey: string;
-  readonly path: string;
-  readonly stat: ReactNode;
+  readonly collapsed: boolean;
+  readonly onToggle: (fileKey: string) => void;
 }) {
   const gt = useGT();
-  const viewedFiles = use(FileViewedToggleContext);
-  if (viewedFiles === null || !viewedFiles.enabled) return stat;
-  const viewed = viewedFiles.isViewed(path);
-  const stale = viewedFiles.isStale(path);
+  return (
+    <Button
+      size="icon-micro"
+      variant="ghost-muted"
+      data-diff-file-key={fileKey}
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
+      className="mr-1"
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle(fileKey);
+      }}
+    >
+      {collapsed ? <ChevronRightIcon className="size-4" /> : <ChevronDownIcon className="size-4" />}
+    </Button>
+  );
+});
+
+const FileHeaderMetadata = memo(function FileHeaderMetadata({
+  fileKey,
+  enabled,
+  viewed,
+  stale,
+  additions,
+  deletions,
+  onViewedChange,
+}: {
+  readonly fileKey: string;
+  readonly enabled: boolean;
+  readonly viewed: boolean;
+  readonly stale: boolean;
+  readonly additions: number;
+  readonly deletions: number;
+  readonly onViewedChange: (fileKey: string, viewed: boolean, extendRange: boolean) => void;
+}) {
+  const gt = useGT();
+  const stat = (
+    <PullRequestDiffStat
+      additions={additions}
+      deletions={deletions}
+      className="font-mono text-2xs"
+    />
+  );
+  if (!enabled) return stat;
   return (
     <span className="flex items-center gap-3">
       {stat}
@@ -344,7 +375,7 @@ function FileViewedToggle({
           }
           checked={viewed}
           onCheckedChange={(next, details) =>
-            viewedFiles.setFileViewed(
+            onViewedChange(
               fileKey,
               next === true,
               "shiftKey" in details.event && details.event.shiftKey === true,
@@ -371,7 +402,7 @@ function FileViewedToggle({
       </label>
     </span>
   );
-}
+});
 
 interface MutableAnnotationGroup {
   readonly side: PullRequestDiffSide;
@@ -1077,7 +1108,7 @@ function PullRequestCodeTab({
     );
   };
 
-  const toggleFile = (fileKey: string) => {
+  const toggleFile = useStableCallback((fileKey: string) => {
     const file = annotatedFiles.find((file) => file.fileKey === fileKey);
     if (file === undefined) return;
     const { path, foldKey } = file;
@@ -1086,30 +1117,26 @@ function PullRequestCodeTab({
     setFoldChoices(path, (current) =>
       withFileDiffFold(current, foldKey, !isFileDiffCollapsed(foldKey, override, current, viewed)),
     );
-  };
+  });
 
-  const setFileViewed = (fileKey: string, viewed: boolean, extendRange: boolean) => {
-    const range = getFileViewedRange(
-      annotatedFiles,
-      fileKey,
-      extendRange ? lastViewedFileKey : null,
-    );
-    setLastViewedFileKey(fileKey);
-    for (const file of range) {
-      // A commit's diff names that commit's version of the file, not the head's.
-      setViewed(file.path, viewed, commit === null ? file.fileDiff.newObjectId : undefined);
-    }
-    for (const file of range) {
-      const collapsed = foldGroup(file.path).override === null ? undefined : viewed;
-      setFoldChoices(file.path, (current) => withFileDiffFold(current, file.foldKey, collapsed));
-    }
-  };
-  const fileViewedToggle = {
-    enabled: filesViewedEnabled,
-    isViewed: isFileViewed,
-    isStale: isFileViewedStale,
-    setFileViewed,
-  };
+  const setFileViewed = useStableCallback(
+    (fileKey: string, viewed: boolean, extendRange: boolean) => {
+      const range = getFileViewedRange(
+        annotatedFiles,
+        fileKey,
+        extendRange ? lastViewedFileKey : null,
+      );
+      setLastViewedFileKey(fileKey);
+      for (const file of range) {
+        // A commit's diff names that commit's version of the file, not the head's.
+        setViewed(file.path, viewed, commit === null ? file.fileDiff.newObjectId : undefined);
+      }
+      for (const file of range) {
+        const collapsed = foldGroup(file.path).override === null ? undefined : viewed;
+        setFoldChoices(file.path, (current) => withFileDiffFold(current, file.foldKey, collapsed));
+      }
+    },
+  );
 
   const revealFile = (path: string, range?: SelectedLineRange) => {
     const item = items.find((candidate) => resolveFileDiffPath(candidate.fileDiff) === path);
@@ -1222,29 +1249,13 @@ function PullRequestCodeTab({
       </div>
     );
 
-  const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) => {
-    const collapsed = item.collapsed === true;
-    return (
-      <Button
-        size="icon-micro"
-        variant="ghost-muted"
-        data-diff-file-key={item.id}
-        aria-expanded={!collapsed}
-        aria-label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
-        className="mr-1"
-        onClick={(event) => {
-          event.stopPropagation();
-          toggleFile(item.id);
-        }}
-      >
-        {collapsed ? (
-          <ChevronRightIcon className="size-4" />
-        ) : (
-          <ChevronDownIcon className="size-4" />
-        )}
-      </Button>
-    );
-  };
+  const renderHeaderPrefix = (item: CodeViewItem<ReviewAnnotationGroup>) => (
+    <FileCollapseToggle
+      fileKey={item.id}
+      collapsed={item.collapsed === true}
+      onToggle={toggleFile}
+    />
+  );
 
   const renderHeaderMetadata = (item: CodeViewItem<ReviewAnnotationGroup>) => {
     if (item.type !== "diff") return null;
@@ -1255,16 +1266,14 @@ function PullRequestCodeTab({
       if (withheld) ({ additions, deletions } = withheld);
     }
     return (
-      <FileViewedToggle
+      <FileHeaderMetadata
         fileKey={item.id}
-        path={path}
-        stat={
-          <PullRequestDiffStat
-            additions={additions}
-            deletions={deletions}
-            className="font-mono text-2xs"
-          />
-        }
+        enabled={filesViewedEnabled}
+        viewed={isFileViewed(path)}
+        stale={isFileViewedStale(path)}
+        additions={additions}
+        deletions={deletions}
+        onViewedChange={setFileViewed}
       />
     );
   };
@@ -2143,27 +2152,25 @@ function PullRequestCodeTab({
           }}
         >
           {/* The viewer must own its scroll element to position virtual rows within it. */}
-          <FileViewedToggleContext value={fileViewedToggle}>
-            <StyledDiffCodeView<ReviewAnnotationGroup>
-              className="@container h-full overflow-auto [scrollbar-gutter:stable]"
-              containerRef={(node) => {
-                // Pierre sets tabIndex -1 on this root and forwards no data attributes.
-                node?.setAttribute("data-workspace-focus-default", "");
-                scrollerRef(node);
-              }}
-              viewerRef={attachCodeView}
-              onScroll={codeViewScroll.onScroll}
-              items={items}
-              selectedLines={selectedLines}
-              onSelectedLinesChange={setSelectedLines}
-              options={diffViewOptions}
-              renderCodeViewFooter={renderCodeViewFooter}
-              renderHeaderPrefix={renderHeaderPrefix}
-              renderHeaderMetadata={renderHeaderMetadata}
-              renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={pullRequestCodeTabCss}
-            />
-          </FileViewedToggleContext>
+          <StyledDiffCodeView<ReviewAnnotationGroup>
+            className="@container h-full overflow-auto [scrollbar-gutter:stable]"
+            containerRef={(node) => {
+              // Pierre sets tabIndex -1 on this root and forwards no data attributes.
+              node?.setAttribute("data-workspace-focus-default", "");
+              scrollerRef(node);
+            }}
+            viewerRef={attachCodeView}
+            onScroll={codeViewScroll.onScroll}
+            items={items}
+            selectedLines={selectedLines}
+            onSelectedLinesChange={setSelectedLines}
+            options={diffViewOptions}
+            renderCodeViewFooter={renderCodeViewFooter}
+            renderHeaderPrefix={renderHeaderPrefix}
+            renderHeaderMetadata={renderHeaderMetadata}
+            renderAnnotation={renderAnnotation}
+            unsafeCSSExtra={pullRequestCodeTabCss}
+          />
         </div>
         {fileTreeOpen ? (
           <FileExplorerPane
