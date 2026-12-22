@@ -1,3 +1,7 @@
+import {
+  type FaviconColorScheme,
+  resolveSvgColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
 import { memo } from "react";
 import { Image } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
@@ -65,27 +69,33 @@ export function imageLoaderFor(url: string): ImageLoader {
   return loader;
 }
 
+/** SVG source with the scheme's colors applied: the native rasterizers ignore `prefers-color-scheme`. */
+export async function loadSvg(url: string, scheme: FaviconColorScheme): Promise<string> {
+  let svg: string | null;
+  if (isInlineSvgDataUrl(url)) {
+    svg = decodeInlineSvgDataUrl(url);
+    if (svg === null || svg.trim().length === 0) throw new Error("Invalid inline SVG data URI");
+  } else {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
+    svg = await response.text();
+  }
+  return resolveSvgColorScheme(svg, scheme);
+}
+
 /** UIImage and Android BitmapFactory cannot decode SVG, so SVG sources are rasterized first. */
-export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): ImageLoader {
-  const key = `${pixelSize}:${url}`;
+export function svgImageLoaderFor(
+  url: string,
+  scheme: FaviconColorScheme,
+  pixelSize = SVG_PIXEL_SIZE,
+): ImageLoader {
+  const key = `${scheme}:${pixelSize}:${url}`;
   const cached = svgLoaders.get(key);
   if (cached !== undefined) return cached;
   if (svgLoaders.size >= MAX_SVG_LOADERS) svgLoaders.delete(svgLoaders.keys().next().value!);
-  const loader = new ImageLoader(
-    async () => {
-      if (isInlineSvgDataUrl(url)) {
-        const svg = decodeInlineSvgDataUrl(url);
-        if (svg === null || svg.trim().length === 0) {
-          throw new Error("Invalid inline SVG data URI");
-        }
-        return rasterizeSvg(svg, pixelSize);
-      }
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-      return rasterizeSvg(await response.text(), pixelSize);
-    },
-    { allowCaching: true },
-  );
+  const loader = new ImageLoader(async () => rasterizeSvg(await loadSvg(url, scheme), pixelSize), {
+    allowCaching: true,
+  });
   svgLoaders.set(key, loader);
   return loader;
 }

@@ -43,9 +43,10 @@ extension HybridT3UIKit {
     } }
   }
 
-  func updateImageViewer(index: Double, url: String) throws {
+  func updateImageViewer(index: Double, url: String, displaySvg: String?) throws {
     DispatchQueue.main.async { MainActor.assumeIsolated {
-      Self.imageViewer?.update(index: Int(index), url: url.isEmpty ? nil : URL(string: url))
+      Self.imageViewer?.update(
+        index: Int(index), url: url.isEmpty ? nil : URL(string: url), displaySvg: displaySvg)
     } }
   }
 }
@@ -66,6 +67,8 @@ final class T3NativeImageViewer: NSObject {
   private var urls: [URL?] = []
   /// The original bytes on disk, kept for sharing.
   private var files: [URL?] = []
+  /// SVG source JS resolved for the theme, drawn instead of the original.
+  private var displaySvgs: [Int: Data] = [:]
   private var placeholders: [UIImage?] = []
   private var loads: [Int: Task<Void, Never>] = [:]
   private var decodes: [Int: Task<Void, Never>] = [:]
@@ -110,8 +113,9 @@ final class T3NativeImageViewer: NSObject {
 
   /// Delivers a URL that was still resolving when the gallery opened, or nil when it never will,
   /// and a replacement for a page whose download failed.
-  func update(index: Int, url: URL?) {
+  func update(index: Int, url: URL?, displaySvg: String?) {
     guard !finished, urls.indices.contains(index) else { return }
+    if let displaySvg { displaySvgs[index] = Data(displaySvg.utf8) }
     if urls[index] == nil {
       guard let url else {
         controller?.setFailed(at: index, retryable: false)
@@ -202,8 +206,9 @@ final class T3NativeImageViewer: NSObject {
       guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
       // ImageIO reads SVG poorly or not at all, so CoreSVG draws it; a page with no thumbnail needs that.
       let isSVG = file.pathExtension.lowercased() == "svg"
+      let displaySvg = displaySvgs[index]
       let image = await Task.detached(priority: .userInitiated) {
-        isSVG ? Self.rasterizeSVG(file) : Self.decode(file)
+        isSVG ? Self.rasterizeSVG(displaySvg, or: file) : Self.decode(file)
       }.value
       guard !finished, !Task.isCancelled, isNearCurrent(index), files[index] == file else { return }
       if isSVG, image == nil {
@@ -340,8 +345,8 @@ final class T3NativeImageViewer: NSObject {
   }
 
   /// Decodes off the main thread at no more than zooming needs, and keeps GIFs animated.
-  nonisolated private static func rasterizeSVG(_ file: URL) -> UIImage? {
-    guard let data = try? Data(contentsOf: file),
+  nonisolated private static func rasterizeSVG(_ displaySvg: Data?, or file: URL) -> UIImage? {
+    guard let data = displaySvg ?? (try? Data(contentsOf: file)),
       let png = try? SvgRasterizer.png(data, pixelSize: 1600)
     else { return nil }
     return UIImage(data: png)

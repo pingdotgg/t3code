@@ -89,6 +89,10 @@ vi.mock("../../state/query", () => ({
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: { get: () => AsyncResult.success(grant) },
 }));
+vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
+vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+}));
 vi.mock("expo", () => ({ requireNativeModule: vi.fn() }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-haptics", () => ({ notificationAsync: vi.fn() }));

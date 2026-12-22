@@ -89,9 +89,9 @@ export function presentImageViewer(
 }
 
 /** Delivers the open gallery a URL that was still resolving; an empty one marks the page failed. */
-export function updateImageViewer(index: number, url: string): void {
+export function updateImageViewer(index: number, url: string, displaySvg?: string): void {
   native ??= new T3UIKit();
-  native.updateImageViewer(index, url);
+  native.updateImageViewer(index, url, displaySvg);
 }
 
 /** A video's first frame as JPEG bytes, for an inline player's poster. */

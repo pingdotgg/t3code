@@ -294,7 +294,7 @@ function subscribeAppearance(listener: () => void): () => void {
   };
 }
 
-function getAppearance() {
+export function getAppearance() {
   return observedAppearance ?? Appearance.getColorScheme();
 }
 

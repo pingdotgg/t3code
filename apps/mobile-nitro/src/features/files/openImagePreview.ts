@@ -4,6 +4,9 @@ import type { View } from "nitro-ui-renderer/hybrids";
 
 import type { DetailRoutes } from "../../routes.ts";
 import { watchAssetUrlState } from "../../state/assets.ts";
+import { isSvgUrl } from "../../ui/dataImageUri.ts";
+import { getAppearance } from "../../ui/theme.ts";
+import { loadSvg } from "../../ui/RemoteImage.tsx";
 import { presentImageViewer, updateImageViewer } from "../../ui/uikit.ts";
 
 type ImagePreviewParams = DetailRoutes["ImagePreview"];
@@ -37,7 +40,7 @@ export function openImagePreview(
     items.map((item, index) => {
       const source = sources[index] ?? undefined;
       return {
-        url: "url" in item ? item.url : "",
+        url: "url" in item && !isSvgUrl(item.url) ? item.url : "",
         title: item.title,
         ...(source === undefined ? {} : { source }),
       };
@@ -51,14 +54,23 @@ export function openImagePreview(
   // Subscribed after presenting, so no update reaches the viewer this one replaces. Watching the
   // shared URL, not refreshing it, keeps the tapped thumbnails drawn; the native page takes the
   // first URL, and a newly minted one after its download fails.
+  const deliver = async (index: number, url: string) => {
+    const svg = isSvgUrl(url)
+      ? await loadSvg(url, getAppearance() === "dark" ? "dark" : "light").catch(() => undefined)
+      : undefined;
+    if (presentation === token) updateImageViewer(index, url, svg);
+  };
   items.forEach((item, index) => {
-    if (!("resource" in item)) return;
+    if (!("resource" in item)) {
+      if (isSvgUrl(item.url)) void deliver(index, item.url);
+      return;
+    }
     stops.push(
       watchAssetUrlState(params.environmentId, item.resource, (state) => {
         if (presentation !== token || state._tag === "Loading") return;
         // A cached URL can outlive its signature; the refresh after mount brings a live one.
         if (state._tag === "Success" && state.expiresAt <= Date.now()) return;
-        updateImageViewer(index, state._tag === "Success" ? state.url : "");
+        void deliver(index, state._tag === "Success" ? state.url : "");
       }),
     );
   });

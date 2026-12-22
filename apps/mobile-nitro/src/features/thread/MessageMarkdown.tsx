@@ -1344,7 +1344,7 @@ function EnvironmentMessageImage(props: {
 
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
   const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
-  const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
+  const loader = props.svg && url !== null ? svgImageLoaderFor(url, theme.appearance) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1470,7 +1470,9 @@ function DirectMessageImage(props: {
   useEffect(() => {
     if (effectiveUrl === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
+    const loader = props.svg
+      ? svgImageLoaderFor(effectiveUrl, theme.appearance)
+      : imageLoaderFor(effectiveUrl);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
@@ -1484,7 +1486,7 @@ function DirectMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, effectiveUrl, knownDimensions, props.svg]);
+  }, [cacheKey, effectiveUrl, knownDimensions, props.svg, theme.appearance]);
 
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;
@@ -1505,7 +1507,9 @@ function DirectMessageImage(props: {
     );
   }
 
-  const loader = props.svg ? svgImageLoaderFor(effectiveUrl) : imageLoaderFor(effectiveUrl);
+  const loader = props.svg
+    ? svgImageLoaderFor(effectiveUrl, theme.appearance)
+    : imageLoaderFor(effectiveUrl);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable

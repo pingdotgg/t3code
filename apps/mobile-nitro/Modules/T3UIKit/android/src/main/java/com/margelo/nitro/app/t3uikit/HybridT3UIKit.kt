@@ -1333,7 +1333,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     onDismiss.callAndForget()
   }
 
-  override fun updateImageViewer(index: Double, url: String) {}
+  override fun updateImageViewer(index: Double, url: String, displaySvg: String?) {}
 
   override fun impactHaptic() {
     mainHandler.post {

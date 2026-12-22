@@ -14,6 +14,10 @@ export function isInlineSvgDataUrl(url: string): boolean {
   return INLINE_SVG_DATA_URL.test(url);
 }
 
+export function isSvgUrl(url: string): boolean {
+  return isInlineSvgDataUrl(url) || /\.svg(?:[?#]|$)/i.test(url);
+}
+
 /** Pure JS base64 decoder that works identically on Hermes (iOS/Android) and Node. */
 function decodeBase64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
   const cleaned = encoded.replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");

@@ -1,3 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  type FaviconColorScheme,
+  resolveSvgColorScheme,
+} from "@t3tools/shared/projectFaviconColorScheme";
+import * as Effect from "effect/Effect";
+import * as Base64 from "effect/encoding/Base64";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { T, useGT } from "gt-react-native";
 
 import { Button } from "./Button";
@@ -8,7 +16,9 @@ import ImageViewing from "react-native-image-viewing";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { openAttachmentInViewer } from "../../lib/attachmentDownload";
-import { nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { readSvgXml } from "../../lib/readSvgXml";
+import { INLINE_SVG_DATA_URL, nativeSvgPreviewUri } from "../../lib/svgDataUrl";
+import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useRefreshAssetUrl } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
 import type {
@@ -195,11 +205,45 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   );
 }
 
+// The image decoder ignores `prefers-color-scheme`, so an SVG gets the theme's colors first.
+const svgPreviewUriAtom = Atom.family(
+  ({ uri, scheme }: { readonly uri: string; readonly scheme: FaviconColorScheme }) =>
+    Atom.make(
+      Effect.promise((signal) =>
+        readSvgXml(uri, signal).then(
+          (xml) => `data:image/svg+xml;base64,${Base64.encode(resolveSvgColorScheme(xml, scheme))}`,
+          () => nativeSvgPreviewUri(uri),
+        ),
+      ),
+    ).pipe(Atom.withLabel("mobile:svg-preview-uri")),
+);
+
+const previewUrisAtom = Atom.family(
+  (source: {
+    readonly uris: readonly (string | undefined)[];
+    readonly scheme: FaviconColorScheme;
+  }) =>
+    Atom.make((get) =>
+      source.uris.map((uri) =>
+        uri && (INLINE_SVG_DATA_URL.test(uri) || /\.svg(?:[?#]|$)/i.test(uri))
+          ? AsyncResult.getOrElse(
+              get(svgPreviewUriAtom({ uri, scheme: source.scheme })),
+              () => undefined,
+            )
+          : uri,
+      ),
+    ).pipe(Atom.withLabel("mobile:preview-uris")),
+);
+
 // Images still resolving show the viewer's loading page, and remount by key once their URL arrives.
-function imageViewingProps(source: FilePreviewImages) {
+function useImageViewingProps(source: FilePreviewImages) {
+  const { themeAppearance } = useAppearancePreferences();
+  const uris = useAtomValue(
+    previewUrisAtom({ uris: source.images.map(({ uri }) => uri), scheme: themeAppearance }),
+  );
   return {
-    images: source.images.map(({ uri }) => (uri ? { uri: nativeSvgPreviewUri(uri) } : {})),
-    keyExtractor: (_: unknown, index: number) => source.images[index]?.uri ?? `pending:${index}`,
+    images: uris.map((uri) => (uri ? { uri } : {})),
+    keyExtractor: (_: unknown, index: number) => uris[index] ?? `pending:${index}`,
     // Stays fixed: react-native-image-viewing remounts the Modal and replays its fade when it changes.
     imageIndex: source.selectedIndex,
   };
@@ -209,7 +253,7 @@ function ImagePreview(props: ImagePreviewProps) {
   return (
     <ImagePreviewContext value={props}>
       <ImageViewing
-        {...imageViewingProps(props.source)}
+        {...useImageViewingProps(props.source)}
         visible
         presentationStyle="fullScreen"
         onRequestClose={props.onRequestClose}
@@ -218,6 +262,18 @@ function ImagePreview(props: ImagePreviewProps) {
         HeaderComponent={ImagePreviewHeader}
       />
     </ImagePreviewContext>
+  );
+}
+
+function PlainImagePreview(props: Omit<ImagePreviewProps, "onAttachFile">) {
+  return (
+    <ImageViewing
+      {...useImageViewingProps(props.source)}
+      visible
+      onRequestClose={props.onRequestClose}
+      swipeToCloseEnabled={false}
+      doubleTapToZoomEnabled
+    />
   );
 }
 
@@ -236,15 +292,7 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
         onAttachFile={props.onAttachFile}
       />
     );
-  return (
-    <ImageViewing
-      {...imageViewingProps(gallery)}
-      visible
-      onRequestClose={props.onRequestClose}
-      swipeToCloseEnabled={false}
-      doubleTapToZoomEnabled
-    />
-  );
+  return <PlainImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
 }
 
 /** Shows images, PDFs and documents full screen. */

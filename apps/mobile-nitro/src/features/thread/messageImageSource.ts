@@ -9,11 +9,10 @@ import {
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { fileBasename } from "@t3tools/shared/path";
 
+import { isSvgUrl } from "../../ui/dataImageUri.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";
 import type { MarkdownImage } from "../markdown/markdownDocument.ts";
-
-const DIRECT_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
 
 export interface MessageImageContext {
   readonly environmentId: EnvironmentId;
@@ -74,10 +73,6 @@ export type ResolvedMessageMedia =
 
 function normalizeDirectUri(uri: string): string {
   return uri.startsWith("//") ? `https:${uri}` : uri;
-}
-
-function isSvgPathOrUri(value: string): boolean {
-  return DIRECT_SVG_DATA_URL.test(value) || /\.svg(?:[?#]|$)/i.test(value);
 }
 
 /** Resolves a chat or file Markdown image destination across host paths, remote URLs, Forge proxies, and data URIs. */
@@ -143,7 +138,7 @@ export function resolveMessageMedia(
     return {
       kind: "direct-image",
       uri,
-      svg: isSvgPathOrUri(uri),
+      svg: isSvgUrl(uri),
       title,
       alt,
       ...("resource" in forge ? { forgeResource: forge.resource } : {}),
@@ -185,7 +180,7 @@ export function resolveMessageMedia(
     kind: "environment-image",
     resource,
     srcFragment: media.srcFragment,
-    svg: isSvgPathOrUri(resource.path),
+    svg: isSvgUrl(resource.path),
     title,
     alt,
   };

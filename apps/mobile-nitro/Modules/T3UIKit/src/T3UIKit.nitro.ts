@@ -283,8 +283,11 @@ export declare class T3UIKit extends HybridObject {
     onDismiss: () => void,
   ): void;
 
-  /** Delivers the open viewer a URL that was still resolving; an empty one marks the page failed. */
-  updateImageViewer(index: number, url: string): void;
+  /**
+   * Delivers the open viewer a URL that was still resolving; an empty one marks the page failed.
+   * `displaySvg` is drawn in place of an SVG original, which stays what the viewer shares.
+   */
+  updateImageViewer(index: number, url: string, displaySvg?: string): void;
 
   /** A light impact haptic, like apps/mobile's on list actions. */
   impactHaptic(): void;
