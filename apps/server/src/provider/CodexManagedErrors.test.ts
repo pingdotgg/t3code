@@ -81,3 +81,20 @@ it("recognizes Codex rejecting an audio data URL as too long", () => {
     }),
   );
 });
+
+// regression: a model that advertises audio can still reject it, and Codex keeps the rejected audio in its native thread
+it("recognizes Codex rejecting audio input the model does not support", () => {
+  assert.isTrue(
+    isCodexRejectedAudioInput({
+      code: "other",
+      message: JSON.stringify({
+        error: {
+          code: "invalid_value",
+          message: "Audio input is not supported by this model.",
+          param: "input",
+          type: "invalid_request_error",
+        },
+      }),
+    }),
+  );
+});

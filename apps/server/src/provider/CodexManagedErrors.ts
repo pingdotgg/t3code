@@ -84,7 +84,9 @@ export function isCodexRejectedAudioInput(failure: { code: string | null; messag
   return (
     (failure.code === "badRequest" && failure.message.includes("The audio input is too long")) ||
     // Codex reports an oversized audio data URL with code "other".
-    failure.message.includes(".audio_url': string too long")
+    failure.message.includes(".audio_url': string too long") ||
+    // A model whose catalog advertises audio can still reject it; Codex reports this with code "other".
+    failure.message.includes("Audio input is not supported by this model")
   );
 }
 
