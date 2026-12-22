@@ -146,12 +146,98 @@ export function assistantCitationsToPlainText(prompt: string): string {
   });
 }
 
-// agy runs a slash command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
-const QUOTED_SLASH_COMMAND =
-  /(?<=^|[\s(`"'[{])\/(?=[A-Za-z][A-Za-z0-9_-]*(?:$|[\s)`"'\]},;:!?]|\.(?![A-Za-z0-9_])))/gu;
+const ASSISTANT_CITATIONS_OPEN = "<assistant_citations>\n";
+const ASSISTANT_CITATIONS_CLOSE = "\n</assistant_citations>";
+const decodeCitationEntries = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Struct({ id: Schema.String, citation: AssistantCitation })),
+);
 
-function quoteSlashCommands(text: string): string {
-  return text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
+// agy runs a known slash command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND =
+  /(?<=^|[\s(`"'[{])\/([A-Za-z][A-Za-z0-9_-]*)(?=$|[\s)`"'\]},;:!?]|\.(?![A-Za-z0-9_]))/gu;
+
+function quoteKnownSlashCommands(text: string, commandNames: ReadonlySet<string>): string {
+  return text.replace(QUOTED_SLASH_COMMAND, (match, name: string) =>
+    commandNames.has(name.toLowerCase()) ? `/\u2060${name}` : match,
+  );
+}
+
+/** Keeps quoted slash commands in `<assistant_citations>` JSON inert for providers that scan mid-prompt. */
+export function neutralizeAssistantCitationSlashCommands(
+  prompt: string,
+  commandNames: ReadonlySet<string>,
+): string {
+  if (commandNames.size === 0 || !prompt.includes(ASSISTANT_CITATIONS_OPEN)) return prompt;
+  let result = "";
+  let cursor = 0;
+  while (cursor < prompt.length) {
+    const start = prompt.indexOf(ASSISTANT_CITATIONS_OPEN, cursor);
+    if (start === -1) break;
+    const bodyStart = start + ASSISTANT_CITATIONS_OPEN.length;
+    const close = prompt.indexOf(ASSISTANT_CITATIONS_CLOSE, bodyStart);
+    if (close === -1) break;
+    const nestedOpen = prompt.indexOf(ASSISTANT_CITATIONS_OPEN, bodyStart);
+    if (nestedOpen !== -1 && nestedOpen < close) {
+      result += prompt.slice(cursor, nestedOpen);
+      cursor = nestedOpen;
+      continue;
+    }
+    const blockEnd = close + ASSISTANT_CITATIONS_CLOSE.length;
+    const body = prompt.slice(bodyStart, close);
+    const newline = body.indexOf("\n");
+    if (newline === -1) {
+      result += prompt.slice(cursor, blockEnd);
+      cursor = blockEnd;
+      continue;
+    }
+    const description = body.slice(0, newline);
+    const rawJson = body.slice(newline + 1);
+    let decoded: Option.Option<
+      ReadonlyArray<{ readonly id: string; readonly citation: AssistantCitation }>
+    > = Option.none();
+    try {
+      decoded = decodeCitationEntries(JSON.parse(rawJson));
+    } catch {}
+    if (Option.isNone(decoded)) {
+      result += prompt.slice(cursor, blockEnd);
+      cursor = blockEnd;
+      continue;
+    }
+    let changed = false;
+    const updated = decoded.value.map((entry) => {
+      const text = quoteKnownSlashCommands(entry.citation.text, commandNames);
+      const prefix = quoteKnownSlashCommands(entry.citation.prefix, commandNames);
+      const suffix = quoteKnownSlashCommands(entry.citation.suffix, commandNames);
+      if (
+        text === entry.citation.text &&
+        prefix === entry.citation.prefix &&
+        suffix === entry.citation.suffix
+      ) {
+        return entry;
+      }
+      changed = true;
+      return {
+        ...entry,
+        citation: {
+          ...entry.citation,
+          text,
+          prefix,
+          suffix,
+        },
+      };
+    });
+    if (!changed) {
+      result += prompt.slice(cursor, blockEnd);
+    } else {
+      const data = JSON.stringify(updated, null, 2)
+        .replace(/</g, "\\u003c")
+        .replace(/>/g, "\\u003e")
+        .replace(/&/g, "\\u0026");
+      result += `${prompt.slice(cursor, start)}${ASSISTANT_CITATIONS_OPEN}${description}\n${data}${ASSISTANT_CITATIONS_CLOSE}`;
+    }
+    cursor = blockEnd;
+  }
+  return cursor === 0 ? prompt : result + prompt.slice(cursor);
 }
 
 export function expandAssistantCitationsForProvider(prompt: string): string {
@@ -166,15 +252,7 @@ export function expandAssistantCitationsForProvider(prompt: string): string {
     if (!id) {
       id = `assistant-quote-${citations.length + 1}`;
       idsBySource.set(match.source, id);
-      citations.push({
-        id,
-        citation: {
-          ...match.citation,
-          text: quoteSlashCommands(match.citation.text),
-          prefix: quoteSlashCommands(match.citation.prefix),
-          suffix: quoteSlashCommands(match.citation.suffix),
-        },
-      });
+      citations.push({ id, citation: match.citation });
     }
     text += `${prompt.slice(cursor, match.start)}[${id}]`;
     cursor = match.end;
