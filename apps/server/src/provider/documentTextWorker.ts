@@ -1146,33 +1146,46 @@ type PptxLevelSymbols = Map<string, boolean | undefined>;
 interface PptxPlaceholder {
   type: "title" | "body" | "dt" | "ftr" | "sldNum";
   idx: string;
+  /** The type was left out, so the layout placeholder with the same idx decides it. */
+  untyped: boolean;
 }
 type PptxTemplateSymbol = (placeholder: PptxPlaceholder, level: string) => boolean | undefined;
+
+interface PptxTemplateLevels {
+  placeholders: Map<
+    string,
+    { type: PptxPlaceholder["type"]; symbols?: PptxLevelSymbols | undefined }
+  >;
+  styles: Map<string, PptxLevelSymbols>;
+}
 
 const PPTX_TEXT_STYLES = new Set(["lstStyle", "titleStyle", "bodyStyle", "otherStyle"]);
 
 function pptxPlaceholder({ type, idx = "0" }: Record<string, string>): PptxPlaceholder {
-  if (type === "title" || type === "ctrTitle") return { type: "title", idx };
-  if (type === "dt" || type === "ftr" || type === "sldNum") return { type, idx };
-  return { type: "body", idx };
+  const untyped = type === undefined;
+  if (type === "title" || type === "ctrTitle") return { type: "title", idx, untyped };
+  if (type === "dt" || type === "ftr" || type === "sldNum") return { type, idx, untyped };
+  return { type: "body", idx, untyped };
 }
 
-// A layout can hold several body placeholders, told apart by idx; the other types occur once.
-const pptxPlaceholderKey = ({ type, idx }: PptxPlaceholder) =>
-  type === "body" ? `body:${idx}` : type;
+// defPPr holds a text style's defaults for the levels it does not set.
+const pptxLevelSymbol = (symbols: PptxLevelSymbols | undefined, level: string) =>
+  symbols?.get(level) ?? symbols?.get("defPPr");
 
-/** A layout's or master's level fonts, by placeholder key, placeholder type and text style name. */
-function pptxTemplateLevels(template: XmlNode) {
-  const levels = new Map<string, PptxLevelSymbols>();
+/** A layout's or master's placeholders, by type and idx, idx alone and type alone, and its text styles. */
+function pptxTemplateLevels(template: XmlNode): PptxTemplateLevels {
+  const placeholders: PptxTemplateLevels["placeholders"] = new Map();
   for (const shape of all(template, "sp")) {
+    if (!shape.pptxPlaceholder) continue;
+    const { type, idx } = shape.pptxPlaceholder;
     const symbols = childNamed(shape, "txBody")?.pptxLevelSymbols;
-    if (!shape.pptxPlaceholder || !symbols) continue;
-    for (const key of [pptxPlaceholderKey(shape.pptxPlaceholder), shape.pptxPlaceholder.type])
-      if (!levels.has(key)) levels.set(key, symbols);
+    for (const key of [`${type}:${idx}`, `:${idx}`, type])
+      if (!placeholders.has(key)) placeholders.set(key, { type, symbols });
   }
+  const styles = new Map<string, PptxLevelSymbols>();
   for (const style of children(childNamed(children(template)[0], "txStyles")))
-    if (style.pptxLevelSymbols) levels.set(style.name, style.pptxLevelSymbols);
-  return levels;
+    if (style.pptxLevelSymbols) styles.set(style.name, style.pptxLevelSymbols);
+  return { placeholders, styles };
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1826,7 +1839,7 @@ function xml(
         const symbol =
           parent.pptxSymbol ??
           paragraph?.pptxSymbol ??
-          stack.at(-3)?.pptxLevelSymbols?.get(level) ??
+          pptxLevelSymbol(stack.at(-3)?.pptxLevelSymbols, level) ??
           (placeholder && pptxTemplateSymbol?.(placeholder, level));
         if (symbol)
           node.children = node.children.map((text) =>
@@ -4212,7 +4225,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       // Read only for a private-use character whose slide names no font, and once per template.
       const templates = new Map<
         string,
-        { levels?: Map<string, PptxLevelSymbols>; master?: string | undefined }
+        { levels?: PptxTemplateLevels; master?: string | undefined }
       >();
       const template = (name: string | undefined) => {
         if (!name) return;
@@ -4243,12 +4256,18 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
           const layout = template(layoutName);
           const master = template(layout?.master)?.levels;
-          const { type } = placeholder;
+          const { idx, untyped } = placeholder;
+          const placeholders = layout?.levels?.placeholders;
+          // A layout can hold several body placeholders, so a body never matches by type alone.
+          const inherited =
+            placeholders?.get(untyped ? `:${idx}` : `${placeholder.type}:${idx}`) ??
+            (placeholder.type === "body" ? undefined : placeholders?.get(placeholder.type));
+          const type = inherited?.type ?? placeholder.type;
           const style = type === "title" || type === "body" ? `${type}Style` : "otherStyle";
           return (
-            layout?.levels?.get(pptxPlaceholderKey(placeholder))?.get(level) ??
-            master?.get(type)?.get(level) ??
-            master?.get(style)?.get(level)
+            pptxLevelSymbol(inherited?.symbols, level) ??
+            pptxLevelSymbol(master?.placeholders.get(type)?.symbols, level) ??
+            pptxLevelSymbol(master?.styles.get(style), level)
           );
         };
       };
