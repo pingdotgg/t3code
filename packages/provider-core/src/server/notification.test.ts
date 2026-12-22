@@ -2,41 +2,20 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   MessageId,
   NodeId,
-  OrchestrationV2Notification,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
 
 import { backgroundWorkNotification, notificationTurnItem } from "./notification.ts";
 
 const childThreadId = ThreadId.make("thread:child");
 
 describe("backgroundWorkNotification", () => {
-  it("distinguishes identical single and grouped command summaries across the wire", () => {
-    const encode = Schema.encodeSync(OrchestrationV2Notification);
-    const decode = Schema.decodeUnknownSync(OrchestrationV2Notification);
-    const label = 'alpha" and command "beta';
-    const single = backgroundWorkNotification([{ kind: "command", label, outcome: "completed" }]);
-    const grouped = backgroundWorkNotification([
-      { kind: "command", label: "alpha", outcome: "completed" },
-      { kind: "command", label: "beta", outcome: "completed" },
-    ]);
-    assert.equal(single.summary, grouped.summary);
-    assert.isUndefined(commandNotificationLabel(decode(encode(grouped))));
-    assert.deepEqual(commandNotificationLabel(decode(encode(single))), {
-      label: `Command "${label}`,
-      command: label,
-      suffix: '" finished',
-    });
-  });
-
-  it("names one piece of work and the thread of a subagent", () => {
+  it("names one piece of work, the thread of a subagent and the number of commands", () => {
     assert.deepEqual(
       backgroundWorkNotification([
         {
@@ -62,6 +41,13 @@ describe("backgroundWorkNotification", () => {
         summary: 'Command "npm test" failed (exit 1)',
         detail: "npm test\nnpm run lint",
       },
+    );
+    assert.deepEqual(
+      backgroundWorkNotification([
+        { kind: "command", label: "npm test", outcome: "completed" },
+        { kind: "command", label: "npm run lint", outcome: "completed" },
+      ]).source,
+      { kind: "command", commandCount: 2 },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])

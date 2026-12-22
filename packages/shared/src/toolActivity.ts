@@ -19,7 +19,7 @@ export function commandNotificationLabel(
       notification.summary,
     );
   if (!match) return undefined;
-  // Only legacy notifications need to infer grouping from the summary.
+  // Notifications stored before commandCount existed only show grouping in the summary.
   if (commandCount === undefined && MULTI_COMMAND_NOTIFICATION_JOINER.test(match[2]!)) {
     return undefined;
   }
