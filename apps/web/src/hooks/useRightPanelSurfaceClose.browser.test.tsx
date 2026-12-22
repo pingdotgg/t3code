@@ -12,6 +12,7 @@ const fixture = vi.hoisted(() => ({
   sessions: new Map<string, string>(),
   failClose: false,
   previewSessions: {} as Record<string, unknown>,
+  previewCloses: [] as string[],
   shells: new Map<string, unknown>(),
 }));
 vi.mock("../lib/terminalCloseConfirm", () => ({
@@ -33,7 +34,6 @@ vi.mock("../state/primaryEnvironment", async () => {
   return { primaryEnvironmentIdAtom: Atom.make(null) };
 });
 vi.mock("../state/session", () => ({
-  useEnvironmentScope: (id: string) => fixture.allowed.has(id),
   readEnvironmentScope: (id: string) => fixture.allowed.has(id),
 }));
 vi.mock("../state/entities", () => ({
@@ -55,8 +55,14 @@ vi.mock("../state/use-atom-command", () => ({
     (_command: unknown, label: string) =>
     async (request: {
       environmentId: string;
-      input: { threadId: string; terminalId: string; data?: string };
+      input: { threadId: string; terminalId?: string; tabId?: string; data?: string };
     }) => {
+      if (label === "preview close") {
+        fixture.previewCloses.push(
+          `${request.environmentId}/${request.input.threadId}/${request.input.tabId}`,
+        );
+        return { _tag: "Success" };
+      }
       const key = `${request.environmentId}/${request.input.threadId}/${request.input.terminalId}`;
       if (label === "terminal close" && fixture.failClose) return { _tag: "Failure" };
       if (label === "terminal close" || label === "terminal write") fixture.sessions.delete(key);
@@ -75,6 +81,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 function setup(mode: "single" | "all") {
   fixture.allowed = new Set(["environment-a", "environment-b"]);
   fixture.sessions = new Map();
+  fixture.previewCloses = [];
   fixture.failClose = false;
   useRightPanelStore.setState({ byThreadKey: {} });
   useTerminalUiStateStore.setState({ terminalUiStateByThreadKey: {} });
@@ -90,6 +97,7 @@ function setup(mode: "single" | "all") {
     fixture.sessions.set(`${ref.environmentId}/${ref.threadId}/term-1`, "history to preserve");
     useRightPanelStore.getState().openTerminal(ref, "term-1");
   }
+  if (mode === "all") useRightPanelStore.getState().openBrowser(original, "tab-1");
   const surface = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, original)
     .surfaces[0]!;
   let resolve!: (confirmed: boolean) => void;
@@ -129,6 +137,7 @@ it.each([
     expect([...fixture.sessions]).toEqual([
       ["environment-b/thread-b/term-1", "history to preserve"],
     ]);
+    expect(fixture.previewCloses).toEqual(mode === "all" ? ["environment-a/thread-a/tab-1"] : []);
     const panels = useRightPanelStore.getState().byThreadKey;
     expect(selectThreadRightPanelState(panels, original).surfaces).toEqual([]);
     expect(selectThreadRightPanelState(panels, other).surfaces).toHaveLength(1);
@@ -153,6 +162,7 @@ it.each([
       resolve(outcome !== "cancel");
     });
     expect(fixture.sessions.size).toBe(2);
+    expect(fixture.previewCloses).toEqual([]);
     expect(
       useRightPanelStore.getState().byThreadKey[scopedThreadKey(other)]?.surfaces,
     ).toHaveLength(1);

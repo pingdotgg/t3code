@@ -25,7 +25,7 @@ import {
 } from "../rightPanelStore";
 import { readThreadShell, waitForThreadShellRemoval } from "../state/entities";
 import { previewEnvironment } from "../state/preview";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope } from "../state/session";
 import { threadEnvironment } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -44,10 +44,6 @@ export function useRightPanelSurfaceClose(input: {
   const view = useOwnerWindow();
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
   const deleteThread = useAtomCommand(threadEnvironment.delete, "side chat delete");
-  const canOperatePreview = useEnvironmentScope(
-    threadRef?.environmentId ?? null,
-    AuthPreviewOperateScope,
-  );
   const terminalActions = useThreadTerminalActions(threadRef);
   const storeCloseTerminal = useTerminalUiStateStore((state) => state.closeTerminal);
   const surfaces = useRightPanelStore(
@@ -56,7 +52,11 @@ export function useRightPanelSurfaceClose(input: {
 
   const releaseSurfaceResources = (ref: ScopedThreadRef, surface: RightPanelSurface) => {
     // Without preview access, server state remains until an authorized close or restart.
-    if (canOperatePreview && surface.kind === "preview" && surface.resourceId) {
+    if (
+      surface.kind === "preview" &&
+      surface.resourceId &&
+      readEnvironmentScope(ref.environmentId, AuthPreviewOperateScope)
+    ) {
       void closePreviewSession({
         closePreview,
         snapshot: readThreadPreviewState(ref).sessions[surface.resourceId] ?? null,
