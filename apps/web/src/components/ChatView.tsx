@@ -4158,8 +4158,8 @@ export default function ChatView(props: ChatViewProps) {
             ) : null}
             {!rightPanelControlsAtRoot && !rightPanelControlsInPanel ? panelLayoutControls : null}
             {inlineRightPanelOwnsTitleBar ? threadPanelHeaderControl : null}
-            {workspaceEligible ? <WorkspaceSwitch /> : null}
             <ChatHeader
+              showWorkspaceSwitch={workspaceEligible}
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
               isServerThread={isServerThread}
@@ -4946,7 +4946,7 @@ export default function ChatView(props: ChatViewProps) {
         {inWorkspace ? (
           <Suspense
             fallback={
-              <div className="col-span-full flex h-(--workspace-topbar-height) items-center justify-center">
+              <div className="col-span-full flex h-(--workspace-topbar-height) items-center justify-end px-3">
                 <WorkspaceSwitch workspace />
               </div>
             }

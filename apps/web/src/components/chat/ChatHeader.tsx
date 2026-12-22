@@ -51,6 +51,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { WorkspaceSwitch } from "../workspace/WorkspaceSwitch";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { LowEnergyIndicator } from "./LowEnergyIndicator";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -65,6 +66,7 @@ interface ChatHeaderProps {
   parentThreadLink: { threadId: ThreadId; title: string } | null;
   onOpenThread: (threadId: ThreadId) => void;
   rightPanelOpen: boolean;
+  showWorkspaceSwitch?: boolean;
   /** Omitted where the project is a plain label: a thread pop-out starts no threads. */
   onNewThreadInProject?: (() => void) | undefined;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -91,6 +93,7 @@ export const ChatHeader = memo(function ChatHeader({
   parentThreadLink,
   onOpenThread,
   rightPanelOpen,
+  showWorkspaceSwitch,
   onNewThreadInProject,
   onOpenProjectSettings,
   onFindInThread,
@@ -453,6 +456,7 @@ export const ChatHeader = memo(function ChatHeader({
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {showWorkspaceSwitch ? <WorkspaceSwitch /> : null}
     </div>
   );
 });

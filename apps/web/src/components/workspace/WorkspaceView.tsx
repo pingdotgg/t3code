@@ -217,7 +217,7 @@ export default function WorkspaceView({
           if (file) setReference(file);
         }}
       />
-      <header className="drag-region col-span-full row-start-1 grid h-(--workspace-topbar-height) shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center border-b bg-sidebar px-3 lg:grid-cols-[1fr_auto_1fr] wco:pr-(--workspace-native-controls-inset)">
+      <header className="drag-region col-span-full row-start-1 flex h-(--workspace-topbar-height) shrink-0 items-center justify-between gap-1 border-b bg-sidebar px-3 wco:pr-(--workspace-native-controls-inset)">
         <div className="flex min-w-0 items-center gap-1 pl-(--workspace-controls-left)">
           <FileSurfaceAction
             label={gt`Toggle sidebar`}
@@ -275,8 +275,8 @@ export default function WorkspaceView({
             </MenuPopup>
           </Menu>
         </div>
-        <WorkspaceSwitch workspace />
-        <div className="flex justify-end gap-1">
+        <div className="flex items-center gap-1">
+          <WorkspaceSwitch workspace />
           <FileSurfaceAction label={gt`Open reference`} onPress={chooseReference}>
             <BookOpenIcon />
           </FileSurfaceAction>
