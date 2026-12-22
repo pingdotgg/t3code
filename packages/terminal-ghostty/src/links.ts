@@ -85,11 +85,11 @@ const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
 const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 // Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
 const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
-const ROW_PREFIX =
-  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 // An Elixir frame names its app and version first, as `(my_app 0.1.0) lib/a.ex:3:`.
+const ROW_PREFIX =
+  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In | *\([a-z]\w* \d[\w.+-]*\) |\s+)/u;
 const LOCATION_PREFIX =
-  /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?| *\([a-z]\w* \d[\w.+-]*\) )/u;
+  /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
 const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
 
 function diagnosticStart(before: string, after: string) {
