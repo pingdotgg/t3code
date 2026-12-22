@@ -274,7 +274,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
         const probeStarted = yield* Deferred.make<void>();
         const revalidationStarted = yield* Deferred.make<void>();
         const finishRevalidation = yield* Deferred.make<void>();
-        const service = yield* DirectEndpoints.make.pipe(
+        const service = yield* DirectEndpoints.make().pipe(
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("192.168.1.10"),
@@ -344,7 +344,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
         let currentInterfaces = lanOnly;
         let en0Checks = 0;
 
-        const service = yield* DirectEndpoints.make.pipe(
+        const service = yield* DirectEndpoints.make().pipe(
           Effect.provide(
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
@@ -426,7 +426,7 @@ describe("DirectEndpoints over T3 Connect", () => {
     Effect.gen(function* () {
       const tunnelWanted = yield* Queue.unbounded<boolean>();
       const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
-      const service = yield* DirectEndpoints.make.pipe(
+      const service = yield* DirectEndpoints.make(Effect.succeed(false)).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.effect(
