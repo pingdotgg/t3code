@@ -306,6 +306,31 @@ function nestedNumber(
   };
 }
 
+// The number of the last item of `marker`'s kind nested directly under the item ending at `lineEnd`.
+function lastSubItemNumber(
+  value: string,
+  lineEnd: number,
+  marker: Extract<ListMarker, { kind: "ordered" }>,
+): number {
+  let childWidth: number | undefined;
+  let last = 0;
+  for (let end = lineEnd; end < value.length;) {
+    const line = currentLine(value, end + 1);
+    const width = indentWidth(line.text);
+    if (line.text.trim() === "" || width <= indentWidth(marker.indent)) break;
+    const child = parseListMarker(line.text)?.marker;
+    if (child) childWidth ??= width;
+    if (child && width === childWidth) {
+      last =
+        child.kind === "ordered" && child.delimiter === marker.delimiter
+          ? Number.parseInt(child.numberText, 10)
+          : 0;
+    }
+    end = line.end;
+  }
+  return last;
+}
+
 export function listContinuationForEnter(value: string, cursor: number): ComposerListEdit | null {
   if (!Number.isInteger(cursor) || cursor < 0 || cursor > value.length) return null;
   const line = currentLine(value, cursor);
@@ -633,11 +658,12 @@ function outdentListLine(value: string, start: number, selectedEnd = 0): Compose
       : start - replacedEnd + line.start + replacement.length;
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens) : null;
   const { contentColumn } = parseListMarker(replacement + value.slice(replacedEnd, line.end))!;
-  // The lifted item's later siblings now nest under it, so their numbers restart at 1 and
-  // they reach its content column.
+  // The lifted item's later siblings now nest under it and continue its direct ordered children.
+  const lastSubItem = marker.kind === "ordered" ? lastSubItemNumber(value, line.end, marker) : 0;
+  const leftBehindStart = lastSubItem + 1;
   const leftBehind =
     marker.kind === "ordered"
-      ? renumberFollowingItems(value, line.end, marker, tokens, 1, {
+      ? renumberFollowingItems(value, line.end, marker, tokens, leftBehindStart, {
           contentColumn,
           shift: contentColumn - parsed.contentColumn,
           selectedEnd,

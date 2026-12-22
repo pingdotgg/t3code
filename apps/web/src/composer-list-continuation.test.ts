@@ -171,9 +171,42 @@ describe("composer list indentation", () => {
   });
 
   it.each([
+    ["1. a\n   1. b\n      1. x\n   2. c\n2. d", "b", "1. a\n2. b\n      1. x\n   2. c\n3. d"],
+    [
+      "1. a\n   1. b\n      1. x\n      2. y\n   2. c\n   3. e",
+      "b",
+      "1. a\n2. b\n      1. x\n      2. y\n   3. c\n   4. e",
+    ],
+    [
+      "1. a\n   1. b\n      1. x\n         continuation\n      2. y\n   2. c\n   3. e",
+      "b",
+      "1. a\n2. b\n      1. x\n         continuation\n      2. y\n   3. c\n   4. e",
+    ],
+    [
+      "1. a\n   1. b\n      1. x\n      - bullet\n      2. y\n   2. c\n   3. e",
+      "b",
+      "1. a\n2. b\n      1. x\n      - bullet\n      2. y\n   3. c\n   4. e",
+    ],
+    [
+      "1. a\n   1. b\n      1. x\n      - trailing bullet\n   2. c\n   3. e",
+      "b",
+      "1. a\n2. b\n      1. x\n      - trailing bullet\n   1. c\n   2. e",
+    ],
+    [
+      "1. a\n   1. b\n      1. x\n      1) trailing alternate\n   2. c\n   3. e",
+      "b",
+      "1. a\n2. b\n      1. x\n      1) trailing alternate\n   1. c\n   2. e",
+    ],
     ["1. a\n   1. b\n   2. c\n   3. e\n2. d", "b", "1. a\n2. b\n   1. c\n   2. e\n3. d"],
     // A lifted item that starts its own list, or whose number widens, has a deeper content column.
     ["- a\n  1. b\n  2. c\n     - d", "b", "- a\n1. b\n   1. c\n      - d"],
+    [
+      "- a\n  1. b\n     1. x\n     - bullet\n     2. y\n  2. c",
+      "b",
+      "- a\n1. b\n     1. x\n     - bullet\n     2. y\n   3. c",
+    ],
+    ["1) a\n   1. b\n   2. c", "b", "1) a\n1. b\n   1. c"],
+    ["Notes\n   1. b\n   2. c", "b", "Notes\n 1. b\n    1. c"],
     ["9. a\n   1. b\n   2. c\n      - d", "b", "9. a\n10. b\n    1. c\n       - d"],
     // The padding cancels the narrower number, and d's tab no longer starts with c's indent.
     ["9. a\n   9. b\n   10. c\n   \t   - d", "b", "9. a\n10. b\n    1. c\n       - d"],
