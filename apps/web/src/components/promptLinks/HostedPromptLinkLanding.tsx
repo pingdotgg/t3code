@@ -27,6 +27,7 @@ import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 const OPENER_STORAGE_KEY = "t3code:prompt-link-opener";
 const Opener = Schema.NullOr(Schema.Literals(["app", "browser"]));
 type Opener = typeof Opener.Type;
+const AUTO_CLOSE_DELAY_MS = 10_000;
 
 interface LinkSummary {
   readonly title: string;
@@ -130,6 +131,38 @@ export function useHostedPromptLinkLanding(enabled: boolean): ReactNode | null {
   );
 }
 
+function AutoCloseNotice({ onKeepOpen }: { readonly onKeepOpen: () => void }) {
+  const [closeAttempted, setCloseAttempted] = useState(false);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the browser tab on a timer that unmounting cancels
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      // Browsers ignore this for a tab with earlier history, so the notice must still read right.
+      window.close();
+      setCloseAttempted(true);
+    }, AUTO_CLOSE_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div
+      role="status"
+      className="mt-4 flex min-h-8 items-center justify-between gap-2 text-sm text-muted-foreground"
+    >
+      {closeAttempted ? (
+        <T>You can close this tab.</T>
+      ) : (
+        <>
+          <T>This tab closes in a few seconds.</T>
+          <Button size="sm" variant="outline" onClick={onKeepOpen}>
+            <T>Keep open</T>
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 function HostedPromptLinkLanding({
   appPath,
   canContinue,
@@ -155,6 +188,14 @@ function HostedPromptLinkLanding({
   const deepLink = promptLinkDeepLink(appPath);
   const onPhone = /android|iphone|ipad/i.test(navigator.userAgent);
   const autoOpenedRef = useRef(false);
+  // The page cannot tell whether the app opened, so it closes only when someone could see the
+  // notice and stop it: never a tab opened in the background, and never after a one-off choice.
+  const [closeAttempt, setCloseAttempt] = useState(() =>
+    openOnLoad && !onPhone && document.visibilityState === "visible" ? 1 : 0,
+  );
+  const startAutoClose = () => {
+    if (!onPhone) setCloseAttempt((attempt) => attempt + 1);
+  };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects window.location to the app deep link once when the user chose to always open in the app
   useEffect(() => {
@@ -165,7 +206,9 @@ function HostedPromptLinkLanding({
 
   const choose = (choice: "app" | "browser") => {
     setLastChoice(choice);
-    if (remember) onOpenerChange(choice);
+    if (!remember) return;
+    onOpenerChange(choice);
+    if (choice === "app") startAutoClose();
   };
 
   if (!summary.ok) {
@@ -229,10 +272,14 @@ function HostedPromptLinkLanding({
           onCheckedChange={(checked) => {
             setRememberNextChoice(checked);
             onOpenerChange(checked ? lastChoice : null);
+            if (checked && lastChoice === "app") startAutoClose();
           }}
         />
         <T>Remember my choice</T>
       </label>
+      {closeAttempt > 0 && opener === "app" ? (
+        <AutoCloseNotice key={closeAttempt} onKeepOpen={() => setCloseAttempt(0)} />
+      ) : null}
     </StandalonePage>
   );
 }
