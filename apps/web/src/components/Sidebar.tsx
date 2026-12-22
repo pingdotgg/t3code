@@ -1630,7 +1630,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const readActiveSearchResultIndex = () =>
     activeSearchResultIndex(searchResultKeys, searchHighlight.getState().key, showRecentSearches);
   const highlightSearchResult = (index: number, isKeyboard: boolean) => {
-    setLostSearchHighlightKey(null);
+    // Setting the same null again can still render the sidebar once.
+    if (lostSearchHighlightKey !== null) setLostSearchHighlightKey(null);
     searchHighlight.setState({
       key: searchResultKeys[index] ?? null,
       isKeyboard,

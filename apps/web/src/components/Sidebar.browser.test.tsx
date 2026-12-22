@@ -722,7 +722,6 @@ describe("sidebar render isolation", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    // Hold the message search debounce, which renders the sidebar once on its own.
     using _timers = fakeTimers();
     const search = screen.getByRole("combobox", { name: "Search threads" });
     await userEvent.fill(search, "Threa");
@@ -731,6 +730,9 @@ describe("sidebar render isolation", () => {
       .getByRole("option");
     await expect.element(results).toHaveLength(6);
     await expect.element(results.nth(0)).toHaveAttribute("aria-selected", "true");
+    // The message search debounce renders the sidebar once; polling assertions advance fake
+    // timers, so finish it before counting.
+    vi.advanceTimersByTime(1_000);
     const untouched = new Set(threads.slice(4).map((thread) => thread.id));
     const rendersOfUntouched = () =>
       vi
@@ -740,6 +742,8 @@ describe("sidebar render isolation", () => {
     vi.mocked(useThreadRunningTerminalIds).mockClear();
     await userEvent.keyboard("{ArrowDown}");
     await expect.element(results.nth(1)).toHaveAttribute("aria-selected", "true");
+    // The first move renders the sidebar once, to lock the message order.
+    vi.mocked(useQuietThreadShells).mockClear();
     await userEvent.hover(results.nth(2));
     await expect.element(results.nth(2)).toHaveAttribute("aria-selected", "true");
     expect(
@@ -747,7 +751,6 @@ describe("sidebar render isolation", () => {
       "redundant search result renders while the highlight moved between other rows",
     ).toBe(0);
 
-    vi.mocked(useQuietThreadShells).mockClear();
     await userEvent.keyboard("{ArrowDown}");
     await expect.element(results.nth(3)).toHaveAttribute("aria-selected", "true");
     expect(useQuietThreadShells, "sidebar renders while the highlight moved").toHaveBeenCalledTimes(
