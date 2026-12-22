@@ -1818,7 +1818,8 @@ export const AccessSettings = Html.component({
     network: {
       query: GetDesktopNetworkAccess,
       // Only the desktop app's own backend advertises endpoints to pair through.
-      args: ({ model }) => (model.environment?.primary === true ? {} : undefined),
+      args: ({ model, reads }) =>
+        reads.desktop && model.environment?.primary === true ? {} : undefined,
     },
     grants: {
       query: GetSessionGrants,
