@@ -15,6 +15,7 @@ import {
   threadLinkCandidates,
   threadLinkLabelText,
   threadLinkRefs,
+  threadLinkWithinEnvironment,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
@@ -50,6 +51,13 @@ describe("thread link destinations", () => {
     expect(guessThreadLinkRef(there, [ref("elsewhere", "a%3A1"), ref("elsewhere", "a:1")])).toBe(
       null,
     );
+  });
+
+  it("keeps an embedded page's links inside its own environment", () => {
+    expect(threadLinkWithinEnvironment("t3-thread://v1/chat-1", local)).toEqual(ref("local"));
+    expect(threadLinkWithinEnvironment("t3-thread://v2/local/chat-1", local)).toEqual(ref("local"));
+    expect(threadLinkWithinEnvironment("t3-thread://v2/there/chat-1", local)).toBeNull();
+    expect(threadLinkWithinEnvironment("https://example.com", local)).toBeNull();
   });
 });
 

@@ -29,6 +29,7 @@ private constructor(
   private val mainHandler = Handler(Looper.getMainLooper())
   private var dirtySource = false
   private var onMessageListener: Callback<(data: String) -> Unit>? = null
+  private var onAppLinkListener: Callback<(url: String) -> Unit>? = null
   private var onLoadEndListener: Callback<(url: String) -> Unit>? = null
   private var onLoadErrorListener: Callback<(status: Double, description: String) -> Unit>? = null
   private var onTerminateListener: Callback<() -> Unit>? = null
@@ -42,6 +43,7 @@ private constructor(
 
   override var allowedURLs: Array<String> = emptyArray()
   override var opensLinksExternally: Boolean = false
+  override var appLinkPrefixes: Array<String> = emptyArray()
 
   override var javaScriptEnabled: Boolean = true
     @SuppressLint("SetJavaScriptEnabled")
@@ -99,6 +101,10 @@ private constructor(
     onMessageListener = listener
   }
 
+  override fun setOnAppLink(listener: Callback<(url: String) -> Unit>?) {
+    onAppLinkListener = listener
+  }
+
   override fun setOnLoadEnd(listener: Callback<(url: String) -> Unit>?) {
     onLoadEndListener = listener
   }
@@ -135,6 +141,10 @@ private constructor(
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url?.toString() ?: return false
         if (target == "about:blank") return false
+        if (appLinkPrefixes.any { target.startsWith(it) }) {
+          if (request.isForMainFrame && request.hasGesture()) onAppLinkListener?.callAndForget(target)
+          return true
+        }
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
           if (opensLinksExternally) {

@@ -20,7 +20,7 @@ import {
   mcpAppReferencesEqual,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import * as Predicate from "effect/Predicate";
 import { AsyncResult } from "effect/reactivity";
 import Constants from "expo-constants";
@@ -379,8 +379,8 @@ export function ThreadMcpApp(props: {
         }
         requireCurrentDocument();
         const { environmentId, conversationThreadId } = latest.current.props;
-        const link = parseThreadLinkHref(url);
-        if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
+        const link = threadLinkWithinEnvironment(url, environmentId);
+        if (link !== null) {
           const ref =
             resolveThreadLink((atom) => appAtomRegistry.get(atom), link, environmentId) ??
             scopeThreadRef(environmentId, link.threadId);

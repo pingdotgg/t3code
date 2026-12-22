@@ -1,20 +1,17 @@
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { useNavigation } from "@react-navigation/native";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
-  htmlRenderNativeThreadLinkScript,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   readHtmlRenderImageRequest,
-  readHtmlRenderLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
@@ -112,25 +109,6 @@ export function HtmlRenderWebView(props: {
   const theme = useHtmlRenderTheme();
   const openLink = useOpenPullRequest();
   const openThreadLink = useOpenThreadLink(props.environmentId);
-  const openPageThreadLink = (url: string) => {
-    const { environmentId } = props;
-    const link = parseThreadLinkHref(url);
-    // A page can post this message itself, so it only ever opens a thread of this environment.
-    if (
-      environmentId === null ||
-      link === null ||
-      (link.environmentId ?? environmentId) !== environmentId
-    ) {
-      return;
-    }
-    openThreadLink(
-      resolveThreadLink(
-        (atom) => appAtomRegistry.get(atom),
-        { ...link, environmentId },
-        environmentId,
-      ) ?? scopeThreadRef(environmentId, link.threadId),
-    );
-  };
   const [initialTheme] = useState(theme);
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
@@ -191,8 +169,21 @@ export function HtmlRenderWebView(props: {
           request.isTopFrame === false ||
           withoutFragment(request.url) === withoutFragment(props.uri)
         }
+        // New windows need a tap, which a posted message could not prove.
         onOpenWindow={(event) => {
           const url = event.nativeEvent.targetUrl;
+          const { environmentId } = props;
+          const link =
+            environmentId === null ? null : threadLinkWithinEnvironment(url, environmentId);
+          if (environmentId !== null && link !== null) {
+            const thread = resolveThreadLink(
+              (atom) => appAtomRegistry.get(atom),
+              link,
+              environmentId,
+            );
+            if (thread !== null) openThreadLink(thread);
+            return;
+          }
           if (/^https?:/i.test(url)) void openLink(url);
         }}
         onLoadEnd={() => {
@@ -205,20 +196,15 @@ export function HtmlRenderWebView(props: {
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
         injectedJavaScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
-          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
-          htmlRenderNativeThreadLinkScript(props.environmentId)
+          props.nested
+            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
         }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);
           if (image !== null) {
             setPreview(image);
-            return;
-          }
-          const link = readHtmlRenderLinkRequest(message);
-          if (link !== undefined) {
-            openPageThreadLink(link.url);
             return;
           }
           const next = props.nested ? readOverflowMessage(message) : null;

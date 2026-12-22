@@ -4,7 +4,6 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
-import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
@@ -495,20 +494,6 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
-
-/**
- * The top-page counterpart of the bootstrap's link bridge for thread links, custom-scheme and
- * hosted, which a native WebView would refuse or hand to the OS. Read its messages with
- * `readHtmlRenderLinkRequest`. A page can post such a message itself, so the host only ever opens
- * a thread of the render's own environment from it, never an outside URL.
- */
-export function htmlRenderNativeThreadLinkScript(environmentId: string | null): string {
-  if (environmentId === null) return "";
-  // Only links this render can open as a thread are taken from the page; hosted links to another
-  // environment navigate as usual and open in the browser.
-  const hosted = `${DEFAULT_HOSTED_APP_URL}/threads/${encodeURIComponent(environmentId)}/`;
-  return `(function(){document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,h;if(!l)return;try{h=new URL(l.getAttribute("href"),document.baseURI).href;}catch(x){return;}if(!/^t3-thread:\\/\\/v[12]\\//.test(h)&&h.indexOf(${JSON.stringify(hosted)})!==0)return;e.preventDefault();window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:"t3-thread-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:h}}));},true);})();true;`;
-}
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

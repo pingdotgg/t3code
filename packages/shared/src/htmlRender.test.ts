@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  htmlRenderNativeThreadLinkScript,
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
@@ -175,43 +174,5 @@ describe("htmlRenderFromToolItem", () => {
     ] as const) {
       expect(htmlRenderFromToolItem({ toolName, output })).toEqual(reference);
     }
-  });
-});
-
-describe("htmlRenderNativeThreadLinkScript", () => {
-  it("posts a clicked link the render can open as a thread instead of navigating", () => {
-    let onClick: (event: unknown) => void = () => undefined;
-    const posted: Array<string> = [];
-    new Function("document", "window", htmlRenderNativeThreadLinkScript("env-1"))(
-      {
-        addEventListener: (_type: string, listener: typeof onClick) => (onClick = listener),
-        baseURI: "https://renders.example/page.html",
-      },
-      { ReactNativeWebView: { postMessage: (message: string) => posted.push(message) } },
-    );
-    const click = (href: string) => {
-      let prevented = false;
-      const anchor = { matches: () => true, getAttribute: () => href };
-      onClick({
-        isTrusted: true,
-        composedPath: () => [anchor],
-        preventDefault: () => (prevented = true),
-      });
-      return prevented;
-    };
-
-    expect(click("t3-thread://v2/env-1/thread-1")).toBe(true);
-    expect(click(" https://app.t3.codes/threads/env-1/thread-1 ")).toBe(true);
-    // Hosted links to another environment navigate as usual and open in the browser.
-    expect(click("https://app.t3.codes/threads/env-2/thread-1")).toBe(false);
-    expect(click("https://example.com")).toBe(false);
-    expect(posted.map((message) => readHtmlRenderLinkRequest(JSON.parse(message))?.url)).toEqual([
-      "t3-thread://v2/env-1/thread-1",
-      "https://app.t3.codes/threads/env-1/thread-1",
-    ]);
-  });
-
-  it("is empty for a render without an environment", () => {
-    expect(htmlRenderNativeThreadLinkScript(null)).toBe("");
   });
 });

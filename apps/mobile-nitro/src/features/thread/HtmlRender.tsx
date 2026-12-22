@@ -1,22 +1,21 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  htmlRenderNativeThreadLinkScript,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
-  readHtmlRenderLinkRequest,
   type HtmlRenderReference,
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { THREAD_LINK_PREFIXES, threadLinkWithinEnvironment } from "@t3tools/shared/threadLinks";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -42,15 +41,13 @@ type Overflow = { readonly x: boolean; readonly y: boolean };
 
 const NO_OVERFLOW: Overflow = { x: false, y: false };
 
-function parseMessage(data: string): unknown {
+function readOverflowMessage(data: string): Overflow | null {
+  let message: unknown;
   try {
-    return JSON.parse(data);
+    message = JSON.parse(data);
   } catch {
     return null;
   }
-}
-
-function readOverflowMessage(message: unknown): Overflow | null {
   return typeof message === "object" &&
     message !== null &&
     "type" in message &&
@@ -126,10 +123,14 @@ function HtmlRenderFrame(props: {
         opensLinksExternally
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
-        injectedScript={
-          (props.nested ? OVERFLOW_SCRIPT : "") +
-          htmlRenderNativeThreadLinkScript(props.environmentId)
-        }
+        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+        appLinkPrefixes={THREAD_LINK_PREFIXES}
+        onAppLink={(url) => {
+          const { environmentId, threadId } = props;
+          const link = threadLinkWithinEnvironment(url, environmentId);
+          if (link !== null) openThreadLink(navigation, { environmentId, threadId }, link);
+          else if (/^https:/i.test(url)) openUrl(url);
+        }}
         onAttach={(send) => {
           post.current = send;
           return () => {
@@ -144,17 +145,7 @@ function HtmlRenderFrame(props: {
         onLoadError={() => props.onLoadError?.()}
         onTerminate={restart}
         onMessage={(data) => {
-          const message = parseMessage(data);
-          const linkRequest = readHtmlRenderLinkRequest(message);
-          if (linkRequest !== undefined) {
-            const { environmentId, threadId } = props;
-            const link = parseThreadLinkHref(linkRequest.url);
-            if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
-              openThreadLink(navigation, { environmentId, threadId }, { ...link, environmentId });
-            }
-            return;
-          }
-          const next = props.nested ? readOverflowMessage(message) : null;
+          const next = props.nested ? readOverflowMessage(data) : null;
           if (next !== null) setOverflow(next);
         }}
       />

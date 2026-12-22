@@ -23,6 +23,11 @@ export declare class WebView extends View {
   source?: WebViewSource;
   allowedURLs: string[];
   opensLinksExternally: boolean;
+  /**
+   * New-window links that start with one of these go to `setOnAppLink` instead. Only a tap opens a
+   * new window, so unlike a posted message the page cannot send one by itself.
+   */
+  appLinkPrefixes: string[];
   javaScriptEnabled: boolean;
   /** No cookies, storage or cache outlive the view. */
   ephemeral: boolean;
@@ -41,6 +46,7 @@ export declare class WebView extends View {
    */
   runScript(source: string): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
+  setOnAppLink(listener: ((url: string) => void) | undefined): void;
   /** The top frame finished loading `url`. */
   setOnLoadEnd(listener: ((url: string) => void) | undefined): void;
   /** `status` is the HTTP status of a failed top-frame response, or 0 for a network failure. */
