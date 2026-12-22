@@ -73,6 +73,7 @@ import {
   startAutoPlacementMigration,
   startAutoPlacementRebalance,
 } from "./lib/autoPlacementMigration";
+import { startAutoPlacementServerCopy } from "./lib/autoPlacementServers";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
 import {
   environmentThreadShells,
@@ -318,6 +319,7 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   startAutoPlacementMigration();
   startAutoPlacementRebalance();
+  startAutoPlacementServerCopy();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

@@ -373,6 +373,15 @@ export const LoadBalancingWeights = Schema.Record(
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
 );
 
+/** Auto machine selection as the user's app has it, which a server follows for subagents. */
+export const AutoPlacement = Schema.Struct({
+  enabled: Schema.Boolean,
+  weights: LoadBalancingWeights,
+  /** When the user last changed it, in epoch milliseconds, so the newest of several apps wins; 0 before any app wrote it. */
+  changedAt: Schema.Number.pipe(Schema.withDecodingDefault(Effect.succeed(0))),
+});
+export type AutoPlacement = typeof AutoPlacement.Type;
+
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
@@ -1617,6 +1626,10 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Copied here by the user's web or desktop app, so it holds while no app is open. */
+  autoPlacement: AutoPlacement.pipe(
+    Schema.withDecodingDefault(Effect.succeed({ enabled: false, weights: {}, changedAt: 0 })),
+  ),
   /** Ordered model lists a thread tagged `placement:<id>` is scheduled across. */
   placementProfiles: PlacementProfiles.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   autoFavoritePlacementProfiles: Schema.Boolean.pipe(
@@ -2432,6 +2445,7 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  autoPlacement: Schema.optionalKey(AutoPlacement),
   placementProfiles: Schema.optionalKey(PlacementProfilesUpdate),
   autoFavoritePlacementProfiles: Schema.optionalKey(Schema.Boolean),
   placementPolicy: Schema.optionalKey(PlacementPolicy),

@@ -69,6 +69,8 @@ export interface HandoffPackage {
 export interface HandoffExtra {
   readonly branch: string;
   readonly cwd?: string;
+  /** The branch here that holds the work, when it is neither in a checkout nor on `branch`. */
+  readonly from?: string;
   readonly commit: string | null;
   readonly uncommitted: boolean;
   /** Work outside the main thread's history that the peer can fetch from the remote. */
@@ -101,6 +103,9 @@ export interface HandoffFolderCheckout {
 
 /** Branches a move makes there for work that came from a subagent's own checkout. */
 export const MOVED_BRANCH_PREFIX = "t3code/moved/";
+
+/** Branches of subagents that work in a linked environment, the same name on both sides. */
+export const DELEGATED_BRANCH_PREFIX = "t3code/delegated/";
 
 /** `cwd` has no commit to hand off. */
 export class HandoffNotARepositoryError extends Schema.TaggedError<HandoffNotARepositoryError>()(
@@ -197,7 +202,14 @@ export class HandoffGit extends Context.Service<
       readonly outDir: string;
       readonly trackedFolders?: ReadonlyArray<{ readonly path: string; readonly name: string }>;
       /** A new subagent checkout, or a branch carried by a previous move. */
-      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd">>;
+      readonly extras?: ReadonlyArray<Pick<HandoffExtra, "branch" | "cwd" | "from">>;
+      /** Leaves uncommitted work out, as a subagent's own worktree starts from the commit alone. */
+      readonly committedOnly?: boolean;
+      /**
+       * Makes uncommitted work ordinary commits on the tip, what is staged before the rest, for
+       * `importBranch`.
+       */
+      readonly asCommits?: boolean;
     }) => Effect.Effect<HandoffPackage, HandoffGitError>;
     /**
      * Packages a folder that is no checkout itself, or one with checkouts in it: each checkout
@@ -242,6 +254,26 @@ export class HandoffGit extends Context.Service<
     }) => Effect.Effect<
       /** `undo` takes the checkout and the branch change back out, for a caller that fails later. */
       { readonly branch: string | null; readonly undo: Effect.Effect<void> },
+      HandoffGitError
+    >;
+    /**
+     * Brings a package into `repoRoot` as `branch` alone: no checkout is made or changed.
+     * Uncommitted work becomes the branch's last commit. `branch` is null, and none is made,
+     * when `repoRoot` already has it all. Safe to repeat.
+     */
+    readonly importBranch: (input: {
+      readonly repoRoot: string;
+      readonly handoffId: string;
+      readonly bundlePath: string;
+      readonly branch: string;
+      readonly tip: string;
+      readonly snapshot: string;
+    }) => Effect.Effect<
+      {
+        readonly branch: string | null;
+        readonly commit: string;
+        readonly uncommitted: boolean;
+      },
       HandoffGitError
     >;
   }
@@ -1325,6 +1357,22 @@ const make = Effect.gen(function* () {
     );
   });
 
+  /** The snapshot of a checkout as if it were clean: an empty commit on `tip`. */
+  const snapshotCommit = Effect.fn("HandoffGit.snapshotCommit")(function* (
+    topLevel: string,
+    tip: string,
+    message: string,
+    env: NodeJS.ProcessEnv,
+  ) {
+    const tree = yield* out(topLevel, ["rev-parse", `${tip}^{tree}`]);
+    const snapshot = (yield* git(
+      topLevel,
+      [...NO_HOOKS_ARGS, "commit-tree", tree, "-p", tip, "-m", message],
+      { env: { ...env, ...IDENTITY } },
+    )).stdout.trim();
+    return { snapshot, staged: null, tipTree: tree, indexTree: tree, tree };
+  });
+
   const commonDirOf = (topLevel: string) =>
     outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
 
@@ -1336,18 +1384,29 @@ const make = Effect.gen(function* () {
       readonly snapshot: string;
       readonly remote: string | null;
     },
-    extra: Pick<HandoffExtra, "branch" | "cwd">,
+    extra: Pick<HandoffExtra, "branch" | "cwd" | "from">,
     indexName: string,
   ) {
     const nothing: HandoffExtra = { ...extra, commit: null, uncommitted: false };
     const { cwd, branch } = extra;
     if (cwd === undefined) {
-      const ref = `refs/heads/${branch}`;
+      const ref = `refs/heads/${extra.from ?? branch}`;
       const found = yield* git(main.topLevel, ["rev-parse", "--verify", "--quiet", ref], {
         allowNonZeroExit: true,
       });
-      if (found.exitCode !== 0) return { ...nothing, left: "The branch no longer exists here." };
+      if (found.exitCode !== 0) {
+        // A subagent that changed nothing never had one, and a merged one is often deleted.
+        return extra.from !== undefined
+          ? nothing
+          : { ...nothing, left: "The branch no longer exists here." };
+      }
       const commit = found.stdout.trim();
+      if (
+        extra.from !== undefined &&
+        (yield* ok(main.topLevel, ["merge-base", "--is-ancestor", commit, main.snapshot]))
+      ) {
+        return nothing;
+      }
       const lfs = yield* requireLfsOnRemote(main.topLevel, commit, main.remote, [commit]);
       return { ...nothing, commit, lfs };
     }
@@ -1423,13 +1482,25 @@ const make = Effect.gen(function* () {
     const gitDir = yield* outPath(topLevel, ["rev-parse", "--path-format=absolute", "--git-dir"]);
     const packNoHooksEnv = yield* noHooksEnvFor(topLevel);
     const indexPath = path.join(gitDir, `t3-handoff-index-${input.handoffId}`);
-    const { snapshot, staged, indexTree, tree, tipTree } = yield* snapshotWorkingTree({
-      topLevel,
-      tip,
-      indexPath,
-      message: `T3 Code handoff ${input.handoffId}`,
-      env: packNoHooksEnv,
-    });
+    const message = `T3 Code handoff ${input.handoffId}`;
+    const clean = snapshotCommit(topLevel, tip, message, packNoHooksEnv);
+    const { snapshot, staged, indexTree, tree, tipTree } =
+      input.committedOnly === true
+        ? yield* clean
+        : yield* snapshotWorkingTree({
+            topLevel,
+            tip,
+            indexPath,
+            message: input.asCommits === true ? "Uncommitted work of a subagent" : message,
+            extra: input.asCommits === true,
+            env: packNoHooksEnv,
+          }).pipe(
+            // Git refuses a bundle without a commit of its own, as one of a pushed tip would be.
+            Effect.filterOrElse(
+              (taken) => taken.snapshot !== tip,
+              () => clean,
+            ),
+          );
     // `origin` first: the peer most likely has it. The branch's own remote covers a clone without one.
     const baseRemote = yield* readFirstRemote(topLevel, [
       "origin",
@@ -1976,6 +2047,111 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** Fetches what `bundlePath` builds on, when this repository lacks it. */
+  const fetchBundleBase = Effect.fn("HandoffGit.fetchBundleBase")(function* (
+    repoRoot: string,
+    input: { readonly bundlePath: string; readonly branch: string | null },
+    noHooksEnv: NodeJS.ProcessEnv,
+  ) {
+    // The bundle builds on commits the sender's base remote has; fetch them if missing.
+    // This checkout may not track the branch yet, so try its other remotes after that one.
+    if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
+      const remotes = (yield* out(repoRoot, ["remote"]))
+        .split(/\r?\n/)
+        .filter((name) => name !== "");
+      const preferred = [yield* readConfiguredRemote(repoRoot, input.branch), "origin"];
+      const candidates = [
+        ...new Set([...preferred.filter((name) => name !== null), ...remotes]),
+      ].filter((name) => remotes.includes(name));
+      let verified = false;
+      for (const name of candidates) {
+        yield* git(
+          repoRoot,
+          [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
+          { allowNonZeroExit: true, env: noHooksEnv },
+        ).pipe(
+          // A remote that stops answering should not keep the others from being tried.
+          Effect.catchIf(
+            (error) => isTimeoutError(error.cause),
+            () => Effect.void,
+          ),
+        );
+        verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
+        if (verified) break;
+      }
+      if (!verified) {
+        return yield* new HandoffMissingBaseError();
+      }
+    }
+  });
+
+  const importBranch: HandoffGit["Service"]["importBranch"] = Effect.fn("HandoffGit.importBranch")(
+    function* (input) {
+      const repoRoot = yield* outPath(input.repoRoot, ["rev-parse", "--show-toplevel"]);
+      const env = yield* noHooksEnvFor(repoRoot);
+      const fetched = handoffRef(input.handoffId, "snapshot");
+      const ref = `refs/heads/${input.branch}`;
+      yield* fetchBundleBase(repoRoot, input, env);
+      return yield* Effect.gen(function* () {
+        yield* git(
+          repoRoot,
+          [
+            ...NO_HOOKS_ARGS,
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            input.bundlePath,
+            `+${fetched}:${fetched}`,
+          ],
+          { env },
+        );
+        const [snapshot, parent, snapshotTree, tipTree] = (yield* out(repoRoot, [
+          "rev-parse",
+          fetched,
+          `${fetched}^`,
+          `${fetched}^{tree}`,
+          `${input.tip}^{tree}`,
+        ])).split(/\r?\n/);
+        const holds = (ancestor: string, descendant: string) =>
+          ok(repoRoot, ["merge-base", "--is-ancestor", ancestor, descendant]);
+        if (snapshot !== input.snapshot || !(yield* holds(input.tip, input.snapshot))) {
+          return yield* new HandoffGitStepError({
+            step: "fetch",
+            detail: "The bundle does not hold the work it was sent with.",
+          });
+        }
+        const uncommitted = parent !== input.tip || snapshotTree !== tipTree;
+        const commit = uncommitted ? input.snapshot : input.tip;
+        if (yield* holds(commit, "HEAD")) return { branch: null, commit, uncommitted };
+        const existing = yield* git(repoRoot, ["rev-parse", "--verify", "--quiet", ref], {
+          allowNonZeroExit: true,
+        });
+        if (existing.exitCode === 0) {
+          const there = existing.stdout.trim();
+          // Packing the same uncommitted work again gives its commit another id.
+          const [had, has] = (yield* out(repoRoot, [
+            "rev-parse",
+            `${there}^{tree}`,
+            `${commit}^{tree}`,
+          ])).split(/\r?\n/);
+          // The name is this work's own, so a branch elsewhere is one the user moved since.
+          if (there !== commit && !(had === has && (yield* holds(input.tip, there))))
+            return yield* new HandoffBranchDivergedError({ branch: input.branch });
+          return { branch: input.branch, commit: there, uncommitted };
+        }
+        yield* git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", ref, commit, ""], { env });
+        return { branch: input.branch, commit, uncommitted };
+      }).pipe(
+        Effect.ensuring(
+          git(repoRoot, [...NO_HOOKS_ARGS, "update-ref", "-d", fetched], { env }).pipe(
+            Effect.ignore,
+          ),
+        ),
+      );
+    },
+  );
+
   const apply: HandoffGit["Service"]["apply"] = Effect.fn("HandoffGit.apply")(function* (input) {
     const fetched = handoffRef(input.handoffId, "snapshot");
     const fetchedStaged = handoffRef(input.handoffId, "index");
@@ -2010,36 +2186,7 @@ const make = Effect.gen(function* () {
         ],
         hostPlatform,
       );
-      // The bundle builds on commits the sender's base remote has; fetch them if missing.
-      // This checkout may not track the branch yet, so try its other remotes after that one.
-      if (!(yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]))) {
-        const remotes = (yield* out(repoRoot, ["remote"]))
-          .split(/\r?\n/)
-          .filter((name) => name !== "");
-        const preferred = [yield* readConfiguredRemote(repoRoot, input.branch), "origin"];
-        const candidates = [
-          ...new Set([...preferred.filter((name) => name !== null), ...remotes]),
-        ].filter((name) => remotes.includes(name));
-        let verified = false;
-        for (const name of candidates) {
-          yield* git(
-            repoRoot,
-            [...NO_HOOKS_ARGS, "fetch", "--quiet", "--no-recurse-submodules", name],
-            { allowNonZeroExit: true, env: noHooksEnv },
-          ).pipe(
-            // A remote that stops answering should not keep the others from being tried.
-            Effect.catchIf(
-              (error) => isTimeoutError(error.cause),
-              () => Effect.void,
-            ),
-          );
-          verified = yield* ok(repoRoot, ["bundle", "verify", input.bundlePath]);
-          if (verified) break;
-        }
-        if (!verified) {
-          return yield* new HandoffMissingBaseError();
-        }
-      }
+      yield* fetchBundleBase(repoRoot, input, noHooksEnv);
       // Older senders bundle no index; their moves reset the index to the tip as before.
       const hasStaged =
         (yield* git(repoRoot, ["bundle", "list-heads", input.bundlePath, fetchedStaged], {
@@ -2856,7 +3003,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return HandoffGit.of({ canPack, pack, packFolder, apply, applyFolder });
+  return HandoffGit.of({ canPack, pack, packFolder, apply, applyFolder, importBranch });
 });
 
 export const layer = Layer.effect(HandoffGit, make);
