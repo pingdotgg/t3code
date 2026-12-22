@@ -27,22 +27,6 @@ const TAILSCALE_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
   isAddon: true,
 };
 
-/** Tailscale IP endpoint for an address already known to belong to a tailnet node. */
-export const createTailscaleIpAdvertisedEndpoint = (input: {
-  readonly address: string;
-  readonly port: number;
-}): AdvertisedEndpoint =>
-  createAdvertisedEndpoint({
-    provider: TAILSCALE_ENDPOINT_PROVIDER,
-    source: "desktop-addon",
-    id: `tailscale-ip:http://${input.address}:${input.port}`,
-    label: "Tailscale IP",
-    httpBaseUrl: `http://${input.address}:${input.port}`,
-    reachability: "private-network",
-    status: "available",
-    description: "Reachable from devices on the same Tailnet.",
-  });
-
 const VPN_ENDPOINT_PROVIDER: AdvertisedEndpointProvider = {
   id: "vpn",
   label: "VPN",
@@ -102,18 +86,25 @@ function resolveTailscaleIpAdvertisedEndpoints(input: {
 
       const httpBaseUrl = `http://${address.address}:${input.port}`;
       endpoints.push(
-        isTailscaleAddress
-          ? createTailscaleIpAdvertisedEndpoint({ address: address.address, port: input.port })
-          : createAdvertisedEndpoint({
-              provider: VPN_ENDPOINT_PROVIDER,
-              source: "desktop-addon",
-              id: `vpn-ip:${httpBaseUrl}`,
-              label: "VPN IP",
-              httpBaseUrl,
-              reachability: "private-network",
-              status: "available",
-              description: "Reachable from devices on the same VPN.",
-            }),
+        createAdvertisedEndpoint({
+          source: "desktop-addon",
+          httpBaseUrl,
+          reachability: "private-network",
+          status: "available",
+          ...(isTailscaleAddress
+            ? {
+                provider: TAILSCALE_ENDPOINT_PROVIDER,
+                id: `tailscale-ip:${httpBaseUrl}`,
+                label: "Tailscale IP",
+                description: "Reachable from devices on the same Tailnet.",
+              }
+            : {
+                provider: VPN_ENDPOINT_PROVIDER,
+                id: `vpn-ip:${httpBaseUrl}`,
+                label: "VPN IP",
+                description: "Reachable from devices on the same VPN.",
+              }),
+        }),
       );
     }
   }

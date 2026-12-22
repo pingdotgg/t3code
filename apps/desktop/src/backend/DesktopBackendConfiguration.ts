@@ -919,21 +919,20 @@ export const make = Effect.gen(function* () {
   return DesktopBackendConfiguration.of({
     currentBootstrapToken,
     resolvePrimary: Effect.gen(function* () {
-      const { useWsl, wslRequested, distro } = yield* describePrimary;
+      const { useWsl, wslRequested } = yield* describePrimary;
       if (useWsl) {
-        const config = yield* buildWslPrimaryConfig;
-        // Default-tracking mode pins the launch to the distro preflight found.
-        yield* serverExposure.setWslPrimary({ distro: config.runningDistro ?? distro });
-        return config;
+        return yield* buildWslPrimaryConfig;
       }
-      yield* serverExposure.setWslPrimary(null);
       if (wslRequested) {
         yield* Effect.logWarning(
           "WSL-only backend requested but WSL is unavailable; starting the Windows primary instead.",
         );
       }
       return yield* buildWindowsPrimaryConfig;
-    }).pipe(Effect.withSpan("desktop.backendConfiguration.resolvePrimary")),
+    }).pipe(
+      Effect.tap((config) => serverExposure.setWslPrimary(config.runningDistro ?? null)),
+      Effect.withSpan("desktop.backendConfiguration.resolvePrimary"),
+    ),
     resolvePrimaryLabel: Effect.gen(function* () {
       const { useWsl, distro } = yield* describePrimary;
       if (!useWsl) {
