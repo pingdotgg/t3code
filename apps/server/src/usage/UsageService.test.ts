@@ -3149,6 +3149,55 @@ describe("UsageService", () => {
     );
   });
 
+  it.effect("recovers v19 history when the v22 sidecar outlives its base", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const changesPath = `${cachePath}.changes`;
+        const legacyPath = NodePath.join(stateDir, "usage-scan-cache-v19.json");
+        const fs = yield* FileSystem.FileSystem;
+        const history = Array.from({ length: 8 }, (_, i) => claudeLine(i, 1)).join("");
+        yield* fs.writeFileString(transcript, history);
+        const writer = yield* UsageService.make;
+        yield* writer.readSummary(WINDOW);
+        yield* writer.awaitPersisted;
+        const saved = decodeUnknownJsonString(yield* fs.readFileString(cachePath)) as object;
+        const legacy = encodeUnknownJsonString({ ...saved, version: 19, baseId: undefined });
+        yield* fs.writeFileString(legacyPath, legacy);
+        yield* fs.remove(cachePath);
+        yield* fs.remove(transcript);
+
+        const upgraded = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 8);
+        yield* upgraded.awaitPersisted;
+        // Simulate interruption before the imported snapshot was unlinked.
+        yield* fs.writeFileString(legacyPath, legacy);
+        const added = `${transcript}-new.jsonl`;
+        yield* fs.writeFileString(added, claudeLine(9, 7));
+        assert.strictEqual(totalOutputTokens(yield* upgraded.readSummary(WINDOW)), 15);
+        yield* upgraded.awaitPersisted;
+        const patch = decodeUnknownJsonString(yield* fs.readFileString(changesPath)) as object;
+        assert.property(patch, "importedLegacyBaseIds");
+        yield* fs.remove(added);
+        yield* fs.remove(cachePath);
+
+        const recovered = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* recovered.readSummary(WINDOW)), 15);
+        yield* recovered.awaitPersisted;
+        assert.isFalse(yield* fs.exists(legacyPath));
+        assert.isFalse(yield* fs.exists(changesPath));
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 15);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-v19-recovery", home, settings })),
+      );
+    }),
+  );
+
   it.effect("skips a pruned v19 snapshot on retry but imports a rewrite at the same path", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

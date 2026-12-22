@@ -1087,7 +1087,9 @@ export const make = Effect.gen(function* () {
       }
       const current = savedSnapshot.status !== "missing" || changes.status !== "missing";
       const imported = new Set(
-        isLegacyBaseIds(document?.importedLegacyBaseIds) ? document.importedLegacyBaseIds : [],
+        complete && isLegacyBaseIds(document?.importedLegacyBaseIds)
+          ? document.importedLegacyBaseIds
+          : [],
       );
       const active = new Set<string>();
       const merged = new Map<string, { hasSidecar: boolean }>();
