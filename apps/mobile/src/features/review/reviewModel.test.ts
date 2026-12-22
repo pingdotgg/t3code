@@ -338,6 +338,7 @@ describe("applyReviewDiffMetadata", () => {
     const apply = (additions: number, truncated = false) =>
       applyReviewDiffMetadata(parsed, {
         truncated,
+        source: { diffHash: `hash-${additions}` },
         files: [{ path: "a.txt", previousPath: null, additions, deletions: 1 }],
       });
     const shown = apply(1);

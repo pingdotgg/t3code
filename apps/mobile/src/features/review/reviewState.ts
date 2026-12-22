@@ -179,7 +179,7 @@ export function getCachedReviewParsedDiff(input: {
   return appAtomRegistry.get(reviewParsedDiffCacheAtom).getOrParse({
     key: buildSectionCacheKey(input.threadKey, sectionId),
     text: input.diff,
-    language: input.locale,
+    locale: input.locale,
     parse: () => buildReviewParsedDiff(input.diff, sectionId, resolve),
   });
 }

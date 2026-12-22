@@ -1,9 +1,9 @@
 export interface ReviewDiffCache<Diff> {
-  /** The kept diff while its text and language are unchanged, otherwise what `parse` returns. */
+  /** The kept diff while its text and locale are unchanged, otherwise what `parse` returns. */
   readonly getOrParse: (input: {
     readonly key: string;
     readonly text: string | null | undefined;
-    readonly language: unknown;
+    readonly locale: string;
     readonly parse: () => Diff;
   }) => Diff;
   readonly clear: () => void;
@@ -22,7 +22,7 @@ export function createReviewDiffCache<Diff>(options: {
   // Least recently used first.
   const kept = new Map<
     string,
-    { readonly text: string; readonly language: unknown; readonly diff: Diff }
+    { readonly text: string; readonly locale: string; readonly diff: Diff }
   >();
   let characters = 0;
   const remove = (key: string) => {
@@ -31,14 +31,14 @@ export function createReviewDiffCache<Diff>(options: {
   };
 
   return {
-    getOrParse: ({ key, text, language, parse }) => {
+    getOrParse: ({ key, text, locale, parse }) => {
       // A section has no text while it loads again; its kept diff may still match what arrives.
       if (!text) return options.empty;
       const previous = kept.get(key);
       const entry =
-        previous?.text === text && previous.language === language
+        previous?.text === text && previous.locale === locale
           ? previous
-          : { text, language, diff: parse() };
+          : { text, locale, diff: parse() };
       remove(key);
       if (text.length > options.maxCharacters) return entry.diff;
       kept.set(key, entry);
@@ -56,41 +56,22 @@ export function createReviewDiffCache<Diff>(options: {
   };
 }
 
-interface ReviewFileTotals {
-  readonly path: string;
-  readonly additions: number;
-  readonly deletions: number;
-}
-
-type ReviewFiles = ReadonlyArray<ReviewFileTotals> | undefined;
-
-// A refetched preview decodes into a new array with equal totals.
-function hasSameTotals(a: ReviewFiles, b: ReviewFiles): boolean {
-  if (a === b) return true;
-  if (a === undefined || b === undefined || a.length !== b.length) return false;
-  return a.every((file, index) => {
-    const other = b[index];
-    return (
-      file.path === other?.path &&
-      file.additions === other.additions &&
-      file.deletions === other.deletions
-    );
-  });
-}
-
-/** Remembers the last result of applying a preview's file totals and notice to each parsed diff. */
+/**
+ * Remembers the last result of applying a preview's metadata to each parsed diff. `version`
+ * identifies the file totals: the server's `diffHash` covers them, so they are not compared.
+ */
 export function createReviewMetadataCache<Diff extends object>() {
   const applied = new WeakMap<
     Diff,
-    { readonly files: ReviewFiles; readonly notice: string | null; readonly result: Diff }
+    { readonly version: unknown; readonly notice: string | null; readonly result: Diff }
   >();
-  return (diff: Diff, files: ReviewFiles, notice: string | null, apply: () => Diff): Diff => {
+  return (diff: Diff, version: unknown, notice: string | null, apply: () => Diff): Diff => {
     const previous = applied.get(diff);
-    if (previous && previous.notice === notice && hasSameTotals(previous.files, files)) {
+    if (previous && previous.version === version && previous.notice === notice) {
       return previous.result;
     }
     const result = apply();
-    applied.set(diff, { files, notice, result });
+    applied.set(diff, { version, notice, result });
     return result;
   };
 }

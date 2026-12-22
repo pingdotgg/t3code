@@ -799,11 +799,12 @@ export function getCachedReviewParsedDiff(
   diff: string | null | undefined,
   cacheScope: string,
   resolve: MessageResolver,
+  locale: string,
 ): ReviewParsedDiff {
   return keptDiffs.getOrParse({
     key: cacheScope,
     text: diff,
-    language: resolve,
+    locale,
     parse: () => buildReviewParsedDiff(diff, cacheScope, resolve),
   });
 }
@@ -813,7 +814,11 @@ const reuseReviewDiffMetadata = createReviewMetadataCache<ReviewParsedDiff>();
 /** Returns the same object while the diff and its metadata are unchanged. */
 export function applyReviewDiffMetadata(
   previewDiff: ReviewParsedDiff,
-  selectedSection: Pick<ReviewSectionItem, "files" | "truncated"> | null,
+  selectedSection:
+    | (Pick<ReviewSectionItem, "files" | "truncated"> & {
+        readonly source?: Pick<ReviewGitSource, "diffHash">;
+      })
+    | null,
   resolve: MessageResolver = m,
 ): ReviewParsedDiff {
   if (previewDiff.kind === "empty") return previewDiff;
@@ -827,7 +832,8 @@ export function applyReviewDiffMetadata(
       : resolve(msg("This preview exceeds the size limit. Changes shown are incomplete."))
     : previewDiff.notice;
   const files = selectedSection?.files;
-  return reuseReviewDiffMetadata(previewDiff, files, notice, () =>
+  const version = selectedSection?.source?.diffHash ?? files;
+  return reuseReviewDiffMetadata(previewDiff, version, notice, () =>
     withReviewDiffMetadata(previewDiff, files, notice),
   );
 }
