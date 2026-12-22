@@ -2935,6 +2935,35 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("shows why a hook refused the worktree branch", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hook = path.join(cwd, ".git/hooks/reference-transaction");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/reference-transaction",
+          '#!/bin/sh\n[ "$1" = prepared ] || exit 0\necho "policy: only main is allowed" >&2\nexit 1\n',
+        );
+        yield* fs.chmod(hook, 0o755);
+        const driver = yield* makeGitVcsDriverCore().pipe(Effect.provide(layerServerConfig));
+
+        const error = yield* driver
+          .createWorktree({
+            cwd,
+            refName: "HEAD",
+            newRefName: "t3/new-thread",
+            path: path.join(cwd, "worktree"),
+          })
+          .pipe(Effect.flip);
+
+        assert.equal(error._tag, "GitCommandError");
+        assert.include(error.message, "policy: only main is allowed");
+      }),
+    );
+
     it.effect("lets a slow remote branch checkout finish without blocking config writes", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
