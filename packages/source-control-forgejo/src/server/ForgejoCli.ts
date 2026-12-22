@@ -264,7 +264,8 @@ export function parseForgejoRemote(value: string) {
   // A one-letter prefix before a slash is a Windows drive, not an SCP host.
   if (/^[a-z]:[/\\]/i.test(value)) return null;
   // SCP remotes may omit the username; URL treats these as a custom scheme.
-  const ssh = /^(?:[^@/]+@)?([^:/]+):\/?([^/].*)$/.exec(value);
+  // Only `/owner/repo` drops its leading slash: a longer absolute path is a plain server's directory.
+  const ssh = /^(?:[^@/]+@)?([^:/]+):(?:\/(?=[^/]+\/[^/]+\/*$))?([^/].*)$/.exec(value);
   return ssh?.[1] && ssh[2]
     ? {
         host: ssh[1].toLowerCase(),
