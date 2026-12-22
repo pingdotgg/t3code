@@ -1,9 +1,26 @@
-import { ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, WS_METHODS } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { vi } from "vite-plus/test";
 
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { PullRequestDiffLoader } from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  createPullRequestEnvironmentAtoms,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
@@ -597,3 +614,95 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
     false,
   );
 });
+
+it.effect("stops reading a pull request's detail once its last view closes", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const environmentId = EnvironmentId.make("environment-1");
+    let reads = 0;
+    const state: SupervisorConnectionState = {
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      network: "online",
+      phase: "connected",
+      attempt: 1,
+      generation: 1,
+    };
+    const supervisorState = yield* SubscriptionRef.make(state);
+    const supervisor = {
+      target: new PrimaryConnectionTarget({
+        environmentId,
+        label: "Environment",
+        httpBaseUrl: "https://environment.example.test",
+        wsBaseUrl: "wss://environment.example.test",
+      }),
+      state: supervisorState,
+      session: yield* SubscriptionRef.make(
+        Option.some({
+          initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+          client: {
+            [WS_METHODS.pullRequestsDetail]: () =>
+              Effect.sync(() => ({ title: `Read ${++reads}` })),
+          },
+        }),
+      ),
+    } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const environments = {
+      entries: yield* SubscriptionRef.make(new Map()),
+      run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      followStream: (_id: EnvironmentId, stream: Stream.Stream<unknown>) =>
+        Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      stateChanges: () => SubscriptionRef.changes(supervisorState),
+    } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"];
+    const runtime = Atom.runtime(
+      Layer.mergeAll(
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environments),
+        Layer.succeed(PullRequestRefreshes.PullRequestRefreshes, {
+          logs: () => Stream.never,
+          changes: () => Stream.never,
+          linkedThreadChanges: () => Stream.never,
+        }),
+      ) as Layer.Layer<
+        | EnvironmentRegistry.EnvironmentRegistry
+        | PullRequestRefreshes.PullRequestRefreshes
+        | PullRequestDiffLoader
+      >,
+    );
+    const detail = createPullRequestEnvironmentAtoms(runtime).detail({
+      environmentId,
+      input: { projectId: ProjectId.make("project-1"), repository: "acme/web", number: 1 },
+    });
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) task();
+        });
+        return () => {
+          cancelled = true;
+        };
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const read = AtomRegistry.getResult(registry, detail, { suspendOnWaiting: true }).pipe(
+      Effect.tap(() => Effect.yieldNow),
+    );
+
+    const closeView = registry.mount(detail);
+    yield* read;
+    vi.advanceTimersByTime(65_000);
+    yield* read;
+    expect(reads).toBe(2);
+
+    closeView();
+    for (let elapsed = 0; elapsed < 260_000; elapsed += 65_000) {
+      yield* Effect.promise(() => Promise.resolve());
+      yield* Effect.yieldNow;
+      vi.advanceTimersByTime(65_000);
+    }
+    expect(reads).toBe(2);
+    expect(AsyncResult.isSuccess(registry.get(detail))).toBe(true);
+  }),
+);
