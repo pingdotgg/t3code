@@ -3761,6 +3761,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "provider_thread.updated",
             driver,
             providerThread: refreshed,
+            ...(refreshed.goal != null ? { pendingBackgroundWork: true } : {}),
           });
         });
         // Drops specific finished detached awaited commands from a settled thread's roster when
@@ -3807,6 +3808,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "provider_thread.updated",
             driver,
             providerThread: refreshed,
+            ...(refreshed.goal != null ? { pendingBackgroundWork: true } : {}),
           });
         });
         const endedDetachedBackgroundCommandLimit = 16;
@@ -11842,6 +11844,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (yield* Ref.get(wakeBuffer)).some((notification) =>
               acpPostSettleContinuationOfferEvidence(notification, flavor),
             );
+          const hasQueuedContinuation =
+            postSettleContinuationEnabled &&
+            settledStatus === "completed" &&
+            !directStopQuarantine &&
+            (yield* Ref.get(continuationRequested)) !== false;
           const goalExplicitlyEnded = context.closingAssistantSegments.some((segment) =>
             NATIVE_GOAL_TERMINAL_MARKER.test(segment.text),
           );
@@ -11853,7 +11860,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             (pendingBackgroundTasks.length > 0 ||
               subagentsRequiringCarryover.length > 0 ||
               runningBackgroundTasks.size > 0 ||
-              hasBufferedContinuation);
+              hasBufferedContinuation ||
+              hasQueuedContinuation);
           const hadPendingBackgroundTasks =
             (context.input.providerThread.pendingBackgroundTasks?.length ?? 0) > 0 ||
             (previousProviderThread?.pendingBackgroundTasks?.length ?? 0) > 0;
@@ -11883,6 +11891,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             type: "provider_thread.updated",
             driver,
             providerThread: updatedProviderThread,
+            // Keep the run subscription open past settle/subagent terminals so a later goal clear lands.
+            ...(goalContinuesAfterSettle ? { pendingBackgroundWork: true } : {}),
           });
           const rootSessionId = yield* Ref.get(activeSessionId);
           const childTurnsContinue =
@@ -12072,6 +12082,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 type: "provider_thread.updated",
                 driver,
                 providerThread: refreshed,
+                ...(refreshed.goal != null ? { pendingBackgroundWork: true } : {}),
               });
             }
           }
@@ -13189,26 +13200,35 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (!isAppOwnedWakeTurn) {
               yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
             }
-            const continuationWasRequested = yield* continuationPermit.withPermit(
-              Effect.gen(function* () {
-                const wasRequested = yield* Ref.get(continuationRequested);
-                const preserveBufferedContinuation = acpTurnStartShouldPreserveContinuation({
-                  continuationRequested: wasRequested !== false,
-                  isContinuationTurn,
-                  wakeBufferLength: (yield* Ref.get(wakeBuffer)).length,
-                });
-                if (!isContinuationTurn && !isAppOwnedWakeTurn && !preserveBufferedContinuation) {
-                  yield* Ref.set(wakeBuffer, []);
-                  yield* Ref.set(wakeReports, noWakeReports);
-                }
-                if (preserveBufferedContinuation) return wasRequested;
-                yield* Ref.update(continuationGeneration, (value) => value + 1);
-                yield* Ref.set(continuationRequested, false);
-                yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
-                yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
-                return wasRequested;
-              }),
-            );
+            const { continuationWasRequested, preserveBufferedContinuation } =
+              yield* continuationPermit.withPermit(
+                Effect.gen(function* () {
+                  const wasRequested = yield* Ref.get(continuationRequested);
+                  const preserve = acpTurnStartShouldPreserveContinuation({
+                    continuationRequested: wasRequested !== false,
+                    isContinuationTurn,
+                    wakeBufferLength: (yield* Ref.get(wakeBuffer)).length,
+                  });
+                  if (!isContinuationTurn && !isAppOwnedWakeTurn && !preserve) {
+                    yield* Ref.set(wakeBuffer, []);
+                    yield* Ref.set(wakeReports, noWakeReports);
+                  }
+                  if (preserve) {
+                    return {
+                      continuationWasRequested: wasRequested,
+                      preserveBufferedContinuation: preserve,
+                    };
+                  }
+                  yield* Ref.update(continuationGeneration, (value) => value + 1);
+                  yield* Ref.set(continuationRequested, false);
+                  yield* Ref.set(unassignedEndedDetachedAwaitedIds, new Set());
+                  yield* Ref.set(activeContinuationEndedAwaitedIds, new Set());
+                  return {
+                    continuationWasRequested: wasRequested,
+                    preserveBufferedContinuation: preserve,
+                  };
+                }),
+              );
             const promptParts = isContinuationTurn
               ? null
               : yield* resolvePromptParts(turnInput, requestedSessionId);
@@ -13394,8 +13414,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const continuesNativeGoal =
               existingGoal != null &&
               (isContinuationTurn ||
+                preserveBufferedContinuation ||
                 (knownPendingBackgroundTasks?.length ?? 0) > 0 ||
-                rehydratedCarryoverSubagents.length > 0 ||
+                (yield* Ref.get(runningBackgroundTaskIds)).size > 0 ||
+                rehydratedCarryoverSubagents.some(acpSubagentHasPendingBackgroundWork) ||
                 turnInput.restartContinuationOfRunId !== undefined);
             const activeProviderThread: OrchestrationV2ProviderThread = {
               ...turnInput.providerThread,
