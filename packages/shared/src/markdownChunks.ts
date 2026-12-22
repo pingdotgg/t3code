@@ -1965,9 +1965,11 @@ function splitMarkdownBlocks(
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
         // but its own text can run on, so code spans cannot pair across these boundaries.
         if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
-        // Quote markers on later lines are not part of a label or destination that wraps.
+        // On a paragraph's later lines only quote markers are syntax; `2. ` or `[^a]:` is text.
         if (isBodyLine[i])
-          block.push(block.length > 0 ? containedContent(sourceLines[i]!) : sourceLines[i]!);
+          block.push(
+            block.length > 0 ? sourceLines[i]!.replace(QUOTE_MARKERS, "") : sourceLines[i]!,
+          );
         if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();

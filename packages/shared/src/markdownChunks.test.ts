@@ -672,6 +672,7 @@ describe("chunked Markdown footnotes", () => {
       "> ![a [^2]][my\n> img] ![b [^2]](\n> i.png) [^1]\n\n[my img]: i.png",
       ["1"],
     ],
+    ["list and definition markers inside a paragraph", "text\n2. [^1]: more", ["1"]],
     ["image syntax that stays literal", "![a [^1]][missing] \\![b [^1]](u)", ["1", "1"]],
     ["code span opening in an undefined caret label", "[^x`a](u`[^1])", ["1"]],
   ])("matches inline footnote boundaries: %s", (_name, body, refs) => {
