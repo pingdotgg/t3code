@@ -36,7 +36,7 @@ Select **Set up** to scan the QR code for iOS or Android, then sign in to T3 Con
 T3 Code scans directories used by Claude Code, Codex, Pi, and Antigravity (turn on Pi or Antigravity under **Add more agents** to include their sessions).
 
 - Git repositories active in the last 30 days with at least three conversations are pre-selected (excluding already-added projects, Codex scratch directories, and `Downloads`). Use **Review all** to customize the selection.
-- Conversations active in the last 30 days are imported so you can continue them in T3 Code. Antigravity imports start a new provider session seeded with the imported conversation; they do not resume the original native session.
+- Conversations active in the last 30 days are imported so you can continue them in T3 Code. Antigravity imports copy the original native ACP session state when it is available, allowing the session to resume. T3's imported timeline still keeps visible user and assistant messages only; it does not import tool activity, reasoning, or attachments. If the native conversation database is missing or its state cannot be copied, the thread can continue from the imported messages in a new session.
 
 ### Import limits
 
