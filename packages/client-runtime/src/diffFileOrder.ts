@@ -68,8 +68,19 @@ const JSDOC_DECLARATION = /^[ \t]*\*[ \t]+(?:import|export)\b[ \t]*[{*"'\w]/gm;
 const MODULE_CANDIDATE = /\b(?:(?:import|from)\s*(?=["'/])|(?:import|require)\s*(?=[(/]))/g;
 
 // Git can omit the beginning of a template literal or a named import.
-const TEMPLATE_END = /^(?:[^`=;({]*\n)?[ \t]*\w*`[ \t]*(?:;|\r?\n)/;
+const TEMPLATE_END = /^(?:[^`=({]*\n)?[ \t]*(?:\w*`[ \t]*;|`[ \t]*\r?\n)/;
 const BINDING_LIST_END = /^[^{}();=]*\}/;
+
+function skipTemplateTail(hunk: string) {
+  const tick = hunk.indexOf("`");
+  if (tick < 0 || !TEMPLATE_END.test(hunk) || hunk.slice(0, tick).search(MODULE_CANDIDATE) >= 0) {
+    return hunk;
+  }
+  const [template] = jsTokens(hunk.slice(tick));
+  return template?.type === "NoSubstitutionTemplate" && !template.closed
+    ? hunk.slice(tick + 1)
+    : hunk;
+}
 
 function isTrivia(type: string) {
   return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
@@ -123,7 +134,7 @@ function nextModuleClause(clause: string, value: string, identifier: boolean) {
 function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   // Most hunks have no imports, and in large ones they usually end near the top.
   if (!hunk.includes("from") && !hunk.includes("import") && !hunk.includes("require")) return;
-  const text = partial && TEMPLATE_END.test(hunk) ? "`" + hunk : hunk;
+  const text = partial ? skipTemplateTail(hunk) : hunk;
   const source = text.replace(JSDOC_DECLARATION, "//$&");
   let lastCandidate = -1;
   for (const match of source.matchAll(MODULE_CANDIDATE)) lastCandidate = match.index;
