@@ -168,6 +168,7 @@
     "./codexArtifactTemplates": "./src/codexArtifactTemplates.ts",
     "./codexFileCitations": "./src/codexFileCitations.ts",
     "./codexMarkdownDirectives": "./src/codexMarkdownDirectives.ts",
+    "./codexQuestionBlocks": "./src/codexQuestionBlocks.ts",
     "./markdownGithubAlerts": "./src/markdownGithubAlerts.ts",
     "./markdownChunks": "./src/markdownChunks.ts",
     "./markdownStreamBlocks": "./src/markdownStreamBlocks.ts",

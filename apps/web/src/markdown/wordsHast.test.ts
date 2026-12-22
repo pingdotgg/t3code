@@ -15,6 +15,7 @@ const ASSISTANT: WordsHastOptions = {
   breaks: false,
   escapeHtml: false,
   insights: false,
+  questions: true,
   extensions: {},
 };
 
@@ -669,6 +670,13 @@ describe("wordsHast", () => {
     expect(html).toContain("How often?</h3>");
     expect(html).toContain("<strong>Weekly</strong>");
     expect(html).not.toContain(":::");
+  });
+
+  it("keeps a Codex question block as written outside an agent's reply", () => {
+    const comment = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+    const { questions: _, ...options } = ASSISTANT;
+    expect(toHtml(wordsHast(comment, options))).toContain(":::question_for_user{recommend=1}");
+    expect(wordsHtml(comment, { questions: false })).toContain(":::question_for_user");
   });
 
   it("loosens a list for the wide items after a directive becomes a paragraph", () => {
