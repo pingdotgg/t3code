@@ -350,7 +350,8 @@ export function readHtmlRenderLinkRequest(data: unknown):
   if (typeof params !== "object" || params === null) return undefined;
   const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
   // Thread links (`t3-thread://v1/` or `t3-thread://v2/`) open the thread in the app.
-  return typeof url === "string" && /^(?:https?:\/\/|t3-thread:\/\/v[12]\/)/i.test(url)
+  return typeof url === "string" &&
+    (/^https?:\/\//i.test(url) || /^t3-thread:\/\/v[12]\//.test(url))
     ? { id, url, metaKey: metaKey === true, ctrlKey: ctrlKey === true }
     : undefined;
 }
@@ -498,9 +499,16 @@ export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 /**
  * The top-page counterpart of the bootstrap's link bridge for thread links, custom-scheme and
  * hosted, which a native WebView would refuse or hand to the OS. Read its messages with
- * `readHtmlRenderLinkRequest`.
+ * `readHtmlRenderLinkRequest`. A page can post such a message itself, so the host only ever opens
+ * a thread of the render's own environment from it, never an outside URL.
  */
-export const HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT = `(function(){document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,h=l&&l.getAttribute("href");if(!h||!/^t3-thread:\\/\\/v[12]\\//i.test(h)&&h.indexOf(${JSON.stringify(`${DEFAULT_HOSTED_APP_URL}/threads/`)})!==0)return;e.preventDefault();window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:"t3-thread-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:h}}));},true);})();true;`;
+export function htmlRenderNativeThreadLinkScript(environmentId: string | null): string {
+  if (environmentId === null) return "";
+  // Only links this render can open as a thread are taken from the page; hosted links to another
+  // environment navigate as usual and open in the browser.
+  const hosted = `${DEFAULT_HOSTED_APP_URL}/threads/${encodeURIComponent(environmentId)}/`;
+  return `(function(){document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,h;if(!l)return;try{h=new URL(l.getAttribute("href"),document.baseURI).href;}catch(x){return;}if(!/^t3-thread:\\/\\/v[12]\\//.test(h)&&h.indexOf(${JSON.stringify(hosted)})!==0)return;e.preventDefault();window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:"t3-thread-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:h}}));},true);})();true;`;
+}
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

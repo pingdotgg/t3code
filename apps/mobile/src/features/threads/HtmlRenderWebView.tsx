@@ -4,7 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
-  HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT,
+  htmlRenderNativeThreadLinkScript,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -101,8 +101,6 @@ function imagePreviewSource(message: unknown): FilePreviewSource | null {
 
 const withoutFragment = (url: string) => url.split("#", 1)[0];
 
-const NATIVE_SCRIPTS = HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT + HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT;
-
 export function HtmlRenderWebView(props: {
   readonly uri: string;
   readonly title: string;
@@ -117,18 +115,20 @@ export function HtmlRenderWebView(props: {
   const openPageThreadLink = (url: string) => {
     const { environmentId } = props;
     const link = parseThreadLinkHref(url);
+    // A page can post this message itself, so it only ever opens a thread of this environment.
     if (
       environmentId === null ||
       link === null ||
       (link.environmentId ?? environmentId) !== environmentId
     ) {
-      // A hosted link this render cannot open as a thread still opens as a web link.
-      if (/^https?:/i.test(url)) void openLink(url);
       return;
     }
     openThreadLink(
-      resolveThreadLink((atom) => appAtomRegistry.get(atom), link, environmentId) ??
-        scopeThreadRef(environmentId, link.threadId),
+      resolveThreadLink(
+        (atom) => appAtomRegistry.get(atom),
+        { ...link, environmentId },
+        environmentId,
+      ) ?? scopeThreadRef(environmentId, link.threadId),
     );
   };
   const [initialTheme] = useState(theme);
@@ -204,7 +204,11 @@ export function HtmlRenderWebView(props: {
         onHttpError={props.onLoadError}
         onContentProcessDidTerminate={restart}
         onRenderProcessGone={restart}
-        injectedJavaScript={props.nested ? OVERFLOW_SCRIPT + NATIVE_SCRIPTS : NATIVE_SCRIPTS}
+        injectedJavaScript={
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT +
+          htmlRenderNativeThreadLinkScript(props.environmentId)
+        }
         onMessage={(event: WebViewMessageEvent) => {
           const message = parseMessage(event.nativeEvent.data);
           const image = imagePreviewSource(message);

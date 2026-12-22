@@ -1,6 +1,6 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
-  HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT,
+  htmlRenderNativeThreadLinkScript,
   htmlRenderFileName,
   htmlRenderFrameHeight,
   htmlRenderThemeFragment,
@@ -27,7 +27,6 @@ import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
-import { t3Platform } from "../../platform/native.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
 const ACTION_ROW_HEIGHT = 32;
@@ -128,9 +127,8 @@ function HtmlRenderFrame(props: {
         nested={props.nested}
         scrollEnabled={!props.nested || overflow.x || overflow.y}
         injectedScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT
-            : HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT
+          (props.nested ? OVERFLOW_SCRIPT : "") +
+          htmlRenderNativeThreadLinkScript(props.environmentId)
         }
         onAttach={(send) => {
           post.current = send;
@@ -152,10 +150,7 @@ function HtmlRenderFrame(props: {
             const { environmentId, threadId } = props;
             const link = parseThreadLinkHref(linkRequest.url);
             if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
-              openThreadLink(navigation, { environmentId, threadId }, link);
-            } else if (/^https?:/i.test(linkRequest.url)) {
-              // A hosted link this render cannot open as a thread still opens as a web link.
-              void t3Platform().openURL(linkRequest.url);
+              openThreadLink(navigation, { environmentId, threadId }, { ...link, environmentId });
             }
             return;
           }
