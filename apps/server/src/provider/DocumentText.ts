@@ -79,7 +79,7 @@ const make = Effect.gen(function* () {
   const isExecutable = yield* HostProcess.IsExecutable;
   const environment = yield* HostProcess.Environment;
   const clock = yield* Clock.Clock;
-  // A large DOCX worker peaks near 270 MiB RSS, so two slots bound parser memory near 540 MiB.
+  // A very large Word file can take 800 MiB while it is parsed, so only two run at once.
   const lock = yield* Semaphore.make(2);
   const failed = new Map<string, number>();
   // A cancelled extraction can still be publishing while its retry runs in the other slot.
