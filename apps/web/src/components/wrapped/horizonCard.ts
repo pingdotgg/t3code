@@ -120,13 +120,27 @@ function formatDurationShort(seconds: number): string {
   return `${safe}s`;
 }
 
-export function formatHourLabel(hr: number): string {
+function localClock(minutes: number, locale: string, withMinutes: boolean): string {
+  return new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    hour: "numeric",
+    ...(withMinutes ? { minute: "2-digit" } : {}),
+  }).format(minutes * 60_000);
+}
+
+export function formatHourLabel(hr: number, locale: string): string {
   const n = ((hr % 24) + 24) % 24;
+  if (!locale.startsWith("en")) return localClock(n * 60, locale, false);
   return `${n % 12 === 0 ? 12 : n % 12} ${n < 12 ? "AM" : "PM"}`;
 }
 
-export function formatMinuteLabel(minute: number | null, fallbackHour: number): string {
+export function formatMinuteLabel(
+  minute: number | null,
+  fallbackHour: number,
+  locale: string,
+): string {
   const total = minute ?? fallbackHour * 60;
+  if (!locale.startsWith("en")) return localClock(total, locale, true);
   const h24 = Math.floor((((total % 1440) + 1440) % 1440) / 60);
   const mins = Math.floor(((total % 60) + 60) % 60);
   const suffix = h24 < 12 ? "AM" : "PM";
@@ -272,13 +286,13 @@ export function derivePeakAxis(
   if (iso) {
     const parsed = Date.parse(iso);
     if (Number.isFinite(parsed)) {
-      const dateStr = new Intl.DateTimeFormat("en-US", {
+      const dateStr = new Intl.DateTimeFormat(copy.locale, {
         timeZone: model.timeZone,
         month: "short",
         day: "numeric",
       }).format(parsed);
       const fmtTime = (ms: number) =>
-        new Intl.DateTimeFormat("en-US", {
+        new Intl.DateTimeFormat(copy.locale, {
           timeZone: model.timeZone,
           hour: "numeric",
           minute: "2-digit",
@@ -546,7 +560,9 @@ export function measure(
   if (!measureCtx) measureCtx = document.createElement("canvas").getContext("2d");
   if (!measureCtx) return s.length * size * 0.55;
   measureCtx.font = fontOf(size, weight, mono);
-  const width = measureCtx.measureText(s).width + track * size * s.length;
+  /* Browsers draw Japanese and Chinese text without the letter-spacing. */
+  const tracked = /[\u3040-\u30ff\u4e00-\u9fff]/.test(s) ? 0 : track * size * s.length;
+  const width = measureCtx.measureText(s).width + tracked;
   if (measureCache.size >= MAX_MEASURE_CACHE) measureCache.clear();
   measureCache.set(key, width);
   return width;

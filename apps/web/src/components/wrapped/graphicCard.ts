@@ -243,13 +243,13 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
   const projectCount = Math.max(model.totalProjects, effectiveProjects.length);
   const leftCap = topProject
     ? topProject.title.toUpperCase()
-    : `${model.activeDays.toLocaleString("en-US")} DAYS`;
+    : c.days(model.activeDays).toUpperCase();
   const rightCap =
     projectCount > 1
-      ? `${projectCount} PROJECTS`
+      ? c.cardProjects(projectCount).toUpperCase()
       : model.netDeletingPullRequests > 0
-        ? `${model.netDeletingPullRequests} NET-DELETING`
-        : `${model.threads.toLocaleString("en-US")} THREADS`;
+        ? c.cardNetDeleting(model.netDeletingPullRequests).toUpperCase()
+        : c.threads(model.threads).toUpperCase();
   flush(o, x + pad, capY, leftCap, capS, 600, MINT, { mono: true, track: 0.08 });
   o.push(
     text(x + pad + iw + capS * 0.08, capY, rightCap, capS, 600, cream(0.76), {
@@ -307,11 +307,12 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
   const pillParts: string[] = [];
   if (topProject) pillParts.push(c.cardTopProject(topProject.title));
   if (model.netDeletingPullRequests > 0) {
-    pillParts.push(`${model.netDeletingPullRequests} net-deleting`);
+    pillParts.push(c.cardNetDeleting(model.netDeletingPullRequests));
   } else if (model.mobilePrompts > 0) {
-    pillParts.push(`${model.mobilePrompts.toLocaleString("en-US")} mobile`);
+    pillParts.push(c.cardMobile(model.mobilePrompts));
   }
-  const pillText = pillParts.length > 0 ? pillParts.join(" · ") : `${model.activeDays} active days`;
+  const pillText =
+    pillParts.length > 0 ? pillParts.join(" · ") : c.cardActiveDays(model.activeDays);
   const pillS = fit(pillText, port ? 22 : 17, 600, true, 0.04, iw - 28);
   o.push(
     text(x + pad + iw / 2, pillY + pillH / 2 + pillS * 0.36, pillText, pillS, 600, EMERALD, {
@@ -501,9 +502,10 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const detailS = fit(detail, z.detail, 600, false, -0.01, w - PAD * 2);
   const detailBase = y + h - PAD;
   const titleBase = detailBase - inkBounds(detail, detailS, 600, false).ascent - z.gap;
-  flush(o, x + PAD, titleBase, c.peakAgents(peakAgents), z.title, 600, "#FFFFFF", {
-    track: -0.024,
-  });
+  /* The lanes can reach down to the title, so it keeps to the hero's side of them. */
+  const title = c.peakAgents(peakAgents);
+  const titleS = fit(title, z.title, 600, false, -0.024, heroMaxW);
+  flush(o, x + PAD, titleBase, title, titleS, 600, "#FFFFFF", { track: -0.024 });
   flush(o, x + PAD, detailBase, detail, detailS, 600, white(0.8), { track: -0.01 });
 
   lanes.forEach((subs, i) => {
@@ -771,8 +773,8 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   const bx = x + w - pad - bw;
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
   const timing = { full: k.c.archetypeTitle(model.behaviorArchetype) };
-  const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
-  const peakStr = formatHourLabel(peakHour);
+  const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour, c.locale);
+  const peakStr = formatHourLabel(peakHour, c.locale);
 
   block(k, R, GOLDEN, light ? espresso(0.1) : undefined);
 
@@ -834,11 +836,14 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
         track: 0.06,
       }),
     );
-  label(bx - inkBounds("12A", axisS, 600, true).left, "12A", "start");
-  label(bx + 6 * pitch, "6A", "middle");
-  label(bx + 12 * pitch, "12P", "middle");
-  label(bx + 18 * pitch, "6P", "middle");
-  label(bx + bw + axisS * 0.06, "11P", "end");
+  const [first, morning, noon, evening, last] = c.locale.startsWith("en")
+    ? (["12A", "6A", "12P", "6P", "11P"] as const)
+    : (["0", "6", "12", "18", "23"] as const);
+  label(bx - inkBounds(first, axisS, 600, true).left, first, "start");
+  label(bx + 6 * pitch, morning, "middle");
+  label(bx + 12 * pitch, noon, "middle");
+  label(bx + 18 * pitch, evening, "middle");
+  label(bx + bw + axisS * 0.06, last, "end");
 }
 
 /* 02 · Compact BYO Value / Tokens tile (respects Hide $). */
@@ -867,9 +872,9 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
         : model.threads.toLocaleString("en-US");
   const secondaryUnit =
     !val.effectiveHideMoney && model.cacheSavingsUsd >= 1
-      ? "cached"
+      ? k.c.cardCachedUnit
       : val.hasTokens
-        ? "cached"
+        ? k.c.cardCachedUnit
         : k.c.threadsUnit(model.threads);
 
   const baseNs = port ? 88 : 104;

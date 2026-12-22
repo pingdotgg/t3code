@@ -7,7 +7,7 @@ import {
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { T, useGT, useMessages, Var } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, StatusBar, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn } from "react-native-reanimated";
@@ -41,10 +41,13 @@ function buildWrappedHtml(
   model: WrappedStoryModel,
   insets: { readonly top: number; readonly bottom: number },
   appearance: "light" | "dark",
+  locale: string,
 ): string {
   const modelJson = escapeInlineScript(JSON.stringify(model));
   const insetsJson = escapeInlineScript(JSON.stringify(insets));
   const appearanceJson = JSON.stringify(appearance);
+  const translations: Readonly<Record<string, string>> = wrappedBundle.translations;
+  const translationsJson = escapeInlineScript(translations[locale] ?? "{}");
   const bg = appearance === "light" ? "#F3F0E8" : "#0B0D12";
   const bundleJs = escapeInlineScript(wrappedBundle.js);
   return `<!doctype html>
@@ -60,7 +63,7 @@ function buildWrappedHtml(
   <div id="root"></div>
   <script>
     window.onerror=function(m,s,l,c,e){document.body.style.cssText='color:#fff;padding:48px 16px;font:12px monospace;white-space:pre-wrap';document.body.textContent='ERR: '+m+'\\n'+(e&&e.stack||'');};
-    window.__WRAPPED_MODEL__=${modelJson};window.__WRAPPED_INSETS__=${insetsJson};window.__WRAPPED_APPEARANCE__=${appearanceJson};
+    window.__WRAPPED_MODEL__=${modelJson};window.__WRAPPED_INSETS__=${insetsJson};window.__WRAPPED_APPEARANCE__=${appearanceJson};window.__WRAPPED_LOCALE__=${JSON.stringify(locale)};window.__WRAPPED_TRANSLATIONS__=${translationsJson};
   </script>
   <script>${bundleJs}</script>
 </body>
@@ -372,6 +375,7 @@ function WrappedWebViewStage({
   readonly onClose: () => void;
 }) {
   const shell = wrappedShellPalette(appearance);
+  const locale = useLocale();
   const [fileUri, setFileUri] = useState<string | null>(null);
   const [isDarkSlide, setIsDarkSlide] = useState(appearance === "dark");
 
@@ -386,8 +390,13 @@ function WrappedWebViewStage({
     let active = true;
     const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
     if (!dir) return;
-    const uri = `${dir}t3-wrapped-${model.year}-${appearance}-${bundleVersion}.html`;
-    const html = buildWrappedHtml(model, { top: topInset, bottom: bottomInset }, appearance);
+    const uri = `${dir}t3-wrapped-${model.year}-${appearance}-${locale}-${bundleVersion}.html`;
+    const html = buildWrappedHtml(
+      model,
+      { top: topInset, bottom: bottomInset },
+      appearance,
+      locale,
+    );
     void FileSystem.writeAsStringAsync(uri, html, {
       encoding: FileSystem.EncodingType.UTF8,
     }).then(() => {
@@ -396,7 +405,7 @@ function WrappedWebViewStage({
     return () => {
       active = false;
     };
-  }, [model, topInset, bottomInset, appearance, bundleVersion]);
+  }, [model, topInset, bottomInset, appearance, locale, bundleVersion]);
 
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
@@ -531,8 +540,8 @@ export function WrappedRouteScreen() {
         style={{
           paddingHorizontal: 24,
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
-          justifyContent: "space-between",
           gap: 12,
         }}
       >
@@ -552,12 +561,14 @@ export function WrappedRouteScreen() {
           ) : null}
         </View>
 
-        <Button
-          label={gt`Get my year`}
-          tone="primary"
-          disabled={connected.length === 0}
-          onPress={() => setStarted(true)}
-        />
+        <View style={{ marginLeft: "auto" }}>
+          <Button
+            label={gt`Get my year`}
+            tone="primary"
+            disabled={connected.length === 0}
+            onPress={() => setStarted(true)}
+          />
+        </View>
       </View>
     </View>
   );

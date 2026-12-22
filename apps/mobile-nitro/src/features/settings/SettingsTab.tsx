@@ -15,7 +15,6 @@ import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
-import { WrappedScreen } from "../wrapped/WrappedScreen.tsx";
 import {
   AboutScreen,
   ClientStorageScreen,
@@ -52,7 +51,7 @@ import {
 } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetSplitNavigator<
-  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount" | "Wrapped">
+  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();
 
 /** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
@@ -344,11 +343,6 @@ export function SettingsTab() {
         name="UsageAccount"
         component={StandardUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
-      />
-      <SettingsStack.Screen
-        name="Wrapped"
-        component={WrappedScreen}
-        options={{ title: m(msg("Wrapped 2026")) }}
       />
       {detailScreens(m)}
     </SettingsStack.Navigator>

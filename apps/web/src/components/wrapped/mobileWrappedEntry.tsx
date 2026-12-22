@@ -1,4 +1,5 @@
 import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import { GTProvider, initializeGT, setLocale } from "gt-react";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -9,6 +10,8 @@ declare global {
     __WRAPPED_MODEL__?: WrappedStoryModel;
     __WRAPPED_INSETS__?: { readonly top: number; readonly bottom: number };
     __WRAPPED_APPEARANCE__?: WrappedAppearance;
+    __WRAPPED_LOCALE__?: string;
+    __WRAPPED_TRANSLATIONS__?: Record<string, unknown>;
     ReactNativeWebView?: { postMessage: (msg: string) => void };
   }
 }
@@ -68,7 +71,7 @@ function MobileWrappedApp({
   );
 }
 
-function mount() {
+async function mount() {
   const rootEl = document.getElementById("root");
   const model = window.__WRAPPED_MODEL__;
   if (!rootEl || !model) return;
@@ -86,7 +89,20 @@ function mount() {
   `;
   document.head.appendChild(style);
 
-  createRoot(rootEl).render(<MobileWrappedApp model={model} appearance={appearance} />);
+  const locale = window.__WRAPPED_LOCALE__ ?? "en";
+  await initializeGT({
+    defaultLocale: "en",
+    locales: ["en", locale],
+    loadTranslations: async (requested) =>
+      requested === locale ? (window.__WRAPPED_TRANSLATIONS__ ?? {}) : {},
+  });
+  await setLocale(locale);
+
+  createRoot(rootEl).render(
+    <GTProvider>
+      <MobileWrappedApp model={model} appearance={appearance} />
+    </GTProvider>,
+  );
 }
 
-mount();
+void mount();

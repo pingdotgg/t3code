@@ -183,20 +183,10 @@ function resolveSlide(index: number, appearance: WrappedAppearance): Slide {
   }
   return base;
 }
-const MONTH_SHORT = [
-  "JAN",
-  "FEB",
-  "MAR",
-  "APR",
-  "MAY",
-  "JUN",
-  "JUL",
-  "AUG",
-  "SEP",
-  "OCT",
-  "NOV",
-  "DEC",
-] as const;
+const shortMonth = (monthIndex: number, locale: string) =>
+  new Intl.DateTimeFormat(locale, { month: "short", timeZone: "UTC" })
+    .format(Date.UTC(2026, monthIndex, 1))
+    .toUpperCase();
 
 function truncateLabel(text: string, max: number): string {
   const clean = text.trim();
@@ -858,7 +848,7 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
                 · {truncateLabel(model.deepestThread.title, 56)}
               </span>
               <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
-                {model.deepestThread.runs.toLocaleString("en-US")} runs
+                {copy.runs(model.deepestThread.runs)}
               </span>
             </div>
           ) : null}
@@ -1182,6 +1172,7 @@ const SKY = "#7DE3FF";
 function formatPeakParts(
   iso: string | null,
   timeZone: string,
+  locale: string,
 ): {
   readonly shortDate: string;
   readonly weekdayDate: string;
@@ -1190,12 +1181,12 @@ function formatPeakParts(
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
-  const shortDate = new Intl.DateTimeFormat("en-US", {
+  const shortDate = new Intl.DateTimeFormat(locale, {
     timeZone,
     month: "short",
     day: "numeric",
   }).format(ms);
-  const weekdayDate = new Intl.DateTimeFormat("en-US", {
+  const weekdayDate = new Intl.DateTimeFormat(locale, {
     timeZone,
     weekday: "short",
     month: "short",
@@ -1203,7 +1194,7 @@ function formatPeakParts(
   })
     .format(ms)
     .toUpperCase();
-  const timeStr = new Intl.DateTimeFormat("en-US", {
+  const timeStr = new Intl.DateTimeFormat(locale, {
     timeZone,
     hour: "numeric",
     minute: "2-digit",
@@ -1265,7 +1256,7 @@ function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const rowPitch = lanes.length <= 1 ? Math.min(28, availH) : availH / lanes.length;
   const barH = Math.round(clamp(4, rowPitch * 0.52, portrait ? 11 : 13));
   const barRx = Math.round(barH / 2);
-  const peakParts = formatPeakParts(model.peakConcurrentAt, model.timeZone);
+  const peakParts = formatPeakParts(model.peakConcurrentAt, model.timeZone, copy.locale);
   const peakAxis = derivePeakAxis(model, m + peakX, w, copy);
   const agentsLine = copy.agentsAtOnce(peakAgents);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(11px, 0.95cqw, 14px)";
@@ -1546,7 +1537,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
     if (!model.busiestHourAt) return null;
     const ms = Date.parse(model.busiestHourAt);
     if (!Number.isFinite(ms)) return null;
-    return new Intl.DateTimeFormat("en-US", {
+    return new Intl.DateTimeFormat(copy.locale, {
       timeZone: model.timeZone,
       month: "short",
       day: "numeric",
@@ -1870,7 +1861,7 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
   const { hourly, hourlyMax, peakHour } = deriveHourly(model);
   const title = copy.archetypeTitle(model.behaviorArchetype);
   const timing = splitTitle(title);
-  const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour);
+  const medianStr = formatMinuteLabel(model.medianPromptMinute, peakHour, copy.locale);
   const rule = portrait ? 4 : 5;
   const side = clamp(30, Math.min(portrait ? w * 0.115 : w * 0.06, h * 0.14), 120);
   /* A translated title can be wider than the English one; it shrinks to its room, never clips.
@@ -1885,12 +1876,10 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
     ? w - m * 2
     : w - m * 2 - measure(medianStr, titleBase, 700, false, -0.055) - clamp(16, w * 0.024, 40);
   const rhythmStats = [
-    model.peakConcurrentAgents >= 2 ? `${model.peakConcurrentAgents} peak agents` : null,
-    model.subagentsSpawned > 0
-      ? `${model.subagentsSpawned.toLocaleString("en-US")} subagents`
-      : null,
-    model.mobilePrompts > 0 ? `${model.mobilePrompts.toLocaleString("en-US")} from phone` : null,
-    model.liveSteers > 0 ? `${model.liveSteers.toLocaleString("en-US")} live steers` : null,
+    model.peakConcurrentAgents >= 2 ? copy.peakAgentsStat(model.peakConcurrentAgents) : null,
+    model.subagentsSpawned > 0 ? copy.subagents(model.subagentsSpawned) : null,
+    model.mobilePrompts > 0 ? copy.fromPhone(model.mobilePrompts) : null,
+    model.liveSteers > 0 ? copy.liveSteers(model.liveSteers) : null,
   ]
     .filter(Boolean)
     .slice(0, 3);
@@ -2109,7 +2098,7 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
         }}
       >
         <span className="hg-pill">
-          <span className="hz-mono">{copy.peakAt(HOUR_LABEL(peakHour))}</span>
+          <span className="hz-mono">{copy.peakAt(HOUR_LABEL(peakHour, copy.locale))}</span>
         </span>
       </div>
 
@@ -2139,7 +2128,7 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
           >
             <span className="hg-pill">
               <span className="hz-mono">
-                {HOUR_LABEL(scrub)} · {copy.prompts(hourly[scrub] ?? 0)}
+                {HOUR_LABEL(scrub, copy.locale)} · {copy.prompts(hourly[scrub] ?? 0)}
               </span>
             </span>
           </div>
@@ -2159,7 +2148,8 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
             ...d(900),
           }}
         >
-          {HOUR_LABEL(hr)}
+          {/* Spelled-out hours collide on a phone in most languages; the bare hour reads the same. */}
+          {copy.locale.startsWith("en") ? HOUR_LABEL(hr, copy.locale) : hr}
         </div>
       ))}
 
@@ -2225,6 +2215,13 @@ function tooltipModelInk(provider: Parameters<typeof graphicModelInk>[0], rank: 
   return "#A1A6B0";
 }
 
+const LINE_HUES = [
+  { provider: "antigravity", color: "#2F5BFF", onDark: "#7AA2FF" },
+  { provider: "cursor", color: "#6D28D9", onDark: "#C4B5FD" },
+  { provider: "codex", color: "#0B8A5F", onDark: "#6EE7B7" },
+  { provider: "grok", color: "#B45309", onDark: "#FBBF24" },
+] as const;
+
 function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, headline, statement } = vp;
   const locale = useLocale();
@@ -2289,24 +2286,26 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
     if (!seriesNames.includes(entry.name)) seriesNames.push(entry.name);
   }
 
-  const SECONDARY_FALLBACK_COLORS = ["#0B8A5F", "#2F5BFF", "#7C3AED", "#D97706"] as const;
-  const usedColors = new Set<string>([topAccent]);
-  const series = seriesNames.map((name, seriesIdx) => {
+  /* A provider's ranks are shades of one hue, too close to tell apart as lines, so only its first
+     line wears the brand colour and the next takes an unused hue. */
+  const usedProviders = new Set<string | null>([topModel.provider]);
+  const spareHues = LINE_HUES.filter((hue) => hue.provider !== topModel.provider);
+  const series = seriesNames.map((name) => {
     const modelIdx = models.findIndex((entry) => entry.name === name);
     const matchedModel = modelIdx >= 0 ? models[modelIdx] : undefined;
     const timelineMatch = timeline.find((entry) => entry.name === name);
-    let color =
-      name === topModel.name
-        ? topAccent
-        : matchedModel && matchedModel.provider !== null
-          ? graphicModelInk(matchedModel.provider, Math.max(1, modelIdx))[1]
-          : (timelineMatch?.color ?? "#0B8A5F");
-    if (name !== topModel.name && usedColors.has(color)) {
-      color =
-        SECONDARY_FALLBACK_COLORS.find((c) => !usedColors.has(c)) ??
-        SECONDARY_FALLBACK_COLORS[seriesIdx % SECONDARY_FALLBACK_COLORS.length]!;
+    const provider = matchedModel?.provider ?? null;
+    let color = topAccent;
+    if (name !== topModel.name) {
+      if (provider !== null && !usedProviders.has(provider)) {
+        color = graphicModelInk(provider, Math.max(1, modelIdx))[1];
+      } else {
+        const spare = spareHues.find((hue) => !usedProviders.has(hue.provider));
+        color = spare?.color ?? timelineMatch?.color ?? topAccent;
+        if (spare) usedProviders.add(spare.provider);
+      }
+      usedProviders.add(provider);
     }
-    usedColors.add(color);
     const values = slots.map((slot) => slot.entry?.shares[name] ?? 0);
     return {
       key: name,
@@ -2346,11 +2345,7 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
   const pctSize = portrait ? Math.min(titleBase, h * 0.072) : titleBase;
 
   const copyBottom =
-    top +
-    titleSize +
-    statement * (portrait ? 2.6 * 1.18 : 1.45) +
-    22 +
-    (portrait ? pctSize + 12 : 0);
+    top + titleSize + statement * (portrait ? 2.6 : 2) * 1.18 + 22 + (portrait ? pctSize + 12 : 0);
   const pillH = portrait ? 28 : 36;
   const pillHeadroom = pillH + (portrait ? 22 : 28);
   const rh = Math.round(
@@ -2375,6 +2370,25 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
     return { ...item, line, area };
   });
 
+  /* The leader before the switch can be too small over the year for the list under the chart, so it
+     is named on its own curve. */
+  const unlisted = series.find((item) => !models.some((entry) => entry.name === item.key));
+  let unlistedLabel: { name: string; color: string; x: number; y: number } | null = null;
+  if (unlisted) {
+    // The middle of its area, where the curve is widest; the peak itself can sit at one edge.
+    const total = unlisted.values.reduce((sum, value) => sum + value, 0);
+    const middle = unlisted.values.reduce((sum, value, i) => sum + value * i, 0) / (total || 1);
+    const before = Math.floor(middle);
+    const from = unlisted.values[before] ?? 0;
+    const to = unlisted.values[before + 1] ?? from;
+    unlistedLabel = {
+      name: unlisted.key,
+      color: unlisted.color,
+      x: xAt(middle),
+      y: yAt(from + (to - from) * (middle - before)),
+    };
+  }
+
   // Compute crossover coordinates for resting pill marker.
   let markerX = xAt(peakEntry.monthIndex - start);
   let markerY = yAt(peakEntry.share);
@@ -2396,8 +2410,8 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
   const activeSlot = scrub !== null ? slots[scrub] : null;
   const restingPillText =
     mainSwitch && switchMonthLabel
-      ? `SWITCHED ${switchMonthLabel.toUpperCase()}`
-      : `PEAK ${peakMonthShort} ${Math.round(peakEntry.share * 100)}%`;
+      ? copy.switchedIn(switchMonthLabel).toUpperCase()
+      : copy.peakShare(peakMonthShort, Math.round(peakEntry.share * 100)).toUpperCase();
 
   const tooltipRows = activeSlot?.entry ? activeSlot.entry.models.slice(0, 3) : [];
   const estTooltipH = (portrait ? 30 : 36) + tooltipRows.length * (portrait ? 20 : 22);
@@ -2655,6 +2669,27 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
         )}
       </svg>
 
+      {scrub === null && unlistedLabel ? (
+        <div
+          className="hz-abs"
+          style={{
+            left: clamp(m + 48, unlistedLabel.x, w - m - 48),
+            top: unlistedLabel.y + (portrait ? 22 : 30),
+            transform: "translateX(-50%)",
+            whiteSpace: "nowrap",
+            fontSize: portrait ? 11 : 14,
+            fontWeight: 600,
+            letterSpacing: "-0.01em",
+            color: unlistedLabel.color,
+            pointerEvents: "none",
+          }}
+        >
+          <div className="hz-fade" style={d(820)}>
+            {unlistedLabel.name}
+          </div>
+        </div>
+      ) : null}
+
       {scrub !== null && activeSlot && tooltipRows.length > 0 ? (
         <div
           className="hz-abs"
@@ -2705,7 +2740,11 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
                   style={{
                     fontSize: portrait ? 11 : 12.5,
                     letterSpacing: "0.06em",
-                    color: tooltipModelInk(entry.provider, rankIdx),
+                    color:
+                      LINE_HUES.find(
+                        (hue) =>
+                          hue.color === series.find((item) => item.key === entry.name)?.color,
+                      )?.onDark ?? tooltipModelInk(entry.provider, rankIdx),
                   }}
                 >
                   {entry.name}
@@ -2783,7 +2822,6 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
           }}
         >
           {runnerUps.map((entry, idx) => {
-            const rankIdx = idx + 1;
             return (
               <div
                 key={entry.name}
@@ -2820,9 +2858,8 @@ function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
                     fontWeight: 600,
                     letterSpacing: "-0.02em",
                     color:
-                      entry.provider === null
-                        ? "rgba(14,16,21,0.58)"
-                        : graphicModelInk(entry.provider, rankIdx)[1],
+                      series.find((item) => item.key === entry.name)?.color ??
+                      "rgba(14,16,21,0.58)",
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
@@ -3220,10 +3257,8 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
   const peakMonthPill =
     peakMonthVal > 0
       ? copy.peakMonthPill(
-          MONTH_SHORT[peakMonthIdx] ?? "DEC",
-          useMonthlyPrs
-            ? `${peakMonthVal.toLocaleString("en-US")} PRs`
-            : `${peakMonthVal.toLocaleString("en-US")} runs`,
+          shortMonth(peakMonthIdx, copy.locale),
+          useMonthlyPrs ? copy.prs(peakMonthVal) : copy.runs(peakMonthVal),
         )
       : payoffPill;
 
@@ -3389,7 +3424,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
             const isPeak = monthIdx === peakMonthIdx && val > 0;
             return (
               <rect
-                key={MONTH_SHORT[monthIdx]}
+                key={monthIdx}
                 x={Math.round(slot * monthPitch + (monthPitch - monthBarW) / 2)}
                 y={monthChartH - bh}
                 width={monthBarW}
@@ -3447,7 +3482,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
         }}
       >
         {visibleMonths.map((monthIdx) => {
-          const label = MONTH_SHORT[monthIdx] ?? "";
+          const label = shortMonth(monthIdx, copy.locale);
           const showFull = visibleMonths.length <= 7;
           return (
             <span

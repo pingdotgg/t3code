@@ -117,7 +117,6 @@
       "entry": [
         "src/epubPreviewMain.tsx!",
         "src/components/wrapped/mobileWrappedEntry.tsx!",
-        "src/components/wrapped/mobileGtShim.tsx!",
         "src/components/wrapped/mobileWrappedStoryShim.ts!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",

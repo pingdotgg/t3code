@@ -23671,6 +23671,39 @@
   "a4f7a35ce8b7c16d": "actions taken by your agents.",
   "67df94c700e5ffca": "1 prompt",
   "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
+  "e28167f892b64221": ["Switched ", ["month"]],
+  "c884895059400882": ["Peak ", ["month"], " ", ["pct"], "%"],
+  "e5ee9623dbd53350": [["formatted"], " from phone"],
+  "6daec8350387c631": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " live steer"],
+        "other": [["formatted"], " live steers"]
+      }
+    ]
+  ],
+  "b5c11e5ac9fca24e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " peak agent"],
+        "other": [["formatted"], " peak agents"]
+      }
+    ]
+  ],
+  "0bad8322d9b13801": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " PR"],
+        "other": [["formatted"], " PRs"]
+      }
+    ]
+  ],
   "32c51408e08d595e": [["pct"], "% merge rate"],
   "a453091af40341d5": [["ratio"], "× actions/prompt"],
   "c8f628c10dd40f1c": "Play",
@@ -23690,6 +23723,29 @@
   "12929abfeb7731d4": ["Top project · ", ["name"]],
   "1d946db9c6290a28": [["saved"], " cached"],
   "b38b43f1109c4dd2": "BYO value",
+  "6f3a892074604815": "cached",
+  "ac3bd29da6723914": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " project"],
+        "other": [["formatted"], " projects"]
+      }
+    ]
+  ],
+  "9fc6d76e3e27aaac": [["formatted"], " net-deleting"],
+  "a4f254bdfd03c463": [["formatted"], " mobile"],
+  "4d25c512e371fe00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " active day"],
+        "other": [["formatted"], " active days"]
+      }
+    ]
+  ],
   "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
   "e084bda583ef7e10": "TOKENS PROCESSED",
   "f1058f927cf9dea0": "PROMPTS SENT",

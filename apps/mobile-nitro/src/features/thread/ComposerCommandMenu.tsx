@@ -70,6 +70,7 @@ import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
@@ -79,6 +80,7 @@ import { pullRequestStatus, toneColor } from "../pull-requests/pullRequestPresen
 import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
 import {
@@ -751,6 +753,7 @@ function MenuPopover(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { trigger } = props;
   const environmentId = props.threadRef.environmentId;
   const pathEntries = usePathSearch(
@@ -954,7 +957,7 @@ function MenuPopover(props: {
       setFreshSessionPending(props.draftKey, true);
     }
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
-    if (item.type === "command" && item.command === "wrapped") openAppLink({ kind: "wrapped" });
+    if (item.type === "command" && item.command === "wrapped") navigation.navigate("Wrapped");
   };
   return (
     <View

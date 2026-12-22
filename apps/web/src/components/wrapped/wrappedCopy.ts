@@ -2,7 +2,7 @@ import type {
   WrappedBehaviorArchetype,
   WrappedStoryModel,
 } from "@t3tools/shared/wrappedStoryModel";
-import { part, plural, useGT } from "gt-react";
+import { part, plural, useGT, useLocale } from "gt-react";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -10,7 +10,7 @@ const fmt = (value: number) => value.toLocaleString("en-US");
 
 /* Every string the story and the share card draw. The card is painted on a canvas by plain
    functions, so they take this object instead of calling hooks. */
-function buildWrappedCopy(gt: GT) {
+function buildWrappedCopy(gt: GT, locale: string) {
   const days = (count: number) =>
     gt`${plural(
       { count },
@@ -45,6 +45,9 @@ function buildWrappedCopy(gt: GT) {
     )}`;
 
   return {
+    /** Dates are drawn by the same plain functions, so the language travels with the strings. */
+    locale,
+
     /* ── Titles ── */
     eraLine1: (era: WrappedStoryModel["era"]) =>
       era === "before-alpha" ? gt`Before` : gt`Class of`,
@@ -222,6 +225,33 @@ function buildWrappedCopy(gt: GT) {
     onePrompt: gt`1 prompt`,
     mergeRateLeverage: (pct: number, ratio: string) =>
       gt`${{ pct }}% merge rate · ${{ ratio }}× actions/prompt`,
+    switchedIn: (month: string) => gt`Switched ${{ month }}`,
+    peakShare: (month: string, pct: number) => gt`Peak ${{ month }} ${{ pct }}%`,
+    fromPhone: (count: number) => gt`${{ formatted: fmt(count) }} from phone`,
+    liveSteers: (count: number) =>
+      gt`${plural(
+        { count },
+        {
+          one: part`${{ formatted: fmt(count) }} live steer`,
+          other: part`${{ formatted: fmt(count) }} live steers`,
+        },
+      )}`,
+    peakAgentsStat: (count: number) =>
+      gt`${plural(
+        { count },
+        {
+          one: part`${{ formatted: fmt(count) }} peak agent`,
+          other: part`${{ formatted: fmt(count) }} peak agents`,
+        },
+      )}`,
+    prs: (count: number) =>
+      gt`${plural(
+        { count },
+        {
+          one: part`${{ formatted: fmt(count) }} PR`,
+          other: part`${{ formatted: fmt(count) }} PRs`,
+        },
+      )}`,
     mergeRateOnly: (pct: number) => gt`${{ pct }}% merge rate`,
     actionsPerPromptPill: (ratio: string) => gt`${{ ratio }}× actions/prompt`,
 
@@ -250,6 +280,25 @@ function buildWrappedCopy(gt: GT) {
     cardTopProject: (name: string) => gt`Top project · ${{ name }}`,
     cardCachedShort: (saved: string) => gt`${{ saved }} cached`,
     cardByoValue: gt`BYO value`,
+    cardCachedUnit: gt({ context: "unit after an amount of money or a percentage" })`cached`,
+    cardProjects: (count: number) =>
+      gt`${plural(
+        { count },
+        {
+          one: part`${{ formatted: fmt(count) }} project`,
+          other: part`${{ formatted: fmt(count) }} projects`,
+        },
+      )}`,
+    cardNetDeleting: (count: number) => gt`${{ formatted: fmt(count) }} net-deleting`,
+    cardMobile: (count: number) => gt`${{ formatted: fmt(count) }} mobile`,
+    cardActiveDays: (count: number) =>
+      gt`${plural(
+        { count },
+        {
+          one: part`${{ formatted: fmt(count) }} active day`,
+          other: part`${{ formatted: fmt(count) }} active days`,
+        },
+      )}`,
     peakMonthPill: (month: string, detail: string) => gt`${{ month }} peak · ${{ detail }}`,
     cardTokensProcessed: gt`TOKENS PROCESSED`,
     cardPromptsSent: gt`PROMPTS SENT`,
@@ -293,5 +342,6 @@ export type WrappedCopy = ReturnType<typeof buildWrappedCopy>;
 
 export function useWrappedCopy(): WrappedCopy {
   const gt = useGT();
-  return buildWrappedCopy(gt);
+  const locale = useLocale();
+  return buildWrappedCopy(gt, locale);
 }

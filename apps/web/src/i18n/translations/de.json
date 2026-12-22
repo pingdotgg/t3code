@@ -6825,7 +6825,7 @@
   "c239ef746faef305": "T3 Code in einer anderen App verwenden (MCP)",
   "c4a57796810f295b": "Workflows öffnen",
   "cb786d50180baabf": "Nutzung öffnen",
-  "f870e34a14ad3a3c": "Open Wrapped 2026",
+  "f870e34a14ad3a3c": "Wrapped 2026 öffnen",
   "43bf8f748f083289": "Nächsten Arbeitsbereich fokussieren",
   "b67bb846c01caafa": "Vorherigen Arbeitsbereich fokussieren",
   "534ca1f3a56c84db": "Einstellungen öffnen",
@@ -23092,8 +23092,7 @@
         "v": "v"
       }
     },
-    " ",
-    "runs on your #1 project (",
+    " Ausführungen in deinem Projekt Nr. 1 (",
     {
       "t": "b",
       "i": 3,
@@ -23102,8 +23101,7 @@
         "v": "v"
       }
     },
-    " ",
-    "projects total)."
+    " Projekte insgesamt)."
   ],
   "33a395bd8bc3519d": [
     {
@@ -23114,9 +23112,7 @@
         "v": "v"
       }
     },
-    " ",
-    "threads ·",
-    " ",
+    " Threads · ",
     {
       "t": "b",
       "i": 3,
@@ -23125,14 +23121,12 @@
         "v": "v"
       }
     },
-    " ",
-    "runs this year."
+    " Ausführungen in diesem Jahr."
   ],
-  "5ea573fd09e96d35": "TOP PR",
-  "085dc5748ce3f10d": "DEEPEST THREAD",
+  "5ea573fd09e96d35": "TOP-PR",
+  "085dc5748ce3f10d": "LÄNGSTER THREAD",
   "793cbfe40ed347c3": [
-    "of API work,",
-    " ",
+    "an API-Arbeit, im Schnitt ",
     {
       "t": "b",
       "i": 1,
@@ -23144,9 +23138,7 @@
         }
       ]
     },
-    " ",
-    "blended per merged PR across",
-    " ",
+    " pro gemergtem PR bei ",
     {
       "t": "b",
       "i": 3,
@@ -23155,12 +23147,10 @@
         "v": "v"
       }
     },
-    " ",
-    "tokens."
+    " Tokens."
   ],
   "53f1cde973cd866b": [
-    "of API work,",
-    " ",
+    "an API-Arbeit, ",
     {
       "t": "b",
       "i": 1,
@@ -23172,9 +23162,7 @@
         }
       ]
     },
-    " ",
-    "per prompt across",
-    " ",
+    " pro Prompt bei ",
     {
       "t": "b",
       "i": 3,
@@ -23183,12 +23171,10 @@
         "v": "v"
       }
     },
-    " ",
-    "tokens."
+    " Tokens."
   ],
   "3bbf79d2260dc97f": [
-    "of API work, for",
-    " ",
+    "an API-Arbeit für ",
     {
       "t": "b",
       "i": 1,
@@ -23197,12 +23183,10 @@
         "v": "v"
       }
     },
-    " ",
-    "tokens."
+    " Tokens."
   ],
   "6f9e5d18bf858ea4": [
-    "tokens processed ·",
-    " ",
+    "Tokens verarbeitet · ",
     {
       "t": "b",
       "i": 1,
@@ -23214,12 +23198,10 @@
         "%"
       ]
     },
-    " ",
-    "cache hit rate"
+    " Cache-Trefferquote"
   ],
   "50e5f5ae4af7b85a": [
-    "tokens processed across",
-    " ",
+    "Tokens verarbeitet bei ",
     {
       "t": "b",
       "i": 1,
@@ -23228,12 +23210,10 @@
         "v": "v"
       }
     },
-    " ",
-    "prompts."
+    " Prompts."
   ],
   "5e3b5edcee8a5a7e": [
-    "prompts sent across",
-    " ",
+    "Prompts in ",
     {
       "t": "b",
       "i": 1,
@@ -23242,8 +23222,7 @@
         "v": "v"
       }
     },
-    " ",
-    "threads."
+    " Threads gesendet."
   ],
   "e4edfa2802407a1c": [
     {
@@ -23254,8 +23233,7 @@
         "v": "v"
       }
     },
-    " ",
-    "saved by cache"
+    " durch Cache gespart"
   ],
   "d64527b78e5b618d": [
     {
@@ -23266,13 +23244,12 @@
         "v": "v"
       }
     },
-    " ",
-    "never billed · ",
+    " nie berechnet · ",
     {
       "i": 3,
       "v": "v"
     },
-    "% cache"
+    "% Cache"
   ],
   "7575f288e5ef5059": [
     {
@@ -23283,13 +23260,12 @@
         "v": "v"
       }
     },
-    " ",
-    "never billed · ",
+    " nie berechnet · ",
     {
       "i": 3,
       "v": "v"
     },
-    "% cache hits"
+    "% Cache-Treffer"
   ],
   "7c6a9829a5edf628": [
     {
@@ -23300,8 +23276,7 @@
         "v": "v"
       }
     },
-    " ",
-    "tokens processed · BYO sub"
+    " Tokens verarbeitet · BYO-Abo"
   ],
   "438913543b464370": [
     {
@@ -23315,8 +23290,7 @@
         "%"
       ]
     },
-    " ",
-    "served from prompt cache"
+    " aus dem Prompt-Cache"
   ],
   "f2886d2022553a38": [
     {
@@ -23364,8 +23338,7 @@
         "v": "v"
       }
     },
-    " ",
-    "WORKTREES"
+    " WORKTREES"
   ],
   "06f6ddafa2a56b0f": [
     {
@@ -23380,13 +23353,13 @@
     "LIVE-STEUERUNGEN"
   ],
   "b1a10c2f5d147cbc": [
-    "of agent work in ",
+    "Agentenarbeit in ",
     {
       "t": "b",
       "i": 1,
-      "c": "one hour"
+      "c": "einer Stunde"
     },
-    ", a full workday in 60 minutes (",
+    ", ein ganzer Arbeitstag in 60 Minuten (",
     {
       "i": 2,
       "v": "v"
@@ -23394,20 +23367,20 @@
     ")."
   ],
   "3640e4b987f56e5d": [
-    "of agent work in ",
+    "Agentenarbeit in ",
     {
       "t": "b",
       "i": 1,
-      "c": "one hour"
+      "c": "einer Stunde"
     },
-    ", a full workday in 60 minutes."
+    ", ein ganzer Arbeitstag in 60 Minuten."
   ],
   "3e93ea0e9d27d3a6": [
-    "of agent work compressed into ",
+    "Agentenarbeit in ",
     {
       "t": "b",
       "i": 1,
-      "c": "one hour"
+      "c": "einer Stunde"
     },
     " (",
     {
@@ -23417,19 +23390,18 @@
     ")."
   ],
   "a0f4a01b0dea6eb5": [
-    "of agent work compressed into ",
+    "Agentenarbeit in ",
     {
       "t": "b",
       "i": 1,
-      "c": "one 60-minute hour"
+      "c": "einer einzigen Stunde"
     },
     "."
   ],
-  "6052393b13f21707": "AGENT TIME ALL YEAR",
-  "1769ce5ff35f915a": "PARALLELISM",
+  "6052393b13f21707": "AGENTENZEIT IM JAHR",
+  "1769ce5ff35f915a": "PARALLELITÄT",
   "9165be401b962343": [
-    "Longest solo run ·",
-    " ",
+    "Längste Solo-Ausführung · ",
     {
       "t": "b",
       "i": 1,
@@ -23441,13 +23413,11 @@
         "%"
       ]
     },
-    " ",
-    "of a day"
+    " eines Tages"
   ],
-  "0bace9dccb575fd0": "Median prompt time",
+  "0bace9dccb575fd0": "Mittlere Prompt-Zeit",
   "d624f70731c1d08a": [
-    "Took over in",
-    " ",
+    "Seit ",
     {
       "t": "b",
       "i": 1,
@@ -23456,9 +23426,7 @@
         "v": "v"
       }
     },
-    " ",
-    "and led",
-    " ",
+    " vorn und ",
     {
       "t": "b",
       "i": 3,
@@ -23467,12 +23435,10 @@
           "i": 4,
           "v": "v"
         },
-        " months straight"
+        " Monate in Folge"
       ]
     },
-    " ",
-    "·",
-    " ",
+    " geführt · ",
     {
       "t": "b",
       "i": 5,
@@ -23481,12 +23447,10 @@
         "v": "v"
       }
     },
-    " ",
-    "models tried."
+    " Modelle ausprobiert."
   ],
   "3cadbddb4147e401": [
-    "Took over in",
-    " ",
+    "Seit ",
     {
       "t": "b",
       "i": 1,
@@ -23495,9 +23459,7 @@
         "v": "v"
       }
     },
-    " ",
-    "and led",
-    " ",
+    " vorn und ",
     {
       "t": "b",
       "i": 3,
@@ -23506,14 +23468,13 @@
           "i": 4,
           "v": "v"
         },
-        " months straight"
+        " Monate in Folge"
       ]
     },
-    "."
+    " geführt."
   ],
   "6d97890a5fff8f66": [
-    "Took over in",
-    " ",
+    "Übernahm im ",
     {
       "t": "b",
       "i": 1,
@@ -23522,9 +23483,7 @@
         "v": "v"
       }
     },
-    " ",
-    "·",
-    " ",
+    " · ",
     {
       "t": "b",
       "i": 3,
@@ -23533,12 +23492,10 @@
         "v": "v"
       }
     },
-    " ",
-    "models tried."
+    " Modelle ausprobiert."
   ],
   "78919c0b48822e87": [
-    "Took over in",
-    " ",
+    "Übernahm im ",
     {
       "t": "b",
       "i": 1,
@@ -23550,8 +23507,7 @@
     "."
   ],
   "4067c4c80df27eac": [
-    "Switched to",
-    " ",
+    "Gewechselt zu ",
     {
       "t": "b",
       "i": 1,
@@ -23560,9 +23516,7 @@
         "v": "v"
       }
     },
-    " ",
-    "in",
-    " ",
+    " im ",
     {
       "t": "b",
       "i": 3,
@@ -23571,9 +23525,7 @@
         "v": "v"
       }
     },
-    " ",
-    "·",
-    " ",
+    " · ",
     {
       "t": "b",
       "i": 5,
@@ -23582,12 +23534,10 @@
         "v": "v"
       }
     },
-    " ",
-    "models tried."
+    " Modelle ausprobiert."
   ],
   "af5669e4a5c554ab": [
-    "Switched to",
-    " ",
+    "Gewechselt zu ",
     {
       "t": "b",
       "i": 1,
@@ -23596,9 +23546,7 @@
         "v": "v"
       }
     },
-    " ",
-    "in",
-    " ",
+    " im ",
     {
       "t": "b",
       "i": 3,
@@ -23610,8 +23558,7 @@
     "."
   ],
   "7f4885e36df7ed63": [
-    "Led all",
-    " ",
+    "Alle ",
     {
       "t": "b",
       "i": 1,
@@ -23620,9 +23567,7 @@
         "v": "v"
       }
     },
-    " ",
-    "months ·",
-    " ",
+    " Monate geführt · ",
     {
       "t": "b",
       "i": 3,
@@ -23631,12 +23576,10 @@
         "v": "v"
       }
     },
-    " ",
-    "models tried."
+    " Modelle ausprobiert."
   ],
   "87bab1640c984b05": [
-    "Led all",
-    " ",
+    "Alle ",
     {
       "t": "b",
       "i": 1,
@@ -23645,8 +23588,7 @@
         "v": "v"
       }
     },
-    " ",
-    "months."
+    " Monate geführt."
   ],
   "2b651b96a6a64c2c": "Dein meistgenutztes Modell.",
   "ffd1c3f2ae2cbb7a": [
@@ -23665,16 +23607,16 @@
     },
     "."
   ],
-  "3257c9f6cf909406": "PR merged this year.",
+  "3257c9f6cf909406": "PR in diesem Jahr gemergt.",
   "0ffd4d97ac9a53db": [
-    "PRs merged this year (~",
+    "PRs in diesem Jahr gemergt (~",
     {
       "i": 1,
       "v": "v"
     },
-    "/week)."
+    "/Woche)."
   ],
-  "3aa0a1810d399916": "PRs merged this year.",
+  "3aa0a1810d399916": "PRs in diesem Jahr gemergt.",
   "e06cda182ed8ca68": [
     {
       "t": "b",
@@ -23687,9 +23629,7 @@
         }
       ]
     },
-    " ",
-    "/",
-    " ",
+    " / ",
     {
       "t": "b",
       "i": 3,
@@ -23701,8 +23641,7 @@
         }
       ]
     },
-    " ",
-    "lines."
+    " Zeilen."
   ],
   "2038baef6a58224a": [
     {
@@ -23713,8 +23652,7 @@
         "v": "v"
       }
     },
-    " ",
-    "deleted more code than they added."
+    " löschten mehr Code, als sie hinzufügten."
   ],
   "584f1d4cc4c06c57": [
     {
@@ -23725,12 +23663,10 @@
         "v": "v"
       }
     },
-    " ",
-    "agent actions per prompt."
+    " Agentenaktionen pro Prompt."
   ],
   "12c2182dab027aa8": [
-    "lines added,",
-    " ",
+    "Zeilen hinzugefügt, ",
     {
       "t": "b",
       "i": 1,
@@ -23742,8 +23678,7 @@
         }
       ]
     },
-    " ",
-    "deleted."
+    " gelöscht."
   ],
   "1ecc6600d166a73e": [
     {
@@ -23754,21 +23689,19 @@
         "v": "v"
       }
     },
-    " ",
-    "for every prompt."
+    " pro Prompt."
   ],
   "4e214a7ea58b8773": [
-    "agent runs across ",
+    "Agentenausführungen in ",
     {
       "t": "b",
       "i": 1,
       "c": "1"
     },
-    " thread."
+    " Thread."
   ],
   "8cb144b6f7591d73": [
-    "agent runs across",
-    " ",
+    "Agentenausführungen in ",
     {
       "t": "b",
       "i": 1,
@@ -23777,12 +23710,11 @@
         "v": "v"
       }
     },
-    " ",
-    "threads."
+    " Threads."
   ],
-  "14b02799ac52c2eb": [["name"], ": ready"],
-  "9182216541e2b1e0": [["name"], ": still loading"],
-  "18c244507f0e3256": [["name"], ": not available"],
+  "14b02799ac52c2eb": [["name"], ": bereit"],
+  "9182216541e2b1e0": [["name"], ": lädt noch"],
+  "18c244507f0e3256": [["name"], ": nicht verfügbar"],
   "f1a1d5bbe0c78854": "Code",
   "ab13c5c335b86656": [
     "Wrapped ",
@@ -23791,23 +23723,23 @@
       "v": "v"
     }
   ],
-  "c404674ac931b4cd": "Connecting…",
-  "f36ba05ac763cde3": "Connect via T3 Connect",
+  "c404674ac931b4cd": "Verbinde…",
+  "f36ba05ac763cde3": "Über T3 Connect verbinden",
   "99893256bc171fd8": "Code Wrapped",
-  "1787dd2b8d4ac56f": "Connect devices",
-  "7a3993309ef1ada6": "Connect all",
-  "c9c21cfe629d90e3": "Pulling data…",
-  "f82c97d018455f9f": "Start Wrapped",
-  "28de21c5967a60ff": "No prompts",
-  "fe8402d57690f680": "yet.",
-  "aed763efb0a6d555": "New thread",
+  "1787dd2b8d4ac56f": "Geräte verbinden",
+  "7a3993309ef1ada6": "Alle verbinden",
+  "c9c21cfe629d90e3": "Daten werden geladen…",
+  "f82c97d018455f9f": "Wrapped starten",
+  "28de21c5967a60ff": "Noch keine",
+  "fe8402d57690f680": "Prompts.",
+  "aed763efb0a6d555": "Neuer Thread",
   "7b8cd686db0b862c": [
     [
       "count",
       "plural",
       {
-        "one": [["formatted"], " day"],
-        "other": [["formatted"], " days"]
+        "one": [["formatted"], " Tag"],
+        "other": [["formatted"], " Tage"]
       }
     ]
   ],
@@ -23816,8 +23748,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " thread"],
-        "other": [["formatted"], " threads"]
+        "one": [["formatted"], " Thread"],
+        "other": [["formatted"], " Threads"]
       }
     ]
   ],
@@ -23826,8 +23758,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " subagent"],
-        "other": [["formatted"], " subagents"]
+        "one": [["formatted"], " Subagent"],
+        "other": [["formatted"], " Subagenten"]
       }
     ]
   ],
@@ -23836,46 +23768,46 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " prompt"],
-        "other": [["formatted"], " prompts"]
+        "one": [["formatted"], " Prompt"],
+        "other": [["formatted"], " Prompts"]
       }
     ]
   ],
-  "76849f77dcd74b79": "Before",
-  "e5c030bda7493a5c": "Class of",
+  "76849f77dcd74b79": "Vor der",
+  "e5c030bda7493a5c": "Jahrgang",
   "0fe76928984ddf63": "Beta.",
   "8dcd5584e397cd16": "Alpha.",
-  "c10135774247a3fc": "Early Bird",
-  "ad1c20d8a752b41c": "Morning Person",
-  "f441b552836f6ec6": "Afternoon Ace",
-  "ceb4242ee7f60206": "Sunset Coder",
-  "3d64c0d0d873ab15": "Night Owl",
-  "d1865d9bb397fb7e": "Free Spirit",
-  "c666e8470a905208": "The Orchestrator",
-  "0e66b2fb89d364c1": "The Mobile Commander",
-  "74abd30a30eeb683": "The Polyglot",
-  "ccfad578e71de7fd": "The Solo Shipper",
-  "8a5878bc4a9bfd00": "The Night Owl",
-  "50348003f50fc4fa": "The Early Bird",
-  "9752e9a402cb3438": "The Sunset Shipper",
-  "8117266f67f515b6": "The Builder",
-  "1408f1f4f6b0e987": "You don't prompt one agent. You run a fleet.",
-  "0370e3dd407c07e7": "You ship and steer from your phone like it's a cockpit.",
-  "493ce86bbd590531": "Right model for every job, handed off cleanly.",
-  "1c9ef8d1162a0724": "Focused threads, fast merges, zero wasted motion.",
-  "9cd0e006cbaa08fb": "Your best code ships while everyone else sleeps.",
-  "543bae80c8a21392": "Up before standup, PRs already waiting.",
-  "a761e7b51234dff7": "Golden hour is your shipping hour.",
-  "64d29515e6b22609": "Steady, relentless progress all year.",
+  "c10135774247a3fc": "Frühaufsteher",
+  "ad1c20d8a752b41c": "Morgenmensch",
+  "f441b552836f6ec6": "Nachmittags-Ass",
+  "ceb4242ee7f60206": "Sonnenuntergangs-Coder",
+  "3d64c0d0d873ab15": "Nachteule",
+  "d1865d9bb397fb7e": "Freigeist",
+  "c666e8470a905208": "Orchestrator",
+  "0e66b2fb89d364c1": "Mobiler Commander",
+  "74abd30a30eeb683": "Polyglott",
+  "ccfad578e71de7fd": "Solo-Shipper",
+  "8a5878bc4a9bfd00": "Nachteule",
+  "50348003f50fc4fa": "Frühaufsteher",
+  "9752e9a402cb3438": "Sonnenuntergangs-Shipper",
+  "8117266f67f515b6": "Baumeister",
+  "1408f1f4f6b0e987": "Du promptest nicht einen Agenten. Du leitest eine Flotte.",
+  "0370e3dd407c07e7": "Du shippst und steuerst vom Handy wie aus einem Cockpit.",
+  "493ce86bbd590531": "Für jede Aufgabe das richtige Modell, sauber übergeben.",
+  "1c9ef8d1162a0724": "Fokussierte Threads, schnelle Merges, kein Leerlauf.",
+  "9cd0e006cbaa08fb": "Dein bester Code entsteht, wenn alle anderen schlafen.",
+  "543bae80c8a21392": "Vor dem Stand-up wach, die PRs warten schon.",
+  "a761e7b51234dff7": "Die goldene Stunde ist deine Shipping-Stunde.",
+  "64d29515e6b22609": "Stetiger, unermüdlicher Fortschritt das ganze Jahr.",
   "1279628537023cc1": ".",
-  "22eea5d4330d36d6": "No favorite hour. You prompt around the clock.",
+  "22eea5d4330d36d6": "Keine Lieblingsstunde. Du promptest rund um die Uhr.",
   "c7a89b2968c9a569": [
     [
       "count",
       "plural",
       {
-        "one": [["formatted"], " agent"],
-        "other": [["formatted"], " agents"]
+        "one": [["formatted"], " Agent"],
+        "other": [["formatted"], " Agenten"]
       }
     ]
   ],
@@ -23884,8 +23816,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " pull request"],
-        "other": [["formatted"], " pull requests"]
+        "one": [["formatted"], " Pull Request"],
+        "other": [["formatted"], " Pull Requests"]
       }
     ]
   ],
@@ -23894,8 +23826,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " command"],
-        "other": [["formatted"], " commands"]
+        "one": [["formatted"], " Befehl"],
+        "other": [["formatted"], " Befehle"]
       }
     ]
   ],
@@ -23904,8 +23836,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " edit"],
-        "other": [["formatted"], " edits"]
+        "one": [["formatted"], " Änderung"],
+        "other": [["formatted"], " Änderungen"]
       }
     ]
   ],
@@ -23914,8 +23846,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " search"],
-        "other": [["formatted"], " searches"]
+        "one": [["formatted"], " Suche"],
+        "other": [["formatted"], " Suchen"]
       }
     ]
   ],
@@ -23924,8 +23856,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " tool"],
-        "other": [["formatted"], " tools"]
+        "one": [["formatted"], " Tool"],
+        "other": [["formatted"], " Tools"]
       }
     ]
   ],
@@ -23934,8 +23866,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " run"],
-        "other": [["formatted"], " runs"]
+        "one": [["formatted"], " Ausführung"],
+        "other": [["formatted"], " Ausführungen"]
       }
     ]
   ],
@@ -23944,8 +23876,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " thread at once"],
-        "other": [["formatted"], " threads at once"]
+        "one": [["formatted"], " Thread gleichzeitig"],
+        "other": [["formatted"], " Threads gleichzeitig"]
       }
     ]
   ],
@@ -23954,8 +23886,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], "× handoff"],
-        "other": [["formatted"], "× handoffs"]
+        "one": [["formatted"], "× Übergabe"],
+        "other": [["formatted"], "× Übergaben"]
       }
     ]
   ],
@@ -23964,8 +23896,8 @@
       "count",
       "plural",
       {
-        "one": "thread",
-        "other": "threads"
+        "one": "Thread",
+        "other": "Threads"
       }
     ]
   ],
@@ -23974,8 +23906,8 @@
       "count",
       "plural",
       {
-        "one": "prompt",
-        "other": "prompts"
+        "one": "Prompt",
+        "other": "Prompts"
       }
     ]
   ],
@@ -23984,19 +23916,19 @@
       "count",
       "plural",
       {
-        "one": "PR merged",
-        "other": "PRs merged"
+        "one": "PR gemergt",
+        "other": "PRs gemergt"
       }
     ]
   ],
-  "269d72b910ec85d4": "lines",
+  "269d72b910ec85d4": "Zeilen",
   "7eb2e275ef60f487": [
     [
       "count",
       "plural",
       {
-        "one": "provider handoff",
-        "other": "provider handoffs"
+        "one": "Anbieterwechsel",
+        "other": "Anbieterwechsel"
       }
     ]
   ],
@@ -24005,8 +23937,8 @@
       "count",
       "plural",
       {
-        "one": "agent at a time.",
-        "other": "agents at once."
+        "one": "Agent auf einmal.",
+        "other": "Agenten gleichzeitig."
       }
     ]
   ],
@@ -24015,81 +23947,137 @@
       "count",
       "plural",
       {
-        "one": "Peak agent",
-        "other": "Peak agents"
+        "one": "Agent zur Spitzenzeit",
+        "other": "Agenten zur Spitzenzeit"
       }
     ]
   ],
-  "87a60ab4fc9c58ae": [["cost"], " API value"],
-  "ec23f43ac3f2e157": "Fresh tokens",
-  "276a7264380ad90b": [["amount"], " uncached footprint"],
-  "40a41cd7d613ae27": "Full token footprint",
-  "a94b2baaa9025704": "BYO subscription",
-  "1628bd36235631f4": "worked autonomously.",
-  "5b610dd2841be3ca": "24-hour days",
-  "72ef40cc4235e7e9": "40-hour workweeks",
-  "ef1be3b69e7ef258": "Longest solo run",
-  "64127954d66f7da9": "Uninterrupted",
-  "7e7bb820a7aae93f": "Stop pressed",
-  "28d16dab7afc30c8": "Peak",
-  "4a9d094778715a8e": ["Peak · ", ["label"]],
-  "23bd6743eba1e267": "No model data.",
-  "e97fa2d9b3f2fcab": "Provider handoffs",
-  "a4f7a35ce8b7c16d": "actions taken by your agents.",
-  "67df94c700e5ffca": "1 prompt",
-  "5e2ea4bfa6a2f7ec": [["pct"], "% merge rate · ", ["ratio"], "× actions/prompt"],
-  "32c51408e08d595e": [["pct"], "% merge rate"],
-  "a453091af40341d5": [["ratio"], "× actions/prompt"],
-  "c8f628c10dd40f1c": "Play",
+  "87a60ab4fc9c58ae": [["cost"], " API-Wert"],
+  "ec23f43ac3f2e157": "Neue Tokens",
+  "276a7264380ad90b": [["amount"], " ohne Cache"],
+  "40a41cd7d613ae27": "Gesamter Tokenverbrauch",
+  "a94b2baaa9025704": "Eigenes Abo",
+  "1628bd36235631f4": "autonom gearbeitet.",
+  "5b610dd2841be3ca": "24-Stunden-Tage",
+  "72ef40cc4235e7e9": "40-Stunden-Wochen",
+  "ef1be3b69e7ef258": "Längste Solo-Ausführung",
+  "64127954d66f7da9": "Ohne Unterbrechung",
+  "7e7bb820a7aae93f": "gestoppt",
+  "28d16dab7afc30c8": "Spitze",
+  "4a9d094778715a8e": ["Spitze · ", ["label"]],
+  "23bd6743eba1e267": "Keine Modelldaten.",
+  "e97fa2d9b3f2fcab": "Anbieterwechsel",
+  "a4f7a35ce8b7c16d": "Aktionen deiner Agenten.",
+  "67df94c700e5ffca": "1 Prompt",
+  "5e2ea4bfa6a2f7ec": [["pct"], "% Merge-Quote · ", ["ratio"], "× Aktionen/Prompt"],
+  "e28167f892b64221": ["Wechsel ", ["month"]],
+  "c884895059400882": ["Spitze ", ["month"], " ", ["pct"], "%"],
+  "e5ee9623dbd53350": [["formatted"], " vom Handy"],
+  "6daec8350387c631": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Live-Korrektur"],
+        "other": [["formatted"], " Live-Korrekturen"]
+      }
+    ]
+  ],
+  "b5c11e5ac9fca24e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Agent zur Spitze"],
+        "other": [["formatted"], " Agenten zur Spitze"]
+      }
+    ]
+  ],
+  "0bad8322d9b13801": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " PR"],
+        "other": [["formatted"], " PRs"]
+      }
+    ]
+  ],
+  "32c51408e08d595e": [["pct"], "% Merge-Quote"],
+  "a453091af40341d5": [["ratio"], "× Aktionen/Prompt"],
+  "c8f628c10dd40f1c": "Abspielen",
   "434e56cd74e98446": "Pause",
-  "3a715cdd915d06c5": "Replay",
-  "41ed7e9c1180fbb8": "Hide $",
-  "f10839f789a22ef5": "Copy",
-  "7b82ecc522028dbb": "Copy Image",
-  "83e7877f7d52c59f": "Save",
-  "d5148430be3f85e7": "Save PNG",
-  "26dd8ea75515ee06": "Card frame",
-  "4bd649d50a5475c7": "Dark",
-  "a9d328cedab978fc": "Light",
-  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], " share card"],
-  "30d546152b8e1653": "API-EQUIVALENT VALUE",
-  "a51749cea1fd951f": "WHAT YOU SHIPPED",
-  "12929abfeb7731d4": ["Top project · ", ["name"]],
-  "1d946db9c6290a28": [["saved"], " cached"],
-  "b38b43f1109c4dd2": "BYO value",
-  "6a83f4049e3871c7": [["month"], " peak · ", ["detail"]],
-  "e084bda583ef7e10": "TOKENS PROCESSED",
-  "f1058f927cf9dea0": "PROMPTS SENT",
-  "ae76361885fb1ab2": [["pct"], "% FRESH"],
-  "ad6a086c9ecb501b": [["pct"], "% CACHED"],
+  "3a715cdd915d06c5": "Nochmal",
+  "41ed7e9c1180fbb8": "$ ausblenden",
+  "f10839f789a22ef5": "Kopieren",
+  "7b82ecc522028dbb": "Bild kopieren",
+  "83e7877f7d52c59f": "Sichern",
+  "d5148430be3f85e7": "PNG sichern",
+  "26dd8ea75515ee06": "Kartenrahmen",
+  "4bd649d50a5475c7": "Dunkel",
+  "a9d328cedab978fc": "Hell",
+  "29d6df5bced2c82b": ["T3 Code Wrapped ", ["year"], ", Karte zum Teilen"],
+  "30d546152b8e1653": "GEGENWERT ZU API-PREISEN",
+  "a51749cea1fd951f": "DEINE ERGEBNISSE",
+  "12929abfeb7731d4": ["Top-Projekt · ", ["name"]],
+  "1d946db9c6290a28": [["saved"], " Cache"],
+  "b38b43f1109c4dd2": "API-Wert",
+  "6f3a892074604815": "aus dem Cache",
+  "ac3bd29da6723914": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " Projekt"],
+        "other": [["formatted"], " Projekte"]
+      }
+    ]
+  ],
+  "9fc6d76e3e27aaac": [["formatted"], " mit Netto-Löschung"],
+  "a4f254bdfd03c463": [["formatted"], " mobil"],
+  "4d25c512e371fe00": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["formatted"], " aktiver Tag"],
+        "other": [["formatted"], " aktive Tage"]
+      }
+    ]
+  ],
+  "6a83f4049e3871c7": ["Spitze ", ["month"], " · ", ["detail"]],
+  "e084bda583ef7e10": "VERARBEITETE TOKENS",
+  "f1058f927cf9dea0": "GESENDETE PROMPTS",
+  "ae76361885fb1ab2": [["pct"], "% NEU"],
+  "ad6a086c9ecb501b": [["pct"], "% CACHE"],
   "dda894b1e18da09c": [["count"], " THREADS"],
-  "50d38d0f650b4d51": [["count"], " RUNS"],
-  "46703a6896878207": [["count"], " threads started"],
-  "c950071a5893b663": [["tokens"], " tokens processed"],
-  "0eec6a9ab4ea405b": "tokens processed",
-  "b09e333b84d74571": [["amount"], " saved"],
-  "443d5c52dc005bbd": [["pct"], "% cache · ", ["amount"], " saved · BYO sub"],
-  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " saved · BYO"],
-  "ed3c177e45fe3bf5": [["perPrompt"], "/prompt · ", ["amount"], " saved · BYO"],
-  "67e21fb1996aee93": [["tokens"], " tokens · BYO sub"],
-  "b7f0a1f7adf3e8a0": [["pct"], "% prompt cache hit rate · BYO sub"],
+  "50d38d0f650b4d51": [["count"], " AUSFÜHRUNGEN"],
+  "46703a6896878207": [["count"], " Threads gestartet"],
+  "c950071a5893b663": [["tokens"], " Tokens verarbeitet"],
+  "0eec6a9ab4ea405b": "Tokens verarbeitet",
+  "b09e333b84d74571": [["amount"], " gespart"],
+  "443d5c52dc005bbd": [["pct"], "% Cache · ", ["amount"], " gespart · eigenes Abo"],
+  "b30a2247ae0ed7af": [["perPr"], "/PR · ", ["amount"], " gespart · eigenes Abo"],
+  "ed3c177e45fe3bf5": [["perPrompt"], "/Prompt · ", ["amount"], " gespart · eigenes Abo"],
+  "67e21fb1996aee93": [["tokens"], " Tokens · eigenes Abo"],
+  "b7f0a1f7adf3e8a0": [["pct"], "% Prompt-Cache-Treffer · eigenes Abo"],
   "444bf9a81cb8dce2": [
     [
       "count",
       "plural",
       {
-        "one": ["BYO subscription · ", ["formatted"], " day"],
-        "other": ["BYO subscription · ", ["formatted"], " days"]
+        "one": ["Eigenes Abo · ", ["formatted"], " Tag"],
+        "other": ["Eigenes Abo · ", ["formatted"], " Tage"]
       }
     ]
   ],
-  "854d4919bc102ea9": [["pct"], "% of tokens"],
-  "906e997a1aabac48": [["pct"], "% of prompts"],
+  "854d4919bc102ea9": [["pct"], "% der Tokens"],
+  "906e997a1aabac48": [["pct"], "% der Prompts"],
   "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
-  "20b9cec73faace70": [["duration"], " longest solo"],
-  "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],
-  "a46c3cf64c8b35ae": [["duration"], " peak hr · ", ["ratio"], "× parallel"],
-  "b6b669fc364e18e1": ["· ", ["peak"], " peak"],
+  "20b9cec73faace70": [["duration"], " längste Solo-Ausführung"],
+  "ecb636198e9c551f": [["duration"], " Spitzenstunde · ", ["stops"], "×"],
+  "a46c3cf64c8b35ae": [["duration"], " Spitzenstunde · ", ["ratio"], "× parallel"],
+  "b6b669fc364e18e1": ["· Spitze ", ["peak"]],
   "7196a691b6f6f9c1": [
     "Anfrage an die primäre Umgebung während ",
     ["operation"],

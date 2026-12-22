@@ -995,7 +995,7 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
   const theme = useTheme();
   const shell = wrappedBookendPalette(theme.appearance);
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const [playback, setPlayback] = useState<WrappedPlayback | null>(null);
   const [ignoredOffline, setIgnoredOffline] = useState(false);
@@ -1011,7 +1011,10 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
   if (!playback && !live.isPending && leftOutCount > 0 && !ignoredOffline) {
     const offlineCount = leftOutCount;
     return (
-      <View layout={{ flex: 1, padding: 20, gap: 12 }} style={{ background: shell.bg }}>
+      <View
+        layout={{ flex: 1, padding: 20, paddingTop: insets.top + 20, gap: 12 }}
+        style={{ background: shell.bg }}
+      >
         <Text fontSize={36} fontWeight="bold" color={shell.ink}>
           {offlineCount === 1 ? m(msg("One machine")) : m(msg`${{ count: offlineCount }} machines`)}
         </Text>
@@ -1055,7 +1058,10 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
         (env) => !env.isConnected || !env.canReadDiagnostics,
       );
       return (
-        <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: shell.bg }}>
+        <View
+          layout={{ flex: 1, padding: 20, paddingTop: insets.top + 20, gap: 10 }}
+          style={{ background: shell.bg }}
+        >
           <Text fontSize={36} fontWeight="bold" color={shell.ink}>
             {m(msg("Could not load"))}
           </Text>
@@ -1093,7 +1099,10 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
   const model = buildWrappedStoryModel(playback.summary);
   if (model.isEmpty) {
     return (
-      <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: shell.bg }}>
+      <View
+        layout={{ flex: 1, padding: 20, paddingTop: insets.top + 20, gap: 10 }}
+        style={{ background: shell.bg }}
+      >
         <Text fontSize={36} fontWeight="bold" color={shell.ink}>
           {m(msg("No prompts"))}
         </Text>
@@ -1118,7 +1127,7 @@ function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWra
         paddingLeft: insets.left + 20,
         paddingRight: insets.right + 20,
         paddingBottom: bottomInset + 16,
-        paddingTop: 14,
+        paddingTop: insets.top + 14,
         gap: 12,
       }}
       style={{ background: chapter.bg }}
@@ -1167,7 +1176,7 @@ export function WrappedScreen() {
   const theme = useTheme();
   const shell = wrappedBookendPalette(theme.appearance);
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("top", "left", "right");
   const bottomInset = useBottomInset();
   const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
   const machines = deduplicateWrappedEnvironments(live.environments);
@@ -1178,9 +1187,7 @@ export function WrappedScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: shell.bg }}>
-      {Platform.OS === "ios" ? (
-        <NavigationBar title={{ text: m(msg`Wrapped ${{ year: WRAPPED_YEAR }}`) }} />
-      ) : null}
+      {Platform.OS === "ios" ? <NavigationBar title={{ text: "" }} /> : null}
 
       {started ? (
         <WrappedLoadedRunner live={live} />
@@ -1191,7 +1198,7 @@ export function WrappedScreen() {
             justifyContent: "space-between",
             paddingLeft: insets.left + 24,
             paddingRight: insets.right + 24,
-            paddingTop: 28,
+            paddingTop: insets.top,
             paddingBottom: bottomInset + 24,
           }}
         >

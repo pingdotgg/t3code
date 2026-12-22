@@ -31,6 +31,7 @@ import {
 } from "../../state/wrapped";
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
+import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { UsageAccessQuestion } from "../usage/UsageAccessDialog";
 import { HorizonGabrielWrapped, type WrappedAppearance } from "./HorizonGabrielWrapped";
 
@@ -522,6 +523,7 @@ function NoPromptsScreen({
 
 export function WrappedPage() {
   const navigate = useNavigate();
+  const navigateToMainApp = useNavigateToMainApp();
   const { resolvedTheme } = useTheme();
   const appearance: WrappedAppearance = resolvedTheme === "light" ? "light" : "dark";
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
@@ -540,7 +542,7 @@ export function WrappedPage() {
   const [connectingRelayIds, setConnectingRelayIds] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
-  const [exitingTo, setExitingTo] = useState<"/" | "/settings/connections" | null>(null);
+  const [exitingTo, setExitingTo] = useState<"origin" | "/" | "/settings/connections" | null>(null);
 
   const refreshRelayOnOpen = useEffectEvent(() => {
     if (!relayDiscovery.refreshing && !relayDiscovery.offline) {
@@ -552,6 +554,9 @@ export function WrappedPage() {
     refreshRelayOnOpen();
   }, []);
 
+  const leave = useEffectEvent((destination: NonNullable<typeof exitingTo>) => {
+    void (destination === "origin" ? navigateToMainApp() : navigate({ to: destination }));
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- complete navigation after the liquid-glass exit animation finishes
   useEffect(() => {
     if (!exitingTo) return;
@@ -560,14 +565,12 @@ export function WrappedPage() {
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced) {
-      void navigate({ to: exitingTo });
+      leave(exitingTo);
       return;
     }
-    const timer = window.setTimeout(() => {
-      void navigate({ to: exitingTo });
-    }, 340);
+    const timer = window.setTimeout(() => leave(exitingTo), 340);
     return () => window.clearTimeout(timer);
-  }, [exitingTo, navigate]);
+  }, [exitingTo]);
 
   const savedEnvironmentIds = new Set(live.environments.map((env) => env.environmentId));
   const discoveredRelayEnvironments = Array.from(relayDiscovery.environments.values())
@@ -601,6 +604,9 @@ export function WrappedPage() {
   };
 
   const handleClose = () => {
+    setExitingTo("origin");
+  };
+  const handleNewThread = () => {
     setExitingTo("/");
   };
   const handleOpenConnections = () => {
@@ -665,7 +671,7 @@ export function WrappedPage() {
       />
     );
   } else if (frozenModel.isEmpty) {
-    content = <NoPromptsScreen appearance={appearance} onNewThread={handleClose} />;
+    content = <NoPromptsScreen appearance={appearance} onNewThread={handleNewThread} />;
   } else {
     content = (
       <div data-wrapped-story-bloom="">

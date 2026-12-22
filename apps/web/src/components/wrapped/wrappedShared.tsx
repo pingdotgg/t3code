@@ -148,7 +148,7 @@ export const HZ_CSS = `
 .hz-root .hz-ctl:active{transform:scale(.97)}
 .hz-root .hz-ctl[aria-pressed="true"]{background:rgba(245,246,248,.92);color:#0B0C10;border-color:transparent}
 .hz-themes{display:flex;height:38px;padding:3px;gap:2px;border-radius:12px;background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7)}
-.hz-root .hz-themes button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
+.hz-root .hz-themes button{flex:1;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
 .hz-root .hz-themes button[aria-pressed="true"]{background:rgba(255,255,255,.14);color:#fff}
 .hz-swatch{width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
 @container hz (aspect-ratio < 1){
@@ -553,7 +553,13 @@ function SceneSvg({
     }
   }
   return (
-    <svg viewBox={`0 0 ${scene.W} ${scene.H}`} role="img" aria-label={label}>
+    <svg
+      viewBox={`0 0 ${scene.W} ${scene.H}`}
+      role="img"
+      aria-label={label}
+      /* WebKit otherwise widens small text after layout has measured it at full size. */
+      textRendering="geometricPrecision"
+    >
       <defs>{defs}</defs>
       {nodes}
     </svg>
