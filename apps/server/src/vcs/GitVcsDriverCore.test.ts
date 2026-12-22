@@ -3900,10 +3900,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         current:
           | { readonly before: Effect.Effect<void>; readonly after: Effect.Effect<void> }
           | undefined;
-      } = { current: undefined };
+        readonly commands: Array<ReadonlyArray<CommandLine.Word>>;
+      } = { current: undefined, commands: [] };
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const spawner = ChildProcessSpawner.make((original) =>
         Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(original)) race.commands.push(original.args);
           const command =
             ChildProcess.isStandardCommand(original) && gitConfig.length > 0
               ? ChildProcess.make(
@@ -4184,6 +4186,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             });
             const stat = preview.sources[0]!.files?.find((file) => file.path === filePath);
             assert.isDefined(stat?.fingerprint);
+            race.commands.length = 0;
             const patch = yield* driver.getReviewDiffPreview({
               cwd,
               includeFileFingerprints: true,
@@ -4198,6 +4201,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               fingerprint: stat?.fingerprint,
               patchFingerprint: patch.sources[0]!.files?.[0]?.fingerprint,
               diff: patch.sources[0]!.diff,
+              confirmations: {
+                hashObject: race.commands.filter((args) => args.includes("hash-object")).length,
+                statDiff: race.commands.filter((args) => args.includes("--numstat")).length,
+              },
             };
           });
           const staged = yield* read("a.txt");
@@ -4205,6 +4212,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           // Bytes the path's filters leave alone keep their fingerprint in a file read.
           const lf = yield* read("lf.txt");
           assert.equal(lf.patchFingerprint, lf.fingerprint);
+          assert.deepStrictEqual(
+            lf.confirmations,
+            { hashObject: 0, statDiff: 1 },
+            "redundant Git processes confirming an LF file read",
+          );
           // The CRLF index suppresses conversion. The untracked file has an empty index blob.
           assert.isUndefined(staged.patchFingerprint);
           assert.equal(untracked.patchFingerprint, untracked.fingerprint);

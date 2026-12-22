@@ -8278,7 +8278,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           encoded: entry.entries.join("\0"),
           filter: entry.filter,
           autoEol: entry.autoEol,
-          mayConvert: entry.mayConvert === true || entry.autoEol !== undefined,
+          mayConvert: entry.mayConvert === true,
         });
       }
       return parsed;
@@ -8770,7 +8770,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }
         const conversions = new Map<
           ReviewDiffFileStat,
-          { payload: string; encoded: boolean; autoEol: boolean; mayConvert: boolean }
+          {
+            payload: string;
+            encoded: boolean;
+            autoEol: boolean;
+            convertsEol: boolean;
+            mayConvert: boolean;
+          }
         >();
         if (uniqueAttrPaths.size > 0) {
           const [conversionConfig, pathAttrs] = yield* Effect.all(
@@ -8814,7 +8820,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               payload,
               encoded: fileAttrs.encoded.includes(":working-tree-encoding="),
               autoEol: fileAttrs.autoEol ?? conversionConfig.autoCrlf,
-              mayConvert: fileAttrs.mayConvert || conversionConfig.autoCrlf,
+              convertsEol: fileAttrs.autoEol !== undefined || conversionConfig.autoCrlf,
+              mayConvert: fileAttrs.mayConvert,
             });
           }
         }
@@ -8937,7 +8944,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ? indexByPath?.get(entry.file.path)
                 : { entry: "", lfIndex: false };
             if (index == null) return entry.file;
-            const { payload: config, mayConvert } = conversions.get(entry.file)!;
+            const { payload: config, convertsEol, mayConvert } = conversions.get(entry.file)!;
             const payload = index.entry === "" ? config : config + "\0idx:" + index.entry;
             let hash = combinedConversionHashCache.get(payload);
             if (hash === undefined) {
@@ -8966,7 +8973,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               formatFingerprint(entry.oldTag, `wt-${content!.hash}`, hash, entry.status),
               {
                 bytes: content!.bytes,
-                filterPath: mayConvert ? entry.file.path : null,
+                // Newline conversion rewrites only CRLF, so it leaves bytes without a CR alone.
+                filterPath:
+                  mayConvert || (convertsEol && content!.bytes.includes(13))
+                    ? entry.file.path
+                    : null,
                 lfIndex: index.lfIndex,
               },
             );
@@ -9056,8 +9067,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { ...result, stdout: whole.join(""), stdoutTruncated: false };
     };
     // A file read's patch reads the repo again after its stat. Keep a fingerprint only when the
-    // patch's header shows Git diffed the hashed content and a stat after the patch, with nothing
-    // cached, still agrees, so clients re-read the rest.
+    // patch's header shows Git diffed the hashed content, and hashing the worktree, attributes and
+    // config again after the patch still agrees, so clients re-read the rest. The header already
+    // proves the stat's OIDs and modes, so `restat` needs no second Git diff.
     const confirmFingerprints = Effect.fnUntraced(function* <E, R>(
       files: ReadonlyArray<ReviewDiffFileStat>,
       patch: string,
@@ -9111,7 +9123,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "--ignore-submodules=none",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
-      const readCommitStats = executeGit(
+      const commitStat = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.commitStat",
         cwd,
         [
@@ -9126,12 +9138,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ...pathArgs,
         ],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
-      ).pipe(
-        Effect.flatMap((stat) =>
-          attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
-            comparesWorktree: false,
-          }),
-        ),
+      );
+      const readCommitStats = attachFileFingerprints(
+        parseReviewNumstatWithMeta(commitStat.stdout),
+        { comparesWorktree: false },
       );
       const stats = yield* readCommitStats;
       const patch =
@@ -9187,25 +9197,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const readStats = Effect.fn("GitVcsDriver.getReviewDiffPreview.stat")(function* (
       ref: string,
       env?: NodeJS.ProcessEnv,
-      probeEol = true,
     ) {
       const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
+      const attach = Effect.fnUntraced(function* (statRef: string, stdout: string) {
+        const parsed = parseReviewNumstatWithMeta(stdout);
+        const options = { comparesWorktree: true, env };
+        return {
+          ref: statRef,
+          files: yield* attachFileFingerprints(parsed, { ...options, probeEol: true }),
+          restat: attachFileFingerprints(parsed, options),
+        };
+      });
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
         [...args, ref, "--", ...pathArgs],
         { allowNonZeroExit: true, maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
       );
-      if (result.exitCode === 0) {
-        return {
-          ref,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
-          }),
-        };
-      }
+      if (result.exitCode === 0) return yield* attach(ref, result.stdout);
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
         const emptyTree = yield* readEmptyTreeHash(cwd);
         const stdout = yield* runGitStdoutWithOptions(
@@ -9214,14 +9223,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           [...args, emptyTree, "--", ...pathArgs],
           { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
         );
-        return {
-          ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
-            comparesWorktree: true,
-            probeEol,
-            env,
-          }),
-        };
+        return yield* attach(emptyTree, stdout);
       }
       return yield* new GitCommandError({
         operation: "GitVcsDriver.getReviewDiffPreview.stat",
@@ -9295,12 +9297,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const patch = yield* readPatch(stat.ref, env);
       if (input.file === undefined) return { ...patch, files: stat.files };
-      const files = yield* confirmFingerprints(
-        stat.files,
-        patch.stdout,
-        readStats(stat.ref, env, false).pipe(Effect.map((next) => next.files)),
-        env,
-      );
+      const files = yield* confirmFingerprints(stat.files, patch.stdout, stat.restat, env);
       return { ...patch, files };
     });
     const [dirtyTrackedResult, baseResult, completionUnchanged] = yield* Effect.gen(function* () {
