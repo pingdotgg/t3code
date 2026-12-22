@@ -6,7 +6,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { expect as expectBrowser } from "vite-plus/test";
 
-import { TrackTimelineNavigation } from "./mounts.ts";
+import {
+  LockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+  TrackTimelineNavigation,
+} from "./mounts.ts";
 
 const HostMessage = UiSchema.TaggedEnum({ NavigatedUp: {} });
 
@@ -218,5 +222,64 @@ it.live(
       const loadable = yield* mountHomeHost({ lines: 2, hasEarlier: true });
       expect(loadable.home()).toBe(true);
       yield* Effect.promise(() => expectBrowser.poll(() => homes, { timeout: 2_000 }).toBe(1));
+    }),
+);
+
+const DragLockHost = Html.component({
+  name: "TimelineDragLockHost",
+  model: Schema.Struct({}),
+  message: HostMessage,
+}).make({
+  init: () => ({}),
+  update: { NavigatedUp: ($) => $.model },
+  view: (h) =>
+    h.div
+      .attr("data-thread-view", "")
+      .children(
+        h.div.attr("data-thread-timeline", "").children(h.p.children("An answer to select")),
+        h.div
+          .attr("data-test-composer", "")
+          .onMount(LockSelectionDuringTimelineDrag({}))
+          .class(TIMELINE_SELECTION_DRAG_LOCK_CLASS)
+          .children(h.p.attr("contenteditable", "true").children("A draft")),
+      ),
+});
+
+it.live(
+  "a drag that starts in the timeline can't select the composer until it lets go, as apps/web (#61869)",
+  () =>
+    Effect.gen(function* () {
+      const container = yield* Effect.acquireRelease(
+        Effect.sync(() => document.body.appendChild(document.createElement("div"))),
+        (element) => Effect.sync(() => element.remove()),
+      );
+      yield* Layer.build(BrowserHost.mount(DragLockHost, {}, container));
+      const [answer, draft] = yield* Effect.promise(async () => {
+        await expectBrowser
+          .poll(() => container.querySelector("[data-test-composer] p"))
+          .not.toBe(null);
+        return [
+          container.querySelector<HTMLElement>("[data-thread-timeline] p")!,
+          container.querySelector<HTMLElement>("[data-test-composer] p")!,
+        ] as const;
+      });
+      const selectable = () => getComputedStyle(draft).userSelect !== "none";
+      const press = (target: HTMLElement) =>
+        target.dispatchEvent(
+          new PointerEvent("pointerdown", {
+            button: 0,
+            isPrimary: true,
+            pointerType: "mouse",
+            bubbles: true,
+          }),
+        );
+      expect(selectable()).toBe(true);
+      press(answer);
+      expect(selectable()).toBe(false);
+      window.dispatchEvent(new PointerEvent("pointerup", { button: 0, isPrimary: true }));
+      expect(selectable()).toBe(true);
+      // A press in the composer itself leaves its text selectable.
+      press(draft);
+      expect(selectable()).toBe(true);
     }),
 );
