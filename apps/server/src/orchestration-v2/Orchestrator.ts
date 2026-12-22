@@ -490,6 +490,8 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  /** Auto's move `handoffId` stops the run: refused unless nothing would be lost by it. */
+  readonly forMove?: string;
 };
 type DispatchCommand =
   | Exclude<OrchestrationV2ServerCommand, { readonly type: "run.interrupt" }>
@@ -16022,11 +16024,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
+  /** Tool calls and messages a mid-turn move must not cut off, whichever run they belong to. */
+  const requireRunFreeToMove = Effect.fn("Orchestrator.requireRunFreeToMove")(function* (
+    command: RunInterruptCommand,
+  ) {
+    const open = yield* loadProjectionForCommand(command, ["runs", "turnItems", "subagents"], {
+      turnItemTypes: [
+        "command_execution",
+        "file_change",
+        "file_search",
+        "web_search",
+        "dynamic_tool",
+        "subagent",
+        "user_message",
+      ],
+      turnItemStatuses: ["pending", "running", "waiting"],
+    });
+    const { turnItems: stops } = yield* loadProjectionForCommand(command, ["turnItems"], {
+      turnItemTypes: ["run_interrupt_request"],
+      turnItemRunIds: [command.runId],
+    });
+    const handoff = open.thread.handoff;
+    if (
+      handoff?.state !== "pending" ||
+      handoff.handoffId !== command.forMove ||
+      open.runs.find((run) => run.id === command.runId)?.status !== "running" ||
+      open.runs.some((run) => run.status === "queued") ||
+      open.turnItems.length > 0 ||
+      open.subagents.some((task) => isOrchestrationV2WorkActive(task.status)) ||
+      stops.some((item) => item.status !== "cancelled")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Run ${command.runId} has work a move would cut off.`,
+      });
+    }
+  });
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: RunInterruptCommand,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    if (command.forMove !== undefined) yield* requireRunFreeToMove(command);
     const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], {
       turnItemTypes: [
         "command_execution",

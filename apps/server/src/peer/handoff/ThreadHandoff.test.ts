@@ -772,7 +772,11 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
-it.live("Auto moves a thread mid-turn, and its agent goes on there", () =>
+it.live.each([
+  { name: "Auto moves a thread mid-turn, and its agent goes on there", ending: "tool" },
+  { name: "a turn the user stops before Auto does moves idle", ending: "user-stop" },
+  { name: "an agent Auto stopped goes on here when the move fails", ending: "refused" },
+] as const)("$name", ({ ending }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -781,6 +785,14 @@ it.live("Auto moves a thread mid-turn, and its agent goes on there", () =>
       const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
       const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      if (ending === "refused") {
+        // The box has commits on the branch that the laptop lacks.
+        yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(laptopRepo, ["commit", "--quiet", "--allow-empty", "-m", "laptop fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "-b", "fix/login"]);
+        yield* git(boxRepo, ["commit", "--quiet", "--allow-empty", "-m", "box fix"]);
+        yield* git(boxRepo, ["checkout", "--quiet", "main"]);
+      }
       yield* linkTo(a.links, b, "full-access");
       yield* a.handoff.start_().pipe(Effect.forkScoped);
       yield* seedThread(a, laptopRepo, { autoPlaced: true }).pipe(Effect.forkScoped);
@@ -832,21 +844,43 @@ it.live("Auto moves a thread mid-turn, and its agent goes on there", () =>
       });
       expect(asked).toMatchObject({ state: "pending", idle: true });
       yield* command("lint", "completed");
-      const departed = yield* until(
-        a.orchestrator,
-        threadId,
-        (projection) => projection.thread.handoff?.state === "departed",
+      const cutShort = yield* Effect.exit(
+        a.threads.interruptThread({
+          projectId: ProjectId.make("project:laptop"),
+          commandId: CommandId.make("command:laptop-login:too-early"),
+          threadId,
+          runId: run.id,
+          ...(asked.state === "pending" ? { forMove: asked.handoffId } : {}),
+        }),
+      );
+      expect(cutShort._tag).toBe("Failure");
+      const settled = yield* until(a.orchestrator, threadId, (projection) =>
+        ending === "refused"
+          ? projection.runs.length > 1
+          : projection.thread.handoff?.state === "departed",
       ).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* command("build", "completed");
-      const here = yield* Fiber.join(departed);
-      // The build was not cut short when the lint beside it ended.
-      expect(here.turnItems.find((item) => item.id.endsWith(":build"))?.status).toBe("completed");
-      expect(here.runs.at(-1)?.status).toBe("interrupted");
+      if (ending === "user-stop") {
+        yield* a.threads.interruptThread({
+          projectId: ProjectId.make("project:laptop"),
+          commandId: CommandId.make("command:laptop-login:user-stop"),
+          threadId,
+          runId: run.id,
+        });
+      } else {
+        yield* command("build", "completed");
+      }
+      const here = yield* Fiber.join(settled);
+      expect(here.runs[0]?.status).toBe("interrupted");
+      if (ending === "refused") {
+        expect(here.thread.handoff?.state).toBe("failed");
+        expect(yield* Ref.get(boxTurns)).toHaveLength(0);
+        return;
+      }
       const moved = here.thread.handoff;
       if (moved?.state !== "departed") return yield* Effect.die("The thread did not move.");
       const there = yield* b.orchestrator.getThreadProjection(moved.threadId);
       expect(there.thread.autoPlaced).toBe(true);
-      expect(there.runs).toHaveLength(1);
+      expect(there.runs).toHaveLength(ending === "tool" ? 1 : 0);
       expect(yield* Ref.get(laptopTurns)).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerTestHost)),

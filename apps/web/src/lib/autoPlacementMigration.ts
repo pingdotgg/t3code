@@ -39,6 +39,7 @@ import {
   machineCanRunThread,
 } from "./autoPlacementMigration.logic";
 import {
+  type OverloadWatch,
   pickRebalanceMove,
   threadIsWorthMoving,
   trackOverload,
@@ -323,13 +324,16 @@ const REBALANCE_CHECK_MS = 60_000;
  * room. Hosts are read only while some thread could move.
  */
 export function startAutoPlacementRebalance(): () => void {
-  let overloadedSince = new Map<EnvironmentId, number>();
-  const lastMoveFrom = new Map<EnvironmentId, number>();
+  let watch: OverloadWatch | null = null;
+  const lastTryFrom = new Map<EnvironmentId, number>();
   let checking = false;
 
   const check = async () => {
     const settings = getClientSettings();
-    if (!isClientSettingsHydrated() || !settings.loadBalancingEnabled) return;
+    if (!isClientSettingsHydrated() || !settings.loadBalancingEnabled) {
+      watch = null;
+      return;
+    }
     const weights = settings.loadBalancingWeights;
     const threads = readThreadShells();
     const movable = threads.some((thread) => threadIsWorthMoving(thread, Date.now()));
@@ -339,23 +343,23 @@ export function startAutoPlacementRebalance(): () => void {
       (environmentId) => isConnected(environmentId) && isAvailableForAuto(weights, environmentId),
     );
     if (!movable || available.length < 2) {
-      overloadedSince = new Map();
+      watch = null;
       return;
     }
     const samples = [...(await readHostResources(available)).values()];
     const now = Date.now();
-    overloadedSince = trackOverload(overloadedSince, samples, now);
+    watch = trackOverload(watch, samples, now);
     const move = pickRebalanceMove({
       threads,
       samples,
       weights,
-      overloadedSince,
-      lastMoveFrom,
+      overloadedSince: watch.since,
+      lastTryFrom,
       now,
     });
     if (move === null) return;
     // Set before trying: a move that cannot start is not worth asking for again every minute.
-    lastMoveFrom.set(move.threads[0]!.environmentId, now);
+    lastTryFrom.set(move.threads[0]!.environmentId, now);
     for (const thread of move.threads) {
       const ref = scopeThreadRef(thread.environmentId, thread.id);
       const listed = await listMoveTargets(ref);
@@ -370,6 +374,18 @@ export function startAutoPlacementRebalance(): () => void {
         .map((environmentId) => eligible.find((option) => option.environmentId === environmentId))
         .find((option) => option !== undefined);
       if (target === undefined) continue;
+      // The lookup took a while: the user may have pinned the thread or changed Auto since.
+      const latest = readThreadShell(ref);
+      const now = getClientSettings();
+      if (
+        latest === null ||
+        !threadIsWorthMoving(latest, Date.now()) ||
+        !now.loadBalancingEnabled ||
+        !isAvailableForAuto(now.loadBalancingWeights, ref.environmentId) ||
+        !isAvailableForAuto(now.loadBalancingWeights, target.environmentId)
+      ) {
+        return;
+      }
       const started = await runAtomCommand(
         appAtomRegistry,
         threadHandoffEnvironment.start,
