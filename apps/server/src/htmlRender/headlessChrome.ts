@@ -121,6 +121,9 @@ const CONSOLE_LEVELS: Readonly<Record<string, ConsoleMessage["level"]>> = {
   dirxml: "log",
   table: "log",
   trace: "log",
+  // Chrome sends the label already formatted with its count or elapsed time.
+  count: "log",
+  timeEnd: "log",
   info: "info",
   warning: "warning",
   error: "error",
