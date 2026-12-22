@@ -90,6 +90,7 @@ import {
   buildModelOptions,
   findModelOption,
   isModelSelectionUnavailable,
+  modelSelectionStartFailure,
 } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import type { DetailRoutes } from "../../routes.ts";
@@ -855,6 +856,9 @@ export const Composer = memo(function Composer(props: {
   const operateDenied = connected && !canOperate;
   const modelUnavailable =
     connected && isModelSelectionUnavailable(picks.config, picks.selection, picks.projectId);
+  const startFailureReason = modelUnavailable
+    ? modelSelectionStartFailure(picks.config, picks.selection, picks.projectId)?.unavailableReason
+    : undefined;
   const attachments = useDraftAttachments(draftKey);
   const [loadingPaste, setLoadingPaste] = useState(false);
   const loadingPasteRef = useRef(false);
@@ -1915,6 +1919,11 @@ export const Composer = memo(function Composer(props: {
           <Text fontSize={13} fontWeight="medium" color={theme.primaryText}>
             {m(msg("Model unavailable. Open model settings."))}
           </Text>
+          {startFailureReason ? (
+            <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
+              {startFailureReason}
+            </Text>
+          ) : null}
         </Pressable>
       ) : null}
       {freshSession && local.offersFreshSession && queuedEdit === null && !redirectsApproval ? (

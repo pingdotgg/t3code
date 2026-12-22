@@ -122,6 +122,7 @@ import {
   buildModelOptions,
   findSelectedModel,
   isModelSelectionUnavailable,
+  modelSelectionStartFailure,
   serverConfigForCwd,
 } from "../../lib/modelOptions";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
@@ -393,6 +394,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       currentModelSelection,
       props.selectedThread.projectId,
     );
+  const startFailureReason = modelUnavailable
+    ? modelSelectionStartFailure(
+        workspaceConfig,
+        currentModelSelection,
+        props.selectedThread.projectId,
+      )?.unavailableReason
+    : undefined;
   const selectedProviderStatus =
     workspaceConfig?.providers.find((p) => p.instanceId === currentModelSelection.instanceId) ??
     null;
@@ -1085,6 +1093,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             tone="text"
             onPress={openSettings}
           />
+        ) : null}
+        {startFailureReason ? (
+          <Text selectable className="px-4 pb-1 text-center text-xs text-foreground-muted">
+            {startFailureReason}
+          </Text>
         ) : null}
 
         <ComposerSurface

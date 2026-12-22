@@ -1,7 +1,12 @@
-import type { ModelSelection, ServerConfig } from "@t3tools/contracts";
+import type { ModelSelection, ProjectId, ServerConfig } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildModelOptions, groupByProvider } from "./modelOptions.ts";
+import {
+  buildModelOptions,
+  groupByProvider,
+  isModelSelectionUnavailable,
+  modelSelectionStartFailure,
+} from "./modelOptions.ts";
 
 const makeConfig = (hiddenModels: ReadonlyArray<string>) =>
   ({
@@ -89,5 +94,43 @@ describe("buildModelOptions", () => {
       ["acpRegistry_devin", iconUrl],
       ["codex", null],
     ]);
+  });
+});
+
+describe("isModelSelectionUnavailable", () => {
+  const reason = "Driver 'codex' failed to create instance: shadow home conflict.";
+  const configWith = (projectSettingsOverrides: object) =>
+    ({
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          installed: false,
+          status: "error",
+          auth: { status: "unknown" },
+          availability: "unavailable",
+          unavailableReason: reason,
+          models: [],
+        },
+      ],
+      settings: { providerInstances: {}, projectSettingsOverrides },
+    }) as unknown as ServerConfig;
+  const projectId = "project-1" as ProjectId;
+
+  it("flags a thread's saved model whose provider is on but failed to start", () => {
+    const config = configWith({});
+    expect(isModelSelectionUnavailable(config, select("a"), projectId)).toBe(true);
+    expect(modelSelectionStartFailure(config, select("a"), projectId)?.unavailableReason).toBe(
+      reason,
+    );
+  });
+
+  it("reports a provider turned off for the project as off, not as a start failure", () => {
+    const config = configWith({
+      [projectId]: { providerInstances: { codex: { enabled: false } } },
+    });
+    expect(isModelSelectionUnavailable(config, select("a"), projectId)).toBe(true);
+    expect(modelSelectionStartFailure(config, select("a"), projectId)).toBeUndefined();
   });
 });

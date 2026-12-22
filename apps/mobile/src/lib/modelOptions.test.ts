@@ -15,6 +15,7 @@ import {
   describeUnavailableModelSelection,
   groupByProvider,
   isModelSelectionUnavailable,
+  modelSelectionStartFailure,
   resolveDefaultableModelSelection,
   resolveNewTaskModelSelection,
   resolveSelectableModelSelection,
@@ -502,5 +503,53 @@ describe("synchronized mobile model visibility", () => {
         detail: "Example Corp's policy does not allow the Claude provider. Choose another model.",
       });
     });
+  });
+
+  it("flags a thread's saved model whose provider is on but failed to start", () => {
+    const reason = "Driver 'codex' failed to create instance: shadow home conflict.";
+    const projectId = ProjectId.make("project-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const configWith = (settings: ServerSettings) =>
+      ({
+        settings,
+        providers: [
+          {
+            instanceId,
+            driver: "codex",
+            enabled: true,
+            installed: false,
+            status: "error",
+            auth: { status: "unknown" },
+            availability: "unavailable",
+            unavailableReason: reason,
+            models: [],
+          },
+        ],
+      }) as unknown as ServerConfig;
+    const config = configWith(DEFAULT_SERVER_SETTINGS);
+    const saved = { instanceId, model: "gpt-5.6-sol" };
+
+    expect(isModelSelectionUnavailable(config, saved, projectId)).toBe(true);
+    expect(describeUnavailableModelSelection(config, saved, projectId)).toEqual({
+      title: "Codex model unavailable",
+      detail: reason,
+    });
+    expect(
+      buildModelOptions(config, saved, undefined, projectId).find(
+        (option) => option.selection === saved,
+      )?.isUnavailable,
+    ).toBe(true);
+
+    // Turned off for the project is still reported as that, not as a start failure.
+    const off = configWith({
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [instanceId]: { enabled: false } } },
+      },
+    });
+    expect(modelSelectionStartFailure(off, saved, projectId)).toBeUndefined();
+    expect(describeUnavailableModelSelection(off, saved, projectId).title).toBe(
+      "Model turned off for this project",
+    );
   });
 });

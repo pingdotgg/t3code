@@ -1,4 +1,5 @@
 import {
+  isProviderStartFailed,
   normalizeProviderAccentColor,
   resolveProviderInstanceDisplayName,
   resolveProviderInstanceInitials,
@@ -201,6 +202,9 @@ export function isModelSelectionUnavailable(
   if (isDriverDisallowed(config, driver)) {
     return true;
   }
+  if (provider !== undefined && isProviderStartFailed(provider)) {
+    return true;
+  }
   return (
     driver === "antigravity" &&
     (!provider ||
@@ -209,6 +213,27 @@ export function isModelSelectionUnavailable(
       provider.availability === "unavailable" ||
       !findSelectedModel(provider, selection.model))
   );
+}
+
+/**
+ * The selection's provider when it is on for the project and allowed, but could not start. Its
+ * `unavailableReason` says why.
+ */
+export function modelSelectionStartFailure(
+  config: T3ServerConfig | null | undefined,
+  selection: ModelSelection | null | undefined,
+  projectId: ProjectId | null,
+) {
+  if (!config || !selection) return undefined;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  return provider !== undefined &&
+    isProviderStartFailed(provider) &&
+    !isDisabledForProject(config, provider, selection.instanceId, projectId) &&
+    !isDriverDisallowed(config, provider.driver)
+    ? provider
+    : undefined;
 }
 
 export function describeUnavailableModelSelection(
@@ -234,6 +259,16 @@ export function describeUnavailableModelSelection(
       detail: m(
         msg`${{ message: disallowedProviderText(m, config?.managedPolicy?.organization, label) }} Choose another model.`,
       ),
+    };
+  }
+  const startFailure = modelSelectionStartFailure(config, selection, projectId);
+  if (startFailure) {
+    const unavailable = m(msg({ context: "provider status" })`Unavailable`);
+    return {
+      title: m(
+        msg`${{ provider: resolveProviderInstanceDisplayName(startFailure) }} model unavailable`,
+      ),
+      detail: startFailure.unavailableReason ?? unavailable,
     };
   }
   return isDisabledForProject(config, provider, selection.instanceId, projectId)

@@ -620,13 +620,16 @@ export function resolveComposerProviderSelection(input: {
       ? (input.lockedInstanceId ?? requestedInstanceId)
       : requestedInstanceId;
   // On, but the server could not start it. Never selected: chat only says why nothing is.
-  const failedProviderEntry = input.entries.find(
-    (entry) =>
-      entry.instanceId === unavailableProviderInstanceId &&
-      entry.enabled &&
-      !entry.isAvailable &&
-      entry.status === "error",
-  );
+  const failedProviderEntry =
+    unavailableProviderInstanceId === undefined
+      ? undefined
+      : input.entries.find(
+          (entry) =>
+            entry.instanceId === unavailableProviderInstanceId &&
+            entry.enabled &&
+            !entry.isAvailable &&
+            entry.status === "error",
+        );
   return {
     selectedProviderEntry,
     requestedInstanceId,

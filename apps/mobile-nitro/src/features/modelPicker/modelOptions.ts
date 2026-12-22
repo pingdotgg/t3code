@@ -1,5 +1,8 @@
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
-import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  isProviderStartFailed,
+  resolveProviderInstanceDisplayName,
+} from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
@@ -212,19 +215,13 @@ export function withOption(
   };
 }
 
-/**
- * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
- * barred by policy, or an Antigravity model it can no longer run.
- */
-export function isModelSelectionUnavailable(
-  config: ServerConfig | null,
-  selection: ModelSelection | null,
+/** Off for the project or barred by policy: reasons that outrank the provider's own state. */
+function isSelectionBlocked(
+  config: ServerConfig,
+  selection: ModelSelection,
   projectId: ProjectId | null,
+  provider: Provider | undefined,
 ): boolean {
-  if (!config || !selection) return false;
-  const provider = config.providers.find(
-    (candidate) => candidate.instanceId === selection.instanceId,
-  );
   const projectOverride =
     projectId && config.settings
       ? config.settings.projectSettingsOverrides[projectId]?.providerInstances?.[
@@ -242,13 +239,50 @@ export function isModelSelectionUnavailable(
   }
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
-  if (
+  return (
     driver !== undefined &&
     isProviderDriverKind(driver) &&
     !isManagedDriverAllowed(config.managedPolicy, driver)
-  ) {
-    return true;
-  }
+  );
+}
+
+/**
+ * apps/mobile's modelSelectionStartFailure: the selection's provider when it is on for the project
+ * and allowed, but could not start. Its `unavailableReason` says why.
+ */
+export function modelSelectionStartFailure(
+  config: ServerConfig | null,
+  selection: ModelSelection | null,
+  projectId: ProjectId | null,
+) {
+  if (!config || !selection) return undefined;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  return provider !== undefined &&
+    isProviderStartFailed(provider) &&
+    !isSelectionBlocked(config, selection, projectId, provider)
+    ? provider
+    : undefined;
+}
+
+/**
+ * apps/mobile's isModelSelectionUnavailable: the selection's provider is off for the project,
+ * barred by policy, could not start, or an Antigravity model it can no longer run.
+ */
+export function isModelSelectionUnavailable(
+  config: ServerConfig | null,
+  selection: ModelSelection | null,
+  projectId: ProjectId | null,
+): boolean {
+  if (!config || !selection) return false;
+  const provider = config.providers.find(
+    (candidate) => candidate.instanceId === selection.instanceId,
+  );
+  if (isSelectionBlocked(config, selection, projectId, provider)) return true;
+  if (provider !== undefined && isProviderStartFailed(provider)) return true;
+  const driver =
+    provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
   return (
     driver === "antigravity" &&
     (!provider ||
