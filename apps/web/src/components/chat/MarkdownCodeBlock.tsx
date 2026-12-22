@@ -286,6 +286,16 @@ export function SuspenseShikiCodeBlock({
   const [hasStreamed, setHasStreamed] = useState(isStreaming);
   if (isStreaming && !hasStreamed) setHasStreamed(true);
   const language = highlighterLanguageOf(extractFenceLanguage(className));
+  if (/^(?:text|txt|plain|plaintext)$/i.test(language)) {
+    // Keep completed lines as separate text nodes so appends preserve a selection.
+    return (
+      <div className="chat-markdown-shiki">
+        <pre tabIndex={0}>
+          <code>{hasStreamed ? code.split(/(?<=\n)/) : code}</code>
+        </pre>
+      </div>
+    );
+  }
   const cacheKey = isStreaming ? null : createHighlightCacheKey(code, language, themeName);
   // Once lines are mounted individually, keep that renderer when streaming
   // finishes so switching to cached HTML cannot clear an existing selection.

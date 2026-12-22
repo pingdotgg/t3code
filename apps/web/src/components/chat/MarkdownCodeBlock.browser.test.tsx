@@ -28,24 +28,33 @@ it("copies a fenced command without the fence's closing newline", async () => {
   await vi.waitFor(() => expect(write).toHaveBeenCalledWith("sudo pacman -S patchelf"));
 });
 
-it("keeps line breaks and completed lines' DOM while streaming", async () => {
-  const block = (code: string) => (
-    <Suspense>
-      <SuspenseShikiCodeBlock
-        // oxlint-disable-next-line shadcn/no-unknown-classes -- the Markdown fence class that names the language
-        className="language-ts"
-        code={code}
-        themeName="pierre-light"
-        isStreaming
-      />
-    </Suspense>
-  );
-  await using screen = await render(block("const a = 1;\nconst b = 2;"), { router: false });
-  const code = () => screen.container.querySelector(".chat-markdown-shiki code");
-  await vi.waitFor(() => expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;"));
-  const firstLine = code()?.querySelector(".line");
+it.each(["ts", "text"])(
+  "preserves completed lines and selection while streaming %s",
+  async (language) => {
+    const block = (code: string) => (
+      <Suspense>
+        <SuspenseShikiCodeBlock
+          className={`language-${language}`}
+          code={code}
+          themeName="pierre-light"
+          isStreaming
+        />
+      </Suspense>
+    );
+    await using screen = await render(block("const a = 1;\nconst b = 2;"), { router: false });
+    const code = () => screen.container.querySelector(".chat-markdown-shiki code");
+    await vi.waitFor(() => expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;"));
+    const firstLine = code()!.firstChild!;
+    const range = document.createRange();
+    range.selectNodeContents(firstLine);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    expect(selection.toString().trim()).toBe("const a = 1;");
 
-  await screen.rerender(block("const a = 1;\nconst b = 2;\nconst c = 3;"));
-  expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;\nconst c = 3;");
-  expect(code()?.querySelector(".line")).toBe(firstLine);
-});
+    await screen.rerender(block("const a = 1;\nconst b = 2;\nconst c = 3;"));
+    expect(code()?.textContent).toBe("const a = 1;\nconst b = 2;\nconst c = 3;");
+    expect(code()?.firstChild).toBe(firstLine);
+    expect(selection.toString().trim()).toBe("const a = 1;");
+  },
+);

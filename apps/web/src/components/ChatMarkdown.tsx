@@ -2228,7 +2228,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       >
         <Suspense
           fallback={
-            <pre {...props} className="invisible" aria-hidden>
+            <pre {...props} className={isTauri ? undefined : "invisible"} aria-hidden={!isTauri}>
               {children}
             </pre>
           }
