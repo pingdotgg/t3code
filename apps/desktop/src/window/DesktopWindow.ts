@@ -519,6 +519,10 @@ export const make = Effect.gen(function* () {
   const context = yield* Effect.context<DesktopWindowRuntimeServices>();
   const runFork = Effect.runForkWith(context);
   const runPromise = Effect.runPromiseWith(context);
+  const workingAgents = Ref.get(desktopState.agentWork).pipe(
+    Effect.flatten,
+    Effect.map(({ working }) => working),
+  );
   const mainWindowMutex = yield* Semaphore.make(1);
   const pendingMainReveals = new WeakMap<Electron.BrowserWindow, Effect.Effect<void>>();
   const revealMain = Effect.fn("desktop.window.revealMain")((window: Electron.BrowserWindow) =>
@@ -962,10 +966,18 @@ export const make = Effect.gen(function* () {
       },
       // Hold focus until shortcut release so remaining repeats cannot reach the next app.
       concealWindow: () => {
-        concealPendingQuitWindow(window);
-        for (const popout of threadPopouts.values()) {
-          concealPendingQuitWindow(popout);
-        }
+        void runPromise(
+          workingAgents.pipe(
+            Effect.map((agents) => {
+              // The quit dialog opens over this window.
+              if (agents > 0) return;
+              concealPendingQuitWindow(window);
+              for (const popout of threadPopouts.values()) {
+                concealPendingQuitWindow(popout);
+              }
+            }),
+          ),
+        );
       },
       quit: () => {
         void runPromise(electronApp.quit);
@@ -1108,8 +1120,25 @@ export const make = Effect.gen(function* () {
     window.on("move", scheduleBoundsPersist);
     window.on("maximize", scheduleBoundsPersist);
     window.on("unmaximize", scheduleBoundsPersist);
-    window.on("close", () => {
+    let closeConfirmed = false;
+    window.on("close", (event) => {
       runFork(flushBoundsPersist);
+      if (
+        environment.platform === "darwin" ||
+        closeConfirmed ||
+        Ref.getUnsafe(desktopState.quitting)
+      )
+        return;
+      // Closing the last window quits here. Ask first, while Cancel can still keep the window.
+      event.preventDefault();
+      if (Ref.getUnsafe(desktopState.askingToQuit)) return;
+      void runPromise(
+        Effect.gen(function* () {
+          if ((yield* workingAgents) > 0) return yield* electronApp.quit;
+          closeConfirmed = true;
+          if (!window.isDestroyed()) window.close();
+        }),
+      );
     });
     // While a pop-out holds throttling off, this page reads as visible even when minimized or hidden.
     const sendHiddenState = () => {

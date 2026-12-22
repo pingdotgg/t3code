@@ -11,12 +11,14 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as Electron from "electron";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopLifecycle from "./DesktopLifecycle.ts";
 import * as DesktopShutdown from "./DesktopShutdown.ts";
 import * as DesktopState from "./DesktopState.ts";
+import * as DesktopQuitUi from "../window/DesktopQuitUi.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 
 function layerElectronApp(
@@ -109,6 +111,13 @@ function layerDesktopWindow(
   });
 }
 
+function layerQuitServices(quitUi: Partial<DesktopQuitUi.DesktopQuitUi["Service"]> = {}) {
+  return Layer.mergeAll(
+    Layer.mock(DesktopQuitUi.DesktopQuitUi, quitUi),
+    Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, { onSimpleEvent: () => Effect.void }),
+  );
+}
+
 describe("DesktopLifecycle", () => {
   it.effect.each(["darwin", "linux"] satisfies ReadonlyArray<NodeJS.Platform>)(
     "lets the updater's quit event proceed on %s",
@@ -124,6 +133,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerQuitServices()),
         Layer.provideMerge(
           layerElectronWindow(
             Effect.sync(() => {
@@ -204,6 +214,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, quit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerQuitServices()),
         Layer.provideMerge(layerElectronWindow(destroyAll)),
         Layer.provideMerge(layerDesktopWindow({ flushMainWindowBounds })),
         Layer.provideMerge(layerEnvironment),
@@ -254,6 +265,7 @@ describe("DesktopLifecycle", () => {
           ),
         ),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerQuitServices()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -296,6 +308,7 @@ describe("DesktopLifecycle", () => {
       const layer = DesktopLifecycle.layer.pipe(
         Layer.provideMerge(layerElectronApp(appListeners, Effect.void, exit)),
         Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(layerQuitServices()),
         Layer.provideMerge(layerElectronWindow()),
         Layer.provideMerge(layerDesktopWindow()),
         Layer.provideMerge(layerEnvironment),
@@ -334,4 +347,104 @@ describe("DesktopLifecycle", () => {
       ).pipe(Effect.provide(layer));
     }),
   );
+
+  describe("quitting while agents work", () => {
+    const setup = Effect.fn(function* (answer: Effect.Effect<DesktopQuitUi.QuitAnswer>) {
+      const appListeners = new Map<string, (...args: readonly unknown[]) => void>();
+      const events: string[] = [];
+      const record = (event: string) => Effect.sync(() => void events.push(event));
+      const agentWork = yield* Ref.make({ working: 2, needsInput: 0, complete: true });
+      const requestQuit = () =>
+        appListeners.get("before-quit")?.({ preventDefault: () => {} } as Electron.Event);
+      const layer = DesktopLifecycle.layer.pipe(
+        Layer.provideMerge(layerElectronApp(appListeners, Effect.sync(requestQuit))),
+        Layer.provideMerge(layerElectronTheme),
+        Layer.provideMerge(
+          layerQuitServices({
+            ask: (agents) => record(`ask ${agents}`).pipe(Effect.andThen(answer)),
+            hideToTray: () =>
+              record("hide").pipe(
+                Effect.as({
+                  setAgents: (agents: number) => void events.push(`tray ${agents}`),
+                  restore: () => void events.push("restore"),
+                }),
+              ),
+            notifyFinished: (needsInput) => record(`notify ${needsInput}`),
+          }),
+        ),
+        Layer.provideMerge(layerElectronWindow(record("destroy"))),
+        Layer.provideMerge(layerDesktopWindow({ activate: record("activate") })),
+        Layer.provideMerge(
+          Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+            platform: "linux",
+            isDevelopment: false,
+            appImagePath: Option.none(),
+          } as DesktopEnvironment.DesktopEnvironment["Service"]),
+        ),
+        Layer.provideMerge(DesktopShutdown.layer),
+        Layer.provideMerge(DesktopState.layer),
+      );
+      const services = yield* Layer.build(layer);
+      const state = yield* Effect.provide(DesktopState.DesktopState, services);
+      yield* Ref.set(state.agentWork, Ref.get(agentWork));
+      const lifecycle = yield* Effect.provide(DesktopLifecycle.DesktopLifecycle, services);
+      yield* lifecycle.register(Effect.succeed(false)).pipe(Effect.provide(services));
+      return { appListeners, events, agentWork, requestQuit };
+    });
+
+    it.effect("finishes in the background and quits once every agent is done", () =>
+      Effect.gen(function* () {
+        const { events, agentWork, requestQuit } = yield* setup(Effect.succeed("background"));
+        requestQuit();
+        assert.deepEqual(events, ["ask 2", "hide"]);
+
+        yield* Ref.set(agentWork, { working: 1, needsInput: 0, complete: true });
+        yield* TestClock.adjust("5 seconds");
+        // One idle answer can be the gap before a parent agent reads its delegate's result.
+        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* TestClock.adjust("5 seconds");
+        // A backend that restarts resumes its threads.
+        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: false });
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(events, ["ask 2", "hide", "tray 1"]);
+
+        yield* Ref.set(agentWork, { working: 0, needsInput: 1, complete: true });
+        yield* TestClock.adjust("10 seconds");
+        assert.deepEqual(events, ["ask 2", "hide", "tray 1", "notify 1", "destroy"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stays open when a window comes back before the agents finish", () =>
+      Effect.gen(function* () {
+        const { appListeners, events, agentWork, requestQuit } = yield* setup(
+          Effect.succeed("background"),
+        );
+        let show = () => {};
+        appListeners.get("browser-window-created")?.(
+          {},
+          {
+            isVisible: () => true,
+            on: (_event: string, listener: () => void) => {
+              show = listener;
+            },
+          },
+        );
+        requestQuit();
+        show();
+        yield* Ref.set(agentWork, { working: 0, needsInput: 0, complete: true });
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(events, ["ask 2", "hide", "restore"]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stops the agents when quit is requested again during the dialog", () =>
+      Effect.gen(function* () {
+        const { events, requestQuit } = yield* setup(Effect.never);
+        requestQuit();
+        assert.deepEqual(events, ["ask 2"]);
+        requestQuit();
+        assert.deepEqual(events, ["ask 2", "destroy"]);
+      }).pipe(Effect.scoped),
+    );
+  });
 });

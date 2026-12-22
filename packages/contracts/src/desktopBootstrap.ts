@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PortSchema, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 // A supervisor must not restart a server refused by the state-directory owner.
 export const SERVER_EXIT_CODE_STATE_DIR_OWNED = 78;
@@ -38,6 +38,20 @@ export const DesktopBackendBootstrap = Schema.Struct({
 });
 
 export type DesktopBackendBootstrap = typeof DesktopBackendBootstrap.Type;
+
+/**
+ * Where the desktop app asks a backend it started what a quit would cut off. It is HTTP because WSL
+ * backends have no control channel. The bearer is the current desktop bootstrap token.
+ */
+export const DESKTOP_AGENT_WORK_PATH = "/.well-known/t3/desktop-agent-work";
+
+export const DesktopAgentWork = Schema.Struct({
+  /** Threads with work, including those waiting on a person. */
+  threads: NonNegativeInt,
+  /** How many of `threads` wait on a person. */
+  needsInput: NonNegativeInt,
+});
+export type DesktopAgentWork = typeof DesktopAgentWork.Type;
 
 /** Written to `<t3Home>/runtime` before update shutdown so the backend retains its managed tunnel. */
 export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
