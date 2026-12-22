@@ -573,6 +573,16 @@ function noteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: m(msg({ context: "MCP server status" })`Untrusted certificate`),
+          detail: m(
+            msg(
+              "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+            ),
+          ),
+        };
+      }
       return {
         label: m(msg({ context: "MCP server did not answer" })`Unreachable`),
         detail: m(msg("Couldn't reach it to check for a sign-in.")),
