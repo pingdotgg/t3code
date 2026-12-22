@@ -13,6 +13,7 @@ import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-mes
 import {
   isLiveSubagentTurnItem,
   countLiveSubagentTurnItems,
+  isSameRunDelegatedTaskNotification,
   createSubagentWakeMatcher,
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -1248,30 +1249,39 @@ function groupTimelineEntriesByTurn(
   let responseKey: RunId | null = null;
   let pendingBoundary: { createdAt: string; anchorEntryId: string } | null = null;
   const wakeTargetByRunId = new Map<RunId, RunId>();
-  const completedWakeIds = new Set<string>();
+  const unmergedWakeParentByRunId = new Map<RunId, RunId>();
+  const unmergedMatchedWakes: Array<{
+    readonly wakeEntryId: string;
+    readonly subagentEntryIds: ReadonlyArray<string>;
+  }> = [];
+  const settledWakeIds = new Set<string>();
   const wakes = createSubagentWakeMatcher();
   let previousKey: RunId | null = null;
   for (const [index, entry] of timelineEntries.entries()) {
     const wake =
       entry.kind === "work" && entry.entry.itemType === "notification" ? entry.entry : null;
+    const wakeItem = wake?.projectedItem?.item;
     if (
       previousKey !== null &&
       wake?.runId != null &&
       wake.runId !== previousKey &&
       !separateWakeRunIds.has(wake.runId) &&
-      wakes.matches(wake.projectedItem?.item, previousKey)
+      wakes.matches(wakeItem, previousKey)
     ) {
       wakeTargetByRunId.set(wake.runId, previousKey);
       // The launching turn already shows the result for every matched task.
-      const item = wake.projectedItem?.item;
-      if (
-        item?.type === "notification" &&
-        item.outcome === "completed" &&
-        item.source.kind === "delegated_task"
-      ) {
-        completedWakeIds.add(entry.id);
+      if (wakes.matchedCardEntryIds(wakeItem, previousKey) !== null) {
+        settledWakeIds.add(entry.id);
       }
     } else if (timelineEntryStartsResponse(entry)) {
+      if (previousKey !== null && wake?.runId != null && separateWakeRunIds.has(wake.runId)) {
+        const launchKey = unmergedWakeParentByRunId.get(previousKey) ?? previousKey;
+        const matchedIds = wakes.matchedCardEntryIds(wakeItem, launchKey);
+        if (matchedIds !== null) {
+          unmergedWakeParentByRunId.set(wake.runId, launchKey);
+          unmergedMatchedWakes.push({ wakeEntryId: entry.id, subagentEntryIds: matchedIds });
+        }
+      }
       const nextEntry = timelineEntries[index + 1];
       pendingBoundary = nextEntry
         ? { createdAt: entry.createdAt, anchorEntryId: nextEntry.id }
@@ -1306,7 +1316,7 @@ function groupTimelineEntriesByTurn(
         ? responseKey
         : ownRunId;
     const runId = wakeTargetByRunId.get(resolvedRunId) ?? resolvedRunId;
-    if (entry.kind === "event") wakes.record(entry.projectedItem.item, runId);
+    if (entry.kind === "event") wakes.record(entry.projectedItem.item, runId, entry.id);
     previousKey = runId;
     let group = groupsByRunId.get(runId);
     if (!group) {
@@ -1326,7 +1336,7 @@ function groupTimelineEntriesByTurn(
     }
     group.entries.push(entry);
   }
-  return { groupsByRunId, runlessKey, completedWakeIds };
+  return { groupsByRunId, runlessKey, settledWakeIds, unmergedMatchedWakes };
 }
 
 function turnGroupIsStreaming(group: TurnGroup): boolean {
@@ -1441,7 +1451,7 @@ function deriveTurnFolds(input: {
       }
     }
   }
-  const { groupsByRunId, runlessKey } =
+  const { groupsByRunId, runlessKey, settledWakeIds } =
     input.turnGroups ??
     groupTimelineEntriesByTurn(
       input.timelineEntries,
@@ -1492,6 +1502,7 @@ function deriveTurnFolds(input: {
         continue;
       }
       if (timelineEntryFailedItem(entry) !== null) continue;
+      if (settledWakeIds.has(entry.id)) continue;
       if (
         entry.kind === "work" &&
         entry.entry.itemType === "notification" &&
@@ -1723,19 +1734,29 @@ function attachTrailingToolGroupsToAssistant(
 // Hide delegation rows only when task ids identify durable child cards; prompts can repeat.
 function withoutSubagentDelegationRows(entries: ReadonlyArray<TimelineEntry>) {
   const childrenByRun = new Map<RunId, Set<string>>();
+  const childThreadsByRun = new Map<RunId, Set<ThreadId>>();
   for (const entry of entries) {
     if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
     const item = entry.projectedItem.item;
-    if (item.origin !== "app_owned" || item.runId === null) continue;
-    const children = childrenByRun.get(item.runId) ?? new Set<string>();
-    children.add(item.subagentId);
-    childrenByRun.set(item.runId, children);
+    if (item.runId === null) continue;
+    if (item.origin === "app_owned") {
+      const children = childrenByRun.get(item.runId) ?? new Set<string>();
+      children.add(item.subagentId);
+      childrenByRun.set(item.runId, children);
+    }
+    if (item.childThreadId !== null) {
+      const threads = childThreadsByRun.get(item.runId) ?? new Set<ThreadId>();
+      threads.add(item.childThreadId);
+      childThreadsByRun.set(item.runId, threads);
+    }
   }
-  if (childrenByRun.size === 0) return entries;
+  if (childrenByRun.size === 0 && childThreadsByRun.size === 0) return entries;
 
   return entries.filter((entry) => {
-    if (entry.kind !== "work" || workEntryDisplayIndicatesToolFailure(entry.entry)) return true;
+    if (entry.kind !== "work") return true;
     const item = entry.entry.projectedItem?.item ?? entry.entry.structuredPayload;
+    if (isSameRunDelegatedTaskNotification(item, childrenByRun, childThreadsByRun)) return false;
+    if (workEntryDisplayIndicatesToolFailure(entry.entry)) return true;
     if (
       item?.type !== "dynamic_tool" ||
       item.runId === null ||
@@ -2069,7 +2090,7 @@ export function deriveMessagesTimelineRows(
   if (foldsByAnchorEntryId.size > 0 || supersededFoldsByAnchorEntryId.size > 0) {
     for (const entry of timelineEntries) timelineEntryById.set(entry.id, entry);
   }
-  const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
+  const collapsedEntryIds = new Set(turnGroups?.settledWakeIds);
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!input.expandedRunIds?.has(fold.runId)) {
@@ -2167,6 +2188,15 @@ export function deriveMessagesTimelineRows(
         )
           collapsedEntryIds.add(entry.id);
       }
+    }
+  }
+  for (const { wakeEntryId, subagentEntryIds } of turnGroups?.unmergedMatchedWakes ?? []) {
+    if (
+      subagentEntryIds.every(
+        (id) => !collapsedEntryIds.has(id) && !collapsedSupersededEntryIds.has(id),
+      )
+    ) {
+      collapsedEntryIds.add(wakeEntryId);
     }
   }
 
