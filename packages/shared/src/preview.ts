@@ -88,8 +88,10 @@ const ADDRESS_HOST_PATTERN = new RegExp(
 // with a letter, so an IPv4 form such as alice@127.1 stays an address.
 const BARE_EMAIL_PATTERN = /^[^\s@:/?#\\]+@(?:[^\s@:/?#\\.]+\.)+\p{L}[^\s@:/?#\\.]*\.?$/u;
 const BARE_HOST_PORT_PATTERN = /^[^/?#:@]+:\d+(?:[/?#]|$)/;
+// user:password@host. The host needs a port, an IP or localhost form, or a letter-only or punycode
+// last label, so package references such as npm:react@18.2.0 and npm:react@latest stay searches.
 const CREDENTIALS_PATTERN = new RegExp(
-  String.raw`^[^/?#:@\\\s]+:[^/?#@\\\s]*@(?:(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\]|(?:[^\s@:/?#\\.]+\.)+(?:\p{L}{2,}|xn--[a-z\d-]+)\.?)(?::\d+)?|[^\s@:/?#\\.]+:\d+)(?:[/?#]|$)`,
+  String.raw`^[^/?#:@\\\s]+:[^/?#@\\\s]*@(?:(?:${LOCALHOST_NAME}|\d{1,3}(?:\.\d{1,3}){3}|\[[\da-f:.]+\]|(?:[^\s@:/?#\\.]+\.)+(?:\p{L}{2,}|xn--[a-z\d-]+)\.?)(?::\d+)?|[^\s@:/?#\\.]+:\d+)(?:[/?#\\]|$)`,
   "iu",
 );
 const URL_SCHEME_WITH_AUTHORITY_PATTERN = /^(?:[a-z][a-z\d+.-]*:\/\/|https?:\/)/i;
@@ -196,8 +198,9 @@ export function resolveAddressBarInput(
         });
       }
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
-      if (!CREDENTIALS_PATTERN.test(trimmed))
+      if (!CREDENTIALS_PATTERN.test(trimmed)) {
         return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+      }
     }
     if (!protocolRelative && BARE_EMAIL_PATTERN.test(address)) {
       let loopback = false;

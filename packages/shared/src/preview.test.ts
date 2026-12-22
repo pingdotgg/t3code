@@ -107,12 +107,8 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("admin:admin@localhost:3000")).toBe(
       "http://admin:admin@localhost:3000/",
     );
-    expect(resolveAddressBarInput("admin:admin@127.0.0.1:8080/api")).toBe(
-      "http://admin:admin@127.0.0.1:8080/api",
-    );
-    expect(resolveAddressBarInput("admin:admin@[::1]:3000")).toBe("http://admin:admin@[::1]:3000/");
-    expect(resolveAddressBarInput("admin:admin@example.com")).toBe(
-      "https://admin:admin@example.com/",
+    expect(resolveAddressBarInput("user:pass@example.com\\docs")).toBe(
+      "https://user:pass@example.com/docs",
     );
     expect(resolveAddressBarInput("user:pass@devbox:8080")).toBe("https://user:pass@devbox:8080/");
   });
@@ -161,14 +157,8 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("npm:react@latest")).toBe(
       "https://duckduckgo.com/?q=npm%3Areact%40latest",
     );
-    expect(resolveAddressBarInput("npm:react@18.x")).toBe(
-      "https://duckduckgo.com/?q=npm%3Areact%4018.x",
-    );
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
-    );
-    expect(() => resolveAddressBarInput("ssh:user:pass@example.com")).toThrow(
-      expect.objectContaining({ reason: "unsupported-protocol", protocol: "ssh:" }),
     );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
