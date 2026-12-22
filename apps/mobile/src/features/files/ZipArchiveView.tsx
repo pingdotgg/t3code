@@ -280,8 +280,11 @@ function useZipArchive(input: {
         }),
       );
       abort.signal.throwIfAborted();
-      // A dropped connection can end the body early without an error.
-      if (bytes.byteLength < (headerSize ?? 0)) throw new ZipFailureError({ failure: NETWORK });
+      // A dropped connection can end the body early without an error. An attachment never changes, so
+      // its own size serves where the response names none.
+      if (bytes.byteLength < (headerSize ?? sizeBytes)) {
+        throw new ZipFailureError({ failure: NETWORK });
+      }
       return bytes;
     };
     void (async () => {

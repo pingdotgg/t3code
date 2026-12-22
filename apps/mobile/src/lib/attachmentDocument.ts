@@ -156,17 +156,15 @@ export function useAttachmentDocument(input: {
   const remote = useFreshAssetUrl(environmentId, attachment ? null : resource, revision);
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
   // The first URL stays until Retry. A dropped connection clears `remote`, but the file may be open
-  // already, or still be loading over a connection of its own. The URL of a text stays only once
-  // the whole text is there, which takes a known size to tell.
+  // already, or still be loading over a connection of its own. A text of unknown size follows
+  // `remote` instead: nothing tells a cut read of it from a complete one.
   const urlKey = JSON.stringify([environmentId, resource, revision]);
   const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
-  const [readKey, setReadKey] = useState<string | null>(null);
-  const keeps = kept?.key === urlKey && (!needsText || readKey === urlKey);
   const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
-  if (!keeps && freshUrl !== null && (kept?.key !== urlKey || kept.url !== freshUrl)) {
+  const keepsUrl = !needsText || input.sizeBytes > 0;
+  if (keepsUrl && freshUrl !== null && kept?.key !== urlKey)
     setKept({ key: urlKey, url: freshUrl });
-  }
-  const remoteUrl = keeps ? kept.url : freshUrl;
+  const remoteUrl = keepsUrl && kept?.key === urlKey ? kept.url : freshUrl;
   const uri = attachment ? localPreview.uri : (remoteUrl?.url ?? null);
   const text = useAtomValue(
     uri && needsText
@@ -181,7 +179,6 @@ export function useAttachmentDocument(input: {
       : noAttachmentText,
   );
   const content = AsyncResult.isSuccess(text) ? text.value : null;
-  if (content !== null && input.sizeBytes > 0 && readKey !== urlKey) setReadKey(urlKey);
   const readError = Option.getOrNull(AsyncResult.error(text));
   const openNative = needsText && isFilePreviewDecodeError(readError?.cause);
   const contentError =
