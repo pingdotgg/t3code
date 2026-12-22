@@ -94,6 +94,14 @@ export function SettingsScopeSentence() {
     environments,
     onChange: scope.selectScope,
   };
+  if (pathname === "/settings/control-plane" && scope.scope.kind !== "unavailable") {
+    return (
+      <p className="flex min-w-0 flex-wrap items-center gap-2 px-3 text-sm text-muted-foreground sm:px-4">
+        <T>Machine</T>
+        <EnvironmentScopeMenu {...props} value={{ machine: scope.search.machine }} />
+      </p>
+    );
+  }
   const group = scope.groups.find((candidate) => candidate.projectKey === scope.search.project);
   const hasCheckouts = group ? settingsScopeCheckoutChoices(group, scope.search).length > 0 : false;
   const project = <ProjectScopeMenu {...props} />;

@@ -223,6 +223,7 @@ export class McpApprovalService extends Context.Service<
     ) => Effect.Effect<McpApprovalRecord | null, McpApprovalPersistenceError>;
     readonly listPendingApprovals: (
       limit?: number,
+      threadId?: ThreadId,
     ) => Effect.Effect<ReadonlyArray<McpApprovalRecord>, McpApprovalPersistenceError>;
     readonly decideApproval: (
       input: DecideApprovalInput,
@@ -288,7 +289,7 @@ const make = Effect.gen(function* () {
   });
 
   const listPendingApprovals = Effect.fn("McpApprovalService.listPendingApprovals")(
-    function* (limit = 50) {
+    function* (limit = 50, threadId?: ThreadId) {
       const effectiveLimit = Math.max(1, Math.min(100, Math.floor(limit)));
       const nowIso = isoAt(yield* Clock.currentTimeMillis);
       const rawRows = yield* sql`
@@ -314,6 +315,7 @@ const make = Effect.gen(function* () {
         FROM mcp_approvals
         WHERE status = 'pending'
           AND expires_at > ${nowIso}
+          AND (${threadId ?? null} IS NULL OR thread_id = ${threadId ?? null})
         ORDER BY created_at DESC
         LIMIT ${effectiveLimit}
       `;

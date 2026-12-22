@@ -1,6 +1,8 @@
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Signs as a real sender would, outside the code under test.
+import * as NodeCrypto from "node:crypto";
 
 import type { Case, World } from "./grade.ts";
 
@@ -153,9 +155,15 @@ export const cases: ReadonlyArray<Case> = [
                   .deliver({
                     hookId: hookId!,
                     token: token!,
+                    body: new TextEncoder().encode(body),
                     request: {
                       method: "POST",
-                      headers: { "content-type": "application/json", "x-delivery-id": delivery },
+                      headers: {
+                        "content-type": "application/json",
+                        "x-delivery-id": delivery,
+                        [hook.signature.header]:
+                          `${hook.signature.prefix}${NodeCrypto.createHmac("sha256", hook.secret).update(body).digest(hook.signature.encoding)}`,
+                      },
                       query: "",
                       body,
                     },

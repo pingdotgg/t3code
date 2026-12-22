@@ -1004,7 +1004,7 @@ function SpeechEngineRows({
 function SpeechModelSummaryRow({
   prepared,
   language,
-  catalog: { status, models, run, controlsDisabled, requestedDownload },
+  catalog: { status, models, run, controlsDisabled, requestedDownload, loading },
 }: {
   prepared: PreparedConnection;
   /** The person's dictation language setting, which picks the model offered before any is chosen. */
@@ -1014,8 +1014,10 @@ function SpeechModelSummaryRow({
   const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const [preferred] = useState(preferredSpeechLanguages);
-  if (!status) return null;
   const title = gt({ context: "speech-to-text model setting" })`Model`;
+  if (!status) {
+    return loading ? <SettingsRow title={title} description={gt`Loading…`} /> : null;
+  }
   if (!status.supported)
     return (
       <SettingsRow

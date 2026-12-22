@@ -4,10 +4,10 @@ import type {
   ProjectId,
   RuntimeMode,
   ScheduledTask,
+  ScheduledTaskSchedule,
   ScheduledTaskThreadMode,
   ScheduledTaskSendMode,
   ScheduledTaskUpsertSchedule,
-  ScheduledTaskWebhookSignature,
   ThreadId,
 } from "@t3tools/contracts";
 
@@ -18,23 +18,26 @@ import {
   webhookDedupeDraftChanged,
   webhookFilterDrafts,
   webhookFilterDraftsChanged,
+  webhookSignatureDraft,
+  webhookSignatureInput,
   type WebhookDedupeDraft,
   type WebhookFilterDraft,
+  type WebhookSignatureDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 
-export type ScheduleDraft = WebhookDedupeDraft & {
-  readonly mode: "fixed_time" | "once" | "interval" | "webhook";
-  readonly timeOfDay: string;
-  /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
-  readonly runAt: string;
-  readonly weekdays: ReadonlyArray<number>;
-  readonly intervalMinutes: string;
-  readonly signature: ScheduledTaskWebhookSignature | null;
-  readonly maxDeliveryAgeMinutes: string;
-  readonly filters: ReadonlyArray<WebhookFilterDraft>;
-  /** The filter rows the form opened with. */
-  readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+export type ScheduleDraft = WebhookDedupeDraft &
+  WebhookSignatureDraft & {
+    readonly mode: "fixed_time" | "once" | "interval" | "webhook";
+    readonly timeOfDay: string;
+    /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
+    readonly runAt: string;
+    readonly weekdays: ReadonlyArray<number>;
+    readonly intervalMinutes: string;
+    readonly maxDeliveryAgeMinutes: string;
+    readonly filters: ReadonlyArray<WebhookFilterDraft>;
+    /** The filter rows the form opened with. */
+    readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
+  };
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
@@ -42,7 +45,7 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
-  signature: null,
+  ...webhookSignatureDraft(null),
   maxDeliveryAgeMinutes: "",
   replayKey: "",
   coalesceKey: "",
@@ -73,7 +76,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
       return {
         ...DEFAULT_SCHEDULE,
         mode: "webhook",
-        signature: task.schedule.signature,
+        ...webhookSignatureDraft(task.schedule.signature),
         ...webhookDedupeDraft(task.schedule.dedupe),
         maxDeliveryAgeMinutes:
           task.schedule.maxDeliveryAgeMinutes == null
@@ -92,6 +95,7 @@ export function parseIntervalMinutes(value: string): number {
 export function scheduleFromDraft(
   draft: ScheduleDraft,
   sendWebhookSettings = false,
+  live?: ScheduledTaskSchedule,
 ): ScheduledTaskUpsertSchedule | null {
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
@@ -113,17 +117,9 @@ export function scheduleFromDraft(
       sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters);
     const parsedFilters = sendFilters ? parseWebhookFilterDrafts(draft.filters) : null;
     if (parsedFilters !== null && !("filters" in parsedFilters)) return null;
-    // No secret is sent, so the server keeps the stored one.
     return {
       type: "webhook",
-      signature:
-        draft.signature === null
-          ? null
-          : {
-              header: draft.signature.header,
-              encoding: draft.signature.encoding,
-              prefix: draft.signature.prefix,
-            },
+      signature: webhookSignatureInput(draft, live),
       maxDeliveryAgeMinutes,
       ...(sendWebhookSettings || webhookDedupeDraftChanged(draft)
         ? {
@@ -199,6 +195,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
+    draft.schedule.signature,
+    draft.schedule.signatureSecret,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
     draft.schedule.coalesceKey,

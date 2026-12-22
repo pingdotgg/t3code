@@ -73,6 +73,11 @@ export function useBotSummaries(
   return enabled ? summaries : EMPTY_BOT_SUMMARIES;
 }
 
+/** True until the environment has sent its bot list. */
+export function useBotSummariesPending(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(botsEnvironment.summariesPendingAtom(environmentId));
+}
+
 export function useBotOverview(
   environmentId: EnvironmentId | null,
   includeArchived = false,

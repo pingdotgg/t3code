@@ -255,9 +255,7 @@ function IconStat({
       >
         {value}
       </div>
-      {detail ? (
-        <div className="mt-1.5 truncate text-3xs text-muted-foreground/60">{detail}</div>
-      ) : null}
+      <div className="mt-1.5 min-h-lh truncate text-3xs text-muted-foreground/60">{detail}</div>
     </div>
   );
 }

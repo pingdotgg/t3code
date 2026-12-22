@@ -73,6 +73,11 @@ export function useEnvironmentBots(
   );
 }
 
+/** True until the environment has sent its bot list. */
+export function useEnvironmentBotsPending(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(botEnvironment.summariesPendingAtom(environmentId));
+}
+
 export function useFilterBotOwnedThreads<
   T extends {
     readonly environmentId: EnvironmentId;

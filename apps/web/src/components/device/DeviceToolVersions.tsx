@@ -10,12 +10,14 @@ export function DeviceToolVersions({
   kind,
   owner,
   error,
+  loading = false,
 }: {
   tools: ToolVersions | undefined;
   action?: ReactNode;
   kind?: keyof ToolVersions;
   owner?: string | undefined;
   error?: string | undefined;
+  loading?: boolean;
 }) {
   const selected = kind ? tools?.[kind] : undefined;
   const version =
@@ -37,7 +39,9 @@ export function DeviceToolVersions({
               ? gt`${{ tool: m(label) }}: version ${{ version }}. Show details`
               : selected
                 ? gt`${{ tool: m(label) }}: not installed. Show details`
-                : gt`${{ tool: m(label) }}: version unknown. Show details`
+                : loading
+                  ? gt`Loading ${{ label: m(label) }}…`
+                  : gt`${{ tool: m(label) }}: version unknown. Show details`
             : undefined
         }
         render={<InlineButton tone="muted" />}
@@ -47,7 +51,9 @@ export function DeviceToolVersions({
             ? `v${version}`
             : selected
               ? gt`Not installed`
-              : gt`Version unknown`
+              : loading
+                ? "…"
+                : gt`Version unknown`
           : error
             ? gt`Versions unavailable`
             : gt`Versions`}

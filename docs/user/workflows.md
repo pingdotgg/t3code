@@ -85,7 +85,7 @@ mn workflow store set <key> '<json>'
 ## Triggers
 
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
-- **Webhooks**: Run `mn workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
+- **Webhooks**: Run `mn workflow hooks` to get each hook's path (prepend your server URL) and signing secret. Set that secret on the sender. Requests without a valid HMAC-SHA256 signature of their body are refused, and each signed body starts one run. The default matches GitHub; use the `signature` option for a sender that signs differently. If a sender issues its own secret, use a [webhook automation](./project-settings.md#webhook-automations) instead. Retries with the same delivery header (e.g. `X-GitHub-Delivery`) start no second run, bodies over 1 MiB are rejected, and a hook starts at most 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
 
 ## Follow runs, agent threads, and failures

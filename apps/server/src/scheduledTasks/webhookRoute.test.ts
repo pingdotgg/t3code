@@ -126,6 +126,10 @@ const makeWebhookRouteHarness = (
               () => delivery.token !== "busy",
               () => new Workflows.WorkflowHookBusyError({ hook: "push" }),
             ),
+            Effect.filterOrFail(
+              () => delivery.token !== "forged",
+              () => new Workflows.WorkflowHookRefusedError({ hook: "push", reason: "signature" }),
+            ),
           ),
       }),
     );
@@ -186,6 +190,7 @@ describe("webhook route", () => {
         expect(accepted.status).toBe(202);
         expect(yield* Effect.promise(() => accepted.json())).toEqual({ runId: "run-1" });
         expect((yield* send("wrong")).status).toBe(404);
+        expect((yield* send("forged")).status).toBe(401);
         const busy = yield* send("busy");
         expect([busy.status, busy.headers.get("retry-after")]).toEqual([429, "60"]);
         expect(yield* Effect.promise(() => busy.json())).toEqual({ error: "rate_limited" });

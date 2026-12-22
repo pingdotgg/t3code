@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  DEFAULT_WEBHOOK_SIGNATURE,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskId,
@@ -613,7 +614,10 @@ describe("BotService end-to-end lifecycle, Hatch, multi-project, nested threads 
               title: "Webhook Ops",
               prompt: "Handle incoming hook.",
               projectId: projA,
-              schedule: { type: "webhook" },
+              schedule: {
+                type: "webhook",
+                signature: { ...DEFAULT_WEBHOOK_SIGNATURE, secret: "hook-secret" },
+              },
               enabled: true,
             });
             const webhookPath = webhookRoutine.task.webhook?.path ?? "";

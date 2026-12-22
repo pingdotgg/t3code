@@ -423,6 +423,7 @@ export function ThreadMcpApp(props: {
           text,
           attachments: [],
           dispatchMode: "queue",
+          creationSource: "mcp",
           createdAt: new Date().toISOString(),
         });
       },

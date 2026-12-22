@@ -72,6 +72,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
+  creationSource: Schema.optional(Schema.Literal("mcp")),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
   creation: Schema.optional(QueuedThreadCreationSchema),
@@ -114,6 +115,8 @@ export interface QueuedThreadMessage {
   readonly compactBeforeSend?: boolean;
   /** Starts a new provider session (`/clear`). */
   readonly freshContext?: boolean;
+  /** Set when an MCP app wrote the message, which must not count as the user typing. */
+  readonly creationSource?: "mcp";
   readonly creation?: QueuedThreadCreation;
   readonly createdAt: string;
 }

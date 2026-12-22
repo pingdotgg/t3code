@@ -311,6 +311,8 @@ const make = Effect.gen(function* () {
         FROM bot_thread_links
         WHERE thread_id = ${threadId}
       `.pipe(Effect.mapError(storeError("getThreadLink")));
+      // A link or unlink that finished during this read is newer than what it read.
+      if (threadLinkCache.has(threadId)) return threadLinkCache.get(threadId) ?? null;
       const row = rows[0];
       if (row === undefined) {
         cacheThreadLink(threadId, null);

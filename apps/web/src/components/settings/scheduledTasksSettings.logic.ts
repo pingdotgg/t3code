@@ -2,6 +2,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
+  DEFAULT_WEBHOOK_SIGNATURE,
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
@@ -11,6 +12,7 @@ import {
   type ScheduledTaskThreadMode,
   type ScheduledTaskSendMode,
   type ScheduledTaskUpsertSchedule,
+  type ScheduledTaskWebhookSignature,
   scheduledTaskThreadMode,
   type ModelSelection,
   type RuntimeMode,
@@ -146,7 +148,6 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly gateScript: string;
-  readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
   readonly signatureEncoding: "hex" | "base64";
   readonly signaturePrefix: string;
@@ -158,11 +159,15 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
 }
 
-export const WEBHOOK_SIGNATURE_DEFAULTS = {
-  signatureHeader: "x-hub-signature-256",
-  signatureEncoding: "hex",
-  signaturePrefix: "sha256=",
-} as const;
+function signatureFields(signature: ScheduledTaskWebhookSignature) {
+  return {
+    signatureHeader: signature.header,
+    signatureEncoding: signature.encoding,
+    signaturePrefix: signature.prefix,
+  };
+}
+
+export const WEBHOOK_SIGNATURE_DEFAULTS = signatureFields(DEFAULT_WEBHOOK_SIGNATURE);
 
 /** Formats a date as a `datetime-local` input value in the browser's time zone. */
 export function toDateTimeLocalValue(date: Date): string {
@@ -280,14 +285,12 @@ export function scheduleFromDraft(
     const secret = draft.signatureSecret.trim();
     return {
       type: "webhook",
-      signature: draft.signatureEnabled
-        ? {
-            header: draft.signatureHeader.trim(),
-            encoding: draft.signatureEncoding,
-            prefix: draft.signaturePrefix,
-            ...(secret ? { secret } : {}),
-          }
-        : null,
+      signature: {
+        header: draft.signatureHeader.trim(),
+        encoding: draft.signatureEncoding,
+        prefix: draft.signaturePrefix,
+        ...(secret ? { secret } : {}),
+      },
       maxDeliveryAgeMinutes,
       ...(sendWebhookSettings || webhookDedupeDraftChanged(draft)
         ? {
@@ -354,13 +357,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     interactionMode: task.interactionMode,
     gateScript: task.gateScript ?? "",
     ...(schedule.type === "webhook" && schedule.signature !== null
-      ? {
-          signatureEnabled: true,
-          signatureHeader: schedule.signature.header,
-          signatureEncoding: schedule.signature.encoding,
-          signaturePrefix: schedule.signature.prefix,
-        }
-      : { signatureEnabled: false, ...WEBHOOK_SIGNATURE_DEFAULTS }),
+      ? signatureFields(schedule.signature)
+      : WEBHOOK_SIGNATURE_DEFAULTS),
     signatureSecret: "",
     ...webhookDedupeDraft(schedule.type === "webhook" ? schedule.dedupe : undefined),
     maxDeliveryAgeMinutes:

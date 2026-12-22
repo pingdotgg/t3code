@@ -370,6 +370,19 @@ describe("AgentMemoryService", () => {
         yield* memory.restoreEntry(entry.entryId);
         const restoredContent = yield* fs.readFileString(filePath);
         assert.include(restoredContent, "retractedAt: null");
+
+        // A note that reached the database is saved, whatever happens to its mirror.
+        yield* fs.remove(mirrorDir, { recursive: true });
+        yield* fs.writeFileString(mirrorDir, "not a directory");
+        const unmirrored = yield* memory.writeEntry({
+          agentProfileId: AgentProfileId.make("agent:ops"),
+          projectId: ProjectId.make("proj:mirror"),
+          kind: "fact",
+          trust: "owner",
+          title: "Unmirrored",
+          body: "Saved without a mirror file.",
+        });
+        assert.equal(unmirrored.title, "Unmirrored");
       }).pipe(
         Effect.provide(
           AgentMemoryService.layerWithOptions({ mirrorDir }).pipe(

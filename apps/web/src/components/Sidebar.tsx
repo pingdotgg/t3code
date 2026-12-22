@@ -183,7 +183,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/projects";
 import { filterOutBotOwnedSidebarThreads } from "@t3tools/client-runtime/state/bots";
 import { useAllBotOwnedThreadIds, useBotsEnabled } from "../state/bots";
-import { BotEditorDialogHost } from "./bots/BotEditorDialog";
+import { BotEditorDialogHost } from "./LazyRootDialogs";
 import { SidebarBotModeTree } from "./sidebar/SidebarBotModeTree";
 import { threadEnvironment } from "../state/threads";
 import { trainingEnvironment } from "../state/training";

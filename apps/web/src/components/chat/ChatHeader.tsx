@@ -307,7 +307,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {activeProject ? (
           <>
-            <WorkspaceBreadcrumbItem className="shrink">
+            <WorkspaceBreadcrumbItem className="max-w-2/5 shrink">
               {onNewThreadInProject === undefined ? (
                 <SharedTooltipTrigger
                   render={

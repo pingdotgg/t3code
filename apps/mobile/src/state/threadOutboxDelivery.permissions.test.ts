@@ -13,7 +13,12 @@ import { AsyncResult, type Atom } from "effect/reactivity";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  threadOutboxRetryDelayMs,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
@@ -580,6 +585,14 @@ describe("compaction before a queued send", () => {
     ]);
     expect(remaining()).toEqual([]);
   });
+});
+
+it("delivers a saved MCP app message as the app's, not as the user's own", async () => {
+  setOperateGrant("secondary", true);
+  const queued = message({ creationSource: "mcp", dispatchMode: "queue" });
+  await state.manager.enqueue(decodeQueuedThreadMessage(encodeQueuedThreadMessage(queued)));
+  await runDrain();
+  expect(state.start.mock.calls.map(([call]) => call.input.creationSource)).toEqual(["mcp"]);
 });
 
 describe("queued delivery timing", () => {

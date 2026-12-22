@@ -1353,13 +1353,45 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "control-plane-governance",
-    title: msg("Agent Control Plane"),
+    title: msg("Inbox"),
     to: "/settings/control-plane",
-    searchTerms: [
-      msg(
-        "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
-      ),
-    ],
+    targetId: "control-inbox",
+    searchTerms: [msg("control plane attention inbox stretch budget mcp approvals")],
+  },
+  {
+    id: "control-continuity",
+    title: msg("Thread continuity"),
+    to: "/settings/control-plane",
+    targetId: "control-continuity",
+    searchTerms: [msg("Pause automatic continuity")],
+  },
+  {
+    id: "control-audit",
+    title: msg("Audit log"),
+    to: "/settings/control-plane",
+    targetId: "control-audit",
+    searchTerms: [msg("Tool history")],
+  },
+  {
+    id: "control-usage",
+    title: msg("Thread usage"),
+    to: "/settings/control-plane",
+    targetId: "control-usage",
+    searchTerms: [msg("Tokens"), msg("Estimated cost")],
+  },
+  {
+    id: "control-agents",
+    title: msg("Agent profiles"),
+    to: "/settings/control-plane",
+    targetId: "control-agents",
+    searchTerms: [msg("Provider capabilities"), msg("Sandbox")],
+  },
+  {
+    id: "control-memory",
+    title: msg("Memory"),
+    to: "/settings/control-plane",
+    targetId: "control-memory",
+    searchTerms: [msg("Search memory notes"), msg("Show retracted")],
   },
   {
     id: "agent-rules",

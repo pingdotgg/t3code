@@ -150,10 +150,12 @@ export const layer = McpToolAccess.toLayer(ControlPlaneToolkit, {
         McpApprovalService.McpApprovalService,
         "McpApprovalService",
       );
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       return {
         approvals: [
+          // Thread callers can only inspect their own thread's requests, as with the audit trail.
           ...(yield* approvals
-            .listPendingApprovals(input.limit)
+            .listPendingApprovals(input.limit, scope.thread?.threadId)
             .pipe(Effect.mapError(toMcpFailure))),
         ],
       };

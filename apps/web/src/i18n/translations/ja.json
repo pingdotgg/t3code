@@ -9900,7 +9900,7 @@
   "9d110fa1465c7b03": "Assigned projects",
   "81198102b891d72c": "No projects in this environment yet.",
   "c6e1d4f94545dc5a": "アーカイブ",
-  "4fc630d6b2bf647f": "Restore",
+  "4fc630d6b2bf647f": "復元",
   "6d9005cd66f9fbf1": "Confirm delete",
   "aba29e77e52bca46": "削除",
   "8ba121c2c5b79207": "Create Bot",
@@ -9990,8 +9990,8 @@
   "d9775220248c14eb": "Dispatch failed.",
   "3a1290de3092ba2c": "Routine test dispatched",
   "d63496cd4cd3b5c8": "Routine title (e.g. Morning PR triage)",
-  "6eb8c88286666153": "Signature header (optional)",
-  "fc4f2ea1d1b082d0": "HMAC secret (optional)",
+  "a6d1945f6171f364": "署名ヘッダー",
+  "9383478e4722c2a6": "署名シークレット",
   "04f07b1adea0bdf7": "Prompt to run when this routine triggers...",
   "e71b4bcce8d72d70": "Toggle routine enabled",
   "a4e7ceef70fc5949": "Delete routine",
@@ -16658,9 +16658,7 @@
   "f0e943bdf993c7da": "サイドバーのスレッドのメニューから行えます。",
   "96e36e0333af5535": "対応済みのスレッド",
   "ce399c8daf2eb57c": "「対応済み」から削除されました。",
-  "b248f0d328e78d43": "アーカイブ済みのスレッドを読み込んでいます",
   "27c561953cf60eb0": "アーカイブ済みのスレッドを読み込めませんでした",
-  "d0091af66f464127": "接続済みの環境を確認しています。",
   "a1cf50ddc345b7f3": "アーカイブ済みのスレッドを検索",
   "7396d44bd1e6a2d7": "検索をクリア",
   "926ffb9be24c6190": "アーカイブ済みのメッセージを検索中…",
@@ -17421,226 +17419,141 @@
   "82af9c66caf2f40c": "HTTPS エンドポイント",
   "3f48a92617b7e6ce": "ピン留め済み",
   "f505b62311ba6476": "その他の環境",
-  "b3de789ffd3aa47a": "Agent Control Plane",
-  "2e6c8bbf82c2f407": "No environment connected.",
-  "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-  "9d468da2100dd80c": "Stretch continued",
-  "40d6186a0020ebf0": "Stretch already continued",
-  "f5a7d0bf7f408f01": "Could not continue stretch",
-  "bfdc114913c0659a": "Approval executed",
-  "2c756137e7cf44b0": "Refused at execution by live policy",
-  "6cde92d37f44ede3": "Approval recorded",
-  "d4981e1d3f3d5a4c": "Approval denied",
-  "dad6b23882e461f1": "Could not submit approval decision",
-  "ba751615cdab88fc": "Enter a root thread ID",
-  "59ac1736d6a6c5de": "Could not load thread tree usage",
-  "d761cb9f1d490d7d": "Title and body are required",
-  "a2e8ccdf78ab637b": "Memory note saved",
-  "14b7df4c939f4784": "Could not save memory note",
-  "9c85db94e05f4084": "Memory retracted",
-  "f3a86dd019c7f796": "Could not retract memory",
-  "61adcc55a3fece0c": "Memory restored",
-  "791f871339baef06": "Could not restore memory",
-  "37a1609bb4b7ed69": "Pending MCP Approvals",
-  "1c1d4ef38935f760": "Optional review note",
-  "df9786e099289143": "MCP Audit Trail",
-  "e4c4c2614c34f06d": "Filter by tool name (e.g. mn_worktree_delete)",
-  "7eaf9750e1e1aacb": "Filter audit by tool name",
-  "138788302b2dbbc7": "Filter by thread ID",
-  "09c487011519cd33": "Filter audit by thread ID",
-  "fef927c900e71440": "Thread Tree Usage Observatory",
-  "6ba1c8ecc10ba5c2": "Root thread ID",
-  "f8a2f6e0d706681d": "Agent Profiles",
-  "a1b878998787424e": "Provider Governance Capabilities",
-  "d58f9f82084038dd": "Add Owner Memory Note",
-  "8093e49109da3967": "Short title (e.g. Deploy target rules)",
-  "e9cf43def1fbb480": "Memory note title",
-  "77c50a1f69298ad2": "Write durable project context. Secrets and tokens are rejected automatically.",
-  "2cc852902fa3bbb6": "Memory note body",
-  "25d3ed7318620411": "Memory project scope",
-  "0aceaec518f56b60": "Provenance Memory Store",
-  "3c9debac2f565ea0": "Search memory notes",
+  "f9b2b1de6e5fba04": "許可",
+  "0f423413f13e65cf": "試行を許可",
+  "9c3dbc6f7042f4bc": "拒否",
+  "699cbcbac2f4c670": "実行済み",
+  "b3de789ffd3aa47a": "エージェント管理",
+  "2e6c8bbf82c2f407": "接続中の環境がありません。",
+  "16039c3eb485fadd": "環境に接続するとエージェントの活動を確認できます。",
+  "84935cc1727e803a": ["「", ["label"], "」を読み込めませんでした"],
+  "a3ad5e87bc5d3116": ["「", ["label"], "」を読み込み中…"],
+  "6d9e35f578d63286": "ユーザー",
+  "7fb67bd2033ffe8f": "スケジュール済みタスク",
+  "976cd3d3c8b09688": "外部クライアント",
+  "958e416e95908873": "リンク済み環境",
+  "5f669cbff2d3e139": "機密情報を伏せた引数",
+  "8a2bea1df682031d": "使用量の上限",
+  "2db84795640c7099": "接続エラー",
+  "b993f5e0bf8da50f": "再起動により中断",
+  "51c683140acb2fd9": "開始前にキャンセル",
+  "9f6c523d5c8281ea": "進行中",
+  "d2713d1134c74a6a": "ワークスペースのみ",
+  "391cc4ee5b551271": "ワークスペースとネットワーク",
+  "b70bc09e8ec91a36": "コンピューターへのフルアクセス",
+  "f1298b41206c5b45": "スレッドが見つかりません。ID とマシンを確認してください。",
+  "46112fd002da2ab2": "スレッドの使用量",
+  "e24c48264412f331": "スレッドを選ぶと、サブエージェントを含むトークン数と推定費用を確認できます。",
+  "262c0d01ba0b1c2f": "タイトルで検索するか、親スレッドの ID を貼り付け",
+  "4291fba09a93985e": "スレッドのタイトルまたは ID",
+  "6b80df774d02ec30": "一致するスレッド",
+  "4f46e7ff1e98cfd0": "最近のスレッド",
+  "0899e92869f142b6": "合計トークン数",
+  "0e01074cc43f8d7d": "推定費用",
   "48d5785b03c617fe": "Automatic continuity paused",
   "54cbeff4e6255218": "Automatic continuity resumed",
   "c8488994dac1fb05": "Could not update continuity settings",
+  "9d468da2100dd80c": "実行を再開しました",
+  "40d6186a0020ebf0": "すでに再開されています",
+  "f5a7d0bf7f408f01": "実行を再開できませんでした",
+  "bfdc114913c0659a": "承認して実行しました",
+  "2c756137e7cf44b0": "現在のポリシーにより実行を拒否しました",
+  "3a1e89fac7e26493": "ツールの履歴",
+  "a7e15aa1ba53c823": "ツール名",
+  "6cde92d37f44ede3": "承認を記録しました",
+  "d4981e1d3f3d5a4c": "リクエストを拒否しました",
+  "95e03139e813f6bc": "このリクエストは拒否できますが、実行する権限はありません。",
+  "d761cb9f1d490d7d": "タイトルと本文は必須です",
+  "a2e8ccdf78ab637b": "ノートを保存しました",
+  "14b7df4c939f4784": "ノートを保存できませんでした",
+  "9c85db94e05f4084": "ノートを取り消しました",
+  "f3a86dd019c7f796": "ノートを取り消せませんでした",
+  "61adcc55a3fece0c": "ノートを復元しました",
+  "791f871339baef06": "ノートを復元できませんでした",
+  "d985565aaebede7b": "すべてのプロジェクト（グローバル）",
+  "396716b9d4cc1d0f": "保存先",
   "07dc86e4e3ce8130": "Thread continuity",
-  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
-  "590e17e8f63fd8d6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " attention items"
-  ],
-  "df4d75aad7ae671f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pending approvals"
-  ],
-  "12469ec077d28877": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " agent profiles"
-  ],
-  "9f5e8c7638f22425": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " memory notes"
-  ],
-  "3a758dc339527dde": "Some control plane data could not be loaded",
-  "449481926f7a3c08": [
-    "Check your access scopes on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " or refresh to retry."
-  ],
-  "64ad7a4e26665b06": [
-    "Attention (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "db0ec2782779111b": [
-    "Approvals & Audit (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "b57276a23d68d598": [
-    "Observatory & Profiles (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "11decf7f23a1a9cb": [
-    "Memory (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "1b6aa78f72b9dab7": "Attention inbox is clear",
-  "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
-  "44c232d1a9a3f7d3": [
-    "Thread: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b2078675d7eb4749": "Continue stretch",
-  "21b1182895e9b1a9": "No pending approvals",
-  "449857f3a668ae5e": "High-impact MCP tool calls gated by policy will pause here for review before execution.",
-  "5827fc8628c435a6": [
-    "Expires ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "3b5c5ae41777fc89": "Why requested",
-  "1c5e7932dcf14fbe": "Risk / Counter-argument",
-  "4ed4f1c8e34802f3": "Redacted arguments preview",
-  "4a5ffe16106c8e40": "Approve & Execute",
-  "09e409a914e00842": "絞り込み",
-  "93166628da740141": "No matching audit entries",
-  "db59c113f0d37b1c": "Governed MCP tool invocations are recorded here before execution.",
-  "8f6230667e3ad810": "Inspect tree",
-  "b451c905bf8d6b42": "一部のターンの使用量データがないか、不完全です。",
-  "7cd4b099507f217d": "キャッシュされていない入力",
-  "7ea263c6ab5847e8": "キャッシュされた入力",
-  "2508291fa7a57e1f": "Output / Reasoning",
-  "735b90450b209541": "Estimated USD",
-  "a580c0edb4e6f60b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads (",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " subagents)"
-  ],
-  "e69e34d4f44d4136": "組み込み",
-  "94106a5e154e5168": [
-    "Sandbox: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a20dcaf6c76305a7": [
-    "Network: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "30098cf83ea3bfca": [
-    "Subagent bounds: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "6bb82148b1197bac": "Fact",
-  "c5d1771a84191f08": "Decision",
-  "68196abfc18026cb": "Preference",
-  "cb74ae783fe753d1": "Lesson",
-  "b674186b6c83c493": "All projects (global)",
-  "36c6e69999cac2ae": "Save owner note",
-  "d05f56d2129e990b": "検索",
-  "cbd22b01b0edb0ea": "Show retracted",
-  "14dc9a3b2127a4fd": "No memory entries found",
-  "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
-  "f42b4be78f7bc99c": "Retracted",
-  "bf64be111f929813": "Retract",
+  "5e275683ed1d0dc4": "監視のみ",
+  "0325345a208bc875": "有効",
+  "d846be4162ffc6c2": "このマシンでの新たな自動再開を停止します。実行中のスレッドは継続します。",
+  "3d9938bbaff34281": "このマシンはスレッドを監視するだけです。自動再開を有効にすると一時停止が適用されます。",
+  "de07e3151627b330": "確認が必要なスレッドがあります",
+  "4f63b4353aab2c8a": "保留中のリクエストはありません",
+  "c1a4a27439ba57d8": "継続ボードを開いて確認してください。",
+  "22c0d8c3d36f673b": "質問、ツールの承認依頼、一時停止中の実行がここに表示されます。",
+  "58a56cb3f0905132": "さらに表示",
+  "df1fb90eb9a77fbf": "スケジュール済みタスク",
+  "1c1d4ef38935f760": "確認メモ（任意）",
+  "7eaf9750e1e1aacb": "ツール名で監査ログを絞り込む",
+  "09c487011519cd33": "スレッド ID で監査ログを絞り込む",
+  "1aa38b4d51f73676": "監査ログ",
+  "510c4e53878712c8": "フィルターに一致する呼び出しはありません。",
+  "df78c676d8824f5b": "ツールの呼び出しはまだ記録されていません。",
+  "e9cf43def1fbb480": "ノートのタイトル",
+  "77c50a1f69298ad2": "今後も役立つプロジェクト情報を入力してください。シークレットやトークンは自動的に拒否されます。",
+  "2cc852902fa3bbb6": "ノートの本文",
+  "25d3ed7318620411": "ノートのプロジェクト",
+  "8291edd601f8134e": "プロジェクトを利用できません",
+  "c9c2f5bd817ad329": "メモリのノート",
+  "fde198404424e79e": "ノートの種類",
+  "b8280dcc9dac7ca8": "タイトル",
+  "3c9debac2f565ea0": "ノートを検索",
+  "518d4bff7819f03e": "取り消したノートを表示",
+  "b812c47e5f0c89ca": "ノートが見つかりません",
+  "57fd6c6b8ceae8eb": "今後の実行に向けて決定事項、事実、設定を保存します。",
+  "4e3fc0fd5484575f": "ノートを追加",
+  "a1564880da862109": "保存先",
   "78d83393d689e746": "Open board",
-  "0d887f8d1ea399b8": [
+  "8ab5eb6aa1f4a1cf": "事実",
+  "e6a26e148e451b3e": "決定事項",
+  "4b809238e23ca1f6": "好み",
+  "c76878d80e0b0727": "教訓",
+  "82e51b23022c7c0d": "所有者",
+  "c2413979fd912514": "テストで検証済み",
+  "c9cd9ffc94a4b93c": "未信頼",
+  "b2078675d7eb4749": "実行を再開",
+  "cc56385c4822c684": "期限切れ",
+  "5827fc8628c435a6": [
+    "有効期限 ",
     {
       "i": 1,
       "v": "v"
-    },
-    " can resume"
+    }
   ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " need you"
+  "3b5c5ae41777fc89": "リクエストの理由",
+  "9bc51ce3a6a91f42": "リスク",
+  "a4041294c608e5de": "リクエストを確認",
+  "4a5ffe16106c8e40": "承認して実行",
+  "09e409a914e00842": "絞り込み",
+  "4f113bb0bc732b3d": "クリア",
+  "982f5f4f2b183068": "有効なフィルター",
+  "3e9ac26310c6dfdc": "ルール",
+  "8513ed4c91b1f0ba": "最大50件を表示しています。",
+  "e5d11939e8e67ec9": "要確認",
+  "d7fd5405856262ab": "受信トレイ",
+  "8fcf5af51bd8eade": "ツールの承認",
+  "7f421d9c537271f8": [
+    "各リストの上限は ",
+    ["limit"],
+    " 件です。ほかにも保留中の項目がある可能性があります。"
   ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " waiting"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " running"
-  ],
+  "aa4c4a02bda432b0": "最近の問題",
+  "05131f793a2bbaf4": "使用量を表示する権限がありません。",
+  "3741836e4eed5d42": "検索が不完全です。スレッド ID を入力できます。",
+  "82d19e72f239570e": "一致するスレッドはありません",
+  "b451c905bf8d6b42": "一部のターンの使用量データがないか、不完全です。",
+  "7d43b169865117a9": "エージェントのプロファイルはありません",
+  "e69e34d4f44d4136": "組み込み",
+  "74e10e966c378336": "サンドボックス",
+  "484c4258081a66fc": "ツールグループ",
+  "298ff7a5cf4e2568": "利用不可",
+  "36c6e69999cac2ae": "所有者のノートを保存",
+  "d05f56d2129e990b": "検索",
+  "cbd22b01b0edb0ea": "取り消したノートを表示",
+  "2f8fef2eb0af5981": "グローバルノートを含みます。",
+  "1e622c67e33d9d66": "プロジェクトを利用できません",
+  "f42b4be78f7bc99c": "取り消し済み",
+  "bf64be111f929813": "取り消す",
   "7925ae502ce5cf55": "値",
   "ed9c8f4da4edf8e3": "選択肢の値",
   "05464c1206795a4e": "選択肢のラベル",
@@ -19011,7 +18924,6 @@
   "63e2c8e62b42ac1e": "ライセンスを検索",
   "c25215fb0fe7b236": "オープンソースの通知を利用できません",
   "dfabc4c20ab78d41": "その検索に一致するライセンスはありません。",
-  "a6f0345697704afa": "オープンソースの通知を読み込んでいます…",
   "b52370a0dcac31a2": "パネルのアニメーションプレビューを再生",
   "1ecf552066a9867c": [["signal"], " を送信"],
   "7048eb1a797cac72": [
@@ -19313,6 +19225,13 @@
   "8b83001866770bbc": [["name"], " (removed)"],
   "d756b352c0ab8b98": "互換性なし",
   "cefb1c0307768675": "未対応",
+  "6baed3f72fae8556": "エージェントプロファイル",
+  "a8af0ec09fd6c01c": "プロバイダーの機能",
+  "5737875718619901": "サンドボックス",
+  "b104fc8450dff9f5": "ネットワーク分離",
+  "a019422c81b14bde": "サブエージェントの制限",
+  "6842ee6a5b76ebac": "ID で検索",
+  "0fdc2e47bbace99d": "使用量を表示",
   "bd07ccc79ad985fc": "限定的なサポート",
   "99bf362c59c64097": [["status"], "、詳細を表示"],
   "2e8d6bb7d3ab294e": [["provider"], " を選択"],
@@ -20180,8 +20099,8 @@
   "dff69f5877b71ab0": "Webhook 受信時",
   "0d15db4c81851479": "同じキーのリクエストは 7 日以内に 1 回だけ実行されます。",
   "a844a27ea5562bea": "集約すると、最初の配信からの期間が終了したときに最新のペイロードで 1 回だけ実行します。キーが空の場合は通常どおり実行します。",
-  "3251afd79525a3fd": "署名を必須にする",
-  "c44384bc2871dca0": "本文の有効な HMAC-SHA256 署名がないリクエストを拒否します。",
+  "0e828785c4d69398": "署名",
+  "376b463396d7c4c2": "本文の HMAC-SHA256 で署名されたリクエストだけを実行します。同じ本文は一度しか実行されないため、ID または時刻を含めてください。",
   "b2c855fe7aff25cf": "実行日時",
   "aceef99b454c3fd2": "実行時刻",
   "06c1387ed52a09c7": "毎週",
@@ -23147,7 +23066,7 @@
   "057b5e3a90013be0": "差分とプルリクエスト",
   "6cc80e231e32f6d3": "キーボードショートカット",
   "c304410ff9abd392": "Inference",
-  "af36b7fe2e8d5d9b": "Control plane",
+  "af36b7fe2e8d5d9b": "コントロールパネル",
   "c1d65ff684515b18": "スケジュールタスク",
   "6d094f19f872ffda": "ツール",
   "d539069ef50b4453": "ソース管理と Issue",
@@ -23320,7 +23239,7 @@
   "dd06fe97a78e17c3": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "796e7139ee9208f9": "Training datasets",
   "11d4af03a9cc2a44": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
-  "438b6c707559b0f7": "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
+  "15aad3e0d6cc8ba8": "コントロールパネル 確認 受信トレイ 予算 stretch mcp 承認",
   "dc6216835af673b6": "system prompt instructions orchestration subagents delegate_task preview device_open mcp tool descriptions compiled preview overrides",
   "455c3cbda2f8e95d": "agent rules curated default prompt instructions upstream strict mode reset overrides",
   "c7d523a8080278d1": "使用量のプロバイダー",
@@ -23557,6 +23476,7 @@
   "5b43574dce682f85": "エラーが発生しました",
   "f923e3ed6cf7fd31": "スレッドをスヌーズ",
   "915c92ecde05b381": "保留中",
+  "ccf9235ee09c7650": "決定を完了できませんでした",
   "c44f94c59e5d5430": [
     [
       "count",
@@ -24200,6 +24120,19 @@
   "49d64133cd934a93": "1 日ごとのコスト",
   "1970dd579f8318a4": "処理トークン",
   "30337227be32fc13": "キャッシュされた入力",
+  "d3258321044cc575": "キャッシュ作成",
+  "943f9282ef644966": "出力 / 推論",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 件のスレッド"]
+      }
+    ]
+  ],
+  "8b1043da9b164f49": "対応",
+  "19f5400af7eb10ec": "一部対応",
   "75c9bfc379dc7215": "キャッシュされていない入力",
   "4d2f2a8680252882": "出力",
   "3871b65032981a52": "キャッシュによる節約",

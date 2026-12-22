@@ -850,7 +850,7 @@
     }
   },
   "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "vp test run --config ../../vite.config.ts --dir . --no-isolate"
   },
   "dependencies": {
     "@noble/curves": "catalog:",

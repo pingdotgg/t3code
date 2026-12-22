@@ -5371,6 +5371,12 @@ const layerWsRpc = (
             if (latest !== null && latest.status === "refused_at_execution") {
               return latest;
             }
+            if (latest !== null && latest.status === "executed") {
+              return yield* new ControlPlaneOperationError({
+                code: "internal_error",
+                message: `Your approval was recorded and used, but ${decided.toolName} failed: ${replayResult.failure.message}`,
+              });
+            }
             return yield* replayResult.failure;
           }, Effect.mapError(toControlPlaneError)),
           [WS_METHODS.controlPlaneMcpAuditList]: (input) =>

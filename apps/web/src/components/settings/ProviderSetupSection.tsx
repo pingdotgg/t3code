@@ -70,7 +70,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
         control={
           <div className="flex min-w-0 flex-col gap-2 sm:items-end">
             <span
-              className="text-muted-foreground [overflow-wrap:anywhere]"
+              className="max-w-64 text-muted-foreground [overflow-wrap:anywhere] sm:text-end"
               dir={textDirection(props.environmentLabel)}
             >
               {props.environmentLabel}

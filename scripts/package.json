@@ -10,7 +10,7 @@
     "@e2e-dev/mobile": "0.12.6",
     "@e2e-dev/web": "0.15.5",
     "@effect/platform-node": "catalog:",
-    "@electron/asar": "^4.3.0",
+    "@electron/asar": "^4.3.4",
     "@electron/osx-sign": "2.7.0",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-testing": "workspace:*",
@@ -22,14 +22,14 @@
     "playwright-core": "1.64.1",
     "plist": "catalog:",
     "pngjs": "7.0.0",
-    "sharp": "0.35.5"
+    "sharp": "0.35.6"
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
     "@types/plist": "catalog:",
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
-    "jszip": "3.10.1",
+    "jszip": "3.10.2",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }

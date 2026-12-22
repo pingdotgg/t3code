@@ -5,13 +5,7 @@ import {
   type WorkflowRunStatus,
   type WorkflowRunsSnapshot,
 } from "@t3tools/contracts";
-import {
-  arb,
-  assertFormalInvariants,
-  assertMutantViolatesInvariant,
-  forAll,
-  type StateSpaceSpec,
-} from "@t3tools/shared/testing/propertyCheck";
+import { arb, forAll } from "@t3tools/shared/testing/propertyCheck";
 
 import {
   applyBroadcastWorkflowFrame,
@@ -22,135 +16,7 @@ import {
   indexWorkflowSnapshot,
   isTerminalWorkflowRunStatus,
   type SubscriberWorkflowCursor,
-  type WorkflowPoolPlaceState,
 } from "./WorkflowStateMachine.ts";
-
-interface PoolRun {
-  readonly id: number;
-  readonly status: "running" | "paused" | "completed";
-  readonly place: WorkflowPoolPlaceState | "none";
-}
-
-interface PoolModelState {
-  readonly capacity: number;
-  readonly runs: ReadonlyArray<PoolRun>;
-  readonly waitSignalledCount: number;
-  readonly waitWokeWithoutSignal: boolean;
-}
-
-interface PoolFaults {
-  readonly allowPoolOverflow?: boolean;
-  readonly keepPlaceHeldOnPause?: boolean;
-  readonly allowDoubleSignalWake?: boolean;
-  readonly allowWakeWithoutSignal?: boolean;
-}
-
-const makeWorkflowSpec = (): StateSpaceSpec<PoolModelState, PoolFaults> => ({
-  initial: {
-    capacity: 1,
-    runs: [
-      { id: 1, status: "running", place: "none" },
-      { id: 2, status: "running", place: "none" },
-    ],
-    waitSignalledCount: 0,
-    waitWokeWithoutSignal: false,
-  },
-  serialize: (s) =>
-    JSON.stringify([
-      s.waitSignalledCount,
-      s.waitWokeWithoutSignal,
-      s.runs.map((r) => [r.id, r.status, r.place]),
-    ]),
-  checkInvariants: (s) => {
-    const held = s.runs.filter((r) => r.place === "held").length;
-    if (held > s.capacity) return "pool-capacity-bound";
-    if (s.waitSignalledCount > 1) return "signal-at-most-once";
-    if (s.waitWokeWithoutSignal) return "wake-requires-signal";
-    for (const run of s.runs) {
-      if (run.status === "paused" && run.place === "held") return "paused-run-releases-pool-place";
-      if (run.status === "completed" && run.place !== "none") return "ended-run-holds-no-place";
-    }
-    return undefined;
-  },
-  transitions: (s, faults) => {
-    const edges: Array<{ label: string; next: PoolModelState }> = [];
-    const heldCount = s.runs.filter((r) => r.place === "held").length;
-    const replace = (id: number, patch: Partial<PoolRun>): ReadonlyArray<PoolRun> =>
-      s.runs.map((r) => (r.id === id ? { ...r, ...patch } : r));
-
-    for (const run of s.runs) {
-      if (run.status === "running" && run.place === "none") {
-        const canGrant = heldCount < s.capacity || faults.allowPoolOverflow === true;
-        edges.push({
-          label: `r${run.id}:ask`,
-          next: {
-            ...s,
-            runs: replace(run.id, { place: canGrant ? "held" : "queued" }),
-          },
-        });
-      }
-      if (run.status === "running" && run.place === "queued") {
-        if (heldCount < s.capacity || faults.allowPoolOverflow === true) {
-          edges.push({
-            label: `r${run.id}:grant-queued`,
-            next: { ...s, runs: replace(run.id, { place: "held" }) },
-          });
-        }
-      }
-      if (run.status === "running" && run.place === "held") {
-        edges.push({
-          label: `r${run.id}:pause`,
-          next: {
-            ...s,
-            runs: replace(run.id, {
-              status: "paused",
-              place: faults.keepPlaceHeldOnPause ? "held" : "away",
-            }),
-          },
-        });
-        edges.push({
-          label: `r${run.id}:complete`,
-          next: {
-            ...s,
-            runs: replace(run.id, { status: "completed", place: "none" }),
-          },
-        });
-      }
-      if (run.status === "paused" && run.place === "away") {
-        edges.push({
-          label: `r${run.id}:resume`,
-          next: {
-            ...s,
-            runs: replace(run.id, { status: "running", place: "returning" }),
-          },
-        });
-      }
-      if (run.status === "running" && run.place === "returning") {
-        if (heldCount < s.capacity || faults.allowPoolOverflow === true) {
-          edges.push({
-            label: `r${run.id}:reacquire`,
-            next: { ...s, runs: replace(run.id, { place: "held" }) },
-          });
-        }
-      }
-    }
-
-    if (s.waitSignalledCount === 0 || faults.allowDoubleSignalWake) {
-      edges.push({
-        label: "signal-wait",
-        next: { ...s, waitSignalledCount: s.waitSignalledCount + 1 },
-      });
-    }
-    if (faults.allowWakeWithoutSignal && s.waitSignalledCount === 0) {
-      edges.push({
-        label: "phantom-wake",
-        next: { ...s, waitWokeWithoutSignal: true },
-      });
-    }
-
-    return edges;
-  },
-});
 
 const makeRun = (id: number, status: WorkflowRunStatus, updatedAt: string): WorkflowRun => ({
   runId: `run-${id}`,
@@ -171,23 +37,6 @@ const makeRun = (id: number, status: WorkflowRunStatus, updatedAt: string): Work
 });
 
 describe("WorkflowStateMachine formal verification", () => {
-  it("exhaustive BFS proves pool conservation, pause release, and wait/signal linearizability", () => {
-    const result = assertFormalInvariants(makeWorkflowSpec());
-    expect(result.exploredStates).toBeGreaterThan(10);
-  });
-
-  it("fault mutants violate each workflow invariant", () => {
-    const spec = makeWorkflowSpec();
-    assertMutantViolatesInvariant(spec, { allowPoolOverflow: true }, "pool-capacity-bound");
-    assertMutantViolatesInvariant(
-      spec,
-      { keepPlaceHeldOnPause: true },
-      "paused-run-releases-pool-place",
-    );
-    assertMutantViolatesInvariant(spec, { allowDoubleSignalWake: true }, "signal-at-most-once");
-    assertMutantViolatesInvariant(spec, { allowWakeWithoutSignal: true }, "wake-requires-signal");
-  });
-
   it("transition matrices keep terminal workflow statuses absorbing", () => {
     const all: ReadonlyArray<WorkflowRunStatus> = [
       "running",

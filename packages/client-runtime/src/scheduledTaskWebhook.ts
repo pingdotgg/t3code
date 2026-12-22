@@ -1,10 +1,14 @@
 import {
+  DEFAULT_WEBHOOK_SIGNATURE,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   ScheduledTaskUpsertWebhookFilter,
   type ScheduledTaskWebhookFilter,
   type ScheduledTaskWebhookFilterOp,
+  type ScheduledTaskWebhookSignature,
+  type ScheduledTask,
   type ScheduledTaskSchedule,
+  type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,6 +24,46 @@ export function parseMaxDeliveryAge(value: string): number | null | undefined {
   return Number.isInteger(minutes) && minutes > 0 && minutes <= MAX_WEBHOOK_DELIVERY_AGE_MINUTES
     ? minutes
     : undefined;
+}
+
+export interface WebhookSignatureDraft {
+  readonly signature: ScheduledTaskWebhookSignature;
+  readonly savedSignature: ScheduledTaskWebhookSignature;
+  /** Write-only: empty keeps the secret already stored on the server. */
+  readonly signatureSecret: string;
+}
+
+export function webhookSignatureDraft(
+  signature: ScheduledTaskWebhookSignature | null,
+): WebhookSignatureDraft {
+  const saved = signature ?? DEFAULT_WEBHOOK_SIGNATURE;
+  return { signature: saved, savedSignature: saved, signatureSecret: "" };
+}
+
+/** What to save. A signature the form left alone follows the task, which may have moved on. */
+export function webhookSignatureInput(
+  draft: WebhookSignatureDraft,
+  live?: ScheduledTaskSchedule | undefined,
+) {
+  const { signature, savedSignature } = draft;
+  const untouched =
+    signature.header === savedSignature.header &&
+    signature.encoding === savedSignature.encoding &&
+    signature.prefix === savedSignature.prefix;
+  const current =
+    untouched && live?.type === "webhook" && live.signature !== null ? live.signature : signature;
+  const secret = draft.signatureSecret.trim();
+  return { ...current, header: current.header.trim(), ...(secret ? { secret } : {}) };
+}
+
+/** Whether a webhook is about to be saved without the header or secret that lets it run. */
+export function isWebhookSignatureIncomplete(
+  schedule: ScheduledTaskUpsertSchedule,
+  live: Pick<ScheduledTask, "schedule" | "webhook"> | null | undefined,
+): boolean {
+  if (schedule.type !== "webhook") return false;
+  const stored = live?.schedule.type === "webhook" && live.webhook?.hasSecret === true;
+  return !schedule.signature?.header || !(schedule.signature.secret || stored);
 }
 
 export interface WebhookDedupeDraft {

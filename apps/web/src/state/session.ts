@@ -52,6 +52,16 @@ export function readEnvironmentCanConfigureRelay(environmentId: EnvironmentId): 
   return sessionHasScope(result, AuthRelayConfigureScope);
 }
 
+/** True until the host has said what this client may do, so "not allowed" copy can wait. */
+export function useEnvironmentSessionPending(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? EMPTY_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+    (result) => environmentId !== null && AsyncResult.isInitial(result),
+  );
+}
+
 /** This client's own session on the environment, or null until the host has said. */
 export function useEnvironmentSessionId(environmentId: EnvironmentId | null): string | null {
   return useAtomValue(

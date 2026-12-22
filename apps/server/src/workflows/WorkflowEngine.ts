@@ -11,11 +11,13 @@ import {
   SingleRunner,
 } from "effect/cluster";
 import * as Digest from "effect/crypto/Digest";
+import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
@@ -45,7 +47,11 @@ import {
   nextScheduledRunAt,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
-import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
+import { webhookBodyHash } from "../scheduledTasks/webhookReplay.ts";
+import {
+  constantTimeEquals,
+  verifyWebhookSignature,
+} from "../scheduledTasks/webhookVerification.ts";
 import {
   answerStamped,
   END_STEP,
@@ -79,6 +85,7 @@ import {
 import {
   hookId as hookIdOf,
   WorkflowHookBusyError,
+  WorkflowHookRefusedError,
   WorkflowInputError,
   WorkflowNotRegisteredError,
   WorkflowRunNotFoundError,
@@ -148,6 +155,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const stopTurn = plain(agents.interrupt);
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const mac = yield* Mac.Mac;
   const context = yield* Effect.context<WorkflowEngine.WorkflowEngine>();
   // The engine keeps 64-bit ids, which this SQLite client only reads when asked for BigInts.
   // Callers keep their own span annotations, so a user's start or cancel is not marked routine.
@@ -708,9 +716,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     Effect.fnUntraced(function* ({ definition, trigger }) {
       const hookId = hookIdOf(definition.name, trigger.name);
       const token = yield* store.hookToken(hookId, yield* random.uuidV4());
+      const secret = yield* store.hookSecret(hookId, Hex.encode(yield* random.randomBytes(32)));
       return {
         hookId,
         token,
+        secret,
         trigger,
         workflow: definition.name,
         name: trigger.name,
@@ -730,6 +740,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           Effect.orElseSucceed(() => false),
         ));
       if (!known) return Option.none();
+      const signed = yield* verifyWebhookSignature({
+        signature: hook.trigger.signature,
+        secret: hook.secret,
+        headers: delivery.request.headers,
+        body: delivery.body,
+      }).pipe(Effect.provideService(Mac.Mac, mac));
+      if (!signed) {
+        return yield* new WorkflowHookRefusedError({ hook: hook.name, reason: "signature" });
+      }
       const authored = yield* Effect.try({
         try: () => hook.trigger.key?.(delivery.request),
         catch: (error) =>
@@ -744,10 +763,19 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         (sent === undefined ? undefined : `${sent}:${delivery.request.headers[sent]}`) ??
         delivery.deliveryId ??
         (yield* random.uuidV4());
-      const idempotencyKey = `hook:${hook.hookId}:${key}`;
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      // The sender's id and the key can come from headers, which the signature does not cover.
+      const { idempotencyKey, stale } = yield* store.hookBody({
+        hookId: hook.hookId,
+        bodyHash: webhookBodyHash(delivery.body),
+        idempotencyKey: `hook:${hook.hookId}:${key}`,
+        now,
+      });
       // A retry of a run that exists starts nothing, so it takes none of the minute.
       if (!(yield* store.runSeen(hook.workflow, idempotencyKey))) {
-        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        if (stale) {
+          return yield* new WorkflowHookRefusedError({ hook: hook.name, reason: "stale" });
+        }
         const recent = (hookStarts.get(hook.hookId) ?? []).filter((at) => now - at < 60_000);
         if (recent.length >= HOOK_RUNS_PER_MINUTE) {
           return yield* new WorkflowHookBusyError({ hook: hook.name });
@@ -1567,7 +1595,15 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   return Workflows.of({
     start,
-    hooks: Effect.succeed(hooks.map(({ workflow, name, path }) => ({ workflow, name, path }))),
+    hooks: Effect.succeed(
+      hooks.map(({ workflow, name, path, secret, trigger }) => ({
+        workflow,
+        name,
+        path,
+        signature: trigger.signature,
+        secret,
+      })),
+    ),
     // A cancelled run whose cleanup has not worked yet still needs its version to run it.
     unfinished: Effect.map(
       Effect.all([store.unfinished, store.runsToEnd(END_STEP, END_TRIES, endTags)]),

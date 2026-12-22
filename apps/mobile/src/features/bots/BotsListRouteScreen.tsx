@@ -20,7 +20,12 @@ import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
-import { botEnvironment, useBotsEnabledEnvironmentIds, useEnvironmentBots } from "../../state/bots";
+import {
+  botEnvironment,
+  useBotsEnabledEnvironmentIds,
+  useEnvironmentBots,
+  useEnvironmentBotsPending,
+} from "../../state/bots";
 import { useEnvironmentQuery } from "../../state/query";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -126,6 +131,7 @@ export function BotsListRouteScreen(props: {
       : (enabledEnvironmentIds[0] ?? null);
 
   const allBots = useEnvironmentBots(activeEnvironmentId, { includeArchived: true });
+  const botsPending = useEnvironmentBotsPending(activeEnvironmentId);
   const searchQuery = workspace?.state.tabs.bots.query ?? "";
   const visibleBots = filterBotsList(allBots, { filter, query: searchQuery });
   const hatchBot = findHatchBot(allBots);
@@ -279,7 +285,11 @@ export function BotsListRouteScreen(props: {
             size="compact"
           />
 
-          {visibleBots.length === 0 ? (
+          {botsPending ? (
+            <View className="py-8">
+              <AppActivityIndicator accessibilityLabel={gt`Loading bots`} />
+            </View>
+          ) : visibleBots.length === 0 ? (
             <EmptyState
               title={
                 searchQuery.trim().length > 0

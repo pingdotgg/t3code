@@ -49,6 +49,8 @@ import {
   formatShortProcessName,
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
+import { useResourceTelemetry } from "../../lib/resourceTelemetryState";
+import { LoadingLine } from "../LoadingLine";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
 import {
   formatCpuPercent,
@@ -940,6 +942,7 @@ function DiagnosticsSettingsBody() {
     refreshProcesses();
   };
 
+  const telemetry = useResourceTelemetry(canReadDiagnostics ? environmentId : null);
   const processDiagnosticsError = processData ? Option.getOrNull(processData.error) : null;
   const processResourceError = resourceData ? Option.getOrNull(resourceData.error) : null;
   const traceDiagnosticsError = data ? Option.getOrNull(data.error) : null;
@@ -957,6 +960,14 @@ function DiagnosticsSettingsBody() {
               ? gt`Checking diagnostics access…`
               : diagnosticsAccess.error}
         </p>
+      </SettingsPageContainer>
+    );
+  }
+
+  if (telemetry.isPending) {
+    return (
+      <SettingsPageContainer width="expanded">
+        <LoadingLine />
       </SettingsPageContainer>
     );
   }

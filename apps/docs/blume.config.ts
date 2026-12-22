@@ -60,7 +60,7 @@ export default defineConfig({
       },
       { label: "Terms", href: "https://t3.codes/terms-of-service" },
       { label: "Privacy", href: "https://t3.codes/privacy-policy" },
-      { label: "Security", href: "https://t3.codes/security-policy" },
+      { label: "Security", href: "https://github.com/mneves75/mncode/security/policy" },
     ],
   },
   ai: { openInChat: false },

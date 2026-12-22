@@ -1,8 +1,10 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Signs as a real sender would, outside the code under test.
+import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, type WorkflowHook } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -50,6 +52,7 @@ import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowR
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
 import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import WorkflowRunResultPreviewsMigration from "../persistence/Migrations/131_WorkflowRunResultPreviews.ts";
+import WebhookSigningMigration from "../persistence/Migrations/Mncode015_WebhookSigning.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import {
   Issue,
@@ -1114,6 +1117,7 @@ const harness = Effect.fnUntraced(function* (
       Effect.andThen(WorkflowOpenedRunReceiptsMigration),
       Effect.andThen(WorkflowRunTagIndexMigration),
       Effect.andThen(WorkflowRunResultPreviewsMigration),
+      Effect.andThen(WebhookSigningMigration),
     ),
     database,
   );
@@ -1146,7 +1150,7 @@ const harness = Effect.fnUntraced(function* (
       Layer.provide(Layer.succeed(WorkflowAgents, agentService(agents))),
       Layer.provide(Layer.succeed(WorkflowForge, forge.service)),
       Layer.provide(database),
-      Layer.provide(NodeCrypto.layer),
+      Layer.provide(PlatformNodeCrypto.layer),
     );
   // The engine polls its message store, backs off between retries and bounds its shutdown, all
   // on the clock, so time runs for as long as a server is up, shutdown included. A test closes
@@ -3049,31 +3053,47 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const signedDelivery = (hook: WorkflowHook, headers: Record<string, string>, body: string) => {
+  const [hookId, token] = hook.path.split("/").slice(-2).map(decodeURIComponent);
+  const bytes = new TextEncoder().encode(body);
+  const { header, prefix } = hook.signature;
+  const digest = NodeCrypto.createHmac("sha256", hook.secret).update(bytes).digest("hex");
+  return {
+    hookId: hookId!,
+    token: token!,
+    body: bytes,
+    request: {
+      method: "POST",
+      headers: { [header]: `${prefix}${digest}`, ...headers },
+      query: "",
+      body,
+    },
+  };
+};
+
 it.effect("a request to a hook starts a run, its retry is the same run, and a bad token none", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
-    const request = (body: string, delivery: string) => ({
-      method: "POST",
-      headers: { "x-delivery": delivery },
-      query: "",
-      body,
-    });
-    const token = yield* boot(
+    const kept = yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const [hook] = yield* workflows.hooks;
         assert.equal(hook?.workflow, "inbound");
-        const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
-        const deliver = (body: string, delivery: string, withToken = token!) =>
-          workflows.deliver({
-            hookId: hookId!,
-            token: withToken,
-            request: request(body, delivery),
-          });
+        const send = (headers: Record<string, string>, body: string) =>
+          workflows.deliver(signedDelivery(hook!, headers, body));
+        const deliver = (body: string, delivery: string) => send({ "x-delivery": delivery }, body);
 
-        assert.isTrue(Option.isNone(yield* deliver("hello", "d1", "not the token")));
+        const hello = signedDelivery(hook!, { "x-delivery": "d1" }, "hello");
+        assert.isTrue(Option.isNone(yield* workflows.deliver({ ...hello, token: "wrong" })));
+        // Nothing the workflow wrote reads a request before its signature is checked.
+        const forged = yield* workflows
+          .deliver({ ...hello, body: new TextEncoder().encode("bye") })
+          .pipe(Effect.flip);
+        assert.deepInclude(forged, { _tag: "WorkflowHookRefusedError", reason: "signature" });
         const first = Option.getOrThrow(yield* deliver("hello", "d1"));
         assert.deepStrictEqual(Option.getOrThrow(yield* deliver("hello", "d1")), first);
+        // The id is not signed, so a new one on the same body is still the same run.
+        assert.deepStrictEqual(Option.getOrThrow(yield* deliver("hello", "forged")), first);
         const done = yield* workflows.waitFor(first.runId, status("completed"));
         assert.equal(done.result, "hello");
 
@@ -3081,12 +3101,6 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
         const skipped = yield* workflows.waitFor(ping.runId, status("skipped"));
         assert.equal(skipped.detail, "only a ping");
 
-        const send = (headers: Record<string, string>, body: string) =>
-          workflows.deliver({
-            hookId: hookId!,
-            token: token!,
-            request: { method: "POST", headers, query: "", body },
-          });
         // With no key from the workflow, the id the sender keeps on its retry makes it one run.
         const github = { "x-github-delivery": "g1" };
         const sent = Option.getOrThrow(yield* send(github, "{}"));
@@ -3094,14 +3108,14 @@ it.effect("a request to a hook starts a run, its retry is the same run, and a ba
         // A key the workflow cannot read off the request turns the request down.
         const unreadable = yield* send({}, "not json").pipe(Effect.flip);
         assert.equal(unreadable._tag, "WorkflowInputError");
-        return token;
+        return hook!;
       }),
     );
     // The URL a sender was given still works after a restart.
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
-        assert.isTrue((yield* workflows.hooks)[0]?.path.endsWith(`/${token}`));
+        assert.deepStrictEqual((yield* workflows.hooks)[0], kept);
       }),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
@@ -3114,13 +3128,8 @@ it.effect("a hook starts sixty runs a minute; a retry of one it started still an
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const [hook] = yield* workflows.hooks;
-        const [hookId, token] = hook!.path.split("/").slice(-2).map(decodeURIComponent);
         const deliver = (delivery: string) =>
-          workflows.deliver({
-            hookId: hookId!,
-            token: token!,
-            request: { method: "POST", headers: { "x-delivery": delivery }, query: "", body: "hi" },
-          });
+          workflows.deliver(signedDelivery(hook!, { "x-delivery": delivery }, `hi ${delivery}`));
         // Time stands still, so every request falls in the same minute.
         yield* clock.close;
         const first = Option.getOrThrow(yield* deliver("d0"));

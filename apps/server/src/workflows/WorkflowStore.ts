@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
+import { rememberWebhookBody } from "../scheduledTasks/webhookReplay.ts";
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
@@ -539,6 +540,15 @@ export class WorkflowStore extends Context.Service<
     readonly triggersKeep: (triggerIds: ReadonlyArray<string>) => Effect.Effect<void>;
     /** The hook's token: the one kept for it, or `fresh` from now on. */
     readonly hookToken: (hookId: string, fresh: string) => Effect.Effect<string>;
+    /** The secret a hook's sender signs with: the one kept for it, or `fresh` from now on. */
+    readonly hookSecret: (hookId: string, fresh: string) => Effect.Effect<string>;
+    /** The run key a signed body first came with, so it names that run however it is sent again. */
+    readonly hookBody: (delivery: {
+      readonly hookId: string;
+      readonly bodyHash: string;
+      readonly idempotencyKey: string;
+      readonly now: number;
+    }) => Effect.Effect<{ readonly idempotencyKey: string; readonly stale: boolean }>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
     /** Whether the run's step of that name waits for a place in a pool. */
     readonly queuesForPlace: (runId: string, name: string) => Effect.Effect<boolean>;
@@ -1938,6 +1948,28 @@ export const make = Effect.gen(function* () {
         SELECT token FROM workflow_hooks WHERE hook_id = ${hookId}
       `;
       return rows[0]?.token ?? fresh;
+    }, Effect.orDie),
+    hookSecret: Effect.fn("WorkflowStore.hookSecret")(function* (hookId, fresh) {
+      yield* sql`
+        INSERT INTO mncode_workflow_hook_secrets (hook_id, secret) VALUES (${hookId}, ${fresh})
+        ON CONFLICT (hook_id) DO NOTHING
+      `;
+      const rows = yield* sql<{ secret: string }>`
+        SELECT secret FROM mncode_workflow_hook_secrets WHERE hook_id = ${hookId}
+      `;
+      return rows[0]?.secret ?? fresh;
+    }, Effect.orDie),
+    hookBody: Effect.fn("WorkflowStore.hookBody")(function* (delivery) {
+      const seen = yield* rememberWebhookBody({
+        scope: delivery.hookId,
+        bodyHash: delivery.bodyHash,
+        now: delivery.now,
+        acceptedBy: delivery.idempotencyKey,
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      return {
+        idempotencyKey: seen.acceptedBy ?? delivery.idempotencyKey,
+        stale: seen.stale,
+      };
     }, Effect.orDie),
     queuesForPlace: Effect.fn("WorkflowStore.queuesForPlace")(function* (runId, name) {
       const rows = yield* sql`

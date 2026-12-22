@@ -384,12 +384,13 @@ const make = Effect.fn("AgentMemoryService.make")(function* (options?: AgentMemo
       const target = mirrorFilePath(pathService, mirrorDir, entry.entryId);
       yield* fs.writeFileString(target, renderMirrorMarkdown(entry));
     }).pipe(
-      Effect.mapError(
-        (cause) =>
-          new AgentMemoryStorageError({
-            operation: `${operation}.mirror`,
-            cause,
-          }),
+      // The note is already saved; failing here would make callers retry and store it twice.
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not update the memory mirror file.", {
+          operation,
+          entryId: entry.entryId,
+          cause,
+        }),
       ),
     );
   };

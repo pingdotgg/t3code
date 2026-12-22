@@ -1991,6 +1991,15 @@ body {
   :where(input, textarea) {
     word-spacing: 0.01px;
   }
+
+  /* A quick second tap on a control must not zoom the page, and a long press must not open the
+     iOS callout. Utilities such as touch-none still win. */
+  :where(button, a, summary, label, select, [role="button"]) {
+    touch-action: manipulation;
+  }
+  :where(button, [role="button"]) {
+    -webkit-touch-callout: none;
+  }
 }
 
 html,
