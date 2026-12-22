@@ -86,6 +86,7 @@ import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimi
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import {
   cancelledBeforeStart,
+  carriesAwaitedWorkOf,
   latestRestartContinuation,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
@@ -1424,10 +1425,12 @@ const make = Effect.gen(function* () {
               messageRunIds: laterRuns.map((run) => run.id),
             })).messages;
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
+      const runsById = new Map(all.runs.map((run) => [run.id, run]));
       const dropped = new Set<RunId>();
+      const carriesKeptWork = (run: OrchestrationV2Run) =>
+        carriesAwaitedWorkOf(run, (runId) => !dropped.has(runId));
       // Work an earlier run left open is that run's, unless the answering run continues it.
       if (input.runId !== undefined) {
-        const runsById = new Map(all.runs.map((run) => [run.id, run]));
         const continued = new Set<RunId>();
         for (
           let ancestor = anchorRun.restartContinuationOfRunId;
@@ -1442,7 +1445,12 @@ const make = Effect.gen(function* () {
       }
       for (const run of laterRuns) {
         if (run.restartContinuationOfRunId !== undefined) {
-          if (dropped.has(run.restartContinuationOfRunId)) dropped.add(run.id);
+          const source = runsById.get(run.restartContinuationOfRunId);
+          if (
+            dropped.has(run.restartContinuationOfRunId) &&
+            (source === undefined || !carriesKeptWork(source))
+          )
+            dropped.add(run.id);
           continue;
         }
         const own = messagesByRun.get(run.id) ?? [];
@@ -1488,7 +1496,11 @@ const make = Effect.gen(function* () {
         return { resultRun: pending ? undefined : resultRun, runs: records.runs };
       }
       const pending = yield* Effect.findFirst(
-        records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
+        all.runs.filter((run) =>
+          dropped.has(run.id)
+            ? carriesKeptWork(run)
+            : run.id === resultRun.id || runRanAfter(run, resultRun),
+        ),
         orchestrator.restartContinuationPending,
       );
       if (Option.isSome(pending)) watchContinuation(pending.value);
