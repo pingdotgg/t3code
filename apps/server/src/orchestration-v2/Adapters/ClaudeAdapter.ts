@@ -14437,10 +14437,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const sentMessage =
               toolCall.toolName === "SendUserMessage" &&
               parentToolUseId === null &&
+              claudeToolNonExecutionKind(message, toolResult.tool_use_id) === undefined &&
               !isClaudeToolResultError(toolResult)
-                ? firstStringInputField(toolCall.input, ["message"])
+                ? inputRecordValue(toolCall.input, "message")
                 : undefined;
-            if (sentMessage !== undefined) {
+            if (typeof sentMessage === "string" && sentMessage.trim() !== "") {
               const now = yield* DateTime.now;
               yield* publishAssistantArtifacts({
                 context,

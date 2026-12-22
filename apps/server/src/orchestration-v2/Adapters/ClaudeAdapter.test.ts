@@ -11644,9 +11644,18 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         }),
         F.toolResult({ toolUseId: "rejected-call", content: "File not found", isError: true }),
         F.assistantToolUse({
+          id: "cancelled-call",
+          name: "SendUserMessage",
+          input: { message: "Never sent" },
+        }),
+        F.toolResult(
+          { toolUseId: "cancelled-call", content: "Cancelled" },
+          { toolResultMeta: [{ id: "cancelled-call", non_execution_kind: "cancelled" }] },
+        ),
+        F.assistantToolUse({
           id: "delivered-call",
           name: "SendUserMessage",
-          input: { message: "## Findings\n\n1. One" },
+          input: { message: "    const a = 1;\n\n1. One" },
         }),
         F.toolResult({ toolUseId: "delivered-call", content: "Message delivered to user." }),
         F.assistantText("The report is above."),
@@ -11665,7 +11674,7 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       assert.deepEqual(
         [...replies.values()],
         [
-          ["## Findings\n\n1. One", "final_answer"],
+          ["    const a = 1;\n\n1. One", "final_answer"],
           ["The report is above.", undefined],
         ],
       );
