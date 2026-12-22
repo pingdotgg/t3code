@@ -359,6 +359,171 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/managers/InteractionManager.d.ts b/dist/managers/InteractionManager.d.ts
+index 8e28854116a0f9319debe280176b6809141da7af..94ed45968823fb532916bfbac41964a924061a8f 100644
+--- a/dist/managers/InteractionManager.d.ts
++++ b/dist/managers/InteractionManager.d.ts
+@@ -77,7 +77,7 @@ declare class InteractionManager<TMode extends InteractionManagerMode> {
+   private interactiveLinesAttr;
+   private interactiveLineNumbersAttr;
+   private hasPointerListeners;
+-  private hasDocumentPointerListeners;
++  private pointerListenersDocument;
+   private selectedRange;
+   private selectedRangeHighlightSide;
+   private selectedRangeLineNumberOnly;
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+index fdf127abf7907e1597005a59ee5b54a9ae29fee6..52b5efd53e6f9615bed5e120a5d6621ca31b6a31 100644
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -19,7 +19,7 @@ var InteractionManager = class {
+ 	interactiveLinesAttr = false;
+ 	interactiveLineNumbersAttr = false;
+ 	hasPointerListeners = false;
+-	hasDocumentPointerListeners = false;
++	pointerListenersDocument;
+ 	selectedRange = null;
+ 	selectedRangeHighlightSide;
+ 	selectedRangeLineNumberOnly = false;
+@@ -630,7 +630,7 @@ var InteractionManager = class {
+ 		const lineIndex = this.mode === "diff" ? `${indexes[0]},${indexes[1]}` : `${indexes[0]}`;
+ 		const candidates = this.pre.querySelectorAll(`[data-column-number="${point.lineNumber}"][data-line-index="${lineIndex}"]`);
+ 		for (const element of candidates) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			const target = this.resolvePointerTarget(getElementPath(element));
+ 			if (!isLinePointerTarget(target)) continue;
+ 			if (this.mode === "diff" && point.side != null && target.side !== point.side) continue;
+@@ -638,18 +638,21 @@ var InteractionManager = class {
+ 		}
+ 	}
+ 	attachDocumentPointerListeners() {
+-		if (this.hasDocumentPointerListeners) return;
+-		document.addEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.addEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.addEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = true;
++		if (this.pointerListenersDocument !== void 0) return;
++		// The lines can be drawn into another window, whose document gets the pointer events.
++		const ownerDocument = this.pre?.ownerDocument ?? document;
++		ownerDocument.addEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.addEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.addEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = ownerDocument;
+ 	}
+ 	detachDocumentPointerListeners() {
+-		if (!this.hasDocumentPointerListeners) return;
+-		document.removeEventListener("pointermove", this.handleDocumentPointerMove);
+-		document.removeEventListener("pointerup", this.handleDocumentPointerUp);
+-		document.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
+-		this.hasDocumentPointerListeners = false;
++		const ownerDocument = this.pointerListenersDocument;
++		if (ownerDocument === void 0) return;
++		ownerDocument.removeEventListener("pointermove", this.handleDocumentPointerMove);
++		ownerDocument.removeEventListener("pointerup", this.handleDocumentPointerUp);
++		ownerDocument.removeEventListener("pointercancel", this.handleDocumentPointerCancel);
++		this.pointerListenersDocument = void 0;
+ 	}
+ 	clearPointerSession() {
+ 		this.pointerSession = { mode: "idle" };
+@@ -703,7 +706,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromEventPath(path, excludeUtility) {
+ 		if (excludeUtility && isGutterUtilityPath(path)) return;
+-		for (const element of path) if (element instanceof Element) return this.pathFromElement(element, excludeUtility);
++		for (const element of path) if (element.nodeType === 1) return this.pathFromElement(element, excludeUtility);
+ 	}
+ 	pathFromElement(element, excludeUtility) {
+ 		const path = getElementPath(element);
+@@ -714,7 +717,7 @@ var InteractionManager = class {
+ 	}
+ 	pathFromAnnotationSlot(element) {
+ 		const annotatedLine = annotationRowFromSlot(element)?.previousElementSibling;
+-		if (annotatedLine instanceof HTMLElement && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
++		if (isHTMLElement(annotatedLine) && (annotatedLine.hasAttribute("data-line") || annotatedLine.hasAttribute("data-column-number"))) return getElementPath(annotatedLine);
+ 		const point = selectionPointFromAnnotationSlotName(getAnnotationSlotName(element));
+ 		if (point == null) return;
+ 		const target = this.targetForSelectionPoint(point);
+@@ -810,7 +813,7 @@ var InteractionManager = class {
+ 			const renderEditorActiveLine = editorActiveLine != null && editorRowRange != null && (editorActiveLine.highlightSide == null || side == null || editorActiveLine.highlightSide === side);
+ 			if (!renderSelectedLines && !renderEditorActiveLine) continue;
+ 			const [gutter, content] = code.children;
+-			if (!(gutter instanceof HTMLElement) || !(content instanceof HTMLElement)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
++			if (!isHTMLElement(gutter) || !isHTMLElement(content)) throw new Error("InteractionManager.renderSelection: missing gutter or content element");
+ 			if (content.children.length !== gutter.children.length) throw new Error("InteractionManager.renderSelection: gutter and content children dont match, something is wrong");
+ 			columns.push({
+ 				content,
+@@ -856,7 +859,7 @@ var InteractionManager = class {
+ 			for (let i = 0; i < len; i++) {
+ 				const contentElement = content.children[i];
+ 				const gutterElement = gutter.children[i];
+-				if (!(contentElement instanceof HTMLElement) || !(gutterElement instanceof HTMLElement)) continue;
++				if (!isHTMLElement(contentElement) || !isHTMLElement(gutterElement)) continue;
+ 				const lineIndex = this.parseLineIndex(contentElement, split);
+ 				if ((lineIndex ?? 0) > finalLineIndex) break;
+ 				if (lineIndex == null) continue;
+@@ -865,7 +868,7 @@ var InteractionManager = class {
+ 					this.markSelected(gutterElement, attributeValue);
+ 					if (!selectedLines.lineNumberOnly) {
+ 						this.markSelected(contentElement, attributeValue);
+-						if (gutterElement.nextSibling instanceof HTMLElement && contentElement.nextSibling instanceof HTMLElement && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
++						if (isHTMLElement(gutterElement.nextSibling) && isHTMLElement(contentElement.nextSibling) && (contentElement.nextSibling.hasAttribute("data-line-annotation") || contentElement.nextSibling.hasAttribute("data-merge-conflict-actions"))) {
+ 							if (selectedIsSingle) {
+ 								attributeValue = "last";
+ 								this.markSelected(contentElement, "first");
+@@ -970,7 +973,7 @@ var InteractionManager = class {
+ 		let lineNumber;
+ 		let mergeConflictActionTarget;
+ 		for (const element of path) {
+-			if (!(element instanceof HTMLElement)) continue;
++			if (!isHTMLElement(element)) continue;
+ 			if (mergeConflictActionTarget == null && element.hasAttribute("data-merge-conflict-action")) {
+ 				const resolutionValue = element.getAttribute("data-merge-conflict-action") ?? void 0;
+ 				const conflictIndexValue = element.getAttribute("data-merge-conflict-conflict-index") ?? void 0;
+@@ -1156,9 +1159,13 @@ function isMergeConflictActionPointerTarget(target) {
+ function isMergeConflictResolution(value) {
+ 	return value === "current" || value === "incoming" || value === "both";
+ }
++// `instanceof HTMLElement` for an element of any window: one drawn into another window can be that window's class.
++function isHTMLElement(value) {
++	return value?.nodeType === 1 && value.namespaceURI === "http://www.w3.org/1999/xhtml";
++}
+ function queryHTMLElement(parent, query) {
+ 	const element = parent?.querySelector(query);
+-	return element instanceof HTMLElement ? element : void 0;
++	return isHTMLElement(element) ? element : void 0;
+ }
+ function getElementPath(element) {
+ 	const path = [];
+@@ -1171,21 +1178,21 @@ function getElementPath(element) {
+ }
+ function closestSelectableRow(element) {
+ 	const row = element.closest("[data-line], [data-column-number]");
+-	if (row instanceof HTMLElement) return row;
++	if (isHTMLElement(row)) return row;
+ 	const annotationRow = element.closest("[data-line-annotation], [data-gutter-buffer=\"annotation\"]");
+-	if (!(annotationRow instanceof HTMLElement)) return;
++	if (!isHTMLElement(annotationRow)) return;
+ 	const previousRow = annotationRow.previousElementSibling;
+-	return previousRow instanceof HTMLElement && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
++	return isHTMLElement(previousRow) && (previousRow.hasAttribute("data-line") || previousRow.hasAttribute("data-column-number")) ? previousRow : void 0;
+ }
+ function annotationRowFromSlot(element) {
+ 	const slotted = element.closest("[slot^=\"annotation-\"]");
+-	const row = (slotted instanceof HTMLElement && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
+-	return row instanceof HTMLElement ? row : void 0;
++	const row = (isHTMLElement(slotted) && slotted.assignedSlot != null ? slotted.assignedSlot : element.tagName === "SLOT" ? element : void 0)?.closest("[data-line-annotation]");
++	return isHTMLElement(row) ? row : void 0;
+ }
+ function getAnnotationSlotName(element) {
+ 	const slottedElement = element.closest("[slot^=\"annotation-\"]");
+-	if (slottedElement instanceof HTMLElement) return slottedElement.getAttribute("slot") ?? void 0;
+-	if (element instanceof HTMLElement) {
++	if (isHTMLElement(slottedElement)) return slottedElement.getAttribute("slot") ?? void 0;
++	if (isHTMLElement(element)) {
+ 		const slotName = element.getAttribute("name") ?? void 0;
+ 		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
+ 	}
 diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
 index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
 --- a/dist/rows/RowSource.js
