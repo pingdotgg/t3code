@@ -347,7 +347,10 @@ export function usePullRequestList(
   const hasMore = sources.some(
     ({ pages, target }) => pages !== null && nextPullRequestListInput(pages, target.input) !== null,
   );
-  const waiting = sources.some(({ result }) => result.waiting || result._tag === "Initial");
+  // A retry after a failure keeps showing the error, not a first load.
+  const waiting = sources.some(
+    ({ result }) => result._tag === "Initial" || (result.waiting && result._tag !== "Failure"),
+  );
 
   return {
     listing,

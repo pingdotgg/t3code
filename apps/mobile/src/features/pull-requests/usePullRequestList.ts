@@ -383,7 +383,10 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
     entries,
     answeredHeads,
     error: errors.map((error) => error.message).join("\n") || null,
-    isPending: sources.some(({ result }) => result.waiting) && !data.entries.length,
+    // A retry after a failure keeps showing the error, not a first load.
+    isPending:
+      sources.some(({ result }) => result.waiting && result._tag !== "Failure") &&
+      !data.entries.length,
     continued: data.continued,
     loadMore,
     onRefresh,
