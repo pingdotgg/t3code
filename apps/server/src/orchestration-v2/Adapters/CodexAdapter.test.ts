@@ -5257,6 +5257,45 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
       );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect("settles an image Codex never finished once a later turn completes", () =>
+    Effect.gen(function* () {
+      let turns = 0;
+      const { harness, thread, hasPendingBackgroundWork } = yield* openCodexHarness({
+        scenario: "codex-abandoned-image",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turns++ === 0) {
+                yield* controller.emitItem({
+                  phase: "started",
+                  threadId,
+                  turnId,
+                  item: {
+                    type: "imageGeneration",
+                    id: "abandoned",
+                    status: "in_progress",
+                    result: "",
+                  },
+                });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("Edit the background.");
+      assert.isTrue(yield* hasPendingBackgroundWork);
+      yield* thread.turn("Follow up.");
+      assert.equal(turns, 2);
+      const image = harness
+        .turnItems()
+        .findLast((item) => item.type === "dynamic_tool" && item.toolName === "image_gen.imagegen");
+      assert.deepEqual(
+        { status: image?.status, pending: yield* hasPendingBackgroundWork },
+        { status: "cancelled", pending: false },
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter background commands, Stop containment & MCP apps", () => {
