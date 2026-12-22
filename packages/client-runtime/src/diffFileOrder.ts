@@ -75,8 +75,6 @@ function isTrivia(type: string) {
   return type === "WhiteSpace" || type === "LineTerminatorSequence" || type.endsWith("Comment");
 }
 
-// A JS tokenizer sees TSX generic arrows as unclosed tags. Look only up to the next
-// angle bracket and mask one character so offsets still refer to the original paths.
 function maskTypeParameter(head: string) {
   let sawName = false;
   let constraint = false;
@@ -95,6 +93,20 @@ function maskTypeParameter(head: string) {
     return generic ? " " + head.slice(1) : head;
   }
   return head;
+}
+
+// A TSX generic looks like an unclosed JSX tag, but JSX can have a boolean
+// "extends" prop. A closing tag before the arrow rules out a generic. Git may omit both.
+function maskGenericArrows(source: string, end: number) {
+  const prefix = source.slice(0, end);
+  if (!prefix.includes("<")) return source;
+  const boundary = /=>|<\/(?![*/])/g;
+  let next = boundary.exec(source);
+  const masked = prefix.replace(/<[^<>]+(?=<|=>|>\s*[(/]|$)/g, (head, start) => {
+    while (next && next.index < start) next = boundary.exec(source);
+    return next && next[0] !== "=>" ? head : maskTypeParameter(head);
+  });
+  return masked + source.slice(end);
 }
 
 // Only a default binding, namespace or named list can introduce a module's `from` clause.
@@ -118,10 +130,7 @@ function* moduleSpecifiers(hunk: string, path: string, partial: boolean) {
   if (lastCandidate < 0) return;
 
   const jsx = /\.[jt]sx$/.test(path);
-  const code = path.endsWith(".tsx")
-    ? source.slice(0, lastCandidate).replace(/<[^<>]+/g, maskTypeParameter) +
-      source.slice(lastCandidate)
-    : source;
+  const code = path.endsWith(".tsx") ? maskGenericArrows(source, lastCandidate) : source;
   let offset = 0;
   let member = false;
   let keyword = "";
