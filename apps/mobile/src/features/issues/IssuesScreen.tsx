@@ -407,7 +407,7 @@ export function IssuesScreen(
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            refreshing={list.isPending && list.answers.length > 0}
+            refreshing={list.isPending && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
             onRefresh={list.refresh}
             // The list already accounts for the navigation header in its content inset.
             progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
@@ -601,7 +601,7 @@ export function IssuesScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          list.isPending && list.answers.length === 0 ? (
+          list.awaitingFirstAnswer && list.answers.length === 0 ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>

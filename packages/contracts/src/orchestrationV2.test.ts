@@ -470,6 +470,7 @@ describe("background work kinds from older or newer servers", () => {
       [{ kind: "subagent", childThreadId: "child" }, { kind: "background_task" }],
       [{ kind: "subagent" }, { kind: "background_task" }],
       [{ kind: "command" }, { kind: "background_command" }],
+      [{ kind: "command", commandCount: 1 }, { kind: "background_command" }],
       [{ kind: "monitor" }, { kind: "monitor" }],
       [{ kind: "background_task" }, { kind: "background_task" }],
       [

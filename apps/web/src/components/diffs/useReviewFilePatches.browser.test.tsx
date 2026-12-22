@@ -70,6 +70,7 @@ function Probe({
     theme,
     previewInput: { cwd: "/project", metadataOnly: true },
     preview: null,
+    startsFolded: true,
   });
   if (restore) {
     // Like a post-render scroll restore whose position is beyond the patches loaded so far.

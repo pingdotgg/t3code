@@ -159,3 +159,25 @@ describe("GitHub media URLs", () => {
     }
   });
 });
+
+describe("GitHub repository page URLs", () => {
+  const repositoryUrl = (url: string) => definition.repositoryUrlFromPage(new URL(url));
+
+  it("normalizes repository pages and bare URLs while leaving reserved and unknown paths alone", () => {
+    expect(repositoryUrl("https://github.com/o/r?tab=readme-ov-file#readme")).toBe(
+      "https://github.com/o/r",
+    );
+    expect(repositoryUrl("https://github.com/o/r.git?ref=main")).toBe("https://github.com/o/r.git");
+    expect(repositoryUrl("https://github.com/o/r/pulls")).toBe("https://github.com/o/r");
+    expect(repositoryUrl("https://token@acme.ghe.com:8443/o/r/releases/tag/v1?x=1#y")).toBe(
+      "https://token@acme.ghe.com:8443/o/r",
+    );
+    for (const url of [
+      "https://github.com/orgs/pingdotgg/discussions",
+      "https://github.com/pulls/review-requested?query=foo",
+      "https://github.com/o/r/commit-list",
+    ]) {
+      expect(repositoryUrl(url), url).toBeNull();
+    }
+  });
+});
