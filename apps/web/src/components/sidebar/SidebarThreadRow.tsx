@@ -1606,8 +1606,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </SharedTooltipTrigger>
   ) : null;
   const worktreeIndicator = <ThreadWorktreeIndicator thread={checkoutThread} />;
-  const branchLabel = threadRowBranchLabel(checkoutThread);
-  const branchName = branchLabel ? <MiddleTruncate value={branchLabel} showTitle={false} /> : null;
+  const branchLabel = threadRowBranchLabel(checkoutThread, props.project);
+  const branchName = checkoutThread.branch ? (
+    <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
+  ) : branchLabel ? (
+    <span className="min-w-0 truncate" dir="ltr">
+      {branchLabel}
+    </span>
+  ) : null;
   const providerIcon = (
     <SidebarProviderStack
       thread={thread}

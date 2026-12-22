@@ -2332,7 +2332,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     ),
     project: props.project,
     projectIconFallbacks,
-    branch: threadRowBranchLabel(thread),
+    branch: threadRowBranchLabel(thread, props.project),
     isWorktree: Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
     issueAction:

@@ -10,6 +10,7 @@ import {
   setSidebarRowTokenForm,
   SIDEBAR_ROW_ITEMS,
   storedSidebarRowLayout,
+  threadRowBranchLabel,
   withoutSidebarRowItem,
   type SidebarRowLayout,
 } from "./threadRowLayout.ts";
@@ -92,6 +93,12 @@ describe.each([
       }
     }
   });
+});
+
+it("names a detached worktree by its folder, but not a No project thread's plain folder", () => {
+  const thread = { branch: null, worktreePath: "/worktrees/demo/main" };
+  expect(threadRowBranchLabel(thread, {})).toBe("main");
+  expect(threadRowBranchLabel(thread, { isScratch: true })).toBeNull();
 });
 
 it("takes the newest agent set across servers, and none older than a local edit", () => {

@@ -264,12 +264,16 @@ export function withoutSidebarRowItem(
   return moveSidebarRowToken(layout, id, "hidden", Number.POSITIVE_INFINITY);
 }
 
-/** What the branch item says. A worktree on a detached HEAD has no branch, so its folder names it. */
-export function threadRowBranchLabel(thread: {
-  readonly branch: string | null;
-  readonly worktreePath: string | null;
-}): string | null {
+/**
+ * What the branch item says. A worktree on a detached HEAD has no branch, so its folder names it.
+ * A No project thread's `worktreePath` is a plain folder, not a worktree.
+ */
+export function threadRowBranchLabel(
+  thread: { readonly branch: string | null; readonly worktreePath: string | null },
+  project: { readonly isScratch?: true } | null,
+): string | null {
   if (thread.branch) return thread.branch;
+  if (project === null || project.isScratch) return null;
   const worktreePath = thread.worktreePath?.trim();
   return worktreePath ? fileBasename(worktreePath) : null;
 }
