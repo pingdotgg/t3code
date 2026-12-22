@@ -340,6 +340,7 @@ export function markdownHtmlContent(
     readonly inLink?: boolean;
     readonly inline?: boolean;
     readonly blockBreak?: string;
+    readonly suppressCenterBreak?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -438,6 +439,7 @@ function htmlTagMarkdown(
     readonly inTableCell?: boolean;
     readonly inLink?: boolean;
     readonly blockBreak?: string;
+    readonly suppressCenterBreak?: boolean;
   },
 ): string {
   if (tag.startsWith("<!--")) return "";
@@ -468,7 +470,8 @@ function htmlTagMarkdown(
   // An HTML parser reads `</br>` as `<br>`.
   if (/^<\/?br[\s/>]/i.test(tag))
     return options.inTableCell ? cellBreak : anchors.open > 0 && anchors.lineEnd ? "\\\n" : "  \n";
-  if (/^<\/?(?:p|div|details|center)\b/i.test(tag)) return blockBreak;
+  if (/^<\/?center\b/i.test(tag)) return options.suppressCenterBreak ? "" : blockBreak;
+  if (/^<\/?(?:p|div|details)\b/i.test(tag)) return blockBreak;
   return "";
 }
 
@@ -620,16 +623,23 @@ export function markdownWithHtml(markdown: string): string {
     containerPrefix: string,
     inInlineHeading = false,
     inMarkdownLink = false,
+    suppressCenterBreak = false,
   ) => {
     if (!("children" in node)) return;
     inTableCell ||= node.type === "tableCell";
     inMarkdownLink ||= node.type === "link" || node.type === "linkReference";
+    suppressCenterBreak ||=
+      node.type === "heading" ||
+      node.type === "strong" ||
+      node.type === "emphasis" ||
+      node.type === "delete";
     const children: readonly MarkdownNode[] = node.children;
     // Inline HTML arrives one tag per node, so anchors and ruby parts pair across phrasing siblings.
     const phrasing = !(
       node.type === "root" ||
       node.type === "blockquote" ||
-      node.type === "listItem"
+      node.type === "listItem" ||
+      node.type === "footnoteDefinition"
     );
     const childTags = new Map<MarkdownNode, RegExpExecArray[]>();
     const siblingTags = phrasing
@@ -755,7 +765,15 @@ export function markdownWithHtml(markdown: string): string {
         } else if (child.type === "footnoteDefinition") {
           childPrefix = `${containerPrefix}    `;
         }
-        visit(child, inTableCell, linkLabel, childPrefix, inHeading, inMarkdownLink);
+        visit(
+          child,
+          inTableCell,
+          linkLabel,
+          childPrefix,
+          inHeading,
+          inMarkdownLink,
+          suppressCenterBreak,
+        );
         continue;
       }
       const tags = childTags.get(child);
@@ -792,6 +810,7 @@ export function markdownWithHtml(markdown: string): string {
         inLink: linkLabel || inMarkdownLink,
         inline: phrasing,
         blockBreak: phrasing ? (inHeading ? "\n" : blockBreak) : undefined,
+        suppressCenterBreak,
         following,
         tags,
       });
@@ -874,7 +893,7 @@ export function splitMarkdownAlignment(markdown: string): ReadonlyArray<{
     const start = cursor;
     const slice = markdown.slice(start, end);
     cursor = end;
-    if (!slice.trim()) return;
+    if (!slice.trim() || !markdownWithHtml(slice).trim()) return;
     const prev = segments.at(-1);
     if (prev && prev.align === align) prev.markdown += `\n\n${slice}`;
     else segments.push({ markdown: slice, align, sourceOffset: start });
