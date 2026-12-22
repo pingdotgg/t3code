@@ -329,11 +329,12 @@ export function consumeCloudReplayGuards(input: {
   readonly secrets: ServerSecretStore.ServerSecretStore["Service"];
   readonly names: ReadonlyArray<string>;
   readonly value: Uint8Array;
+  readonly sync?: boolean;
 }) {
   return Effect.forEach(
     input.names,
     (name) =>
-      input.secrets.create(name, input.value).pipe(
+      input.secrets.create(name, input.value, { sync: input.sync ?? true }).pipe(
         Effect.as(true),
         Effect.catchIf(ServerSecretStore.isSecretStoreError, (error) =>
           ServerSecretStore.isSecretAlreadyExistsError(error)
@@ -1712,6 +1713,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         secrets,
         names: [jtiSecretName, nonceSecretName],
         value: stringToBytes(DateTime.formatIso(now)),
+        // The relay checks health all day. A power cut could already lose a marker, whose directory
+        // is never synced, and a health proof repeated after one only reads the status again.
+        sync: false,
       });
       if (!consumedReplayGuards) {
         return yield* new CloudLinkProofReplayedError({ request: "health" });

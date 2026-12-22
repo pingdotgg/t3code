@@ -43,7 +43,8 @@ export function snapshotBase<Entry extends object>(
         (baseRows - unchangedRows) * 4 >= baseRows
       )
         return undefined;
-      return { files, order };
+      const removed = [...positions.keys()].filter((path) => !current.has(path));
+      return { files, order, removed };
     },
   };
 }

@@ -11,7 +11,7 @@ import { snapshotBase } from "./snapshotChanges.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 22 as const;
+const USAGE_SCAN_CACHE_VERSION = 21 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -19,12 +19,9 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v22.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
 /** Older versions that saved a `.changes` file next to their snapshot. */
-export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
-  "usage-scan-cache-v21.json",
-  "usage-scan-cache-v20.json",
-] as const;
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v20.json"] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v19.json",
@@ -192,6 +189,17 @@ export function makeScanCacheWriter(): (
   // Snapshot now: the encoding runs later, while the file is written.
   return (cache, extra) => encode([...cache], extra);
 }
+
+/** Stands in for a removed file in the changes, so a server that ignores `order` drops its usage too. */
+export const REMOVED_FILE: CachedFile = {
+  size: -1,
+  mtimeMs: 0,
+  provider: "claude",
+  records: [],
+  tailRecords: [],
+  malformedRecords: [],
+  position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+};
 
 /** File order carries dedupe precedence, so the changes save it too. */
 export const scanCacheBase = (id: string, files: ScanCache) =>

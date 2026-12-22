@@ -52,6 +52,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
+import {
+  ANTIGRAVITY_CACHE_FILE_NAME,
+  LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+} from "../provider/Drivers/antigravityUsageReader.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
@@ -156,9 +160,9 @@ const setup = Effect.gen(function* () {
 });
 
 // One Antigravity step with 100 input and 7 output tokens on 2026-08-01T10:00Z.
-const writeAntigravityStep = async (conversations: string) => {
+const writeAntigravityStep = async (conversations: string, name = "profile") => {
   await NodeFSP.mkdir(conversations, { recursive: true });
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, "profile.db"));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(conversations, `${name}.db`));
   try {
     db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
     const metadata = new Uint8Array([
@@ -3023,6 +3027,54 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-v20-changes-upgrade", home, settings })),
         );
       }),
+  );
+
+  it.effect("keeps Antigravity usage that only an older server's cache holds", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      const conversations = NodePath.join(home, "antigravity", "conversations");
+      yield* Effect.promise(() => writeAntigravityStep(conversations, "deleted"));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, ANTIGRAVITY_CACHE_FILE_NAME);
+        const legacyPath = NodePath.join(stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
+        // Each start is a new server: AntigravityUsage loads its cache once.
+        const total = Effect.gen(function* () {
+          const service = yield* UsageService.make;
+          const tokens = totalOutputTokens(yield* service.readSummary(WINDOW));
+          yield* service.awaitPersisted;
+          return tokens;
+        }).pipe(
+          Effect.provide(
+            Layer.fresh(AntigravityUsage.layer).pipe(Layer.provide(ProviderHostLive.layer)),
+          ),
+        );
+        assert.strictEqual(yield* total, 7);
+        yield* Effect.promise(async () => {
+          await NodeFSP.rename(cachePath, `${legacyPath}.saved`);
+          await NodeFSP.rm(NodePath.join(conversations, "deleted.db"));
+          await writeAntigravityStep(conversations, "kept");
+        });
+        assert.strictEqual(yield* total, 7);
+        yield* Effect.promise(() => NodeFSP.rename(`${legacyPath}.saved`, legacyPath));
+
+        assert.strictEqual(yield* total, 14);
+        assert.notInclude(
+          yield* Effect.promise(() => NodeFSP.readdir(stateDir)),
+          LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
+        );
+        assert.strictEqual(yield* total, 14);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "usage-antigravity-v1-merge",
+            home,
+            settings: withDefaultInstances(settings, "antigravity"),
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("keeps usage that only an older server's v20 snapshot holds", () =>

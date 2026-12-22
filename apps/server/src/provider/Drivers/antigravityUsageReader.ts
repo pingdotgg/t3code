@@ -567,7 +567,9 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   dirty: false,
 });
 
-export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
+export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v2.json";
+/** Older servers rewrite this file whole and know nothing of a `.changes` file next to it. */
+export const LEGACY_ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
 const ANTIGRAVITY_CACHE_VERSION = 3 as const;
 
 type SerializedCandidate = readonly [

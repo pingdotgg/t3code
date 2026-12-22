@@ -3,6 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   decodeScanCache,
   makeScanCacheWriter,
+  REMOVED_FILE,
   scanCacheBase,
   type CachedFile,
   type ScanCache,
@@ -386,7 +387,11 @@ describe("scan cache round trip", () => {
 
     const changes = base.changes(current)!;
     expect([...changes.files.keys()]).toEqual(["/new.jsonl"]);
+    expect(changes.removed).toEqual(["/4.jsonl"]);
+    changes.files.set("/4.jsonl", REMOVED_FILE);
     const document = parse(makeScanCacheWriter()(changes.files, { order: changes.order }));
+    // A server that ignores the order overlays these files, so the removed one must hold no usage.
+    expect(decodeScanCache(document, TEST_FORMAT_MAP).get("/4.jsonl")).toEqual(REMOVED_FILE);
     const restored = applySnapshotChanges(
       { files: saved, paths: names },
       {

@@ -30,8 +30,10 @@ import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityRateModel,
   type AntigravityUsageCache,
+  type CachedDatabase,
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
+  LEGACY_ANTIGRAVITY_CACHE_FILE_NAME,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -42,8 +44,10 @@ const decodeCacheFile = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown as unknown as Schema.Codec<unknown>),
 );
 
+const usageRows = (entry: CachedDatabase | undefined) => entry?.data?.candidates.length ?? 0;
+
 const cacheBase = (id: string, databases: AntigravityUsageCache["databases"]) =>
-  snapshotBase(id, databases, (entry) => 1 + (entry.data?.candidates.length ?? 0));
+  snapshotBase(id, databases, (entry) => 1 + usageRows(entry));
 
 const decodeSnapshot = (document: unknown) => {
   const saved = document as {
@@ -52,6 +56,7 @@ const decodeSnapshot = (document: unknown) => {
     readonly order?: unknown;
   } | null;
   return {
+    found: saved !== null,
     files: decodeAntigravityUsageCache(document),
     paths: Object.keys(saved?.databases ?? {}),
     order: saved?.order,
@@ -86,6 +91,8 @@ const make = Effect.gen(function* () {
   const persistLock = yield* Semaphore.make(1);
 
   const changesPath = `${cachePath}.changes`;
+  const legacyPath = path.join(host.paths.stateDir, LEGACY_ANTIGRAVITY_CACHE_FILE_NAME);
+  let legacyMerged = false;
   let base: ReturnType<typeof cacheBase> | undefined;
 
   const readSnapshot = (filePath: string) =>
@@ -104,6 +111,16 @@ const make = Effect.gen(function* () {
         if (changes.id === snapshot.id) databases = applySnapshotChanges(snapshot, changes);
       }
       for (const [canonical, entry] of databases) cache.databases.set(canonical, entry);
+      // An older server sharing this directory may hold the only usage of a database deleted since.
+      const legacy = yield* readSnapshot(legacyPath);
+      if (!legacy.found) return;
+      for (const [canonical, entry] of legacy.files) {
+        const known = cache.databases.get(canonical);
+        if (known === undefined || usageRows(entry) > usageRows(known))
+          cache.databases.set(canonical, entry);
+      }
+      legacyMerged = true;
+      cache.dirty = true;
     }),
   );
 
@@ -124,6 +141,10 @@ const make = Effect.gen(function* () {
       });
       base = snapshot;
       if (changes === undefined) yield* fileSystem.remove(changesPath).pipe(Effect.ignore);
+      if (legacyMerged) {
+        legacyMerged = false;
+        yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
+      }
     }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),

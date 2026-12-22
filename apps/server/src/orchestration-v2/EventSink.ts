@@ -303,8 +303,12 @@ const reactorEventStreamIncludes = (
   stored.event.type !== "node.updated" &&
   (reactor === "withTurnItems" || stored.event.type !== "turn-item.updated");
 
-/** A tool call's node and turn item, reported together for one change of its state. */
-const isToolTransition = ([node, item, ...rest]: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+/** A tool call's node and turn item that one worker mutation can store; others need a transaction. */
+const isPreparedToolTransition = ([
+  node,
+  item,
+  ...rest
+]: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   rest.length === 0 &&
   node?.type === "node.updated" &&
   item?.type === "turn-item.updated" &&
@@ -788,7 +792,7 @@ const layerBase: Layer.Layer<
         batch === undefined &&
         event !== undefined &&
         (input.events.length === 1 ||
-          (input.skipUnchangedNode === true && isToolTransition(input.events))) &&
+          (input.skipUnchangedNode === true && isPreparedToolTransition(input.events))) &&
         input.effects.length === 0 &&
         input.onlyIf === undefined &&
         input.commandId === undefined &&
@@ -844,13 +848,12 @@ const layerBase: Layer.Layer<
       const { committed } = yield* commitThenPublish(
         projectedThreadIds(input.events),
         Effect.gen(function* () {
-          if (
-            input.skipUnchangedNode &&
+          const unchangedNode =
+            input.skipUnchangedNode === true &&
             event?.type === "node.updated" &&
-            input.events.length === 1 &&
-            (yield* projectionStore.isNodeStored(event.payload))
-          )
-            return { committed: [], outcomes: [] };
+            (yield* projectionStore.isNodeStored(event.payload));
+          const changed = unchangedNode ? input.events.slice(1) : input.events;
+          if (unchangedNode && changed.length === 0) return { committed: [], outcomes: [] };
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
@@ -875,8 +878,8 @@ const layerBase: Layer.Layer<
           // Checkpoint capture can finish after a cohort writer reads its parent run.
           // Merge in this transaction so the event log and projection keep that completion.
           const events = input.updateDelegatedCompletionOnly
-            ? yield* updateDelegatedCompletionOnly(input.events, () => true)
-            : input.events;
+            ? yield* updateDelegatedCompletionOnly(changed, () => true)
+            : changed;
           const normalized = yield* normalizeEvents(
             input.guardPendingRequestCancellations === true
               ? yield* guardRequestCancellations(events)

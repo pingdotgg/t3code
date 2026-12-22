@@ -155,7 +155,14 @@ export class ServerSecretStore extends Context.Service<
     readonly directory?: string;
     readonly get: (name: string) => Effect.Effect<Option.Option<Uint8Array>, SecretStoreError>;
     readonly set: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
-    readonly create: (name: string, value: Uint8Array) => Effect.Effect<void, SecretStoreError>;
+    readonly create: (
+      name: string,
+      value: Uint8Array,
+      options?: {
+        /** False for a short-lived marker whose contents nobody reads back; skips the disk sync. */
+        readonly sync?: boolean;
+      },
+    ) => Effect.Effect<void, SecretStoreError>;
     readonly getOrCreateRandom: (
       name: string,
       bytes: number,
@@ -248,10 +255,12 @@ export const make = Effect.gen(function* () {
 
   // `link` publishes the fully written temp file under the final name, or fails with
   // AlreadyExists, so a concurrent reader never observes a partially written secret.
-  const create: ServerSecretStore["Service"]["create"] = (name, value) =>
-    resolveSecretPath(name).pipe(Effect.flatMap((secretPath) => createAt(name, secretPath, value)));
+  const create: ServerSecretStore["Service"]["create"] = (name, value, options) =>
+    resolveSecretPath(name).pipe(
+      Effect.flatMap((secretPath) => createAt(name, secretPath, value, options?.sync ?? true)),
+    );
 
-  const createAt = (name: string, secretPath: string, value: Uint8Array) =>
+  const createAt = (name: string, secretPath: string, value: Uint8Array, sync: boolean) =>
     crypto.uuidV4().pipe(
       Effect.mapError(
         (cause) =>
@@ -267,7 +276,7 @@ export const make = Effect.gen(function* () {
             Effect.gen(function* () {
               const file = yield* fileSystem.open(tempPath, { flag: "wx", mode: 0o600 });
               yield* file.writeAll(value);
-              yield* file.sync;
+              if (sync) yield* file.sync;
             }),
           );
           yield* fileSystem.chmod(tempPath, 0o600);

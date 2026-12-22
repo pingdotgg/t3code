@@ -80,6 +80,7 @@ import {
   LEGACY_SCAN_CACHE_FILE_NAMES,
   LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   makeScanCacheWriter,
+  REMOVED_FILE,
   SCAN_CACHE_FILE_NAME,
   scanCacheBase,
   type CachedFile,
@@ -1251,6 +1252,7 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
+        for (const removed of changes?.removed ?? []) changes!.files.set(removed, REMOVED_FILE);
         const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
           baseId: snapshot.id,
           order: changes?.order,

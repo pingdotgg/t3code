@@ -230,24 +230,45 @@ describe("ProviderEventIngestor progress writes", () => {
           ...(yield* ingest({ type: "message.updated", driver, message: notice })),
         ];
         assert.deepEqual(yield* ingest({ type: "node.updated", driver, node: extraNode }), []);
-        const done = {
-          type: "node.updated",
-          driver,
-          node: { ...node, status: "completed" },
-        } as const;
-        const itemEvent = { type: "turn_item.updated", driver, turnItem: item } as const;
-        const pair = yield* ingest(itemEvent, done);
-        assert.deepEqual(
-          pair.map(({ event }) => event.type),
-          ["node.updated", "turn-item.updated"],
-        );
-        const repeated = yield* ingest(itemEvent, done);
-        assert.deepEqual(
-          repeated.map(({ event }) => event.type),
-          ["turn-item.updated"],
-        );
-        stored.push(...pair, ...repeated);
-        assert.equal(stored.length, 7);
+        // A command goes to the worker as one mutation, an edit through a transaction.
+        const edit: OrchestrationV2TurnItem = {
+          type: "file_change",
+          id: TurnItemId.make("item:ingest-edit"),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make("node:ingest-edit"),
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef,
+          parentItemId: null,
+          ordinal: 5,
+          status: "completed",
+          title: null,
+          fileName: "a.txt",
+          startedAt,
+          completedAt: item.completedAt,
+          updatedAt: startedAt,
+        };
+        for (const turnItem of [item, edit]) {
+          const done = {
+            type: "node.updated",
+            driver,
+            node: { ...node, id: turnItem.nodeId!, status: "completed" },
+          } as const;
+          const report = ingest({ type: "turn_item.updated", driver, turnItem }, done);
+          const pair = yield* report;
+          assert.deepEqual(
+            pair.map(({ event }) => event.type),
+            ["node.updated", "turn-item.updated"],
+          );
+          const repeated = yield* report;
+          assert.deepEqual(
+            repeated.map(({ event }) => event.type),
+            ["turn-item.updated"],
+          );
+          stored.push(...pair, ...repeated);
+        }
+        assert.equal(stored.length, 10);
         const encode = Schema.encodeEffect(OrchestrationV2DomainEventJson);
         for (const { event, sequence } of stored) {
           const [row] = yield* sql<{

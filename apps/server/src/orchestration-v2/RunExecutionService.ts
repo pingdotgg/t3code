@@ -183,6 +183,16 @@ interface ToolTransition {
   readonly item: ProviderAdapter.ProviderAdapterEvent;
 }
 
+/** Streamed text can be held back, and a viewed image's size is read first; a node waits for neither. */
+const commitsWithItsNode = (item: OrchestrationV2TurnItem) =>
+  item.type !== "assistant_message" &&
+  item.type !== "reasoning" &&
+  !(
+    item.type === "dynamic_tool" &&
+    item.viewedImagePath !== undefined &&
+    item.viewedImageDimensions === undefined
+  );
+
 /** Pairs only events that already arrived together, so a lone node never waits for its item. */
 const pairToolTransitions = (
   events: Arr.NonEmptyReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
@@ -196,7 +206,7 @@ const pairToolTransitions = (
       node.node.kind === "tool_call" &&
       item?.type === "turn_item.updated" &&
       item.turnItem.nodeId === node.node.id &&
-      processBoundToolCallTypes.has(item.turnItem.type)
+      commitsWithItsNode(item.turnItem)
     ) {
       paired.push({ type: "tool_transition", node, item });
       index++;
@@ -2383,7 +2393,7 @@ export const layer: Layer.Layer<
               Stream.mapEffect(
                 (event): Effect.Effect<ProviderAdapter.ProviderAdapterEvent | ToolTransition> =>
                   event.type === "tool_transition"
-                    ? Effect.map(withMessageMediaSizes(event.item), (item) => ({ ...event, item }))
+                    ? Effect.succeed(event)
                     : withMessageMediaSizes(event),
               ),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
