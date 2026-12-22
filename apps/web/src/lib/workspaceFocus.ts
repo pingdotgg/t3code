@@ -333,6 +333,18 @@ export function createWorkspaceFocusController(doc: Document) {
         deferredRecovery = attempt;
         return;
       }
+      // A region that is inert only while it works hands its control back when it finishes.
+      const busy = lost.closest('[inert][aria-busy="true"]');
+      if (busy && doc.activeElement === doc.body) {
+        const release = new MutationObserver(() => {
+          release.disconnect();
+          if (doc.activeElement !== doc.body) return;
+          lost.focus({ preventScroll: true });
+          attempt();
+        });
+        release.observe(busy, { attributes: true, attributeFilter: ["inert"] });
+        return;
+      }
       if (
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
