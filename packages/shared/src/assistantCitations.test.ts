@@ -141,6 +141,19 @@ describe("assistant citation references", () => {
     expect(expanded).not.toContain("t3-citation://");
   });
 
+  // regression: #62751 agy runs a known slash command found anywhere in the prompt
+  it.each(["text", "prefix", "suffix"] as const)(
+    "keeps a slash command in the quoted %s from reading as a command",
+    (field) => {
+      const expanded = expandAssistantCitationsForProvider(
+        serializeAssistantCitation({ ...citation, [field]: "The /goal command keeps going." }),
+      );
+
+      expect(expanded).toContain("command keeps going.");
+      expect(expanded).not.toMatch(/(?:^|\s)\/goal\b/u);
+    },
+  );
+
   it("replaces each marker once, including adjacent and repeated citations", () => {
     const second = { ...citation, text: "A second quote: $& $1 $$" };
     const marker = serializeAssistantCitation(citation);

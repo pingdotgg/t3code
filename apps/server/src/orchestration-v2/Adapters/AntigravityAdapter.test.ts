@@ -541,6 +541,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
+    readonly supportsNativeGoals?: Effect.Effect<boolean>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -566,6 +567,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
   const agy = yield* openAgyHarness({
     ...(options.profileDirectory ? { profileDirectory: options.profileDirectory } : {}),
     ...(options.agentVersion ? { agentVersion: options.agentVersion } : {}),
+    ...(options.supportsNativeGoals ? { supportsNativeGoals: options.supportsNativeGoals } : {}),
     ...(options.hasPendingReply
       ? { flavorOverrides: { hasPendingReply: () => options.hasPendingReply!() } }
       : {}),
@@ -3577,6 +3579,36 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         yield* Queue.take(agy.promptCallbacks);
         assert.isFalse(yield* agy.harness.session.hasPendingBackgroundWork!);
       }).pipe(Effect.provide(layerSession)),
+  );
+
+  // regression: #62751 agy's goal outlives a prompt that parks on a background command
+  it.effect("keeps a native goal active while its background command is still running", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-goal-background-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          supportsNativeGoals: Effect.succeed(true),
+        },
+      );
+      const turn = yield* agy.thread.startTurn("/goal Fetch the data");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+
+      const parked = agy.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread;
+      assert.lengthOf(parked?.pendingBackgroundTasks ?? [], 1);
+      assert.deepEqual(parked?.goal, { objective: "Fetch the data", status: "active" });
+    }).pipe(Effect.provide(layerSession)),
   );
 
   // regression: #55866 the wake turn must not keep advertising the command that woke it
