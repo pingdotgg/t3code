@@ -38,6 +38,8 @@ import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
 import * as HandoffGit from "../src/peer/handoff/HandoffGit.ts";
+import * as AssetSigner from "../src/assets/AssetSigner.ts";
+import * as DelegatedWork from "../src/peer/handoff/DelegatedWork.ts";
 import * as HandoffImport from "../src/peer/handoff/HandoffImport.ts";
 import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
 import * as PeerForwarding from "../src/peer/PeerForwarding.ts";
@@ -139,6 +141,7 @@ const layerProjectAndGit = Layer.mergeAll(
   SourceControlProviderRegistry.layer,
   ProviderInstallationGate.layer,
   Layer.fresh(HandoffImport.layer),
+  Layer.fresh(DelegatedWork.layer.pipe(Layer.provide(AssetSigner.layer))),
 ).pipe(Layer.provideMerge(layerVcsDerived));
 
 const layerWorkspaceServices = Layer.mergeAll(

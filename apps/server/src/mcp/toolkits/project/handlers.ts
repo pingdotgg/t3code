@@ -27,6 +27,7 @@ import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import { runOutcome } from "../../../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
+import * as DelegatedWork from "../../../peer/handoff/DelegatedWork.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import { resolveTarget } from "../../../pullRequest/pullRequestTarget.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -66,6 +67,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { callerLinkOrigin } from "../../linkOrigin.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as SpawnGroup from "../../spawnGroup.ts";
 import {
@@ -994,6 +996,78 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       }),
     // A moved thread carries the link that moved it, like a launch.
     "stamped",
+  ),
+  t3_delegated_work: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const invalid = (message: string) =>
+          new OrchestratorMcpFailure({ code: "invalid_request", message });
+        if (scope.client?.linked !== true)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only a linked environment carries its subagents' work this way.",
+          });
+        const uploadOwner = McpInvocationContext.pendingUploadOwner(scope);
+        const work = yield* DelegatedWork.DelegatedWork;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        if (input.action === "collect") {
+          const thread =
+            input.threadId === undefined
+              ? null
+              : yield* threads.getThreadShell(input.threadId).pipe(Effect.mapError(unavailable));
+          if (thread === null || thread.deletedAt !== null || thread.worktreePath === null)
+            return yield* invalid("That thread has no checkout of its own here.");
+          return {
+            work: yield* work.offer({
+              cwd: thread.worktreePath,
+              workId: input.workId,
+              uploadOwner,
+            }),
+          };
+        }
+        const projects = yield* access;
+        const project =
+          input.projectId === undefined
+            ? undefined
+            : yield* projects
+                .getById(input.projectId)
+                .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
+        if (project === undefined) return yield* invalid("The project was not found.");
+        if (input.action === "discard") {
+          if (input.worktreePath === undefined) return yield* invalid("Pass worktreePath.");
+          const worktreePath = yield* projectWorktreePath(
+            project.workspaceRoot,
+            input.worktreePath,
+          );
+          // Only the checkout this work was prepared in, never another of the project's.
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const branch = yield* git
+            .readCurrentBranch(worktreePath)
+            .pipe(Effect.orElseSucceed(() => null));
+          if (branch !== DelegatedWork.delegatedBranch(input.workId))
+            return yield* invalid("That checkout was not prepared for this work.");
+          yield* work.discard({
+            repoRoot: project.workspaceRoot,
+            worktreePath,
+            workId: input.workId,
+          });
+          return {};
+        }
+        if (input.bundle === undefined) return yield* invalid("Pass bundle.");
+        const linkOrigin = callerLinkOrigin(yield* loadCaller());
+        const handoffs = yield* HandoffImport.HandoffImport;
+        const prepared = yield* handoffs.applyBundle({
+          projectId: project.id,
+          repoRoot: project.workspaceRoot,
+          handoffId: input.workId,
+          fenced: linkOrigin === undefined || linkOriginIsFenced(linkOrigin),
+          uploadOwner,
+          bundle: { ...input.bundle, branch: DelegatedWork.delegatedBranch(input.workId) },
+        });
+        return { worktreePath: prepared.worktreePath };
+      }),
   ),
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

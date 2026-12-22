@@ -42,6 +42,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
+import * as NativeAppIconResolver from "../../assets/NativeAppIconResolver.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
@@ -62,16 +63,22 @@ import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.t
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
+import * as SourceControlDrivers from "../../sourceControl/builtInDrivers.ts";
+import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import {
   layerThreadWorktreeRestore,
   ThreadWorktreeRestore,
 } from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import * as WorkspacePreviewRevisions from "../../assets/WorkspacePreviewRevisions.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as PeerMcpClient from "../PeerMcpClient.ts";
+import * as RemoteDelegation from "../RemoteDelegation.ts";
+import * as DelegatedWork from "./DelegatedWork.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
@@ -234,11 +241,12 @@ const serveBox = (
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   projects: ReadonlyArray<Project> = [projectAt("project:box", boxRepo)],
   descriptor = box,
+  holdTurn?: Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
-        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
+        Layer.provideMerge(layerOrchestration("box", boxRepo, captured, holdTurn)),
       ),
       VcsProcess.layer,
     ).pipe(
@@ -285,14 +293,57 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerAttachmentToolkit,
     ).pipe(
-      Layer.provide(HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer))),
+      Layer.provide(
+        Layer.merge(
+          HandoffImport.layer,
+          DelegatedWork.layer.pipe(
+            Layer.provide(PeerForwarding.layer),
+            Layer.provide(layerBoxPeerLinks),
+            Layer.provide(layerBoxEnv),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ).pipe(Layer.provide(HandoffGit.layer)),
+      ),
       Layer.provide(layerBoxSupport),
       Layer.provide(layerCore),
       Layer.provide(layerUploads),
       Layer.provide(NodeCrypto.layer),
     );
-    const served = yield* servePeer(descriptor, tools, ServerHttp.layerAttachmentUploadRoute).pipe(
-      Effect.provide(Layer.merge(layerCore, layerUploads)),
+    // The download route names these for assets other than attachments.
+    const downloadSupport = yield* layerBoxSupport.pipe(
+      Layer.provide(layerCore),
+      Layer.provide(
+        ServerSecretStore.layer.pipe(
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), stateDir)),
+        ),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.build,
+    );
+    const served = yield* servePeer(
+      descriptor,
+      tools,
+      Layer.merge(ServerHttp.layerAttachmentUploadRoute, ServerHttp.layerAssetRoute),
+    ).pipe(
+      Effect.provide(
+        // Request handlers take their services from here, so it holds no second copy of the tools'.
+        Layer.mergeAll(
+          layerCore,
+          layerUploads,
+          Layer.merge(NativeAppIconResolver.layer, WorkspacePreviewRevisions.layer).pipe(
+            Layer.provide(layerCore),
+            Layer.provide(ServerConfig.layerTest(process.cwd(), stateDir)),
+            Layer.provide(NodeServices.layer),
+          ),
+          Layer.succeedContext(
+            Context.pick(
+              RepositoryIdentityResolver.RepositoryIdentityResolver,
+              SourceControlDrivers.SourceControlDrivers,
+              WorkspacePaths.WorkspacePaths,
+            )(downloadSupport),
+          ),
+        ),
+      ),
     );
     return {
       ...served,
@@ -420,7 +471,13 @@ const makeLaptop = (
               }),
             ),
           );
-    const layerHere = ThreadHandoff.layer.pipe(
+    const layerHere = Layer.merge(
+      ThreadHandoff.layer,
+      RemoteDelegation.layer.pipe(
+        Layer.provide(DelegatedWork.layer),
+        Layer.provide(AssetSigner.layer),
+      ),
+    ).pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(layerTaskFolders),
@@ -477,6 +534,7 @@ const makeLaptop = (
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
+      delegation: Context.get(here, RemoteDelegation.RemoteDelegation),
       config: Context.get(core, ServerConfig.ServerConfig),
     };
   });
@@ -2802,4 +2860,86 @@ it.live(
         expect(isThreadMoveMessage(there.messages.at(-1)!)).toBe(true);
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.effect("a subagent on the box starts from its parent's commit, and its work comes back", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const worked = yield* Deferred.make<void>();
+      const b = yield* serveBox(
+        boxRepo,
+        path.join(root, "box-state"),
+        boxTurns,
+        undefined,
+        { ...box, capabilities: { ...box.capabilities, delegatedWork: true } },
+        Deferred.await(worked),
+      );
+      const a = yield* makeLaptop(laptopRepo, laptopTurns, Effect.never);
+      yield* linkTo(a.links, b, "full-access");
+      // The parent is on a commit no remote has, with an edit it has not committed.
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "parent.ts"), "export {};\n");
+      yield* git(laptopRepo, ["add", "."]);
+      yield* git(laptopRepo, ["commit", "--quiet", "-m", "parent: unpushed"]);
+      const parentTip = (yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim();
+      yield* fileSystem.writeFileString(path.join(laptopRepo, "draft.ts"), "export {};\n");
+      yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
+      yield* until(a.orchestrator, threadId, (projection) =>
+        projection.providerTurns.some((turn) => turn.status === "running"),
+      );
+
+      const { taskId } = yield* a.delegation.delegate(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session:laptop",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        {
+          task: "Fix it.",
+          isolation: "worktree",
+          target: { environmentId: box.environmentId },
+        },
+      );
+      const taskOf = (projection: OrchestrationV2ThreadProjection) =>
+        projection.subagents.find((task) => task.id === taskId);
+      const child = taskOf(yield* a.orchestrator.getThreadProjection(threadId))!.remoteChild!;
+      const checkout = (yield* b.orchestrator.getThreadProjection(child.threadId)).thread
+        .worktreePath!;
+      expect((yield* git(checkout, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+      expect(yield* git(checkout, ["status", "--porcelain"])).toBe("");
+
+      yield* fileSystem.writeFileString(path.join(checkout, "fix.ts"), "export {};\n");
+      yield* git(checkout, ["add", "."]);
+      yield* git(checkout, ["commit", "--quiet", "-m", "child: fix"]);
+      const done = yield* until(
+        a.orchestrator,
+        threadId,
+        (projection) => taskOf(projection)?.result != null,
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.succeed(worked, undefined);
+      const task = taskOf(yield* Fiber.join(done))!;
+
+      expect(task.status).toBe("completed");
+      expect(task.result).toBe(
+        `box replied.\n\nIts work is on the local branch ${child.returnBranch}, not merged.`,
+      );
+      expect(yield* git(laptopRepo, ["log", "--format=%s", `HEAD..${child.returnBranch}`])).toBe(
+        "child: fix\n",
+      );
+      // The parent's own checkout is untouched.
+      expect((yield* git(laptopRepo, ["rev-parse", "HEAD"])).trim()).toBe(parentTip);
+      expect(yield* git(laptopRepo, ["status", "--porcelain"])).toBe("?? draft.ts\n");
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );

@@ -11,6 +11,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadHandoffBundle,
   RuntimeMode,
   ProviderInteractionMode,
   Project,
@@ -32,6 +33,7 @@ import * as ServerConfig from "../../../config.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as DelegatedWork from "../../../peer/handoff/DelegatedWork.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -265,9 +267,46 @@ const ThreadImportTool = Tool.make("t3_thread_import", {
   // A linked environment's handoff calls this; nothing else is offered it.
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
 
+const DelegatedWorkTool = Tool.make("t3_delegated_work", {
+  ...shared,
+  description:
+    "Carries the git work of a linked environment's subagent. prepare: a new worktree from an uploaded bundle. discard: removes one no thread took. collect: a thread's commits as a bundle to download.",
+  parameters: Schema.Struct({
+    action: Schema.Literals(["prepare", "discard", "collect"]),
+    projectId: Schema.optional(ProjectId),
+    /** Names the work, so its checkout and refs are its own. */
+    workId: Schema.String.check(Schema.isPattern(/^[a-z0-9]{8,64}$/)),
+    bundle: Schema.optional(OrchestrationV2ThreadHandoffBundle),
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: Schema.Struct({
+    worktreePath: Schema.optional(TrimmedNonEmptyString),
+    work: Schema.optional(
+      Schema.Struct({
+        attachmentId: Schema.String,
+        relativeUrl: Schema.String,
+        tip: Schema.String,
+        snapshot: Schema.String,
+      }),
+    ),
+  }),
+  dependencies: [
+    ...shared.dependencies,
+    HandoffImport.HandoffImport,
+    DelegatedWork.DelegatedWork,
+    GitVcsDriver.GitVcsDriver,
+    FileSystem.FileSystem,
+  ],
+})
+  .annotate(Tool.Destructive, true)
+  // RemoteDelegation calls this over a link; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const ProjectToolkit = Toolkit.make(
   ThreadLaunchTool,
   ThreadImportTool,
+  DelegatedWorkTool,
   ProjectListTool,
   ProjectReadTool,
   ProjectCreateTool,

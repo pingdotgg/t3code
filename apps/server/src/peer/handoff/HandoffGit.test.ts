@@ -1420,6 +1420,8 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(child, ["commit", "--quiet", "-m", "fix"]);
         yield* fileSystem.writeFileString(path.join(child, "left.ts"), "export const left = 1;\n");
         const packed = yield* handoff.pack({ cwd: child, handoffId: "back", outDir });
+        const nothing = { ...sent, repoRoot: laptop, handoffId: "out", branch: "t3code/none" };
+        assert.isNull((yield* handoff.importBranch(nothing)).branch);
         const back = {
           ...packed,
           repoRoot: laptop,
@@ -1427,7 +1429,11 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           branch: "t3code/delegated/child",
         };
         const imported = yield* handoff.importBranch(back);
-        assert.deepStrictEqual(imported, { commit: packed.snapshot, uncommitted: true });
+        assert.deepStrictEqual(imported, {
+          branch: back.branch,
+          commit: packed.snapshot,
+          uncommitted: true,
+        });
         assert.strictEqual(
           yield* sh(laptop, ["log", "--format=%s", `${parentTip}..${back.branch}^`]),
           "fix",
