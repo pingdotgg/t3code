@@ -184,29 +184,31 @@ it("cmd+click on a single-issue sidebar badge opens in browser while plain click
   const groupedBadge = page.getByRole("button", { name: "2 linked issues" });
   await expect.element(groupedBadge).toBeVisible();
 
+  // Register on the React root after mount so this runs after React's delegated click handler even
+  // when the handler calls stopPropagation(), and keeps Chromium from opening a real tab.
+  const badgeClicksPrevented: boolean[] = [];
+  app.container.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    if (event.target.closest("a")?.getAttribute("href") !== issue.url) return;
+    badgeClicksPrevented.push(event.defaultPrevented);
+    event.preventDefault();
+  });
+
   // Modified clicks on the single-issue badge fall through to the anchor so the browser opens it
   // instead of navigating or opening the in-app panel.
-  for (const modifier of [{ metaKey: true }, { ctrlKey: true }] as const) {
-    let sawUnpreventedClick = false;
-    // Register on the React root after mount so this runs after React's delegated click handler
-    // even when the handler calls stopPropagation(), preventing Chromium from opening a real tab.
-    const preventExternalNavigation = (event: MouseEvent) => {
-      if (event.target !== badge.element()) return;
-      sawUnpreventedClick = !event.defaultPrevented;
-      event.preventDefault();
-    };
-    app.container.addEventListener("click", preventExternalNavigation);
-    try {
-      const modifiedClick = new MouseEvent("click", {
-        bubbles: true,
-        cancelable: true,
-        ...modifier,
-      });
-      await act(() => badge.element().dispatchEvent(modifiedClick));
-    } finally {
-      app.container.removeEventListener("click", preventExternalNavigation);
-    }
-    expect(sawUnpreventedClick).toBe(true);
+  for (const modifier of [
+    { metaKey: true },
+    { ctrlKey: true },
+    { shiftKey: true },
+    { altKey: true },
+  ] as const) {
+    const modifiedClick = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ...modifier,
+    });
+    await act(() => badge.element().dispatchEvent(modifiedClick));
+    expect(badgeClicksPrevented.splice(0), JSON.stringify(modifier)).toEqual([false]);
     expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${first.id}`);
     expect(
       useRightPanelStore.getState().byThreadKey[
@@ -215,7 +217,9 @@ it("cmd+click on a single-issue sidebar badge opens in browser while plain click
     ).toBeUndefined();
   }
 
+  // A plain click stays in the app, so it must cancel the anchor's own navigation.
   await userEvent.click(badge);
+  expect(badgeClicksPrevented).toEqual([true]);
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${linked.id}`);
   await expect.element(page.getByRole("region", { name: "Linked issues" })).toBeVisible();
 });
