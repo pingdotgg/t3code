@@ -391,12 +391,22 @@ export function makeManagedProviders(
     "reviewGuideModelSelection",
   ] as const;
   // An omitted key follows the global selection, which is filtered the same way. Clients never
-  // see the selections hidden here, so an entry they rewrite (`next`) gets them back.
+  // see the selections hidden here, so an entry they rewrite (`next`) gets them back, unless the
+  // write removes the instance they name.
   const limitProjectOverrides = (stored: ServerSettings, next?: ServerSettings) => {
     const source = (next ?? stored).projectSettingsOverrides;
+    const isRemoved = (instanceId: ProviderInstanceId) =>
+      next !== undefined &&
+      stored.providerInstances[instanceId] !== undefined &&
+      next.providerInstances[instanceId] === undefined;
     const limited = Object.entries(source).flatMap(([projectId, entry]) => {
       const kept = stored.projectSettingsOverrides[projectId as keyof typeof source] ?? {};
-      const hidden = PROJECT_SELECTION_KEYS.filter((key) => !allowedSelection(stored, kept[key]));
+      const hidden = PROJECT_SELECTION_KEYS.filter((key) => {
+        const selection = kept[key];
+        return (
+          selection && !allowedSelection(stored, selection) && !isRemoved(selection.instanceId)
+        );
+      });
       if (hidden.length === 0) return [];
       const value = next ? { ...Struct.pick(kept, hidden), ...entry } : Struct.omit(entry, hidden);
       return [[projectId, value] as const];

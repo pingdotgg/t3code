@@ -2258,6 +2258,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         });
         yield* service.updateProviderInstance({ operation: "remove", instanceId: cursorId });
         assert.isUndefined((yield* service.getSettings).providerInstances[cursorId]);
+        const removed = JSON.parse(yield* fs.readFileString(config.settingsPath));
+        assert.notInclude(JSON.stringify(removed.projectSettingsOverrides), cursorId);
       }).pipe(Effect.provide(layerServerSettings(policy))),
     );
 
