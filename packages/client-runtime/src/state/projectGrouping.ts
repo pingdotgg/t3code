@@ -365,7 +365,7 @@ export function deriveProjectGroupLabel(input: {
   }
 
   // A whole-repository group is named for the repository, not one member's folder:
-  // clones can disagree on its casing. A subfolder group keeps its own title.
+  // clones can disagree on its casing.
   const representativeIdentity = input.representative.repositoryIdentity;
   if (
     representativeIdentity &&
