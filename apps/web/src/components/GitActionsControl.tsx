@@ -381,9 +381,12 @@ function GitActionProgressButtonContent({
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p
+                dir="ltr"
+                className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground"
+              />
             }
-            label={progress.output}
+            label={<bdi dir="ltr">{progress.output}</bdi>}
             side="bottom"
             className="max-w-96 break-words"
           >
@@ -843,6 +846,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       <T context="git remote name">Remote</T>
                     </span>
                     <Input
+                      dir="ltr"
                       id="publish-remote-name"
                       value={publishRemoteName}
                       onChange={(event) => setPublishRemoteName(event.target.value)}

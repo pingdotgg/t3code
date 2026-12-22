@@ -386,6 +386,7 @@ function ProviderEnvironmentFieldRow(props: {
         <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
           {props.field.sensitive === false ? (
             <DraftInput
+              dir="ltr"
               id={inputId}
               size="sm"
               className="min-w-0 flex-1"

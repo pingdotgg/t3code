@@ -314,6 +314,7 @@ function WebhookFiltersField({
           <div className="flex items-center gap-2">
             <div className="grid min-w-0 flex-1 grid-cols-1">
               <Input
+                dir="ltr"
                 aria-label={gt`Filter ${{ number: index + 1 }} path`}
                 placeholder="body.action"
                 value={filter.path}
@@ -2580,6 +2581,7 @@ function ScheduledTaskEditorForm({
             <div className="space-y-2">
               <Field label={gt`Gate script`} hint={gt`optional`} htmlFor="scheduled-task-gate">
                 <Input
+                  dir="ltr"
                   id="scheduled-task-gate"
                   // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command
                   placeholder='test -n "$(git status --porcelain)"'

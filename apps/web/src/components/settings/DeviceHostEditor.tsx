@@ -149,6 +149,7 @@ function DeviceHostEditorForm({
             <T>SSH target</T>
           </span>
           <Input
+            dir="ltr"
             required
             value={draft.target}
             disabled={busy}
@@ -172,6 +173,7 @@ function DeviceHostEditorForm({
                 <T>Identity file</T>
               </span>
               <Input
+                dir="ltr"
                 value={draft.identityFile ?? ""}
                 disabled={busy}
                 onChange={(event) => {
