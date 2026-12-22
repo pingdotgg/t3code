@@ -258,10 +258,21 @@ describe("Spec: Run Execution", () => {
       responseStreamingMode: "paragraph",
     });
 
-    it.effect("flushes held text during a pause, and final text wins over a delayed append", () => {
-      const t1 = Thread.ref("paragraph-pause");
-      const reply = (text: string, streaming: boolean) =>
-        Story.emit(Provider.assistantSnapshot(t1, { id: "paragraph-reply", text, streaming }));
+    it.effect.each([
+      { sends: "message and item", mirrored: false },
+      { sends: "item alone", mirrored: true },
+    ])("flushes held text during a pause, and final text wins: $sends", ({ mirrored }) => {
+      const t1 = Thread.ref(`paragraph-pause-${mirrored}`);
+      const reply = (text: string, streaming: boolean, only?: "message" | "item") =>
+        Story.emit(
+          Provider.assistantSnapshot(t1, {
+            id: "paragraph-reply",
+            text,
+            streaming,
+            mirrored,
+            ...(only && { only }),
+          }),
+        );
       return paragraphs(
         Story.runningTurn(t1, "build and test"),
         reply("First.\n\nWaiting on the build", true),
@@ -273,10 +284,11 @@ describe("Spec: Run Execution", () => {
           assert.equal(messageText(p, "paragraph-reply"), "First.\n\nWaiting on the build"),
         ),
 
-        // An append is held, then the final snapshot lands before the append comes due.
+        // An append is held and comes due between the final message and its item.
         reply("First.\n\nWaiting on the build.\n\nRunning tests", true),
-        reply("First.\n\nWaiting on the build.\n\nRunning tests passed.", false),
+        reply("First.\n\nWaiting on the build.\n\nRunning tests passed.", false, "message"),
         Story.advance("2 seconds"),
+        reply("First.\n\nWaiting on the build.\n\nRunning tests passed.", false, "item"),
         Story.projection(t1, (p) =>
           assert.equal(
             messageText(p, "paragraph-reply"),

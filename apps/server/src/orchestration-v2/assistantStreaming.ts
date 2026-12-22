@@ -249,7 +249,13 @@ export function makeAssistantStreamingFilter(
       return { delivered: null };
     const message = streamedMessage(event);
     if (!message) return { delivered: event };
-    const key = `${event.type}:${message.id}`;
+    // A mirrored item writes its message too, so the final message must retire it.
+    const key =
+      event.type === "turn_item.updated" &&
+      event.mirrorAssistantMessage === true &&
+      event.turnItem.type === "assistant_message"
+        ? `message.updated:${event.turnItem.messageId}`
+        : `${event.type}:${message.id}`;
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);

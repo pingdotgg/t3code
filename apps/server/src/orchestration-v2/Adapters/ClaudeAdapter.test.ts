@@ -5848,16 +5848,34 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           index: 0,
           content_block: { type: "text", text: "" },
         }),
-        F.streamDelta({
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: "First paragraph.\n\n" },
-        }),
-        F.streamDelta({
-          type: "content_block_delta",
-          index: 0,
-          delta: { type: "text_delta", text: "Second paragraph." },
-        }),
+      ]);
+      let streamedText = "";
+      for (const text of ["First paragraph.\n\n", "Second paragraph."]) {
+        streamedText += text;
+        yield* h.claude.emitAndWait(
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text },
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+        yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === streamedText,
+        );
+      }
+      // perf: ingestion discards most flushes, so each one queues a single event.
+      const queued = h.harness
+        .events()
+        .filter(
+          (e) =>
+            (e.type === "node.updated" && e.node.kind === "assistant_message") ||
+            (e.type === "message.updated" && e.message.role === "assistant") ||
+            (e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"),
+        );
+      assert.equal(queued.length, 2, "assistant events queued for two text flushes");
+      yield* h.claude.emitAll([
         F.streamDelta({ type: "content_block_stop", index: 0 }),
         F.assistantText("First paragraph.\n\nSecond paragraph.", { messageId: "text-message" }),
         F.result({ result: "" }),

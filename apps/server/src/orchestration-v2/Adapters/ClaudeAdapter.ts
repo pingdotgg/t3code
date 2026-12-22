@@ -11175,6 +11175,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
             ...(input.finalAnswer === undefined ? {} : { finalAnswer: input.finalAnswer }),
           });
+          if (input.status === "running") {
+            // Most flushes are held back before storage, so only delivered ones get a message.
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: artifacts.turnItem,
+              mirrorAssistantMessage: true,
+            });
+            return;
+          }
           yield* Effect.all(
             [
               emitProviderEvent({
