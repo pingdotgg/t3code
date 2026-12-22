@@ -21,17 +21,14 @@ const TEMP_WORKTREE_BRANCH_PATTERN = new RegExp(
 );
 
 export function sanitizeBranchFragment(raw: string): string {
-  const normalized = foldLatinDiacritics(raw)
-    .trim()
-    .toLowerCase()
-    .replace(/['"`]/g, "")
-    .replace(/^[./\s_-]+|[./\s_-]+$/g, "");
+  const normalized = foldLatinDiacritics(raw).trim().toLowerCase().replace(/['"`]/g, "");
 
   const branchFragment = normalized
     .replace(/[^a-z0-9/_-]+/g, "-")
     .replace(/\/+/g, "/")
     .replace(/-+/g, "-")
-    .replace(/^[./_-]+|[./_-]+$/g, "")
+    // Anchoring on the preceding character keeps long inner separator runs linear.
+    .replace(/^[/_-]+|([^/_-])[/_-]+$/g, "$1")
     .slice(0, 64)
     .replace(/[./_-]+$/g, "");
 
@@ -53,6 +50,20 @@ export function formatGeneratedBranchName(raw: string, naming?: BranchNamingOpti
     .filter(Boolean)
     .join("/");
   return prefix ? `${prefix}/${branch}` : branch;
+}
+
+const BRANCH_FROM_TITLE_MAX_LENGTH = 40;
+
+/** Names a branch after a title, cut after a whole word. Null when the title has letters that the name would lose. */
+export function branchNameFromTitle(title: string): string | null {
+  const letters = foldLatinDiacritics(title).toLowerCase().match(/\p{L}/gu);
+  if (!letters?.every((letter) => /[a-z]/.test(letter))) return null;
+  const name = sanitizeBranchFragment(title).replaceAll("/", "-");
+  if (name.length <= BRANCH_FROM_TITLE_MAX_LENGTH) return name;
+  return name
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH + 1)
+    .replace(/-[^-]*$/, "")
+    .slice(0, BRANCH_FROM_TITLE_MAX_LENGTH);
 }
 
 export function sanitizeFeatureBranchName(raw: string): string {

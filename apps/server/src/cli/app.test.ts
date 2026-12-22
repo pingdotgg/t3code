@@ -52,13 +52,11 @@ const pathExists = (path: string) =>
 
 async function startFakeDesktop(input: {
   readonly baseDir: string;
-  readonly stateSubdirectory?: "userdata" | "dev";
   readonly platform: NodeJS.Platform;
   readonly userId: number | undefined;
-  readonly reply?: (request: DesktopAppActivationRequest) => unknown;
 }) {
   const target = resolveDesktopAppControlAddress({
-    stateDir: NodePath.join(input.baseDir, input.stateSubdirectory ?? "userdata"),
+    stateDir: NodePath.join(input.baseDir, "userdata"),
     platform: input.platform,
     tempDir: NodeOS.tmpdir(),
     userId: input.userId,
@@ -81,15 +79,13 @@ async function startFakeDesktop(input: {
       if (newline === -1) return;
       const request = JSON.parse(buffer.slice(0, newline)) as DesktopAppActivationRequest;
       received.push(request);
-      const response = input.reply
-        ? input.reply(request)
-        : {
-            version: 1,
-            requestId: request.requestId,
-            ok: true,
-            projectId: "project-1",
-            threadId: `thread-${received.length}`,
-          };
+      const response = {
+        version: 1,
+        requestId: request.requestId,
+        ok: true,
+        projectId: "project-1",
+        threadId: `thread-${received.length}`,
+      };
       socket.end(`${JSON.stringify(response)}\n`);
     });
   });
