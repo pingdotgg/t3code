@@ -29,7 +29,7 @@ export function recordCodexSteers(
   const steer = context.pendingSteers?.get(clientId);
   if (steer !== undefined) {
     context.pendingSteers?.delete(clientId);
-    // A task receipt belongs to the current prompt. It doesn't replace it for Tab suggestions.
+    // Codex reads a finished task's notice mid-turn, but the user's prompt still drives Tab suggestions.
     if (steer.message.delegatedCompletion === undefined) context.lastRecordedSteer = steer.message;
     return [{ ...steer.update, status: "completed", atPromptStart: true }];
   }

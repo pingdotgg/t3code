@@ -2162,7 +2162,6 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       assert.include(receipt, '"cached_input_tokens":11264');
       assert.notInclude(receipt, "add tests for subtract");
 
-      yield* thread.turn("Task finished.", { createdBy: "agent", creationSource: "server" });
       yield* thread.turn("Check CI.", { scheduledTaskId: ScheduledTaskId.make("check-ci") });
       yield* thread.turn("/compact");
       yield* Ref.set(enabled, false);
