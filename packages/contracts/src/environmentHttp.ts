@@ -867,7 +867,7 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   )
   .add(
     /**
-     * The end of each thread that finished while a client was away, newest first, so a waking
+     * The end of each thread that finished or asked while a client was away, newest first, so a waking
      * client can draw them before it loads full pages. They draw only: they lack the records
      * that events need. Ask only servers whose descriptor has `threadFirstLooks`.
      */
