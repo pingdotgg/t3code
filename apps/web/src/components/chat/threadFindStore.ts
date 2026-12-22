@@ -1,6 +1,7 @@
 import type {
   OrchestrationThreadSearchMatch,
   OrchestrationV2SearchThreadResult,
+  RunId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -32,6 +33,7 @@ export interface ThreadFindLocalSelection {
 interface ThreadLanding {
   readonly threadKey: string;
   readonly entryId: string;
+  readonly runId: RunId | null;
   /** The message before the command, for a timeline that does not show the command. */
   readonly fallbackEntryId: string | undefined;
 }
@@ -187,7 +189,7 @@ export function openThreadSearchMatch(
   threadKey: string,
   match: Pick<
     OrchestrationThreadSearchMatch,
-    "source" | "snippet" | "messageId" | "quality" | "turnItemId"
+    "source" | "snippet" | "messageId" | "quality" | "turnItemId" | "runId"
   >,
   query: string,
 ): void {
@@ -203,7 +205,12 @@ export function openThreadSearchMatch(
   store.setState({
     ...CLOSED_THREAD_FIND,
     navigationId: previous.navigationId + 1,
-    landing: { threadKey, entryId, fallbackEntryId: match.messageId },
+    landing: {
+      threadKey,
+      entryId,
+      runId: match.runId ?? null,
+      fallbackEntryId: match.messageId,
+    },
   });
 }
 
@@ -219,7 +226,12 @@ export function finishThreadLanding(threadKey: string, shown: boolean): boolean 
   else
     store.setState({
       navigationId: navigationId + 1,
-      landing: { threadKey, entryId: landing.fallbackEntryId, fallbackEntryId: undefined },
+      landing: {
+        threadKey,
+        entryId: landing.fallbackEntryId,
+        runId: null,
+        fallbackEntryId: undefined,
+      },
     });
   return shown;
 }

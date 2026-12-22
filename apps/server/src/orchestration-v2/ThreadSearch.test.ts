@@ -249,10 +249,10 @@ const command = (
   id: string,
   ordinal: number,
   input: string,
-  options: { readonly status?: "running"; readonly runId?: RunId } = {},
+  options: { readonly status?: "running" | "failed"; readonly runId?: RunId } = {},
 ): OrchestrationV2DomainEvent => {
   const status = options.status ?? "completed";
-  return turnItemUpdatedEvent(`item:${id}:${status}`, {
+  return turnItemUpdatedEvent(`item:${id}:${status}:${input}`, {
     ...turnItemBase(threadId, id, ordinal, options.runId ?? null),
     status,
     type: "command_execution",
@@ -1733,6 +1733,13 @@ it.layer(layerTest)("ThreadSearch words apart", (it) => {
       // The title or a subagent can hold a word too. A title with every word lists its thread
       // without a message.
       assert.deepEqual(yield* found("harbour curlew"), [[id("titled"), "titled-1"]]);
+      // Nor does such a title use up the limit.
+      const one = yield* search.search({
+        query: "harbour curlew",
+        projectIds: [project],
+        limit: 1,
+      });
+      assert.deepEqual([one.matches[0]?.threadId, one.hasMore], [id("titled"), undefined]);
       assert.deepEqual(yield* found("harbour curlew", false, true), [
         [id("titled"), "titled-1"],
         [id("lead"), "lead-child-1"],
@@ -1816,6 +1823,20 @@ it.layer(layerTest)("ThreadSearch commands", (it) => {
       assert.deepEqual(yield* found("90210"), []);
       yield* projections.apply(command(id("ran"), "ran-running", 4, "sleep 90210"));
       assert.deepEqual(yield* found("90210"), [[id("ran"), undefined, "ran-running"]]);
+      // A finished command can be written again: with another outcome, reworded, or running again.
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90210", { status: "failed" }),
+      );
+      assert.deepEqual(yield* found("90210"), [[id("ran"), undefined, "ran-running"]]);
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90211", { status: "failed" }),
+      );
+      assert.deepEqual(yield* found("90210"), []);
+      assert.deepEqual(yield* found("90211"), [[id("ran"), undefined, "ran-running"]]);
+      yield* projections.apply(
+        command(id("ran"), "ran-running", 4, "sleep 90211", { status: "running" }),
+      );
+      assert.deepEqual(yield* found("90211"), []);
       assert.deepEqual(yield* found("preparing workspace"), []);
       // Clients that do not ask get no source they cannot read.
       assert.deepEqual(

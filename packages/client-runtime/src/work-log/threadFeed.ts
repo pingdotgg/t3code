@@ -2341,7 +2341,7 @@ export interface ThreadFeedDisplay {
     | ReadonlyArray<{ readonly id: ThreadId; readonly environmentId: EnvironmentId }>
     | undefined;
   readonly toolCallVisibility: ToolCallVisibility;
-  readonly revealedMessageId: MessageId | null;
+  readonly revealedMessageId: MessageId | TurnItemId | null;
   /** Bare commands run in cmd or PowerShell, where `\` separates paths. */
   readonly windowsHost?: boolean;
 }

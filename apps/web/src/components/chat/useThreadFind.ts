@@ -122,7 +122,7 @@ export function useThreadFind({
         findOpen: true,
         findExpanded: true,
         findQuery: "",
-        activeFindMatch: { entryId: landing.entryId, runId: null, occurrence: 0 },
+        activeFindMatch: { entryId: landing.entryId, runId: landing.runId, occurrence: 0 },
         findNavigationId: stored.navigationId,
       }
     : {

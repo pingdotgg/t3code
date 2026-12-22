@@ -4,6 +4,7 @@ import {
   IsoDateTime,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -43,15 +44,17 @@ export const OrchestrationThreadSearchMatch = Schema.Struct({
    * messages, 0.1 for a command. Older servers omit it.
    */
   quality: Schema.optionalKey(Schema.Finite),
-  /** How many of the thread's newest messages match. Older servers omit it. */
+  /** How many of the thread's newest messages match; 1 for a command. Older servers omit it. */
   hits: Schema.optionalKey(Schema.Int),
   /** The message the snippet is from, or the last one before a command. Older servers omit it. */
   messageId: Schema.optionalKey(MessageId),
   /** The matching command's own item. */
   turnItemId: Schema.optionalKey(TurnItemId),
+  /** The turn that ran the command, whose commands a client may still have to load. */
+  runId: Schema.optionalKey(RunId),
   /**
    * The subagent under `threadId` that holds the message or command, when none of the thread's own
-   * match. Sent only to a search with `includeSubagents`.
+   * match. Sent only to a search with `includeSubagents` or `includeCommands`.
    */
   subagentThreadId: Schema.optionalKey(ThreadId),
   /**

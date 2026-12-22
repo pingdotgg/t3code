@@ -1,6 +1,7 @@
 export const WITHHELD = "[withheld]";
+// A slash can be JSON-escaped, or percent-encoded in a URL that is itself a query parameter.
 export const WEBHOOK_URL_TOKEN =
-  /(\/(?:v1\\*\/hooks\\*\/[0-9a-f]{16}|api\\*\/hooks)\\*\/[^/\s"'\\]+\\*\/)((?:[A-Za-z0-9_-]|%[\da-fA-F]{2})+)/g;
+  /((?:\/|%2f)(?:v1(?:\\*\/|%2f)hooks(?:\\*\/|%2f)[0-9a-f]{16}|api(?:\\*\/|%2f)hooks)(?:\\*\/|%2f)(?:(?!%2f)[^/\s"'\\])+(?:\\*\/|%2f))((?:[a-z0-9_-]|%[\da-f]{2})+)/gi;
 
 /**
  * Shows a webhook URL with its last segment withheld, as Settings is where the full URL lives.

@@ -773,16 +773,14 @@ export default function ChatView(props: ChatViewProps) {
       { signal },
     );
   };
-  const hasDeferredTurnWork = serverVisibleTurnItems.some(
-    (row) => row.item.deferredWork?.deferredTurn === true,
-  );
+  const hasDeferredWork = serverVisibleTurnItems.some((row) => row.item.deferredWork !== undefined);
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
       (!shouldShowLoadEarlierControl(serverThreadHistory) &&
         historyGaps.length === 0 &&
-        !hasDeferredTurnWork)
+        !hasDeferredWork)
     ) {
       return undefined;
     }

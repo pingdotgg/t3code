@@ -1124,7 +1124,8 @@ function ThreadDetailBody(
     pendingThreadMessageJump(selectedThreadKey),
   );
   const jumpMessageId = messageJump?.messageId ?? null;
-  const jumpCommandId = messageJump?.commandId ?? null;
+  const jumpCommandId = messageJump?.command?.id ?? null;
+  const jumpRunId = messageJump?.command?.runId ?? null;
   const jumpTargetLoaded =
     jumpMessageId !== null &&
     (jumpCommandId !== null
@@ -1142,14 +1143,19 @@ function ThreadDetailBody(
   // History down to the message in one request; another page if it is not
   // there yet.
   const loadEarlierForJump = useEffectEvent(() => {
-    if (jumpMessageId !== null) historyForJump?.onLoadThrough(jumpCommandId ?? jumpMessageId);
+    if (jumpMessageId !== null)
+      historyForJump?.onLoadThrough(jumpCommandId ?? jumpMessageId, jumpRunId);
   });
-  // A target the feed lacks is above its top, in a gap an earlier jump left, or inside a deferred turn.
+  // A target the feed lacks is above its top, in a gap an earlier jump left, or in deferred work.
   const jumpHistoryUnloaded =
     historyForJump !== undefined &&
     (historyForJump.hasMoreHistory ||
       historyForJump.gaps.length > 0 ||
-      historyForJump.hasDeferredTurnWork);
+      (jumpRunId === null
+        ? historyForJump.hasDeferredTurnWork
+        : quietVisibleTurnItems.some(
+            ({ item }) => item.deferredWork !== undefined && item.runId === jumpRunId,
+          )));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history from the server until the jump target loads, or ends the jump
   useEffect(() => {
     if (jumpMessageId === null || jumpTargetLoaded || contentPresentationKind !== "ready") return;

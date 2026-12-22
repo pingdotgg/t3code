@@ -1776,11 +1776,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           .flatMap((entry) => {
             if (entry.kind !== "work") return [];
             const deferredWork = entry.entry.projectedItem?.item.deferredWork;
-            if (deferredWork?.deferredTurn !== true) return [];
-            if (activeFindMatch.runId !== null && entry.entry.runId !== activeFindMatch.runId) {
-              return [];
-            }
-            return [deferredWork.cursor];
+            const mayHoldMatch =
+              activeFindMatch.runId === null
+                ? deferredWork?.deferredTurn === true
+                : entry.entry.runId === activeFindMatch.runId;
+            return deferredWork && mayHoldMatch ? [deferredWork.cursor] : [];
           })
           .join("\n") || null;
 

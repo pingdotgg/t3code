@@ -25,6 +25,14 @@ const camelCaseWords = (text: string) =>
     text,
   )} END`;
 
+const removeCommand = (rowid: string) => [
+  `DELETE FROM orchestration_v2_command_search
+   WHERE rowid IN (
+     SELECT item_rowid FROM orchestration_v2_command_search_items WHERE item_rowid = ${rowid}
+   )`,
+  `DELETE FROM orchestration_v2_command_search_items WHERE item_rowid = ${rowid}`,
+];
+
 /** Adds the commands `source` selects as item_rowid, thread_rowid and text. */
 const indexCommands = (source: string) => [
   `INSERT OR REPLACE INTO orchestration_v2_command_search (rowid, text, words)
@@ -63,45 +71,52 @@ export const createCommandSearch = Effect.fn("CommandSearchIndex.create")(functi
       through_thread_rowid INTEGER NOT NULL
     )
   `;
-  const addCommand = sql.literal(
-    `BEGIN ${indexCommands(
-      `SELECT new.rowid AS item_rowid, threads.rowid AS thread_rowid, ${commandText("new")} AS text
-       FROM orchestration_v2_projection_threads AS threads
-       WHERE threads.thread_id = new.thread_id`,
-    ).join("; ")}; END`,
+  // Removes first, because inside a trigger an upsert's conflict rule replaces OR REPLACE: a
+  // command already indexed would fail the write that finished it again.
+  const setCommand = sql.literal(
+    `BEGIN ${[
+      ...removeCommand("new.rowid"),
+      ...indexCommands(
+        `SELECT new.rowid AS item_rowid, threads.rowid AS thread_rowid, ${commandText("new")} AS text
+         FROM orchestration_v2_projection_threads AS threads
+         WHERE threads.thread_id = new.thread_id AND ${finishedCommand("new")}`,
+      ),
+    ].join("; ")}; END`,
   );
   yield* sql`
     CREATE TRIGGER IF NOT EXISTS orchestration_v2_command_search_insert
     AFTER INSERT ON orchestration_v2_projection_turn_items
     WHEN ${sql.literal(finishedCommand("new"))}
-    ${addCommand}
+    ${setCommand}
   `;
   // Output streams into a running command's row, so it is indexed once, when it finishes.
   yield* sql`
     CREATE TRIGGER IF NOT EXISTS orchestration_v2_command_search_update
     AFTER UPDATE ON orchestration_v2_projection_turn_items
-    WHEN ${sql.literal(finishedCommand("new"))} AND old.status IS NOT new.status
-    ${addCommand}
+    WHEN ${sql.literal(`
+      ((${finishedCommand("new")}) OR (${finishedCommand("old")}))
+      AND (
+        old.status IS NOT new.status
+        OR old.type IS NOT new.type
+        OR ${commandText("old")} IS NOT ${commandText("new")}
+      )
+    `)}
+    ${setCommand}
   `;
   yield* sql`
     CREATE TRIGGER IF NOT EXISTS orchestration_v2_command_search_delete
     AFTER DELETE ON orchestration_v2_projection_turn_items
     WHEN old.type = 'command_execution'
-    BEGIN
-      DELETE FROM orchestration_v2_command_search
-      WHERE rowid IN (
-        SELECT item_rowid FROM orchestration_v2_command_search_items WHERE item_rowid = old.rowid
-      );
-      DELETE FROM orchestration_v2_command_search_items WHERE item_rowid = old.rowid;
-    END
+    ${sql.literal(`BEGIN ${removeCommand("old.rowid").join("; ")}; END`)}
   `;
 });
 
 /** Databases from before the migration, or on an SQLite without FTS5, lack the index. */
 export const hasCommandSearch = (sql: SqlClient.SqlClient) =>
   sql`
-    SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_command_search_items'
-  `.pipe(Effect.map((rows) => rows.length > 0));
+    SELECT 1 FROM sqlite_master
+    WHERE name IN ('orchestration_v2_command_search', 'orchestration_v2_command_search_items')
+  `.pipe(Effect.map((rows) => rows.length === 2));
 
 /**
  * Empties the index, which is keyed by rowids that VACUUM may renumber. The server fills it again

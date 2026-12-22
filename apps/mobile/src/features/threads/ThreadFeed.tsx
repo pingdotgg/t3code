@@ -474,7 +474,7 @@ export interface ThreadFeedHistoryControls {
   readonly error: string | null;
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
-  readonly onLoadThrough: (entryId: string) => void;
+  readonly onLoadThrough: (entryId: string, runId: RunId | null) => void;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
   /** A visible turn item holds a deferred turn fold, which can hide a jump target. */
@@ -512,7 +512,7 @@ export interface ThreadFeedProps {
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
-  readonly jumpToMessageId?: MessageId | null;
+  readonly jumpToMessageId?: MessageId | TurnItemId | null;
   /** The command after `jumpToMessageId` to scroll to instead, unless the feed cannot show it. */
   readonly jumpToCommandId?: TurnItemId | null;
   readonly onJumpedToMessage?: () => void;
@@ -3505,7 +3505,7 @@ function useThreadFeedPresentation(
   props: ThreadFeedProps,
   expandedTurnIds: ReadonlySet<RunId>,
   expandedWorkGroups: Record<string, boolean>,
-  revealedMessageId: MessageId | null,
+  revealedMessageId: MessageId | TurnItemId | null,
 ) {
   const [feedCache] = useState(createThreadFeedCache);
   const messages = useMessages();
@@ -3722,7 +3722,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     readonly expandedWorkGroups: Record<string, boolean>;
     readonly expandedWorkRows: Record<string, boolean>;
     readonly expandedTurnIds: ReadonlySet<RunId>;
-    readonly revealedMessageId: MessageId | null;
+    readonly revealedMessageId: MessageId | TurnItemId | null;
   }>({
     copiedRowId: null,
     expandedWorkGroups: {},

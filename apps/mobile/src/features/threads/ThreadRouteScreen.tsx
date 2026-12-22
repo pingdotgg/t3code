@@ -807,6 +807,9 @@ function ThreadRouteContent(
     selectedThreadDetail?.visibleTurnItems.some(
       (row) => row.item.deferredWork?.deferredTurn === true,
     ) === true;
+  const hasDeferredWork =
+    selectedThreadDetail?.visibleTurnItems.some((row) => row.item.deferredWork !== undefined) ===
+    true;
   const historyControls = (() => {
     const history = detailHistory;
     if (!selectedThread) {
@@ -817,7 +820,7 @@ function ThreadRouteContent(
       !history.hasMoreHistory &&
       history.error === null &&
       gaps.length === 0 &&
-      !hasDeferredTurnWork
+      !hasDeferredWork
     ) {
       return undefined;
     }
@@ -838,11 +841,11 @@ function ThreadRouteContent(
           input: { threadId: selectedThread.id },
         });
       },
-      onLoadThrough: (throughEntryId: string) => {
+      onLoadThrough: (throughEntryId: string, runId: RunId | null) => {
         void loadEarlierHistory({
           environmentId: selectedThread.environmentId,
           // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true },
+          input: { threadId: selectedThread.id, throughEntryId, detach: true, runId },
         });
       },
     };

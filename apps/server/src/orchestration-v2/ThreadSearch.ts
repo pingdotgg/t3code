@@ -1633,7 +1633,21 @@ export const make = Effect.gen(function* () {
           words.push({ word, own, subagents, titledThreadIds, includeSearchTextLinks, hits });
         }
         words.sort((left, right) => left.hits - right.hits);
-        const threads = yield* wordsApartThreads({ ...input, words, limit: input.limit + 1 });
+        // A title with every word has no hit here, as its title match lists the thread. Many of
+        // them would use up the limit.
+        const inTitle = words.reduce<ReadonlyArray<ThreadId>>(
+          (threadIds, { titledThreadIds }) => {
+            const titled = new Set(titledThreadIds);
+            return threadIds.filter((threadId) => titled.has(threadId));
+          },
+          titles.map(({ threadId }) => threadId),
+        );
+        const threads = yield* wordsApartThreads({
+          ...input,
+          excludedThreadIds: [...input.excludedThreadIds, ...inTitle],
+          words,
+          limit: input.limit + 1,
+        });
         return { words, threadIds: threads.map((thread) => thread.thread_id) };
       }),
     );
@@ -1666,7 +1680,6 @@ export const make = Effect.gen(function* () {
       threadIds = threadIds.filter((threadId) => !without.has(threadId));
       for (const threadId of missing) best.delete(threadId);
     }
-    // A thread with every word in its title has no hit here. Its title match lists it.
     return { best, hasMore };
   });
 
@@ -1775,6 +1788,7 @@ export const make = Effect.gen(function* () {
         ...(row.subagentThreadId === null ? {} : { subagentThreadId: row.subagentThreadId }),
         ...(row.messageId === null ? {} : { messageId: row.messageId }),
         ...("turnItemId" in row ? { turnItemId: row.turnItemId } : {}),
+        ...("runId" in row && row.runId !== null ? { runId: row.runId } : {}),
         projectId: row.projectId,
         source: row.source,
         snippet: buildSearchSnippet(text, offset),

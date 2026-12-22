@@ -3,7 +3,7 @@ import {
   threadSearchMatchThread,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
-import type { MessageId, TurnItemId } from "@t3tools/contracts";
+import type { MessageId, RunId, TurnItemId } from "@t3tools/contracts";
 
 // A palette message result opens its thread at that message. The thread
 // screen reads the request while it shows that thread, and finishes it once
@@ -12,9 +12,10 @@ import type { MessageId, TurnItemId } from "@t3tools/contracts";
 const PENDING_JUMP_MS = 30_000;
 type ThreadMessageJump = {
   readonly threadKey: string;
-  readonly messageId: MessageId;
+  /** The command itself when no message comes before it. */
+  readonly messageId: MessageId | TurnItemId;
   /** The command to open at. The message before it stands in if the feed cannot show it. */
-  readonly commandId: TurnItemId | null;
+  readonly command: { readonly id: TurnItemId; readonly runId: RunId | null } | null;
   readonly at: number;
 };
 let pending: ThreadMessageJump | null = null;
@@ -26,20 +27,21 @@ function notify() {
 
 export function requestThreadMessageJump(
   threadKey: string,
-  messageId: MessageId,
-  commandId: TurnItemId | null = null,
+  messageId: ThreadMessageJump["messageId"],
+  command: ThreadMessageJump["command"] = null,
 ): void {
-  pending = { threadKey, messageId, commandId, at: Date.now() };
+  pending = { threadKey, messageId, command, at: Date.now() };
   notify();
 }
 
 /** Opens the thread a search match is in at that match, once the thread shows. */
 export function requestThreadSearchMatchJump(match: EnvironmentThreadSearchMatch): void {
-  if (!match.messageId) return;
+  const messageId = match.messageId ?? match.turnItemId;
+  if (!messageId) return;
   requestThreadMessageJump(
     scopedThreadKey(threadSearchMatchThread(match)),
-    match.messageId,
-    match.turnItemId,
+    messageId,
+    match.turnItemId ? { id: match.turnItemId, runId: match.runId ?? null } : null,
   );
 }
 
@@ -53,7 +55,7 @@ export function pendingThreadMessageJump(threadKey: string): ThreadMessageJump |
 /** The jump's command cannot load, so the thread opens at the message before it. */
 export function dropThreadJumpCommand(threadKey: string): void {
   if (pending?.threadKey !== threadKey) return;
-  pending = { ...pending, commandId: null };
+  pending = { ...pending, command: null };
   notify();
 }
 

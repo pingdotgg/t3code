@@ -1,4 +1,4 @@
-import { IsoDateTime, MessageId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { IsoDateTime, MessageId, ProjectId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { messageMatcher, messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -26,7 +26,6 @@ const CommandThreadRow = Schema.Struct({
   projectId: ProjectId,
   /** The thread that ran the commands: `threadId`, or a subagent below it. */
   holderId: ThreadId,
-  hits: Schema.Number,
   newest: Schema.Number,
   rowids: Schema.String,
 });
@@ -34,6 +33,7 @@ const CommandThreadRow = Schema.Struct({
 const CommandRow = Schema.Struct({
   rowid: Schema.Number,
   turnItemId: TurnItemId,
+  runId: Schema.NullOr(RunId),
   holderId: ThreadId,
   text: Schema.String,
   ranAt: Schema.NullOr(IsoDateTime),
@@ -47,6 +47,7 @@ export interface CommandHit {
     readonly projectId: ProjectId;
     readonly source: "command";
     readonly turnItemId: TurnItemId;
+    readonly runId: RunId | null;
     /** The last message before the command, which clients can open the thread at. */
     readonly messageId: MessageId | null;
     readonly messageCreatedAt: string | null;
@@ -54,18 +55,20 @@ export interface CommandHit {
   readonly text: string;
   readonly quality: number;
   readonly offset: number;
-  readonly hits: number;
+  /** Not counted: the index also holds commands of rolled-back turns and withheld text. */
+  readonly hits: 1;
   /** Only a message match can be in a link that shows other words. */
   readonly findQuery?: undefined;
 }
 
 /**
  * FTS5 splits each quoted word as it split the commands, so "check:changed" asks for two words in
- * a row. The last letters typed may start a longer word.
+ * a row, as an exact query does for all of its words. The last letters typed may start a longer
+ * word, but none is found inside one: "port" would list every command with an import or an export.
  */
-const commandIndexMatch = (query: string) =>
-  messageSearchTokens(query)
-    .words.map((word) => `"${word.replaceAll('"', '""')}" *`)
+const commandIndexMatch = ({ words, exact }: ReturnType<typeof messageSearchTokens>) =>
+  (exact ? [words.join(" ")] : words)
+    .map((phrase) => `"${phrase.replaceAll('"', '""')}" *`)
     .join(" ");
 
 /** Threads whose agents ran a matching command, for the threads no message match was found in. */
@@ -81,6 +84,7 @@ export const makeCommandSearch = <E>(
       SELECT
         items.rowid,
         items.turn_item_id AS "turnItemId",
+        items.run_id AS "runId",
         items.thread_id AS "holderId",
         json_extract(items.payload_json, '$.input') AS text,
         coalesce(json_extract(items.payload_json, '$.startedAt'), items.updated_at) AS "ranAt",
@@ -110,6 +114,8 @@ export const makeCommandSearch = <E>(
     readonly listedThreads: Statement.Fragment;
   }) {
     const best = new Map<ThreadId, CommandHit>();
+    const tokens = messageSearchTokens(input.query);
+    if (tokens.long.length === 0) return { best, hasMore: false };
     const threads = SqlSchema.findAll({
       Request: Schema.String,
       Result: CommandThreadRow,
@@ -117,7 +123,6 @@ export const makeCommandSearch = <E>(
         WITH RECURSIVE hits AS MATERIALIZED (
           SELECT
             items.thread_rowid,
-            count(*) AS hits,
             max(items.item_rowid) AS newest,
             json_group_array(items.item_rowid) AS rowids
           FROM orchestration_v2_command_search
@@ -127,7 +132,7 @@ export const makeCommandSearch = <E>(
           GROUP BY items.thread_rowid
         ),
         holders AS MATERIALIZED (
-          SELECT threads.thread_id, hits.hits, hits.newest, hits.rowids
+          SELECT threads.thread_id, hits.newest, hits.rowids
           FROM hits
           CROSS JOIN orchestration_v2_projection_threads AS threads
             ON threads.rowid = hits.thread_rowid
@@ -149,7 +154,6 @@ export const makeCommandSearch = <E>(
           listed.thread_id AS "threadId",
           listed.project_id AS "projectId",
           holders.thread_id AS "holderId",
-          holders.hits,
           holders.newest,
           holders.rowids
         FROM (
@@ -162,7 +166,7 @@ export const makeCommandSearch = <E>(
     });
     const rows = yield* read(
       Effect.gen(function* () {
-        return (yield* hasCommandSearch(sql)) ? yield* threads(commandIndexMatch(input.query)) : [];
+        return (yield* hasCommandSearch(sql)) ? yield* threads(commandIndexMatch(tokens)) : [];
       }),
     );
     const byThread = Map.groupBy(rows, (row) => row.threadId);
@@ -175,7 +179,6 @@ export const makeCommandSearch = <E>(
           right.newest - left.newest,
       ),
       newest: holders.reduce((newest, row) => Math.max(newest, row.newest), 0),
-      hits: holders.reduce((hits, row) => hits + row.hits, 0),
       unread: null as Array<number> | null,
     })).sort((left, right) => right.newest - left.newest);
     const matchCommand = messageMatcher(input.query);
@@ -190,10 +193,9 @@ export const makeCommandSearch = <E>(
         );
         return thread.unread.splice(0, isFirst ? 1 : NEXT_COMMANDS);
       });
-      const commands = new Map(
-        (yield* read(readCommands(wanted.flat()))).map((row) => [row.rowid, row]),
-      );
-      reads += commands.size;
+      const rowids = wanted.flat();
+      const commands = new Map((yield* read(readCommands(rowids))).map((row) => [row.rowid, row]));
+      reads += rowids.length;
       const unmatched = batch.filter((thread, index) => {
         for (const rowid of wanted[index]!) {
           const row = commands.get(rowid);
@@ -209,13 +211,14 @@ export const makeCommandSearch = <E>(
               projectId: holder.projectId,
               source: "command",
               turnItemId: row.turnItemId,
+              runId: row.runId,
               messageId: row.messageId,
               messageCreatedAt: row.ranAt,
             },
             text,
             quality: COMMAND_QUALITY,
             offset: match.offset,
-            hits: thread.hits,
+            hits: 1,
           });
           return false;
         }

@@ -1252,10 +1252,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const allDeferredTurnAnchors =
       jumping && !alreadyLoaded && gapSeamItemId === undefined
         ? current.data.value.visibleTurnItems
-            .filter(
-              (row) =>
-                row.item.deferredWork?.deferredTurn === true &&
-                (targetRunId === null || row.item.runId === targetRunId),
+            .filter(({ item }) =>
+              // Work without the mark holds only commands, and there can be some in every run, so
+              // only a jump that knows its run opens it.
+              targetRunId === null
+                ? item.deferredWork?.deferredTurn === true
+                : item.deferredWork !== undefined && item.runId === targetRunId,
             )
             .map((row) => String(row.sourceItemId))
             .reverse()

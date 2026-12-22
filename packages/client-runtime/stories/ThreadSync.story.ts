@@ -185,15 +185,29 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         status: "running",
       });
       const backgroundCompleted = Thread.workItem("item-bg-running", runs[0]!.runId, 1200);
+      // A run of commands alone is deferred without the deferredTurn mark.
+      const commandsRunId = RunId.make("run-commands");
+      const commandsAnchor = Thread.workItem("item-commands-1", commandsRunId, 1400, {
+        deferredWork: { cursor: "cursor-commands", itemCount: 2, lastOrdinal: 1401 },
+      });
       const initialProjection = Thread.projection({
         messages: runs.map((run) => run.final.message),
-        turnItems: [...runs.flatMap((run) => [run.anchor, run.final.item]), backgroundRunning],
+        turnItems: [
+          ...runs.flatMap((run) => [run.anchor, run.final.item]),
+          backgroundRunning,
+          commandsAnchor,
+        ],
       });
 
       return Story.make({ name: "deferred-targeted-jump-and-reconcile", hosts: [box] })(
         Thread.open(box, {
           bounded: () => Thread.boundedSnapshot(20, initialProjection, 1200),
           history: (url) => {
+            if (url.searchParams.get("cursor") === "cursor-commands")
+              return Thread.historyPage(20, [
+                Thread.workItem("item-commands-1", commandsRunId, 1400),
+                Thread.workItem("item-commands-2", commandsRunId, 1401),
+              ]);
             const matched = runs.find((run) => run.cursor === url.searchParams.get("cursor"));
             return matched === undefined
               ? Thread.httpStatus(404, "Not found")
@@ -247,6 +261,13 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
             "item-jump-5-anchor",
           ],
         }),
+
+        Thread.loadEarlier(box, THREAD_ID, {
+          throughEntryId: "item-commands-2",
+          range: { detach: true, runId: commandsRunId },
+          expect: "loaded",
+        }),
+        Thread.expect(box, THREAD_ID, { expandedItems: ["item-commands-1", "item-commands-2"] }),
       );
     },
   );
