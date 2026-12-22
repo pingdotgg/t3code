@@ -529,7 +529,7 @@ export default function FileBrowserPanel({
   };
   const handleSearchValueChange = (value: string) => {
     if (value.trim().length === 0) search.close();
-    else search.setValue(value);
+    else search.setValue(value.replace(/^(?:\.\/|\/)+/, ""));
     setQuery(value);
   };
   const refreshDirectories = () => {

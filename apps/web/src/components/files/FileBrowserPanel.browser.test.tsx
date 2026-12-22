@@ -246,6 +246,32 @@ describe("FileBrowserPanel", () => {
     });
   });
 
+  it.each(["./src/index.ts", "/src/index.ts"])(
+    "search finds a path pasted with a leading prefix: $query",
+    async (query) => {
+      using _listing = withDirectoryListing([
+        { path: "src", kind: "directory" },
+        { path: "src/index.ts", kind: "file" },
+      ]);
+      await using _screen = await render(
+        <FileBrowserPanel
+          environmentId={EnvironmentId.make("env-files-search-prefix")}
+          cwd="/repo-search-prefix"
+          projectName="repo"
+          selectedPath={null}
+          selectedPathRevealId={0}
+          onOpenFile={() => {}}
+          workspaceMutationId={null}
+        />,
+      );
+      const search = page.getByRole("searchbox", { name: "Search repo files" });
+      await userEvent.fill(search, query);
+
+      await expect.element(search).toHaveValue(query);
+      await vi.waitFor(() => expect(findTreeRow("src/index.ts")).not.toBeNull());
+    },
+  );
+
   it("keeps an open search accurate when a very large folder listing arrives", async () => {
     const renderPanel = () => (
       <FileBrowserPanel
