@@ -343,6 +343,37 @@ describe("tailscale", () => {
     });
   });
 
+  it.effect("reports the macOS app CLI's spawn failure when it exists but cannot spawn", () => {
+    const denied = PlatformError.systemError({
+      _tag: "PermissionDenied",
+      module: "ChildProcess",
+      method: "spawn",
+      pathOrDescriptor: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    });
+    const layer = layerSpawner(
+      ChildProcessSpawner.make((command) => {
+        if (command._tag !== "StandardCommand") return Effect.die("unexpected command");
+        return Effect.fail(
+          command.command === "tailscale"
+            ? PlatformError.systemError({
+                _tag: "NotFound",
+                module: "ChildProcess",
+                method: "spawn",
+                pathOrDescriptor: "tailscale",
+              })
+            : denied,
+        );
+      }),
+      "darwin",
+    );
+
+    return Effect.gen(function* () {
+      const error = yield* readTailscaleStatus.pipe(Effect.flip, Effect.provide(layer));
+      assert.instanceOf(error, TailscaleCommandSpawnError);
+      assert.strictEqual((error as TailscaleCommandSpawnError).cause, denied);
+    });
+  });
+
   it.effect("keeps nonzero exit diagnostics structured", () => {
     const layer = layerMockSpawner(() => ({
       code: 7,

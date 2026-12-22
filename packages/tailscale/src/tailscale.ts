@@ -5,6 +5,7 @@ import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClas
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -245,6 +246,16 @@ export const parseTailscaleStatus = (
     }),
   );
 
+// The executable is absent: not on PATH, or a path component is not a directory.
+const isMissingExecutable = (cause: unknown) =>
+  PlatformError.isPlatformError(cause)
+    ? cause.reason._tag === "NotFound" ||
+      (cause.reason._tag === "BadResource" &&
+        cause.reason.cause instanceof Error &&
+        "code" in cause.reason.cause &&
+        cause.reason.cause.code === "ENOTDIR")
+    : cause instanceof Error && "code" in cause && cause.code === "ENOTDIR";
+
 const spawnTailscale = Effect.fn("tailscale.spawnTailscale")(function* (
   commandContext: Schema.Struct.Type<typeof TailscaleCommandContext>,
   args: readonly string[],
@@ -272,7 +283,15 @@ const spawnTailscale = Effect.fn("tailscale.spawnTailscale")(function* (
       );
   return yield* spawnExecutable(commandContext.executable).pipe(
     hostPlatform === "darwin"
-      ? Effect.catch((error) => spawnExecutable(MACOS_APP_CLI).pipe(Effect.mapError(() => error)))
+      ? Effect.catch((error) =>
+          // A missing PATH binary is expected on GUI launches. Report the bundled CLI's
+          // failure when it exists but cannot spawn, so callers don't read it as absent.
+          spawnExecutable(MACOS_APP_CLI).pipe(
+            Effect.mapError((fallbackError) =>
+              isMissingExecutable(fallbackError.cause) ? error : fallbackError,
+            ),
+          ),
+        )
       : (effect) => effect,
   );
 });
