@@ -11073,10 +11073,12 @@
   "dfcaa7a8efd41b6e": "Vous",
   "62ded9fcbceb5b7b": [["name"], " (invité)"],
   "2f61fd8d7d7dc60d": "En attente de lecture par l’agent. Il lit les réorientations entre deux étapes, une fois la commande en cours terminée.",
+  "c200964be0b383bb": "Arrêté avant que l’agent ne confirme la lecture. Le message n’a peut-être pas été remis.",
   "90005ecaf617a07c": "Initialement en file d’attente, puis promu pour réorienter le tour actif",
   "ad7ed8b0d622f0f2": "A réorienté le tour actif",
   "5661986afecc9e5e": "Réorientation · en attente de lecture",
   "7aed2deab99c1f43": "Réorientation",
+  "70e007bc58648755": "Annulé",
   "6e597eeb80483dda": "Modifier à partir d’ici",
   "5b30ae788fdc4fd0": "Envoi…",
   "835b802a3c6cb7ef": [
@@ -12956,7 +12958,15 @@
   "9d82ebf35bfb4043": "Rien ne s’est encore passé ici.",
   "72676bb6ee0259c2": "État",
   "b41dac24853bef0c": "Participation",
-  "5bcb1854d06fdb27": [["hidden"], " masqués"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " masqués"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Tous",
   "2b234896c0ffea22": [
     [
@@ -13973,7 +13983,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ fichiers"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ fichiers"],
+        "other": [["count"], "+ fichiers"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["vus dans ", ["app"]],
   "b220feac2662ad6e": "vus",
   "5ed25b84783d8069": "Ces coches sont conservées ici, pas sur l’hôte",
@@ -16725,7 +16744,7 @@
     "."
   ],
   "366db3049be070cc": "Exposé sur toutes les interfaces.",
-  "e296d3b314d1ec4c": "Limité à cette machine.",
+  "f81210ecb91f54fd": "Seule cette machine peut se connecter, ainsi que vos propres appareils lorsque T3 Connect est activé.",
   "792ac45bbfe850bd": "Cette connexion ne peut pas voir ni modifier l’exposition réseau.",
   "95fdc73f6ac30759": "L’accès à distance est déjà configuré. Modifiez l’exposition réseau là où le serveur démarre.",
   "a85d67300d52c648": "Seule cette machine peut se connecter. Redémarrez avec un hôte autre que loopback pour l’appairage à distance.",

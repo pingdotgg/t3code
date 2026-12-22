@@ -10992,10 +10992,12 @@
   "dfcaa7a8efd41b6e": "Tú",
   "62ded9fcbceb5b7b": [["name"], " (invitado)"],
   "2f61fd8d7d7dc60d": "Esperando a que el agente lea esto. Lee las redirecciones entre pasos, cuando termina un comando en ejecución.",
+  "c200964be0b383bb": "Se detuvo antes de que el agente confirmara la lectura. Es posible que el mensaje no se haya entregado.",
   "90005ecaf617a07c": "Se puso en cola y luego se promovió para redirigir el turno activo",
   "ad7ed8b0d622f0f2": "Redirigió el turno activo",
   "5661986afecc9e5e": "Redirección · esperando a que se lea",
   "7aed2deab99c1f43": "Redirección",
+  "70e007bc58648755": "Cancelado",
   "6e597eeb80483dda": "Editar desde aquí",
   "5b30ae788fdc4fd0": "Enviando…",
   "835b802a3c6cb7ef": [
@@ -12876,7 +12878,15 @@
   "9d82ebf35bfb4043": "Aquí no ha pasado nada todavía.",
   "72676bb6ee0259c2": "Estado",
   "b41dac24853bef0c": "Participación",
-  "5bcb1854d06fdb27": [["hidden"], " ocultos"],
+  "eeb78eea8e8a26a5": [
+    [
+      "hidden",
+      "plural",
+      {
+        "other": [["hidden"], " ocultos"]
+      }
+    ]
+  ],
   "e339f34bb2e4ad66": "Cualquiera",
   "2b234896c0ffea22": [
     [
@@ -13897,7 +13907,16 @@
       }
     ]
   ],
-  "ddadb39f4b251309": [["count"], "+ archivos"],
+  "4b385e7de73cb88a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], "+ archivos"],
+        "other": [["count"], "+ archivos"]
+      }
+    ]
+  ],
   "f192df1431dc553d": ["visto en ", ["app"]],
   "b220feac2662ad6e": "vistos",
   "5ed25b84783d8069": "Estas marcas se guardan aquí, no en el host",
@@ -16640,7 +16659,7 @@
     "."
   ],
   "366db3049be070cc": "Expuesto en todas las interfaces.",
-  "e296d3b314d1ec4c": "Limitado a esta máquina.",
+  "f81210ecb91f54fd": "Solo se puede conectar esta máquina, y tus propios dispositivos cuando T3 Connect está activado.",
   "792ac45bbfe850bd": "Esta conexión no puede ver ni cambiar la exposición de red.",
   "95fdc73f6ac30759": "El acceso remoto ya está configurado. Cambia la exposición de red donde se inicia el servidor.",
   "a85d67300d52c648": "Solo esta máquina puede conectarse. Reinicia con un host que no sea de loopback para el emparejamiento remoto.",
