@@ -22,6 +22,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
@@ -130,6 +131,10 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
   private var resolvedActions: Array<SwipeAction> = emptyArray()
   private var actionsLoaded = false
   var hasActions: Boolean = false
+    set(value) {
+      field = value
+      refreshAccessibilityActions()
+    }
   var compact: Boolean = false
   var actionsBackgroundColor: Int? = null
   var labelTextColor: Int = 0xFF71717A.toInt()
@@ -137,6 +142,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     set(value) {
       field = value
       actionsLoaded = false
+      if (value == null) clearAccessibilityActions() else refreshAccessibilityActions()
     }
   var onAction: Callback<(id: String) -> Unit>? = null
 
@@ -170,7 +176,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     resolvedActions = next
     actionsLoaded = true
     if (next.isEmpty() && actionProvider == null) resetSnap()
-    updateAccessibilityActions()
+    refreshAccessibilityActions()
   }
 
   // A new swipe asks again so time-based entries (snooze times) are current; its drag reuses them.
@@ -203,6 +209,7 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     dragging = false
     actionsLoaded = actionProvider == null
     setOffset(0f)
+    refreshAccessibilityActions()
   }
 
   fun closeAnimated() {
@@ -399,7 +406,15 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
     }
   }
 
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    accessibilityManager.addAccessibilityStateChangeListener(accessibilityListener)
+    refreshAccessibilityActions()
+  }
+
   override fun onDetachedFromWindow() {
+    accessibilityManager.removeAccessibilityStateChangeListener(accessibilityListener)
+    clearAccessibilityActions()
     super.onDetachedFromWindow()
     gapClose = null
     springAnim?.cancel()
@@ -561,12 +576,32 @@ private class SwipeActionsHostView(context: Context) : NitroViewGroup(context) {
 
   // Swiping is the shortcut; TalkBack reaches the same actions from the row's action list.
   private val accessibilityIds = ArrayList<Int>()
+  private val accessibilityManager =
+    context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+  private val accessibilityListener = AccessibilityManager.AccessibilityStateChangeListener {
+    refreshAccessibilityActions()
+  }
 
-  private fun updateAccessibilityActions() {
+  private fun clearAccessibilityActions() {
+    removeCallbacks(loadAccessibilityActions)
     for (id in accessibilityIds) ViewCompat.removeAccessibilityAction(this, id)
     accessibilityIds.clear()
-    for (action in resolvedActions.take(2)) {
-      if (action.menu.isNotEmpty()) continue
+  }
+
+  private fun refreshAccessibilityActions() {
+    clearAccessibilityActions()
+    // The lazy provider reads the new row's props after the current render commits.
+    if (isAttachedToWindow && accessibilityManager.isEnabled && swipeEnabled) post(loadAccessibilityActions)
+  }
+
+  private val loadAccessibilityActions = Runnable {
+    val provider = actionProvider
+    val actions = if (provider == null) {
+      resolvedActions
+    } else {
+      runCatching { provider.callSync() }.getOrNull() ?: return@Runnable
+    }
+    for (action in actions.take(2)) {
       accessibilityIds += ViewCompat.addAccessibilityAction(this, action.accessibilityLabel.ifEmpty { action.title }) { _, _ ->
         onAction?.callAndForget(action.id)
         true
