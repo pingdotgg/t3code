@@ -106,6 +106,7 @@ describe("adf", () => {
       table(["tableCell", "tableCell"]),
       table(["tableHeader", "tableHeader"], ["tableHeader", "tableCell"]),
       { type: "tableCell", attrs: { rowspan: 2 }, content: [paragraph("tall")] },
+      { type: "heading", content: [text("Title"), { type: "hardBreak" }, text("more")] },
     ];
     expect(lossy.filter((node) => !hasUnwritableContent({ type: "doc", content: [node] }))).toEqual(
       [],
@@ -113,5 +114,16 @@ describe("adf", () => {
     expect(hasUnwritableContent(document)).toBe(true);
     expect(hasUnwritableContent(markdownToAdf(MARKDOWN))).toBe(false);
     expect(adfToMarkdown(null)).toBe("");
+    // A backslash left at the end of a block would be saved into Jira as text.
+    const trailing = [text("Line"), { type: "hardBreak" }, text(" "), { type: "hardBreak" }];
+    expect(
+      adfToMarkdown({
+        type: "doc",
+        content: [
+          { type: "paragraph", content: trailing },
+          { type: "heading", content: trailing },
+        ],
+      }),
+    ).toBe("Line\n\n# Line");
   });
 });
