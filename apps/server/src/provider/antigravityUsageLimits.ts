@@ -271,7 +271,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (!limits.windows.length) return limits;
       if (!token || !stored) {
         lastRead = undefined;
-        return { ...limits, cliEmail: undefined };
+        return limits;
       }
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.

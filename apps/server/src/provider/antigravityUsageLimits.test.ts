@@ -208,7 +208,7 @@ describe("Antigravity usage limits", () => {
         const limits = yield* usage.probe;
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
-        expect(limits.cliEmail).toBeUndefined();
+        expect("cliEmail" in limits).toBe(false);
         expect(yield* usage.accountEmail).toBeUndefined();
       }).pipe(Effect.scoped),
     );
