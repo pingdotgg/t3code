@@ -633,6 +633,26 @@ export const make = Effect.gen(function* () {
               maxOutputBytes: 16 * 1024 * 1024,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
+        const listTracked = (pathspec: string) =>
+          vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
+              cwd: path.join(normalizedCwd, gitRoot),
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 1024 * 1024,
+              outputMode: "error",
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.exitCode === 0 && !result.stdoutInvalidUtf8
+                  ? result.stdout.split("\0")
+                  : undefined,
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
         // Git refuses paths inside a submodule (128) but still answers for nested clones.
         for (const nestedGitRoot of nestedGitRoots) {
           if ((yield* checkIgnore([`${nestedGitRoot}/.git`]))?.exitCode !== 128) continue;
@@ -676,24 +696,14 @@ export const make = Effect.gen(function* () {
         // even at the root. Keep the index for the rest: it can hold skip-worktree .gitignore files.
         if (!throughSymlink && plainFileCount >= MIN_FILES_FOR_TRACKED_LOOKUP) {
           const pathspec = directoryGitPath ? `:(glob)${directoryGitPath}/*` : ":(glob)*";
-          const tracked = yield* vcsProcess
-            .run({
-              operation: "WorkspaceEntries.list",
-              command: "git",
-              args: ["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--", pathspec],
-              cwd: path.join(normalizedCwd, gitRoot),
-              allowNonZeroExit: true,
-              timeoutMs: 10_000,
-              maxOutputBytes: 1024 * 1024,
-              outputMode: "error",
-            })
-            .pipe(Effect.orElseSucceed(() => undefined));
-          if (tracked?.exitCode === 0 && !tracked.stdoutInvalidUtf8) {
-            const trackedPaths = new Set(tracked.stdout.split("\0"));
+          const tracked = yield* listTracked(pathspec);
+          if (tracked) {
+            const trackedPaths = new Set(tracked);
             plainPaths = plainPaths.filter((p) => !trackedPaths.has(p.slice(gitPrefix.length)));
           }
         }
-        // status stops at nested clones, so check their glob paths with --no-index instead.
+        // status stops at nested clones. --no-index avoids the glob lookup there; tracked paths are
+        // dropped below.
         for (const [paths, noIndex] of [
           [plainPaths, false],
           [nestedGlobPaths, true],
@@ -706,6 +716,20 @@ export const make = Effect.gen(function* () {
             if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
             for (const ignoredPath of result.stdout.split("\0")) {
               ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+            }
+          }
+        }
+        const ignoredNestedGlobPaths = nestedGlobPaths.filter((entryPath) =>
+          ignored.has(entryPath),
+        );
+        if (ignoredNestedGlobPaths.length > 0) {
+          const tracked = yield* listTracked(`:(literal)${directoryGitPath}`);
+          const childName = (gitPath: string) =>
+            gitPath.slice(directoryGitPath.length + 1).split("/", 1)[0];
+          const trackedNames = new Set(tracked?.map(childName));
+          for (const entryPath of ignoredNestedGlobPaths) {
+            if (!tracked || trackedNames.has(childName(entryPath.slice(gitPrefix.length)))) {
+              ignored.delete(entryPath);
             }
           }
         }
