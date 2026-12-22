@@ -988,9 +988,11 @@ export const make = Effect.gen(function* () {
             if (isRejectedRelayClientTunnelOutput(line)) {
               return Effect.gen(function* () {
                 // The previous connector can still emit lines during a binary upgrade.
-                if ((yield* Ref.get(activeRef)) !== connector) return;
-                rejectedRegistrations += 1;
-                if (rejectedRegistrations < TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) return;
+                if ((yield* Ref.get(activeRef)) === connector) rejectedRegistrations += 1;
+                if (rejectedRegistrations < TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
+                  yield* Effect.logWarning("Relay client reported a transport warning", attributes);
+                  return;
+                }
                 rejectedRegistrations = 0;
                 yield* offerRecovery(connector.config, true);
                 yield* Effect.logWarning(

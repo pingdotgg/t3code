@@ -185,22 +185,29 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
   const lock = yield* Semaphore.make(1);
   let lastRecoveryAtMillis = Number.NEGATIVE_INFINITY;
   let cooldown = MANAGED_TUNNEL_RECOVERY_COOLDOWN;
+  // A rejection skips the backoff local failures built up. If the tunnel is still rejected
+  // after that, replacing it did not help, so further rejections back off like the rest.
+  let rejectionTried = false;
   const waitForCooldown = Effect.fn("ManagedTunnelRecovery.waitForCooldown")(function* (
     request?: CloudManagedEndpointRecoveryRequest,
   ) {
     const elapsed = (yield* Clock.currentTimeMillis) - lastRecoveryAtMillis;
-    const nextCooldown = request?.tunnelRejected
-      ? MANAGED_TUNNEL_RECOVERY_COOLDOWN
-      : nextManagedTunnelRecoveryCooldown({
-          current: cooldown,
-          sinceLastRecovery: Duration.millis(elapsed),
-        });
+    const nextCooldown =
+      request?.tunnelRejected && !rejectionTried
+        ? MANAGED_TUNNEL_RECOVERY_COOLDOWN
+        : nextManagedTunnelRecoveryCooldown({
+            current: cooldown,
+            sinceLastRecovery: Duration.millis(elapsed),
+          });
     const wait = Duration.toMillis(nextCooldown) - elapsed;
     if (wait <= 0) return nextCooldown;
     const sleep = Effect.sleep(Duration.millis(wait));
-    // Yield to a queued rejection only during exponential backoff. Repeated rejections
-    // must still wait out the base throttle, and never interrupt relay retries.
-    if (request && Duration.isGreaterThan(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)) {
+    // Give way (`null`) to a queued rejection, which waits out only the base cooldown.
+    if (
+      request &&
+      !rejectionTried &&
+      Duration.isGreaterThan(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)
+    ) {
       return yield* Effect.raceFirst(
         sleep.pipe(Effect.as(nextCooldown)),
         request.nextRejection.pipe(Effect.as(null)),
@@ -211,10 +218,14 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
   });
   // Measured from the end: a recovery that retried through a long relay
   // outage must not look settled the moment it finishes.
-  const recordRecovery = (nextCooldown: Duration.Duration) =>
+  const recordRecovery = (nextCooldown: Duration.Duration, tunnelRejected: boolean) =>
     Clock.currentTimeMillis.pipe(
       Effect.flatMap((now) =>
         Effect.sync(() => {
+          // The base cooldown starts a new streak; a longer one continues the current streak.
+          if (Duration.equals(nextCooldown, MANAGED_TUNNEL_RECOVERY_COOLDOWN)) {
+            rejectionTried = tunnelRejected;
+          }
           cooldown = nextCooldown;
           lastRecoveryAtMillis = now;
         }),
@@ -242,7 +253,7 @@ export const makeManagedTunnelRecovery = Effect.fn("ManagedTunnelRecovery.make")
                   Effect.onExit((exit) =>
                     Exit.isSuccess(exit) && !exit.value && !contactedRelay
                       ? Effect.void
-                      : recordRecovery(nextCooldown),
+                      : recordRecovery(nextCooldown, request?.tunnelRejected ?? false),
                   ),
                 );
               }),

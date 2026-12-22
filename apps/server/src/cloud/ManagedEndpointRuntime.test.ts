@@ -854,10 +854,9 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(calls).toBe(5);
       yield* TestClock.adjust(Duration.seconds(1));
       expect(calls).toBe(6);
+      // Still rejected after that recovery: the relay must see backoff, not a call every two minutes.
       yield* fixture.observe(runtime, 0, rejectedLine.repeat(4));
-      yield* TestClock.adjust(Duration.seconds(30));
-      yield* fixture.observe(runtime, 0, rejectedLine.repeat(4));
-      yield* TestClock.adjust(Duration.seconds(89));
+      yield* TestClock.adjust(Duration.seconds(239));
       expect(calls).toBe(6);
       yield* TestClock.adjust(Duration.seconds(1));
       expect(calls).toBe(7);
