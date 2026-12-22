@@ -166,9 +166,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   if (repositoryMissing) setRequestedCwd(undefined);
   const gitCwd = access.canReadFiles ? reviewCwd : null;
   const statusResult = useOptionalAtomValue(
-    gitCwd === null
-      ? null
-      : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } }),
+    gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
   );
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
   const workingTree = useGitPreview(environmentId, gitCwd, repositoryPath, "working-tree", status);

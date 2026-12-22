@@ -120,7 +120,7 @@ export function useReviewSections(input: {
       : null;
   const gitStatus = useEnvironmentQuery(
     canReadFiles && enabled && environmentId !== undefined && reviewCwd !== null
-      ? vcsEnvironment.status({ environmentId, input: { cwd: reviewCwd, includeRemote: false } })
+      ? vcsEnvironment.status({ environmentId, input: { cwd: reviewCwd } })
       : null,
   );
   const statusRevisionedPreview = (kind: ReviewGitSectionKind) => {
