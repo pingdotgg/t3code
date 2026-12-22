@@ -1723,9 +1723,10 @@ describe("VcsStatusBroadcaster", () => {
     }),
   );
 
-  it.effect("a terminal stage updates Changes totals before the remote lookup finishes", () =>
+  it.effect("a terminal stage updates Changes totals before a slow remote lookup finishes", () =>
     Effect.gen(function* () {
       const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const lookupStarted = yield* Deferred.make<void>();
       const lookupDone = yield* Deferred.make<void>();
       const withInsertions = (insertions: number): VcsStatusLocalResult => ({
         ...baseLocalStatus,
@@ -1757,31 +1758,105 @@ describe("VcsStatusBroadcaster", () => {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         yield* broadcaster.getStatus({ cwd: "/repo" });
         const subscribed = yield* Deferred.make<void>();
-        const staged = yield* Deferred.make<void>();
-        const edited = yield* Deferred.make<void>();
+        const totals = [1, 2, 3].map(() => Deferred.makeUnsafe<void>());
         let clientState: VcsStatusResult | null = null;
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
             clientState = applyGitStatusStreamEvent(clientState, event);
             yield* Deferred.succeed(subscribed, undefined);
-            if (clientState.workingTree.insertions === 1)
-              yield* Deferred.succeed(staged, undefined);
-            if (clientState.workingTree.insertions === 2)
-              yield* Deferred.succeed(edited, undefined);
+            const reached = totals[clientState.workingTree.insertions - 1];
+            if (reached) yield* Deferred.succeed(reached, undefined);
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Deferred.await(subscribed);
+        const awaitTotal = (insertions: number) => Deferred.await(totals[insertions - 1]!);
+
+        // `git add` in a terminal rewrites the index. A fast lookup reads local status once.
+        const callsBeforeStage = state.localStatusCalls;
+        state.currentLocalStatus = withInsertions(1);
+        yield* Queue.offer(events, { _tag: "Update", path: "index" });
+        yield* awaitTotal(1);
+        assert.strictEqual(state.localStatusCalls, callsBeforeStage + 1);
+
+        state.beforeRemoteStatus = Deferred.succeed(lookupStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(lookupDone)),
+        );
+        state.currentLocalStatus = withInsertions(2);
+        yield* Queue.offer(events, { _tag: "Update", path: "index" });
+        yield* Deferred.await(lookupStarted);
+        yield* TestClock.adjust(Duration.millis(250));
+        yield* awaitTotal(2);
+
+        // An unstaged edit during the lookup moves neither HEAD nor the index.
+        state.currentLocalStatus = withInsertions(3);
+        yield* Deferred.succeed(lookupDone, undefined);
+        yield* awaitTotal(3);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.effect("a retried checkout refresh still reads the new branch's remote", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const lookupStarted = yield* Deferred.make<void>();
+      const lookupDone = yield* Deferred.make<void>();
+      const failed = yield* Deferred.make<void>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isDefaultRef: true, refName: "main" },
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        // No poller, so only the watcher can read the new branch's remote.
+        automaticFetchInterval: Effect.succeed(Duration.zero),
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (_target, options) =>
+            Stream.fromQueue(events).pipe(Stream.onStart(Effect.sync(() => options?.onReady?.()))),
+        }),
+        failLocalStatus: false,
+        onLocalStatusFailure: Deferred.succeed(failed, undefined).pipe(Effect.asVoid),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        yield* broadcaster.getStatus({ cwd: "/repo" });
+        const subscribed = yield* Deferred.make<void>();
+        const remoteCleared = yield* Deferred.make<void>();
+        const remoteRead = yield* Deferred.make<void>();
+        let clientState: VcsStatusResult | null = null;
+        yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
+          Effect.gen(function* () {
+            clientState = applyGitStatusStreamEvent(clientState, event);
+            yield* Deferred.succeed(subscribed, undefined);
+            if (event._tag !== "remoteUpdated") return;
+            if (event.remote === null) yield* Deferred.succeed(remoteCleared, undefined);
+            else if (event.remote.pr) yield* Deferred.succeed(remoteRead, undefined);
           }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
 
-        // `git add` in a terminal rewrites the index while the forge lookup is slow.
-        state.beforeRemoteStatus = Deferred.await(lookupDone);
-        state.currentLocalStatus = withInsertions(1);
-        yield* Queue.offer(events, { _tag: "Update", path: "index" });
-        yield* Deferred.await(staged);
+        // `git switch feature` in a terminal, with a slow lookup so the early local read runs.
+        state.beforeRemoteStatus = Deferred.succeed(lookupStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(lookupDone)),
+        );
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "feature" };
+        state.currentRemoteStatus = remoteStatusWithPr;
+        yield* Queue.offer(events, { _tag: "Update", path: "HEAD" });
+        yield* Deferred.await(lookupStarted);
+        yield* TestClock.adjust(Duration.millis(250));
+        yield* Deferred.await(remoteCleared);
 
-        // An unstaged edit during the lookup moves neither HEAD nor the index.
-        state.currentLocalStatus = withInsertions(2);
+        // Another Git command holds index.lock when the lookup ends, then lets go.
+        state.failLocalStatus = true;
         yield* Deferred.succeed(lookupDone, undefined);
-        yield* Deferred.await(edited);
+        yield* Deferred.await(failed);
+        state.failLocalStatus = false;
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* Deferred.await(remoteRead);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );
