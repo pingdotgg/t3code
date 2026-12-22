@@ -7,6 +7,7 @@ import {
   notebookPlainText,
   notebookStreamText,
 } from "@t3tools/shared/notebookOutput";
+import { tryParseXmlFast } from "@t3tools/client-runtime/xml-document";
 import { msg, part, plural } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -23,9 +24,15 @@ import { previewFailureText, SurfaceFailure, SurfaceNotice } from "./previewShar
 const MAX_CELLS = 500;
 const MAX_OUTPUTS = 100;
 const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
+const MAX_SVG_BYTES = 4 * 1024 * 1024;
 const PAGE = 20;
 
-type NotebookOutput = { readonly kind: "text" | "image" | "html"; readonly text: string };
+type NotebookOutput = {
+  readonly kind: "text" | "image" | "html";
+  readonly text: string;
+  /** The output's text, shown when its image cannot be drawn. */
+  readonly fallback?: string;
+};
 
 interface NotebookCell {
   readonly kind: "markdown" | "code" | "raw";
@@ -66,6 +73,39 @@ function notebookOutput(value: unknown): NotebookOutput {
   }
   const html = notebookText(data["text/html"]);
   if (html.trim()) return { kind: "html", text: html };
+  // An <img> runs no scripts and loads no URLs, so a saved diagram can be drawn as it is.
+  const svg = notebookText(data["image/svg+xml"])
+    .trim()
+    .replaceAll(/\p{Cs}/gu, "\ufffd");
+  const text = notebookOutputText(output, data);
+  return svgFits(svg)
+    ? {
+        kind: "image",
+        text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+        fallback: text,
+      }
+    : { kind: "text", text };
+}
+
+// As apps/web's parseXml: an SVG declaring entities or a DOCTYPE subset, or that is not
+// well-formed, stays text. Whether it can be drawn is only known once the browser loads it.
+function svgFits(svg: string) {
+  if (!svg || new TextEncoder().encode(svg).length > MAX_SVG_BYTES) return false;
+  let declares = false;
+  const markup = svg.replaceAll(
+    /<\?[\s\S]*?(?:\?>|$)|<!\[CDATA\[[\s\S]*?(?:]]>|$)|<!--[\s\S]*?(?:-->|$)|(<!DOCTYPE\s+[^<>[\]]*(?:\[\s*\]\s*)?>)|(<!\s*(?:DOCTYPE|ENTITY))/gi,
+    (_markup, _doctype?: string, declaration?: string) => {
+      if (declaration) declares = true;
+      return " ";
+    },
+  );
+  return !declares && tryParseXmlFast(markup) !== null;
+}
+
+function notebookOutputText(
+  output: Readonly<Record<string, unknown>>,
+  data: Readonly<Record<string, unknown>>,
+) {
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
   const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
   const raw = notebookText(
@@ -75,13 +115,12 @@ function notebookOutput(value: unknown): NotebookOutput {
       tracebackLines(output.traceback),
   );
   const text = output.output_type === "stream" ? notebookStreamText(raw) : notebookPlainText(raw);
-  if (text.trim() || output.output_type !== "error") return { kind: "text", text };
-  const summary = [output.ename, output.evalue]
+  if (text.trim() || output.output_type !== "error") return text;
+  return [output.ename, output.evalue]
     .filter((value): value is string => typeof value === "string")
     .map(notebookPlainText)
     .filter((value) => value.trim().length > 0)
     .join(": ");
-  return { kind: "text", text: summary };
 }
 
 /** A version 4 notebook's cells, or the failure code apps/web's worker reports. */
@@ -158,7 +197,10 @@ const cellFileName = (kind: "code" | "raw", language: string) => {
   return `cell.${FORMAT_TO_EXTENSION.get(normalized) ?? normalized}`;
 };
 
-const NotebookPreviewMessage = UiSchema.TaggedEnum({ PressedShowMoreCells: {} });
+const NotebookPreviewMessage = UiSchema.TaggedEnum({
+  PressedShowMoreCells: {},
+  FailedOutputImage: { src: Schema.String },
+});
 
 export const NotebookPreview = Html.component({
   name: "NotebookPreview",
@@ -167,14 +209,19 @@ export const NotebookPreview = Html.component({
     sizeBytes: Schema.Number,
     theme: Schema.Literals(["dark", "light"]),
   }),
-  model: Schema.Struct({ visible: Schema.Number }),
+  // Images the browser could not draw; their outputs show their text instead.
+  model: Schema.Struct({ visible: Schema.Number, failedImages: Schema.Array(Schema.String) }),
   message: NotebookPreviewMessage,
   reads: { i18n: I18n },
   restore: false,
 }).make({
-  init: () => ({ visible: PAGE }),
+  init: () => ({ visible: PAGE, failedImages: [] }),
   update: {
     PressedShowMoreCells: ($) => $.evolve({ visible: (visible) => visible + PAGE }),
+    FailedOutputImage: ($, { src }) =>
+      $.evolve({
+        failedImages: (failed) => (failed.includes(src) ? failed : [...failed, src]),
+      }),
   },
   view: (h, model) => {
     const props = h.props;
@@ -258,17 +305,27 @@ export const NotebookPreview = Html.component({
                                   theme: props.theme,
                                 }),
                               )
-                            : output.kind === "image"
+                            : output.kind === "image" &&
+                                !(
+                                  model.failedImages.includes(output.text) &&
+                                  output.fallback?.trim()
+                                )
                               ? h.img
                                   .attr("src", output.text)
                                   .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
                                   .attr("loading", "lazy")
                                   .class("max-h-96 max-w-full p-4 object-contain")
+                                  .on(
+                                    "error",
+                                    NotebookPreviewMessage.FailedOutputImage({ src: output.text }),
+                                  )
                               : h.pre
                                   .class(
                                     "overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words",
                                   )
-                                  .children(output.text),
+                                  .children(
+                                    output.kind === "image" ? (output.fallback ?? "") : output.text,
+                                  ),
                         ),
                     ),
                   ),
