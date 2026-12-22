@@ -594,6 +594,7 @@ const waitForPromotedMessage = Effect.fnUntraced(function* (untilDelegatedWorkSe
   return {
     sink,
     now,
+    projectId: thread.projectId,
     active,
     steer,
     waiter,
@@ -616,6 +617,27 @@ it.effect("waitForThread follows an unread promoted message after its host turn 
     yield* endRetry;
     expect(yield* Fiber.join(waiter)).toMatchObject({ timedOut: false, run: { id: retry.id } });
   }).pipe(Effect.provide(makeLayer())),
+);
+
+it.effect(
+  "waitForThread untilStarted settles on an ended host with an unread promoted message",
+  () =>
+    Effect.gen(function* () {
+      const { projectId, active, endHost } = yield* waitForPromotedMessage();
+      yield* endHost;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const started = yield* threads
+        .waitForThread({
+          threadId: active.threadId,
+          projectId,
+          runId: RunId.make("original"),
+          untilStarted: true,
+          timeoutMs: 1_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(1_000);
+      expect(yield* Fiber.join(started)).toMatchObject({ timedOut: false, run: { id: active.id } });
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("waitForThread sees a declined promoted message cancelled while its host runs", () =>

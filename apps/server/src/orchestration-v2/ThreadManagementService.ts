@@ -1348,6 +1348,7 @@ const make = Effect.gen(function* () {
       // a requeue committed during the delivery check cannot pass for a read steer.
       if (
         terminal &&
+        (input.untilStarted !== true || input.untilDelegatedWorkSettled === true) &&
         input.runId !== undefined &&
         anchorRun.userMessageId !== selectedRun.userMessageId
       ) {
