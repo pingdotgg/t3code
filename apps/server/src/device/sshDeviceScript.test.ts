@@ -7,7 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
+import { AGENT_DEVICE_VERSION, DEVICE_HUB_VERSION } from "./DeviceToolchain.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
 
 const exec = NodeUtil.promisify(NodeChildProcess.execFile);
@@ -180,46 +180,52 @@ http.createServer((_request, response) => response.end("ok")).listen(Number(args
   }),
 );
 
-// regression: #62940 agent-device's devicectl calls each started `xcodebuild -runFirstLaunch`
-it.effect("starts the hub but no agent tools while Xcode's first-launch setup is unfinished", () =>
+// regression: #62940 an unfiltered listing ran devicectl, which started `xcodebuild -runFirstLaunch`
+it.effect("starts the agent daemon without Apple discovery", () =>
   Effect.gen(function* () {
     if ((yield* HostProcess.Platform) === "win32") return;
     yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-xcode-"));
+      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-agent-"));
       const run = (mode: "agent-start" | "stop") =>
         NodeChildProcess.spawnSync(process.execPath, [], {
-          // The check is for Macs only, and this fixture stands in for one.
-          input: `Object.defineProperty(process, "platform", { value: "darwin" });${remoteDeviceScript("owner", mode)}`,
-          env: { HOME: home, PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin` },
+          input: remoteDeviceScript("owner", mode),
+          env: {
+            HOME: home,
+            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+            ANDROID_HOME: NodePath.join(home, "sdk"),
+          },
           encoding: "utf8",
         });
       try {
-        const install = NodePath.join(
-          home,
-          ".t3/device/tools",
-          `expo-device-hub@${DEVICE_HUB_VERSION}`,
-        );
-        const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
-        await executable(NodePath.join(home, "bin/xcrun"));
-        await executable(NodePath.join(home, "bin/xcodebuild"), "exit 69");
-        await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
+        const tools = NodePath.join(home, ".t3/device/tools");
+        const hub = NodePath.join(tools, `expo-device-hub@${DEVICE_HUB_VERSION}`);
+        const agent = NodePath.join(tools, `agent-device@${AGENT_DEVICE_VERSION}`);
+        const hubEntry = NodePath.join(hub, "node_modules/expo-device-hub/dist/server/cli.mjs");
+        const agentEntry = NodePath.join(agent, "node_modules/agent-device/bin/agent-device.mjs");
+        await completeSdk(NodePath.join(home, "sdk"));
+        await NodeFSP.mkdir(NodePath.dirname(hubEntry), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(hub, ".install-complete"), DEVICE_HUB_VERSION);
         await NodeFSP.writeFile(
-          entry,
+          hubEntry,
           `import * as http from "node:http";
 const args = process.argv.slice(2);
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/?token=printed-token");
 });`,
         );
+        await NodeFSP.mkdir(NodePath.dirname(agentEntry), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(agent, ".install-complete"), AGENT_DEVICE_VERSION);
+        // Stands in for agent-device: it records its arguments and starts no daemon.
+        await NodeFSP.writeFile(
+          agentEntry,
+          `import * as fs from "node:fs";
+fs.writeFileSync(${JSON.stringify(NodePath.join(home, "agent-args.json"))}, JSON.stringify(process.argv.slice(2)));`,
+        );
 
-        // agent-device is not installed here, so reaching its start would fail on the missing npm.
-        const started = run("agent-start");
-        expect(started.stderr).toBe("");
-        const result = JSON.parse(started.stdout);
-        expect(result.hubToken).toBe("printed-token");
-        expect(result.xcodeSetupUnfinished).toBe(true);
-        expect(result.daemonPort).toBeUndefined();
+        expect(run("agent-start").stderr).toContain("agent-device daemon did not become ready");
+        expect(
+          JSON.parse(await NodeFSP.readFile(NodePath.join(home, "agent-args.json"), "utf8")),
+        ).toEqual(["devices", "--platform", "android", "--json"]);
       } finally {
         run("stop");
         await NodeFSP.rm(home, { recursive: true, force: true });

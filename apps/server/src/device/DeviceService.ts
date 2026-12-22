@@ -276,8 +276,10 @@ export class DeviceService extends Context.Service<
     readonly readinessIfSupported: (
       hostId?: DeviceHostId,
     ) => Effect.Effect<DeviceReadiness | null, DeviceError>;
+    /** `platform` is that of the device the agent will drive, when one is chosen. */
     readonly agentReadinessIfSupported: (
       hostId?: DeviceHostId,
+      platform?: DevicePlatform,
     ) => Effect.Effect<DeviceAgentReadiness | null, DeviceError>;
     readonly currentReadiness: (hostId?: DeviceHostId) => Effect.Effect<DeviceReadiness | null>;
     readonly sessionsForThread: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<DeviceSession>>;
@@ -599,7 +601,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     return yield* readiness(host.id);
   });
 
-  const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
+  const startAgentToolsIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] =
     Effect.fn("DeviceService.agentReadinessIfSupported")(function* (hostId) {
       const deviceSettings = yield* applySettings;
       if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return null;
@@ -629,8 +631,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                     ? nodeRuntimeUnavailableMessage("Local device support")
                     : error._tag === "DeviceHostTimeoutError"
                       ? `Agent tools did not start within ${error.timeoutMs} ms.`
-                      : error._tag === "AgentDeviceStartError" ||
-                          error._tag === "XcodeSetupUnfinishedError"
+                      : error._tag === "AgentDeviceStartError"
                         ? error.message
                         : (actionableHostFailure(error) ??
                           `Device support failed during ${error.step}.`),
@@ -643,6 +644,30 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* setHostStatus(host.id, { status: "ready" });
       return { hostId: host.id, ...ready };
     }, lifecycleLock.withPermit);
+
+  // Runs a process on the host, so it stays outside the lifecycle lock.
+  const refuseUnfinishedXcodeSetup = Effect.fn("DeviceService.refuseUnfinishedXcodeSetup")(
+    function* (hostId?: DeviceHostId) {
+      const deviceSettings = yield* readDeviceSettings;
+      if (!deviceSettings.enabled || !deviceSettings.agentAccessEnabled) return;
+      const host = yield* resolveHost(hostId);
+      if (!host.xcodeSetupUnfinished || !(yield* host.xcodeSetupUnfinished)) return;
+      return yield* new DeviceHostUnavailableError({
+        hostId: host.id,
+        hostLabel: host.label,
+        reason:
+          "Xcode's first-launch setup is unfinished on this Mac, so agent tools cannot drive iOS devices yet. Ask the user to run `sudo xcodebuild -runFirstLaunch` in a terminal there, then call device_open again.",
+      });
+    },
+  );
+
+  const agentReadinessIfSupported: DeviceService["Service"]["agentReadinessIfSupported"] = (
+    hostId,
+    platform,
+  ) =>
+    platform === "ios"
+      ? refuseUnfinishedXcodeSetup(hostId).pipe(Effect.andThen(startAgentToolsIfSupported(hostId)))
+      : startAgentToolsIfSupported(hostId);
 
   const currentReadiness: DeviceService["Service"]["currentReadiness"] = (hostId) =>
     resolveHost(hostId).pipe(

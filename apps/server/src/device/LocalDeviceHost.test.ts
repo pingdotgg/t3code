@@ -171,8 +171,8 @@ describe("AgentDevice startup", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  // regression: #62940 agent-device's devicectl calls each started `xcodebuild -runFirstLaunch`
-  it.effect("starts no agent tools while Xcode's first-launch setup is unfinished", () =>
+  // regression: #62940 an unfiltered listing ran devicectl, which started `xcodebuild -runFirstLaunch`
+  it.effect("starts the daemon without Apple discovery and reports unfinished Xcode setup", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { host, runs, xcode } = yield* agentFixture((stateDir) =>
@@ -184,18 +184,16 @@ describe("AgentDevice startup", () => {
           .pipe(Effect.orDie, Effect.as(processOutput(0))),
       );
       xcode.firstLaunchStatus = 69;
-      const refused = yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip);
-      expect(refused._tag).toBe("XcodeSetupUnfinishedError");
-      expect(refused.message).toContain("sudo xcodebuild -runFirstLaunch");
-      expect(runs.filter((run) => run.args.includes("devices"))).toHaveLength(0);
-
-      xcode.firstLaunchStatus = 0;
       yield* host.ensureAgentReady(() => Effect.void);
-      // An Xcode update while the daemon runs puts the Mac back in setup.
-      xcode.firstLaunchStatus = 69;
-      expect((yield* host.ensureAgentReady(() => Effect.void).pipe(Effect.flip))._tag).toBe(
-        "XcodeSetupUnfinishedError",
-      );
+      expect(runs.find((run) => run.args.includes("devices"))?.args.slice(1)).toEqual([
+        "devices",
+        "--platform",
+        "android",
+        "--json",
+      ]);
+      expect(yield* host.xcodeSetupUnfinished!).toBe(true);
+      xcode.firstLaunchStatus = 0;
+      expect(yield* host.xcodeSetupUnfinished!).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

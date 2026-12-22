@@ -32,19 +32,6 @@ export class DeviceHostTimeoutError extends Schema.TaggedError<DeviceHostTimeout
   }
 }
 
-/**
- * agent-device lists physical devices through `devicectl`, which starts
- * `xcodebuild -runFirstLaunch` and its admin prompt on every call while this is the case.
- */
-export class XcodeSetupUnfinishedError extends Schema.TaggedError<XcodeSetupUnfinishedError>()(
-  "XcodeSetupUnfinishedError",
-  { hostId: Schema.String },
-) {
-  override get message(): string {
-    return "Agent tools were not started because Xcode's first-launch setup is unfinished on this Mac. Run `sudo xcodebuild -runFirstLaunch` in a terminal there, then try again.";
-  }
-}
-
 export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartError>()(
   "AgentDeviceStartError",
   {
@@ -211,6 +198,12 @@ export class DeviceHost extends Context.Service<
     readonly platformAvailability: (
       platform: DevicePlatform,
     ) => Effect.Effect<DevicePlatformAvailability>;
+    /**
+     * On a Mac: whether Xcode's first-launch setup is pending. While it is, every `devicectl`
+     * call that agent-device makes for an iOS device starts `xcodebuild -runFirstLaunch` and
+     * its admin prompt. Never remembered: an Xcode update puts a Mac that passed back here.
+     */
+    readonly xcodeSetupUnfinished?: Effect.Effect<boolean>;
     readonly ensureReady: (
       onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
     ) => Effect.Effect<DeviceHostReady, DeviceHostError | NodeRuntimeUnavailableError>;
@@ -218,11 +211,7 @@ export class DeviceHost extends Context.Service<
       onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
     ) => Effect.Effect<
       DeviceHostAgentReady,
-      | DeviceHostError
-      | DeviceHostTimeoutError
-      | AgentDeviceStartError
-      | XcodeSetupUnfinishedError
-      | NodeRuntimeUnavailableError
+      DeviceHostError | DeviceHostTimeoutError | AgentDeviceStartError | NodeRuntimeUnavailableError
     >;
     readonly current: Effect.Effect<DeviceHostReady | null>;
     readonly stopAgent: Effect.Effect<void>;

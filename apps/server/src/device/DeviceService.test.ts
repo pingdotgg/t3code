@@ -150,6 +150,7 @@ const fixture = Effect.fn("fixture")(function* (
     readonly routesStreams?: boolean;
     readonly onClose?: Effect.Effect<"ok" | "missing" | "reject" | "http_error" | "malformed">;
     readonly onPlatformAvailability?: Effect.Effect<void>;
+    readonly xcodeSetupUnfinished?: Effect.Effect<boolean>;
   } = {},
 ) {
   const settings = yield* ServerSettings.ServerSettingsService.pipe(
@@ -356,6 +357,7 @@ const fixture = Effect.fn("fixture")(function* (
         yield* onPhase("installing", "Updating device hub from 0.9.0 to 0.10.1…");
         return ready;
       }),
+    ...(options.xcodeSetupUnfinished ? { xcodeSetupUnfinished: options.xcodeSetupUnfinished } : {}),
     ensureAgentReady: (onPhase) =>
       Effect.gen(function* () {
         if (runtimeFailure) return yield* runtimeFailure;
@@ -601,6 +603,36 @@ describe("device setup consent", () => {
       const emulator = yield* openEmulator;
       expect(emulator.deviceId).toBe("emulator-5554");
       expect(requests.filter((url) => url.endsWith("/boot"))).toHaveLength(1);
+    }),
+  );
+
+  // regression: #62940 agent-device's devicectl calls for an iOS device each started `xcodebuild -runFirstLaunch`
+  it.effect("refuses agent tools for iOS, not Android, while Xcode setup is unfinished", () =>
+    Effect.gen(function* () {
+      let unfinished = true;
+      const { service, agentStarts } = yield* fixture(
+        undefined,
+        undefined,
+        false,
+        undefined,
+        false,
+        undefined,
+        { xcodeSetupUnfinished: Effect.sync(() => unfinished) },
+      );
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      agentStarts.length = 0;
+
+      const refused = yield* service
+        .agentReadinessIfSupported(LOCAL_DEVICE_HOST_ID, "ios")
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("sudo xcodebuild -runFirstLaunch");
+      expect(agentStarts).toEqual([]);
+      expect(
+        yield* service.agentReadinessIfSupported(LOCAL_DEVICE_HOST_ID, "android"),
+      ).not.toBeNull();
+
+      unfinished = false;
+      expect(yield* service.agentReadinessIfSupported(LOCAL_DEVICE_HOST_ID, "ios")).not.toBeNull();
     }),
   );
 

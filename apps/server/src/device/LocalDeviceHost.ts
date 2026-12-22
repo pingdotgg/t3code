@@ -665,10 +665,12 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       if (!alive) yield* fs.remove(daemonFilePath(), { force: true }).pipe(Effect.ignore);
     }
     // No `daemon start` exists; `devices` is the cheapest command that starts and awaits it.
+    // Unfiltered, it lists physical Apple devices through `devicectl`, which starts
+    // `xcodebuild -runFirstLaunch` and its admin prompt while Xcode setup is unfinished.
     const runResult = yield* runner
       .run({
         command: nodePath,
-        args: [agentTool.entryPath, "devices", "--json"],
+        args: [agentTool.entryPath, "devices", "--platform", "android", "--json"],
         env: daemonEnvironment,
         timeout: Duration.millis(DAEMON_READY_TIMEOUT_MS),
         timeoutBehavior: "timedOutResult",
@@ -865,21 +867,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const ensureReady: DeviceHost.DeviceHost["Service"]["ensureReady"] = (onPhase) =>
     startLock.withPermits(1)(ensureHubReady(onPhase).pipe(Effect.map(toReady)));
 
-  // Checked on every call, never remembered: an Xcode update puts a Mac that passed back here.
-  const xcodeSetupUnfinished =
-    hostPlatform === "darwin"
-      ? runner
-          .run({
-            command: "xcodebuild",
-            args: ["-checkFirstLaunchStatus"],
-            timeout: Duration.seconds(10),
-            timeoutBehavior: "timedOutResult",
-          })
-          .pipe(
-            Effect.map((result) => !result.timedOut && Number(result.code) === 69),
-            Effect.orElseSucceed(() => false),
-          )
-      : Effect.succeed(false);
+  const xcodeSetupUnfinished = runner
+    .run({
+      command: "xcodebuild",
+      args: ["-checkFirstLaunchStatus"],
+      timeout: Duration.seconds(10),
+      timeoutBehavior: "timedOutResult",
+    })
+    .pipe(
+      Effect.map((result) => !result.timedOut && Number(result.code) === 69),
+      Effect.orElseSucceed(() => false),
+    );
 
   const ensureAgentReady: DeviceHost.DeviceHost["Service"]["ensureAgentReady"] = (onPhase) =>
     startLock.withPermits(1)(
@@ -889,14 +887,10 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
           | DeviceHost.DeviceHostError
           | DeviceHost.DeviceHostTimeoutError
           | DeviceHost.AgentDeviceStartError
-          | DeviceHost.XcodeSetupUnfinishedError
           | NodeRuntimeUnavailableError
         >,
         DeviceHost.DeviceHostAgentReady
       > {
-        if (yield* xcodeSetupUnfinished) {
-          return yield* new DeviceHost.XcodeSetupUnfinishedError({ hostId });
-        }
         const running = yield* ensureHubReady(onPhase);
         if (running.agentDevice) {
           const agentDevice = yield* startAgentDeviceDaemon(
@@ -1052,6 +1046,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     label: LOCAL_DEVICE_HOST_LABEL,
     summary,
     platformAvailability,
+    ...(hostPlatform === "darwin" ? { xcodeSetupUnfinished } : {}),
     ensureReady,
     ensureAgentReady,
     current,
