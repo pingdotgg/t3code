@@ -34,9 +34,13 @@ describe("partitionThreadList", () => {
     expect(partition.nextSnoozeWakeAt).toBe(early);
   });
 
-  it.each([true, false])(
-    "keeps Active member order across snooze with Working enabled=%s",
-    (workingShelfEnabled) => {
+  it.each([
+    { workingShelfEnabled: true, sortActiveBySend: false },
+    { workingShelfEnabled: false, sortActiveBySend: false },
+    { workingShelfEnabled: false, sortActiveBySend: true },
+  ])(
+    "keeps Active member order across snooze with Working=$workingShelfEnabled and folders=$sortActiveBySend",
+    ({ workingShelfEnabled, sortActiveBySend }) => {
       const group = { id: "g", name: "Group" };
       const threads = ["second", "first", "third"].map((id, index) => ({
         ...shell(id, "2026-04-11T13:00:00.000Z"),
@@ -46,7 +50,12 @@ describe("partitionThreadList", () => {
           ? { activeOrderKey: "z", activeOrderAt: "2026-04-05T00:00:00.000Z" }
           : {}),
       }));
-      const input = { threads, workingShelfEnabled, now: "2026-04-10T12:00:00.000Z" };
+      const input = {
+        threads,
+        workingShelfEnabled,
+        sortActiveBySend,
+        now: "2026-04-10T12:00:00.000Z",
+      };
       const awake = partitionThreadList({
         ...input,
         threads: threads.map((thread) => ({ ...thread, snoozedUntil: null })),

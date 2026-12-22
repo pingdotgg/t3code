@@ -295,11 +295,12 @@ export function partitionThreadList<T extends PartitionableThread>(
       );
   const workingThreads = adjacentGroupMembers(sortWorkingThreadsBySend(working), true);
   const snoozedByWake = sortSnoozedThreads(snoozed);
+  const snoozedMembers = snoozed.filter((thread) => thread.group);
   // The earliest wake places the group. Inside it, preserve the order from Active.
   const snoozedThreads = adjacentGroupMembers(
     snoozedByWake,
     true,
-    sortActive(snoozed.filter((thread) => thread.group)),
+    input.sortActiveBySend ? sortWorkingThreadsBySend(snoozedMembers) : sortActive(snoozedMembers),
   );
   // Settled stays in settled order: the shelf pages by thread, then gathers each page's groups.
   const settledThreads = (input.sortSettled ?? sortSettledThreads)(settled);
