@@ -3802,9 +3802,10 @@ export const layerWithOptions = (
                 const dead = now && last !== now && !(yield* areOnNetworkCards(last, now));
                 if (dead && (yield* existing.runtime.releaseOnNetworkChange)) {
                   yield* dropIdleConnection(existing, input.threadId);
+                  existing = (yield* Ref.get(sessions)).get(key);
                 }
                 // A session that is kept waits this once, then has a new connection.
-                existing.internetAddressByThread.set(input.threadId, dead ? now : last);
+                existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
               if (existing?.superseded && (yield* Deferred.isDone(existing.superseded))) {
                 // Pins such as a listening dev server must not keep a new turn on a stale catalog.
