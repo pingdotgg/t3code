@@ -129,6 +129,17 @@ describe("makeQuitShortcutHandler", () => {
     expect(harness.quit).not.toHaveBeenCalled();
   });
 
+  it("quits after a full hold when macOS sends no key repeats", async () => {
+    const harness = makeHarness({ mode: "hold" });
+    await harness.send(makeInput({}));
+    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS * 3);
+    await harness.send(makeInput({ type: "keyUp" }));
+    await harness.send(makeInput({ type: "keyUp", key: "Meta", code: "MetaLeft", meta: false }));
+    await vi.advanceTimersByTimeAsync(QUIT_HOLD_DURATION_MS);
+
+    expect(harness.quit).toHaveBeenCalledTimes(1);
+  });
+
   it("quits immediately on a quick second press in double-click mode", async () => {
     const harness = makeHarness({ mode: "double-click" });
     await harness.send(makeInput({}));
