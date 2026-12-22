@@ -7,10 +7,14 @@ interface Props {
 
 const { tweet } = Astro.props;
 const person = people[tweet.handle];
+// A dash stays on the line before it, and words like "vibe-code" stay in one piece.
+const parts = (tweet.excerpt ?? tweet.content)
+  .replaceAll(" - ", "\u00a0- ")
+  .split(/(\S*\w-\w\S*)/);
 ---
 
 <a class="tweet" href={tweet.link} target="_blank" rel="noopener noreferrer">
-  <p>{tweet.excerpt ?? tweet.content}</p>
+  <p>{parts.map((part, index) => (index % 2 === 1 ? <span class="whole">{part}</span> : part))}</p>
   <span class="by">
     <img src={`/pfps/${tweet.handle}.webp`} alt="" width="34" height="34" loading="lazy" decoding="async" />
     <span>
@@ -34,6 +38,8 @@ const person = people[tweet.handle];
     text-wrap: balance;
     white-space: pre-line;
   }
+
+  .whole { white-space: nowrap; }
 
   .by {
     display: flex;
