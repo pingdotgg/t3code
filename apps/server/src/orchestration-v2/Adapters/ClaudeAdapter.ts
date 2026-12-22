@@ -2500,6 +2500,8 @@ export const makeClaudeQueryRunner = (
             restore(Queue.offer(promptQueue, message)).pipe(
               Effect.tap(() =>
                 Effect.sync(() => {
+                  // A Stop that was cut short left the CLI open for this prompt.
+                  stopped = false;
                   descendants?.work();
                   onQueued?.();
                 }),
@@ -13422,11 +13424,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
             }
           } else if (context === (yield* Ref.get(activeTurn))) {
-            // The next tool round's request carries every notice held so far.
+            // The next tool round's request carries every notice held so far. A stopped turn sends
+            // no more requests.
             if (
               message.type === "user" &&
               message.parent_tool_use_id == null &&
-              claudeToolResultBlocksFromUserMessage(message).length > 0
+              claudeToolResultBlocksFromUserMessage(message).length > 0 &&
+              !(yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
             ) {
               context.owesSubagentWake = false;
               const held = heldTurnNotificationsByNativeThread.get(liveQuery.nativeThreadId);
@@ -17417,6 +17421,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           live: ClaudeLiveQueryContext,
           context: ActiveClaudeTurnContext,
         ) {
+          const buffered = (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [];
           return (
             [...context.toolCalls.values()].some((call) => call.backgrounded) ||
             (yield* liveProcessRunsBackgroundWork(live)) ||
@@ -17425,10 +17430,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0 ||
             scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
             hasSessionCron(live.nativeThreadId) ||
-            (yield* holdsBufferedWake(
-              live.nativeThreadId,
-              (yield* Ref.get(wakeBuffers)).get(live.nativeThreadId)?.messages ?? [],
-            ))
+            // An agent that starts between turns is only buffered.
+            buffered.some((entry) => entry.type === "system" && entry.subtype === "task_started") ||
+            (yield* holdsBufferedWake(live.nativeThreadId, buffered))
           );
         });
 

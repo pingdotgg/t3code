@@ -5761,19 +5761,21 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
       { during: "a background command starts and ends", cli: "closes" },
       { during: "a background agent starts", cli: "closes" },
       { during: "a background agent starts and ends", cli: "closes" },
+      { during: "a background command ends before the aborted foreground command", cli: "closes" },
       { during: "a background command starts behind the result", cli: "closes" },
+      { during: "a background agent starts behind the result", cli: "closes" },
       { during: "the interrupt ends a foreground command", cli: "keeps" },
     ] as const)("$cli the CLI when $during during the Stop", ({ during, cli }) =>
       Effect.gen(function* () {
         const frames: Array<SDKMessage> = [];
+        const behindResult: Array<SDKMessage> = [];
         const h = yield* makeClaudeHarness({
           query: {
             onInterrupt: (claude) => claude.emitAll([...frames, interruptResult]),
             onJobsRunSince: (_since, claude) =>
-              (during === "a background command starts behind the result"
-                ? claude.emitAndWait(wakeTaskStarted)
-                : Effect.void
-              ).pipe(Effect.as(false)),
+              Effect.forEach(behindResult, (frame) => claude.emitAndWait(frame)).pipe(
+                Effect.as(false),
+              ),
           },
         });
         yield* startEchoedTurn(h, "Think for a long time.");
@@ -5808,8 +5810,27 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             F.taskNotification({ ...command, status: "stopped" }),
             F.toolResult({ toolUseId: command.toolUseId, content: "Rejected.", isError: true }),
           );
-        } else if (during !== "a background command starts behind the result") {
+        } else if (during === "a background command ends before the aborted foreground command") {
+          // No request follows the aborted result, so it carries no notice to Claude.
+          const foreground = "toolu_foreground_1";
+          yield* h.claude.emitAndWait(
+            F.assistantToolUse([
+              { id: foreground, name: "Bash", input: { command: "sleep 40" } },
+              {
+                id: WAKE_TOOL_USE_ID,
+                name: "Bash",
+                input: { command: "true", run_in_background: true },
+              },
+            ]),
+          );
           frames.push(
+            wakeTaskStarted,
+            F.toolResult({ toolUseId: WAKE_TOOL_USE_ID, content: "Running in the background." }),
+            wakeNotification,
+            F.toolResult({ toolUseId: foreground, content: "Rejected.", isError: true }),
+          );
+        } else {
+          (during.endsWith("behind the result") ? behindResult : frames).push(
             F.taskStarted({
               taskId: WAKE_TASK_ID,
               toolUseId: WAKE_TOOL_USE_ID,

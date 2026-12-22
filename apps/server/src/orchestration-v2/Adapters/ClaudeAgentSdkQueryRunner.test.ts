@@ -548,7 +548,22 @@ it.effect("waits for a CLI to exit when a Stop kept it, but not when a Stop clos
     yield* TestClock.adjust("9 seconds");
     assert.lengthOf(clis, 1);
     clis[0]!.emit("exit", 0, null);
-    const stopped = yield* Fiber.join(afterKept);
+
+    // A Stop that is cut short keeps the CLI too, which the next prompt shows.
+    const cutShort = yield* Fiber.join(afterKept);
+    yield* cutShort.interrupt;
+    yield* cutShort.offer({
+      type: "user",
+      message: { role: "user", content: "next turn" },
+      parent_tool_use_id: null,
+      session_id: FORK_SESSION_ID,
+    });
+    yield* cutShort.close;
+    const afterCutShort = yield* Effect.forkChild(open());
+    yield* TestClock.adjust("9 seconds");
+    assert.lengthOf(clis, 2);
+    clis[1]!.emit("exit", 0, null);
+    const stopped = yield* Fiber.join(afterCutShort);
 
     // This CLI answers the Stop and then hangs, so a forced Stop must not wait for it.
     yield* stopped.interrupt;
@@ -556,7 +571,7 @@ it.effect("waits for a CLI to exit when a Stop kept it, but not when a Stop clos
     yield* stopped.close;
     yield* Effect.forkChild(open());
     yield* TestClock.adjust("9 seconds");
-    assert.lengthOf(clis, 3);
+    assert.lengthOf(clis, 4);
   }),
 );
 
