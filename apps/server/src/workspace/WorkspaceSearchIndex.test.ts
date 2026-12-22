@@ -1351,13 +1351,15 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       yield* fileSystem.writeFileString(path.join(cwd, file), loneWords.join("\n"));
     }
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    // fff reads files newest first, so words.md's 100 capped matches can come before notes.md.
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
-        .searchContents({ query, limit: 10, caseSensitive, wholeWord, useRegex: false })
+        .searchContents({ query, limit: 200, caseSensitive, wholeWord, useRegex: false })
         .pipe(
           Effect.map((result) =>
             result.matches
               .filter((match) => wholeWord || match.path === "notes.md")
+              .toSorted((a, b) => a.path.localeCompare(b.path) || a.lineNumber - b.lineNumber)
               .map(({ path, lineNumber, matchRanges }) => [path, lineNumber, matchRanges]),
           ),
         );
