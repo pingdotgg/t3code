@@ -14,6 +14,7 @@ const workspaceFiles = [
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   "apps/server/package.json",
+  "apps/browser-extension/package.json",
   "apps/desktop/package.json",
   "apps/web/package.json",
   "apps/mobile/package.json",
