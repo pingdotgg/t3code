@@ -953,6 +953,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const applied = changed
           ? applyShellStreamEvents(current.snapshot.value, deltas)
           : current.snapshot.value;
+        const removals = deltas.flatMap((item) =>
+          item.kind === "thread.removed" ? [[item.threadId, item.sequence] as const] : [],
+        );
         yield* SubscriptionRef.set(state, {
           ...current,
           // The cursor stays. The socket sends each row once, possibly newer than the one here, and
@@ -961,6 +964,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             ? Option.some({ ...applied, snapshotSequence: after })
             : current.snapshot,
           earlySequence: applied.snapshotSequence,
+          removedAt:
+            removals.length === 0
+              ? current.removedAt
+              : new Map([...current.removedAt, ...removals]),
         });
       }),
     );

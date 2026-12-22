@@ -550,6 +550,7 @@ describe("Spec: Environment Shell Synchronization", () => {
       })(
         Shell.setClock(NOW),
         answerShellChanges(relay, [
+          Shell.threadRemoved(CACHED_SEQUENCE + 1, "deleted-while-away"),
           Shell.threadUpdated(CACHED_SEQUENCE + 2, { title: "Renamed while away" }),
           Shell.cursor(CACHED_SEQUENCE + 3),
         ]),
@@ -559,6 +560,10 @@ describe("Spec: Environment Shell Synchronization", () => {
           expect(current.status).toBe("synchronizing");
           expect(Option.getOrThrow(current.snapshot).threads[0]?.title).toBe("Renamed while away");
           expect(current.earlySequence).toBe(CACHED_SEQUENCE + 3);
+          // Search and family reads from before the removal must not bring the thread back.
+          expect(current.removedAt.get(ThreadId.make("deleted-while-away"))).toBe(
+            CACHED_SEQUENCE + 1,
+          );
         }),
         // The changes take the place of the request that asks whether the rows can resume.
         Story.Connection.expectTransport(relay, {
