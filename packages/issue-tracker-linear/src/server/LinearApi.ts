@@ -38,6 +38,7 @@ import {
   type LinearTeamLabel,
   type LinearUser,
   type T3Issue,
+  type T3LinkedIssue,
   type T3Team,
   type Template,
 } from "./LinearApi.graphql.ts";
@@ -50,6 +51,7 @@ export type {
   LinearUser,
 } from "./LinearApi.graphql.ts";
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
+export type LinkedIssue = T3LinkedIssue.Result["issue"];
 export type LinearAttachment = Attachment;
 export type LinearHistoryEntry = IssueHistory;
 
@@ -107,6 +109,15 @@ export class LinearApi extends Context.Service<
       },
       IssueTrackerError
     >;
+    readonly linkedIssues: (
+      filter: IssueFilter,
+      first: number,
+      commentLimit?: number,
+    ) => Effect.Effect<ReadonlyArray<LinkedIssue>, IssueTrackerError>;
+    readonly linkedIssue: (
+      id: string,
+      commentLimit?: number,
+    ) => Effect.Effect<LinkedIssue | null, IssueTrackerError>;
     readonly listIssues: (input: {
       readonly filter: IssueFilter;
       readonly first: number;
@@ -426,6 +437,30 @@ export const make = Effect.gen(function* () {
 
   return LinearApi.of({
     viewer,
+    linkedIssues: Effect.fn("LinearApi.linkedIssues")((filter, first, commentLimit) =>
+      commentLimit === undefined
+        ? call("linkedIssues", (linear) => linear.T3LinkedIssues({ first, filter })).pipe(
+            Effect.map((data) => data.issues.nodes),
+          )
+        : call("linkedIssues", (linear) =>
+            linear.T3LinkedRows({ first, filter, comments: commentLimit }),
+          ).pipe(Effect.map((data) => data.issues.nodes)),
+    ),
+    linkedIssue: Effect.fn("LinearApi.linkedIssue")((id, commentLimit) =>
+      call("linkedIssue", (linear) =>
+        linear.T3LinkedIssue({
+          id,
+          count: commentLimit !== undefined,
+          comments: commentLimit ?? 1,
+        }),
+      ).pipe(
+        Effect.map((data) => data.issue),
+        Effect.catchIf(
+          (error) => error.reason === "failed" && /not found/i.test(error.detail),
+          () => Effect.succeed(null),
+        ),
+      ),
+    ),
     listIssues,
     getIssue,
     getComments,

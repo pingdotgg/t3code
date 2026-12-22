@@ -4,6 +4,7 @@
  * picks the team's first state of that type, as Linear's own "Done" and "Canceled" do.
  */
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   type IssueActor,
@@ -163,7 +164,10 @@ function userName(user: LinearApi.LinearUser): string {
 }
 
 /** Linear's connections report no totals, so a listing shows no comment count. */
-function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssueSummary {
+function toSummary(
+  issue: LinearApi.LinearIssue | LinearApi.LinkedIssue,
+  commentCount = 0,
+): TrackerIssueSummary {
   return {
     key: issue.identifier,
     displayKey: issue.identifier,
@@ -175,7 +179,10 @@ function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssue
     updatedAt: issue.updatedAt,
     closedAt: issue.completedAt ?? issue.canceledAt ?? null,
     assignees: issue.assignee === null ? [] : [toActor(issue.assignee)],
-    labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
+    labels:
+      "labels" in issue
+        ? issue.labels.nodes.map((label) => ({ name: label.name, color: label.color }))
+        : [],
     commentCount,
   };
 }
@@ -482,6 +489,60 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
               nextCursor: page.nextCursor,
             })),
           );
+      }),
+
+      getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
+        // The project supplies the account, but its default team can differ from the linked key.
+        const requested = new Map<string, string>();
+        const teams = new Map<string, Set<number>>();
+        for (const key of input.keys) {
+          const identifier = parseIdentifier(key);
+          if (!identifier) continue;
+          const dash = identifier.lastIndexOf("-");
+          const team = identifier.slice(0, dash);
+          const number = Number(identifier.slice(dash + 1));
+          if (!Number.isSafeInteger(number)) continue;
+          const numbers = teams.get(team) ?? new Set<number>();
+          numbers.add(number);
+          teams.set(team, numbers);
+          requested.set(key, identifier);
+        }
+        if (requested.size === 0) return [];
+        const or = [...teams].map(([team, numbers]) => ({
+          team: { key: { eq: team } },
+          number: { in: [...numbers] },
+        }));
+        const limit = input.includeCommentCount ? COMMENTS_PAGE : undefined;
+        const identifiers = [...new Set(requested.values())];
+        const rows = yield* linear.linkedIssues(
+          or.length === 1 ? or[0]! : { or },
+          identifiers.length,
+          limit,
+        );
+        const byKey = new Map(rows.map((issue) => [issue.identifier.toUpperCase(), issue]));
+        // Filtering by current team and number misses old identifiers after a move.
+        // A failed lookup must not discard resolved neighbors. Stop on account-wide failures.
+        for (const id of identifiers) {
+          if (byKey.has(id)) continue;
+          const result = yield* Effect.result(linear.linkedIssue(id, limit));
+          if (Result.isFailure(result)) {
+            if (
+              result.failure.reason === "rate-limited" ||
+              result.failure.reason === "unauthenticated"
+            ) {
+              if (byKey.size === 0) return yield* result.failure;
+              break;
+            }
+            continue;
+          }
+          if (result.success) byKey.set(id, result.success);
+        }
+        return [...requested].flatMap(([key, identifier]) => {
+          const issue = byKey.get(identifier);
+          return issue === undefined
+            ? []
+            : [{ ...toSummary(issue, issue.comments?.nodes.length), key }];
+        });
       }),
 
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {

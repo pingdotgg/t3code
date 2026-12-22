@@ -663,6 +663,7 @@ const make = Effect.gen(function* () {
       host,
       scope,
       keys: input.keys,
+      includeCommentCount: input.includeCommentCount,
     }).pipe(Effect.mapError(toIssueError("summaries")));
     return items.map((item) => ({ ...item, tracker, host, scope }));
   });

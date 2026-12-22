@@ -138,6 +138,8 @@ export type IssueSummary = typeof IssueSummary.Type;
 /** One bounded read for links in the same tracker project. A missing key stays unknown. */
 export const ISSUE_SUMMARY_BATCH_LIMIT = 64;
 export const IssueSummariesInput = Schema.Struct({
+  /** Linked rows display comment counts. Collapsed status badges do not. */
+  includeCommentCount: Schema.optionalKey(Schema.Boolean),
   ...IssueScopeRef.fields,
   keys: Schema.Array(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).check(
     Schema.isMinLength(1),

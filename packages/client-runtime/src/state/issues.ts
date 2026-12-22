@@ -3,6 +3,7 @@ import {
   IssueListResult,
   WS_METHODS,
   type EnvironmentId,
+  type ExecutionEnvironmentCapabilities,
   type IssueAssigneeCandidate,
   type IssueCandidates,
   type IssueComment,
@@ -43,9 +44,21 @@ import type { RpcSession } from "../rpc/session.ts";
 
 type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
 
+function supportsIssueSummaries(
+  capabilities: ExecutionEnvironmentCapabilities,
+  tracker: IssueRef["tracker"],
+) {
+  return (
+    (tracker === "gitlab" && capabilities.gitLabIssueSummaries === true) ||
+    (tracker === "linear" && capabilities.linearIssueSummaries === true)
+  );
+}
+
+type SummaryRef = IssueRef & { readonly includeCommentCount?: true };
+
 class IssueSummaryRequest extends Request.Class<
   {
-    ref: IssueRef;
+    ref: SummaryRef;
     session: RpcSession;
     supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"];
   },
@@ -327,16 +340,17 @@ export function createIssueEnvironmentAtoms<R, E>(
       const { session, supervisor } = entries[0].request;
       // Mounted badges can reconnect before the sidebar sees the replacement server's config.
       const config = yield* Effect.exit(session.initialConfig);
-      if (
-        Exit.isFailure(config) ||
-        config.value.environment.capabilities.gitLabIssueSummaries !== true
-      ) {
-        const unavailable = Exit.map(config, () => null);
-        for (const entry of entries) entry.completeUnsafe(unavailable);
-        return;
-      }
-      const groups = Arr.groupBy(entries, ({ request: { ref } }) =>
-        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope]),
+      const supported = entries.filter((entry) => {
+        if (
+          Exit.isSuccess(config) &&
+          supportsIssueSummaries(config.value.environment.capabilities, entry.request.ref.tracker)
+        )
+          return true;
+        entry.completeUnsafe(Exit.map(config, () => null));
+        return false;
+      });
+      const groups = Arr.groupBy(supported, ({ request: { ref } }) =>
+        JSON.stringify([ref.projectId, ref.tracker, ref.host, ref.scope, ref.includeCommentCount]),
       );
       yield* Effect.forEach(
         Object.values(groups).flatMap((group) => Arr.chunksOf(group, ISSUE_SUMMARY_BATCH_LIMIT)),
@@ -363,33 +377,36 @@ export function createIssueEnvironmentAtoms<R, E>(
   const summary = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:summary",
     staleTimeMs: 30_000,
-    execute: Effect.fnUntraced(function* (ref: IssueRef) {
+    execute: Effect.fnUntraced(function* (ref: SummaryRef) {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const session = yield* currentSession();
       return yield* Effect.request(new IssueSummaryRequest({ ref, session, supervisor }), resolver);
     }),
   });
+  // Linear rows fetch comment IDs, while status badges skip that connection entirely.
+  const summaryRefs = (input: IssueRef): SummaryRef[] =>
+    input.tracker === "linear" ? [input, { ...input, includeCommentCount: true }] : [input];
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
-        if (target.input.tracker !== "gitlab") return;
+        if (target.input.tracker !== "gitlab" && target.input.tracker !== "linear") return;
         // Refresh an existing badge when the panel sees a change. A detail read alone
         // must not start a summary request (including on older environments).
-        const linked = summary({
-          environmentId: target.environmentId,
-          input: detailRef(target.input),
-        });
-        const cache = linked.initialValueTarget ?? linked;
-        if (!registry.getNodes().has(cache)) return;
-        const current = AsyncResult.getOrElse(registry.get(cache), () => null);
-        if (
-          current?.updatedAt !== issue.updatedAt ||
-          current.state.category !== issue.state.category ||
-          current.commentCount !== issue.commentCount
-        ) {
-          registry.refresh(linked);
+        for (const input of summaryRefs(detailRef(target.input))) {
+          const linked = summary({ environmentId: target.environmentId, input });
+          const cache = linked.initialValueTarget ?? linked;
+          if (!registry.getNodes().has(cache)) continue;
+          const current = AsyncResult.getOrElse(registry.get(cache), () => null);
+          if (
+            current?.updatedAt !== issue.updatedAt ||
+            current.state.category !== issue.state.category ||
+            ((input.tracker === "gitlab" || input.includeCommentCount) &&
+              current.commentCount !== issue.commentCount)
+          ) {
+            registry.refresh(linked);
+          }
         }
       }),
     staleTimeMs: 30_000,
@@ -422,7 +439,13 @@ export function createIssueEnvironmentAtoms<R, E>(
     Effect.sync(() => {
       const target = { environmentId, input: detailRef(input) };
       registry.refresh(detail(target));
-      if (input.tracker === "gitlab") registry.refresh(summary(target));
+      if (input.tracker === "gitlab" || input.tracker === "linear") {
+        for (const ref of summaryRefs(target.input)) {
+          const linked = summary({ environmentId, input: ref });
+          if (registry.getNodes().has(linked.initialValueTarget ?? linked))
+            registry.refresh(linked);
+        }
+      }
     });
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
@@ -484,6 +507,20 @@ export function createIssueEnvironmentAtoms<R, E>(
     }),
     summary,
     detail,
+    linked(
+      target: IssueTarget,
+      capabilities: ExecutionEnvironmentCapabilities,
+      mountScope?: string,
+      options?: { readonly includeCommentCount: boolean },
+    ) {
+      if (!supportsIssueSummaries(capabilities, target.input.tracker))
+        return detail(target, mountScope);
+      const input = detailRef(target.input);
+      if (input.tracker === "linear" && options?.includeCommentCount) {
+        return summary({ ...target, input: { ...input, includeCommentCount: true } }, mountScope);
+      }
+      return summary({ ...target, input }, mountScope);
+    },
     /** Marks a detail atom so its next read skips the server's shared copy of the issue. */
     oweDetailRefresh: owe,
     /** Older comments past the cursor the detail handed over; the panel prepends what arrives. */
