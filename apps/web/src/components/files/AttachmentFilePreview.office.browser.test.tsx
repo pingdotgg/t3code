@@ -556,8 +556,6 @@ it.each(EXPANDED_WORD_ROLES)(
       const markup = await bounded.file("word/document.xml")!.async("string");
       expect(markup).toContain("body retained");
       expect(bounded.file("word/media/aux.xml")).toBeNull();
-      // A dangling header or footer reference makes the engine reject the whole body.
-      expect(markup).not.toMatch(/<w:(header|footer)Reference/);
       for (const entry of Object.values(bounded.files))
         if (!entry.dir) expect(await entry.async("string")).not.toContain("omitted payload");
     } finally {

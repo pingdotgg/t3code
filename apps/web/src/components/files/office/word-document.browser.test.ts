@@ -39,6 +39,29 @@ function document_() {
     .generateAsync({ type: "uint8array" });
 }
 
+it("opens a document whose header and footer parts were omitted", async () => {
+  const archive = await JSZip.loadAsync(await document_());
+  const xml = await archive.file("word/document.xml")!.async("string");
+  archive.file(
+    "word/document.xml",
+    xml.replace(
+      "<w:sectPr>",
+      '<w:sectPr><w:headerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="gone"/><w:footerReference xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" w:type="default" r:id="gone"/>',
+    ),
+  );
+
+  const opened = await openWordDocument(
+    await archive.generateAsync({ type: "uint8array" }),
+    document.fonts,
+  );
+
+  const text = opened
+    .built(0)
+    ?.primitives.map((run) => (run.kind === "glyphRun" ? run.text : ""))
+    .join("");
+  expect(text).toContain("Numbered");
+});
+
 it("draws list numbers with the document's faces, and text no bundled face covers with the system's", async () => {
   const opened = await openWordDocument(await document_(), document.fonts);
   using fillText = vi
