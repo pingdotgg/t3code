@@ -1,5 +1,6 @@
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
-import { mSource, msg } from "gt-i18n";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { mSource, msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
@@ -156,17 +157,60 @@ function readPrice(raw: string): number | null {
 const hasRates = (row: UsagePriceRow) =>
   USAGE_PRICE_FIELDS.some((field) => row[field.key].trim() !== "");
 
-/** Why a row's rates cannot be saved, or null. Blank cache prices use the input rate. */
-function priceProblem(row: UsagePriceRow, target: string, resolve: M) {
+/** Why a row cannot be saved on one environment. */
+type PriceIssue =
+  | { readonly kind: "invalid" | "mapped" | "cycle" }
+  | { readonly kind: "required"; readonly field: UsagePriceField };
+
+/**
+ * Why a row's rates cannot be saved, or null. Blank cache prices use the input rate. A typed
+ * non-number is reported even while another price is blank, so it is not held back.
+ */
+function priceProblem(row: UsagePriceRow): PriceIssue | null {
+  let missing: UsagePriceField | null = null;
   for (const field of USAGE_PRICE_FIELDS) {
     const raw = row[field.key].trim().replace(",", ".");
     if (raw === "") {
-      if (field.optional) continue;
-      return resolve(msg`${{ field: resolve(field.label) }} is required on ${{ target }}.`);
+      if (!field.optional) missing ??= field.key;
+      continue;
     }
-    if (readPrice(raw) === null) return resolve(msg("Use non-negative numbers for prices."));
+    if (readPrice(raw) === null) return { kind: "invalid" };
   }
-  return null;
+  return missing === null ? null : { kind: "required", field: missing };
+}
+
+/** apps/web's usagePriceIssueMessage: `targets` names the environments; empty means every one. */
+function priceIssueMessage(
+  issue: PriceIssue,
+  targets: ReadonlyArray<string>,
+  resolve: M,
+  locale: string,
+): string {
+  const target = formatConjunctionList(targets, locale, resolve);
+  switch (issue.kind) {
+    case "invalid":
+      return resolve(msg("Use non-negative numbers for prices."));
+    case "required": {
+      const field = resolve(USAGE_PRICE_FIELDS.find((entry) => entry.key === issue.field)!.label);
+      return targets.length === 0
+        ? resolve(msg`${{ field }} is required.`)
+        : resolve(msg`${{ field }} is required on ${{ target }}.`);
+    }
+    case "cycle":
+      return targets.length === 0
+        ? resolve(msg("Model mappings cannot form a cycle."))
+        : resolve(msg`Model mappings cannot form a cycle on ${{ target }}.`);
+    case "mapped":
+      return resolve(
+        msg`${plural(
+          { count: targets.length },
+          {
+            "=1": part`${{ target }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
+            other: part`${{ target }} map this model. Remove them from "Apply to" or clear their mappings first.`,
+          },
+        )}`,
+      );
+  }
 }
 
 /** Blank cache prices use the input rate; explicit zero means free. Null: not a valid price. */
@@ -209,6 +253,7 @@ export function usagePricePatch(
     readonly aliases: Readonly<Record<string, string>>;
   },
   resolve: M = mSource,
+  locale = "en-US",
 ):
   | {
       readonly _tag: "patch";
@@ -237,12 +282,17 @@ export function usagePricePatch(
     }
     // A mapped model counts as the model it maps to, so its own rates are dropped.
     if (alias === "" && hasRates(row)) {
-      const problem = priceProblem(row, saved.label, resolve);
+      const problem = priceProblem(row);
       const price = parseUsagePrice(row);
       if (problem !== null || price === null) {
         return {
           _tag: "invalid",
-          message: problem ?? resolve(msg("Use non-negative numbers for prices.")),
+          message: priceIssueMessage(
+            problem ?? { kind: "invalid" },
+            [saved.label],
+            resolve,
+            locale,
+          ),
         };
       }
       prices[model] = price;
@@ -258,8 +308,10 @@ export function usagePricePatch(
 }
 
 /**
- * apps/web's inline row errors, checked against each environment that can save. `waiting` rows
- * are new rows still to get a price or mapping: they block saving but show no error yet.
+ * apps/web's inline row errors, checked against each environment that can save; a row gets one
+ * message that covers all of them. `waiting` rows are new rows still to get a price or mapping:
+ * they block saving but show no error yet. `incomplete` rows only miss required prices, as while
+ * the row is still being filled in.
  */
 export function usagePriceRowErrors(
   rows: ReadonlyArray<UsagePriceRow>,
@@ -267,7 +319,12 @@ export function usagePriceRowErrors(
     UsagePriceSource & { readonly label: string; readonly unavailable: string | null }
   >,
   resolve: M,
-): { readonly errors: ReadonlyMap<string, string>; readonly waiting: ReadonlySet<string> } {
+  locale = "en-US",
+): {
+  readonly errors: ReadonlyMap<string, string>;
+  readonly waiting: ReadonlySet<string>;
+  readonly incomplete: ReadonlySet<string>;
+} {
   const errors = new Map<string, string>();
   const waiting = new Set<string>();
   const checked = rows.filter((row) => !row.removed && !isBlankNewRow(row));
@@ -284,10 +341,24 @@ export function usagePriceRowErrors(
     else if (row.original === null && row.alias.trim() === "" && !hasRates(row))
       waiting.add(row.id);
   }
-  for (const target of targets) {
-    if (target.unavailable !== null || target.prices === null) continue;
+  type Found = { readonly issue: PriceIssue; readonly labels: Array<string> };
+  const found = new Map<string, Map<string, Found>>();
+  const report = (id: string, issue: PriceIssue, label: string) => {
+    const key = issue.kind === "required" ? `required:${issue.field}` : issue.kind;
+    const issues = found.get(id) ?? new Map<string, Found>();
+    const entry = issues.get(key) ?? { issue, labels: [] };
+    entry.labels.push(label);
+    issues.set(key, entry);
+    found.set(id, issues);
+  };
+  const saveable = targets.filter(
+    (target) => target.unavailable === null && target.prices !== null,
+  );
+  for (const target of saveable) {
+    if (target.prices === null) continue;
     const saved = usagePriceRows(target.prices, target.aliases);
     const own = rowsForSource(checked, target);
+    const failed = new Set<string>();
     own.forEach((row, index) => {
       const edited = checked[index]!;
       if (errors.has(row.id)) return;
@@ -302,24 +373,24 @@ export function usagePriceRowErrors(
               edited[field.key] !== (before?.[field.key] ?? ""),
           )
         ) {
-          errors.set(
-            row.id,
-            resolve(
-              msg`${{ target: target.label }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
-            ),
-          );
+          report(row.id, { kind: "mapped" }, target.label);
+          failed.add(row.id);
         }
         return;
       }
       if (row.original !== null && !hasRates(row) && !(before !== undefined && hasRates(before)))
         return;
-      const problem = priceProblem(row, target.label, resolve);
-      if (problem !== null) errors.set(row.id, problem);
+      const problem = priceProblem(row);
+      if (problem !== null) {
+        report(row.id, problem, target.label);
+        failed.add(row.id);
+      }
     });
     const patch = usagePricePatch(
       own,
       { label: target.label, prices: target.prices, aliases: target.aliases },
       resolve,
+      locale,
     );
     if (patch._tag === "invalid") continue;
     const aliases = new Map(Object.entries(target.aliases));
@@ -328,15 +399,12 @@ export function usagePriceRowErrors(
       else aliases.set(model, alias);
     }
     for (const row of checked) {
-      if (errors.has(row.id)) continue;
+      if (errors.has(row.id) || failed.has(row.id)) continue;
       let model = row.model.trim();
       const seen = new Set<string>();
       while (aliases.has(model)) {
         if (seen.has(model)) {
-          errors.set(
-            row.id,
-            resolve(msg`Model mappings cannot form a cycle on ${{ target: target.label }}.`),
-          );
+          report(row.id, { kind: "cycle" }, target.label);
           break;
         }
         seen.add(model);
@@ -344,5 +412,24 @@ export function usagePriceRowErrors(
       }
     }
   }
-  return { errors, waiting };
+  const incomplete = new Set<string>();
+  for (const [id, issues] of found) {
+    const entries = [...issues.values()];
+    errors.set(
+      id,
+      entries
+        .map(({ issue, labels }) =>
+          // A mapping lives on specific environments, so its message always says which.
+          priceIssueMessage(
+            issue,
+            issue.kind !== "mapped" && labels.length === saveable.length ? [] : labels,
+            resolve,
+            locale,
+          ),
+        )
+        .join(" "),
+    );
+    if (entries.every(({ issue }) => issue.kind === "required")) incomplete.add(id);
+  }
+  return { errors, waiting, incomplete };
 }

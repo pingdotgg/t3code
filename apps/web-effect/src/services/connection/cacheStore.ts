@@ -2,8 +2,8 @@ import {
   ORCHESTRATION_CACHE_SCHEMA_VERSION,
   Persistence,
   StoredOrchestrationShellSnapshot,
-  StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
+  decodeStoredThreadSnapshot,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
@@ -51,9 +51,6 @@ const STORE_NAMES = [
 
 const decodeStoredShellSnapshot = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredOrchestrationShellSnapshot),
-);
-const decodeStoredThreadSnapshot = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredOrchestrationThreadSnapshot),
 );
 const StoredServerConfigJson = Schema.fromJsonString(
   Schema.Struct({

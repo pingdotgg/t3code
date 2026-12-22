@@ -4,7 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
-import { type ProfileReport, runProfileReports } from "./BrowserProfileReporter.ts";
+import {
+  type ProfileReport,
+  type ReportedProfiles,
+  runProfileReports,
+  takeDueProfileReports,
+} from "./BrowserProfileReporter.ts";
 
 const first = EnvironmentId.make("environment-1");
 const second = EnvironmentId.make("environment-2");
@@ -82,3 +87,25 @@ it.effect(
       assert.strictEqual(yield* Queue.size(sent), 0);
     }),
 );
+
+it("skips profile lists that are equal by content and reports any change, as apps/web (#61775)", () => {
+  const reported: ReportedProfiles = new Map();
+  const targets = new Map([[first, 1]]);
+  const work = { id: "work", name: "Work", kind: "persistent" } as const;
+  const personal = { id: "personal", name: "Personal", kind: "incognito" } as const;
+  const report = (profiles: ProfileReport["profiles"]): ProfileReport => ({
+    profiles,
+    defaultProfileId: "default",
+    recordingFrameRate: 30,
+  });
+  assert.lengthOf(takeDueProfileReports(reported, targets, report([work, personal])), 1);
+  assert.deepStrictEqual(
+    takeDueProfileReports(reported, targets, report([{ ...work }, { ...personal }])),
+    [],
+  );
+  assert.lengthOf(takeDueProfileReports(reported, targets, report([personal, work])), 1);
+  assert.lengthOf(
+    takeDueProfileReports(reported, targets, report([personal, { ...work, kind: "incognito" }])),
+    1,
+  );
+});

@@ -31,8 +31,22 @@ export interface DueProfileReport {
   readonly entry: ReportedProfileEntry;
 }
 
+/** Settings decode to new arrays on every read, so equal profiles are compared field by field. */
+const sameBrowserProfiles = (left: ProfileReport["profiles"], right: ProfileReport["profiles"]) =>
+  left === right ||
+  (left.length === right.length &&
+    left.every((profile, index) => {
+      const other = right[index];
+      return (
+        other !== undefined &&
+        profile.id === other.id &&
+        profile.name === other.name &&
+        profile.kind === other.kind
+      );
+    }));
+
 const sameReportInput = (left: ProfileReport, right: ProfileReport) =>
-  left.profiles === right.profiles &&
+  sameBrowserProfiles(left.profiles, right.profiles) &&
   left.defaultProfileId === right.defaultProfileId &&
   left.recordingFrameRate === right.recordingFrameRate;
 

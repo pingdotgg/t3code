@@ -52,10 +52,12 @@ import {
   Settings,
   LinkButton,
   Spinner,
+  Switch,
   Textarea,
   Toast,
   Tooltip,
 } from "../../ui/index.ts";
+import { mcpServerStartup } from "@t3tools/client-runtime/tools-settings";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { CopyLink, McpSignIn, OpenPage } from "../thread/McpSignIn.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
@@ -178,6 +180,8 @@ const ToolsSettingsMessage = UiSchema.TaggedEnum({
   /** A T3 server switched off, such as an import every agent had off, turned back on. */
   PressedTurnOnServer: { server: Schema.String },
   CompletedTurnOnAgentServer: { server: Schema.String, error: Schema.NullOr(Schema.String) },
+  ToggledServerEager: { server: Schema.String, eager: Schema.Boolean },
+  CompletedServerEager: { server: Schema.String, error: Schema.NullOr(Schema.String) },
   PressedRemove: { server: Schema.String, source: RemoveSource },
   ClosedRemove: {},
   ConfirmedRemove: {},
@@ -238,6 +242,24 @@ class RemoveServer extends Command.Service<RemoveServer>()("settings/ToolsSettin
             : api.removeProjectMcpServer(name, projectId),
         );
       };
+    }),
+  );
+}
+
+class SetServerEager extends Command.Service<SetServerEager>()(
+  "settings/ToolsSettings/SetServerEager",
+  {
+    args: { name: Schema.String, eager: Schema.Boolean },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [McpToolsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ name, eager }) => api.setMcpServerEager(name, eager);
     }),
   );
 }
@@ -551,6 +573,16 @@ function noteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: m(msg({ context: "MCP server status" })`Untrusted certificate`),
+          detail: m(
+            msg(
+              "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+            ),
+          ),
+        };
+      }
       return {
         label: m(msg({ context: "MCP server did not answer" })`Unreachable`),
         detail: m(msg("Couldn't reach it to check for a sign-in.")),
@@ -1561,6 +1593,27 @@ export const ToolsSettings = Html.component({
           ),
         );
       },
+      ToggledServerEager: ($, { server, eager }) =>
+        $.run(
+          SetServerEager.make({ name: server, eager }).pipe(
+            Command.match({
+              onSuccess: () => ToolsSettingsMessage.CompletedServerEager({ server, error: null }),
+              onFailure: (error) =>
+                ToolsSettingsMessage.CompletedServerEager({ server, error: errorText(error) }),
+            }),
+          ),
+        ),
+      CompletedServerEager: ($, { server, error }) =>
+        error === null
+          ? $.model
+          : $.send(
+              Toast.Owner,
+              toast(
+                messagesFor($.reads.i18n.locale)(msg`Couldn't change how ${{ server }} starts`),
+                "error",
+                error,
+              ),
+            ),
       CompletedTurnOnAgentServer: ($, { server, error }) =>
         error === null
           ? $.model
@@ -1685,6 +1738,36 @@ export const ToolsSettings = Html.component({
         notice,
       };
       const config = Option.getOrNull(AsyncResult.value(h.queries.config));
+      // An administrator's policy keeps the agents' servers that are off as they are.
+      const switchLocked = isManagedSettingPath(config?.managedPolicy, "disabledAgentMcpServers");
+      // apps/web's ServerStartup: a Claude command server starts on first use unless set here.
+      const serverStartup = (
+        name: string,
+        server: Parameters<typeof mcpServerStartup>[3],
+        disabled: boolean,
+      ) => {
+        const startup = mcpServerStartup(
+          config?.settings ?? null,
+          config?.managedPolicy,
+          name,
+          server,
+        );
+        return startup === null
+          ? null
+          : h.label
+              .key(`startup:${name}`)
+              .class("mt-1 flex w-fit items-center gap-2 text-xs text-muted-foreground")
+              .children(
+                Switch(h, {
+                  size: "sm",
+                  checked: startup.value,
+                  disabled: disabled || startup.disabled,
+                  onCheckedChange: (eager) =>
+                    ToolsSettingsMessage.ToggledServerEager({ server: name, eager }),
+                }),
+                m(msg("Start with every Claude session")),
+              );
+      };
       const scopeMembers = projectScopeMembers(h.props);
       const failures = canManage
         ? scopedMcpFailures(mcpStartupFailureRows(config), projectScoped ? scopeMembers : null)
@@ -1824,35 +1907,40 @@ export const ToolsSettings = Html.component({
               topRounded ? "@max-[42rem]/tools-table:rounded-t-xl" : "",
             )
             .children(
-              h.div.class("flex min-w-0 items-center gap-2").children(
-                ServerTitle(
-                  h,
-                  server.name,
-                  server.name,
-                  server.icon,
-                  config?.transport.type === "stdio",
-                  server.unavailable === "turned-off",
+              h.div.class("min-w-0").children(
+                h.div.class("flex min-w-0 items-center gap-2").children(
+                  ServerTitle(
+                    h,
+                    server.name,
+                    server.name,
+                    server.icon,
+                    config?.transport.type === "stdio",
+                    server.unavailable === "turned-off",
+                  ),
+                  lockedReason === undefined
+                    ? null
+                    : TipText(h, {
+                        key: `locked:${key}`,
+                        label: lockedReason,
+                        focusable: true,
+                        class: "inline-flex shrink-0 items-center text-muted-foreground",
+                        children: [
+                          h.span
+                            .attr("role", "img")
+                            .attr("aria-label", lockedReason)
+                            .class("inline-flex")
+                            .children(LucideIcon(h, Building, { size: 14 })),
+                        ],
+                      }),
+                  note === null
+                    ? null
+                    : h.span
+                        .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
+                        .children(NoteBadge(h, `note-narrow:${key}`, note, project !== null, m)),
                 ),
-                lockedReason === undefined
-                  ? null
-                  : TipText(h, {
-                      key: `locked:${key}`,
-                      label: lockedReason,
-                      focusable: true,
-                      class: "inline-flex shrink-0 items-center text-muted-foreground",
-                      children: [
-                        h.span
-                          .attr("role", "img")
-                          .attr("aria-label", lockedReason)
-                          .class("inline-flex")
-                          .children(LucideIcon(h, Building, { size: 14 })),
-                      ],
-                    }),
-                note === null
-                  ? null
-                  : h.span
-                      .class("inline-flex shrink-0 @min-[42rem]/tools-table:hidden")
-                      .children(NoteBadge(h, `note-narrow:${key}`, note, project !== null, m)),
+                canManage && project === null
+                  ? serverStartup(server.name, config, !rows.canEdit || locked)
+                  : null,
               ),
               h.div
                 .class(
@@ -2178,9 +2266,10 @@ export const ToolsSettings = Html.component({
               addReason,
               {
                 settings: config?.settings ?? null,
-                canSwitch: canWriteSettings && settings !== null && !projectScoped,
-                reason: editDisabledReason,
+                canSwitch: canWriteSettings && settings !== null && !projectScoped && !switchLocked,
+                reason: switchLocked ? managed : editDisabledReason,
               },
+              serverStartup,
               m,
             )
           : null,
@@ -2203,6 +2292,7 @@ export const ToolsSettings = Html.component({
       SaveServer.layer,
       RemoveServer.layer,
       TurnOnAgentServer.layer,
+      SetServerEager.layer,
       SignOutServer.layer,
       StartSignIn.layer,
       CompleteSignIn.layer,
@@ -2239,6 +2329,8 @@ const AgentServersSection = (
     readonly canSwitch: boolean;
     readonly reason: string | undefined;
   },
+  /** apps/web's ServerStartup switch for a server not yet added to T3 Code. */
+  startup: (name: string, server: AgentMcpServer, disabled: boolean) => View.Input<Msg>,
   m: M,
 ) => {
   const isOff = (name: string) => off.settings !== null && isAgentMcpServerOff(off.settings, name);
@@ -2408,6 +2500,7 @@ const AgentServersSection = (
               server.transport?.type === "stdio",
               quiet,
             ),
+            added ? null : startup(server.name, server, !off.canSwitch),
           ),
         h.div
           .class(

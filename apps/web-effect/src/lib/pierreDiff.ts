@@ -31,6 +31,7 @@ import {
 } from "../components/panel/reviewCommentContext.ts";
 import { hasCutLines } from "@t3tools/shared/diffCutLines";
 import { CUT_LINES_CSS, markCutLineNotes } from "./cutLineNotes.ts";
+import { markLongLineNotes } from "./longLineNotes.ts";
 import { resolveSyntaxThemeName, themeSyntaxChanges } from "./syntaxTheme.ts";
 import { isMacPlatform, resolveEventKeys } from "@t3tools/shared/keybindings";
 import { currentPlatform } from "./keybindings.ts";
@@ -720,7 +721,10 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           lineDiffType: "word",
           preferredHighlighter: PREFERRED_HIGHLIGHTER,
           unsafeCSS: cut ? `${DIFF_SURFACE_CSS}\n${CUT_LINES_CSS}` : DIFF_SURFACE_CSS,
-          ...(cut ? { onPostRender: markCutLineNotes } : {}),
+          onPostRender: (fileContainer: HTMLElement) => {
+            if (cut) markCutLineNotes(fileContainer);
+            markLongLineNotes(fileContainer);
+          },
           enableGutterUtility: args.commentable,
           enableLineSelection: args.commentable,
           onGutterUtilityClick: (range) =>
@@ -1311,6 +1315,7 @@ export const RenderPierreFile = Mount.make(
             onPostRender: (fileNode: HTMLElement, _instance, phase) => {
               if (phase !== "unmount" && fileNode.shadowRoot) {
                 selection.render(fileNode.shadowRoot, current.contents);
+                markLongLineNotes(fileNode);
               }
               const max = current.maxHeight;
               if (max === undefined) return;

@@ -127,6 +127,8 @@ describe("ArchivedSettings", () => {
     assert.deepStrictEqual(titles("refactor"), ["Refactor auth"]);
     assert.deepStrictEqual(titles("refactr"), ["Refactor auth"]);
     assert.deepStrictEqual(titles("T3CODE"), ["Refactor auth", "Old spike"]);
+    // Folds accents like every other search, as apps/web.
+    assert.deepStrictEqual(titles("T3CÖDE"), ["Refactor auth", "Old spike"]);
     assert.deepStrictEqual(titles("env-1"), []);
   });
 

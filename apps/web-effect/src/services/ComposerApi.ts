@@ -48,6 +48,7 @@ import type { M } from "gt-i18n";
 import { asText, messagesFor, storedMessages, withDetail } from "../i18n/messages.ts";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
+  indirectUploadRoute,
   isDirectUploadConnection,
   type PreparedConnection,
   presentConnectionDiagnosis,
@@ -1151,6 +1152,10 @@ const catalogFromConfig = (
   fileAttachmentMaxBytes: fileAttachmentMaxBytes(
     config.environment.capabilities.fileAttachments,
     connection,
+  ),
+  indirectUploadRoute: indirectUploadRoute(
+    connection,
+    config.environment.capabilities.fileAttachments?.tailscalePeer,
   ),
   multipleModelsSupported: config.environment.capabilities.requiredWorktreeBootstrap === true,
   environmentId: config.environment.environmentId,

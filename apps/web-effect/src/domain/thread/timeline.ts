@@ -1144,15 +1144,15 @@ function providerErrorPresentation(
       ? asText(msg`Retrying provider (${{ progress }})`)
       : item.status === "completed"
         ? asText(
-            msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider recovered (${{ progress: counts.progress }} retries)`, other: gtPart`Provider recovered (${{ progress: counts.progress }} retries)` })}`,
+            msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider recovered (${{ progress: counts.progress }} retry)`, other: gtPart`Provider recovered (${{ progress: counts.progress }} retries)` })}`,
           )
         : item.status === "failed"
           ? item.failure.class === "usage_limit"
             ? asText(
-                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Usage limit reached after ${{ progress: counts.progress }} retries`, other: gtPart`Usage limit reached after ${{ progress: counts.progress }} retries` })}`,
+                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Usage limit reached after ${{ progress: counts.progress }} retry`, other: gtPart`Usage limit reached after ${{ progress: counts.progress }} retries` })}`,
               )
             : asText(
-                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider error after ${{ progress: counts.progress }} retries`, other: gtPart`Provider error after ${{ progress: counts.progress }} retries` })}`,
+                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider error after ${{ progress: counts.progress }} retry`, other: gtPart`Provider error after ${{ progress: counts.progress }} retries` })}`,
               )
           : asText(msg`Provider retry stopped (${{ progress }})`);
   return { message, detail: item.failure.message };

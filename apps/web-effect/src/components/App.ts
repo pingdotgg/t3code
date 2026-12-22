@@ -98,6 +98,7 @@ import {
   primaryEnvironmentOf,
   openRightPanelKeys,
   rightPanelKey,
+  rightPanelMaximizedIn,
   rightPanelOpenIn,
   tagFilterRoute,
   terminalOpenIn,
@@ -1457,9 +1458,22 @@ export const AppNoDeps = Html.component({
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
         );
       },
-      // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing.
-      RequestedRevealThreadTerminal: ($, { thread, terminalId }) =>
-        $.evolve({
+      ChangedPanelSheet: ($, { sheet }) => $.evolve({ panelSheet: sheet }),
+      // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing. The
+      // drawer is in the chat column: a maximized panel hides it and a sheet covers it.
+      RequestedRevealThreadTerminal: ($, { thread, terminalId }) => {
+        const key = scopedThreadKey(thread);
+        const store = $.reads.rightPanelStore;
+        const open = rightPanelOpenIn(panelStoresOf($.reads), key);
+        const maximized = rightPanelMaximizedIn(store, key);
+        const roomed = !open
+          ? null
+          : $.model.panelSheet === true
+            ? withRightPanelOpen(withRightPanelMaximized(store, key, false), key, false)
+            : maximized
+              ? withRightPanelMaximized(store, key, false)
+              : null;
+        const step = $.evolve({
           commandPaletteOpen: false,
           lastActiveThread: thread,
           ...ask(
@@ -1469,7 +1483,9 @@ export const AppNoDeps = Html.component({
               ask: ThreadAsk.RevealTerminal({ terminalId }),
             }),
           ),
-        }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
+        }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop));
+        return roomed === null ? step : step.run(RightPanelStore.set(roomed));
+      },
       // apps/web SidebarThreadRow's badge: the thread opens with its pull request beside it.
       RequestedOpenPullRequestInThread: ($, { thread, url }) => {
         const inApp = Option.match(AsyncResult.value($.queries.clientSettings), {
@@ -2158,6 +2174,9 @@ export const AppNoDeps = Html.component({
           {
             preventDefault: true,
           },
+        ),
+        HtmlSubscription.onMediaQuery("(max-width: 980px)", (sheet) =>
+          AppMessage.ChangedPanelSheet({ sheet }),
         ),
         HtmlSubscription.onMediaQuery("(max-width: 767px)", (narrow) =>
           AppMessage.ChangedViewport({ narrow }),

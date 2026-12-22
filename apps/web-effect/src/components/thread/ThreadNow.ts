@@ -866,7 +866,7 @@ function branchRow<R>(
           "pointer-events-none absolute start-2.5 -top-px bottom-0 w-3 text-muted-foreground opacity-45",
         )
         .children(
-          !row.last && h.span.class("absolute inset-y-0 start-0 w-px bg-current"),
+          !row.last && h.span.class("absolute inset-y-0 start-0 border-s border-current"),
           h.span.class(
             "absolute start-0 top-0 h-[calc(50%+1px)] w-full rounded-es-md border-s border-b border-current",
           ),

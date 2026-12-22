@@ -68,13 +68,14 @@ export const Input = <M>(
   return KitInput(h, {
     element: (options.element ?? h.input)
       .attr("data-slot", "input")
+      .attr("dir", options.monospace ? "ltr" : "auto")
       .attr("aria-invalid", options.invalid ? "true" : undefined)
       .class(
         mergeClasses(
           inputClass(options),
           options.appearance === "bare"
             ? // apps/web's ComboboxSearchInput: 26px at every width, so `sm:h-7` must not win.
-              "h-6.5 rounded-none border-0 bg-transparent! ps-5 font-sans text-sm leading-6.5 shadow-none focus-visible:ring-0 sm:h-6.5"
+              "h-6.5 rounded-none border-0 bg-transparent! pl-5 font-sans text-sm leading-6.5 shadow-none focus-visible:ring-0 sm:h-6.5"
             : null,
           options.monospace ? "font-mono" : null,
         ),

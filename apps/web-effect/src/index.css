@@ -1067,6 +1067,28 @@ html[data-theme-id="iris"] {
   }
 }
 
+/* Cut-off text runs in the direction of its first letter, so a right-to-left title keeps its
+   opening words. A `dir` on the element or above it decides instead. Code and monospace text, such
+   as paths and commands, stay left to right. Firefox needs an ellipsis for each side; the other
+   browsers do not know that syntax and skip it. */
+@utility truncate {
+  &:not([dir], code, pre, .font-mono, body :is([dir], code, pre, .font-mono) *) {
+    unicode-bidi: plaintext;
+    text-overflow: ellipsis ellipsis;
+  }
+}
+@layer base {
+  [class*="line-clamp-"]:not(
+    [dir],
+    code,
+    pre,
+    .font-mono,
+    body :is([dir], code, pre, .font-mono) *
+  ) {
+    unicode-bidi: plaintext;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,
@@ -1463,6 +1485,12 @@ html[data-theme-id="iris"] {
 @layer base {
   * {
     @apply border-border outline-ring/50;
+  }
+  /* Chromium 151-153 reshapes edited text from a reused prefix, so ligatures
+     like `->` lose their shaft once a space follows. Non-zero word-spacing
+     forces a full reshape; see .composer-tiptap.ProseMirror. */
+  :where(input, textarea) {
+    word-spacing: 0.01px;
   }
   /* The app's 2px outlines stay inside controls at clipped and scrollport edges. */
   *,

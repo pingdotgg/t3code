@@ -85,8 +85,16 @@ export function formatHistoryWindowLabel(windowMs: number, m: M): string {
   const minutes = Math.round(windowMs / 60_000);
   const hours = Math.round(minutes / 60);
   return minutes < 60
-    ? m(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
-    : m(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+    ? m(
+        msg({
+          context: "diagnostics history period in minutes",
+        })`${{ value: formatFixed(minutes, 0) }}m`,
+      )
+    : m(
+        msg({
+          context: "diagnostics history period in hours",
+        })`${{ value: formatFixed(hours, 0) }}h`,
+      );
 }
 
 export function formatCpuTime(seconds: number, m: M): string {

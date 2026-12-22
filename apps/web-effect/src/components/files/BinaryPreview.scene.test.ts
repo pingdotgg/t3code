@@ -68,9 +68,16 @@ it.effect(
         .resolve(
           AskBinary,
           BinaryPreviewMessage.ReceivedRows({
-            rows: { table: "users", page: 0, columns: ["id"], rows: [["1"]] },
+            rows: {
+              table: "users",
+              page: 0,
+              columns: ["id", "avatar"],
+              rows: [["1", { blob: 3 }]],
+            },
           }),
         )
+        .expect(HtmlLocator.role("cell", { name: "[blob: 3 bytes]" }))
+        .toExist()
         .expect(
           Locator.and(
             Locator.attr("tabindex", "0"),

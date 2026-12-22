@@ -17,19 +17,19 @@ export const PickerRowContent = <M>(
     /** Layout only, such as a margin. */
     readonly class?: string | undefined;
   },
-) =>
-  h.span
+) => {
+  const icon = options.icon;
+  const hasIcon = icon !== undefined && icon !== null && typeof icon !== "boolean";
+  return h.span
     .class(
       mergeClasses(
         "grid min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)] items-center",
-        options.icon === undefined ? "" : "gap-x-2",
+        hasIcon ? "gap-x-2" : "",
         options.class ?? "",
       ),
     )
     .children(
-      options.icon === undefined
-        ? null
-        : h.span.class("flex min-h-5 items-center").children(options.icon),
+      hasIcon ? h.span.class("flex min-h-5 items-center").children(icon) : null,
       h.span
         .class(
           "col-start-2 flex min-w-0 items-center gap-1.5",
@@ -40,3 +40,4 @@ export const PickerRowContent = <M>(
         ? null
         : h.span.class("col-start-2 flex min-w-0 flex-col").children(options.description),
     );
+};

@@ -117,7 +117,11 @@ export const Content = <M, C extends View.Children<M>>(
             .children(
               h.div
                 .attr("data-slot", "tooltip-viewport")
-                .class("min-w-0 px-2 py-1")
+                .class(
+                  options.variant === "code"
+                    ? "min-w-0 px-2 py-1"
+                    : "min-w-0 px-2 py-1 [unicode-bidi:plaintext]",
+                )
                 .children(options.children),
             ),
         );

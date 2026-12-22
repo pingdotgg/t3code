@@ -180,8 +180,16 @@ function matchedPairs(
   deleted: ReadonlyArray<string>,
   added: ReadonlyArray<string>,
 ): ReadonlyArray<readonly [number, number]> {
-  const left = deleted.map(squash);
-  const right = added.map(squash);
+  const squashedLeft = deleted.map(squash);
+  const squashedRight = added.map(squash);
+  // The table costs lines times lines, so a rewritten file would freeze the app. A line that only
+  // one side has never matches: leaving those lines out gives the same pairs.
+  const inLeft = new Set(squashedLeft);
+  const inRight = new Set(squashedRight);
+  const leftIndex = [...squashedLeft.keys()].filter((i) => inRight.has(squashedLeft[i]!));
+  const rightIndex = [...squashedRight.keys()].filter((j) => inLeft.has(squashedRight[j]!));
+  const left = leftIndex.map((i) => squashedLeft[i]!);
+  const right = rightIndex.map((j) => squashedRight[j]!);
   const width = right.length + 1;
   const lengths = new Uint32Array((left.length + 1) * width);
   for (let i = left.length - 1; i >= 0; i--) {
@@ -196,7 +204,7 @@ function matchedPairs(
   let i = 0;
   let j = 0;
   while (i < left.length && j < right.length) {
-    if (left[i] === right[j]) pairs.push([i++, j++]);
+    if (left[i] === right[j]) pairs.push([leftIndex[i++]!, rightIndex[j++]!]);
     else if (lengths[(i + 1) * width + j]! >= lengths[i * width + j + 1]!) i++;
     else j++;
   }

@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { PersistStoredValue } from "../lib/storage.ts";
@@ -235,6 +235,25 @@ it("saved views keep apps/web's shape, show as modified, and update or rename in
     [["view-1-mine", "Newest first"]],
   );
   settle();
+});
+
+it("a view the list matched stays chosen, as modified, after a filter changes, as apps/web (#62182)", () => {
+  const stored = JSON.stringify([
+    { id: "view-1-mine", name: "Mine", preferences: { involvement: "all", state: "open" } },
+  ]);
+  const storage = {
+    getItem: (key: string) => (key === "t3.pullRequests.savedViews" ? stored : null),
+  };
+  vi.stubGlobal("window", { localStorage: storage });
+  try {
+    const s = Story.start(PullRequestsView, { theme: "dark" });
+    s.resolve(HtmlCommand.Focus, { found: true }).keepPending("restored").keepPending("list");
+    s.send(PullRequestsMessage.PickedSort({ sort: "newest" }));
+    s.resolve(PersistStoredValue, Component.noop);
+    assert.strictEqual(s.model.activeViewId, "view-1-mine");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it("the topbar condenses once the toolbar scrolls away, and its search closes as it returns", () => {

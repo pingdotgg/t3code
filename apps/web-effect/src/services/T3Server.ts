@@ -639,7 +639,11 @@ const make = Effect.gen(function* () {
       Operations.unsettleThread({ threadId, reason: "user" }),
     );
   const archiveThread = (threadId: ThreadId) =>
-    command("archiveThread", threadId)(Operations.archiveThread({ threadId }));
+    command(
+      "archiveThread",
+      threadId,
+      ThreadShellUpdates.archive,
+    )(Operations.archiveThread({ threadId }));
   const unarchiveThread = (threadId: ThreadId) =>
     command("restoreThread", threadId)(Operations.unarchiveThread({ threadId }));
   const setPinnedThread = (input: { readonly threadId: ThreadId; readonly pinned: boolean }) =>
@@ -685,7 +689,11 @@ const make = Effect.gen(function* () {
       Operations.unsnoozeThread({ threadId, reason: "user" }),
     );
   const markThreadUnread = (threadId: ThreadId) =>
-    command("markUnread", threadId)(Operations.markThreadUnread({ threadId }));
+    command(
+      "markUnread",
+      threadId,
+      ThreadShellUpdates.markUnread,
+    )(Operations.markThreadUnread({ threadId }));
 
   const forkThread = Effect.fn("T3Server.forkThread")(function* (sourceThreadId: ThreadId) {
     const client = yield* getClient;
@@ -707,7 +715,11 @@ const make = Effect.gen(function* () {
   });
 
   const deleteThread = (threadId: ThreadId) =>
-    command("deleteThread", threadId)(Operations.deleteThread({ threadId }));
+    command(
+      "deleteThread",
+      threadId,
+      ThreadShellUpdates.remove({}),
+    )(Operations.deleteThread({ threadId }));
   const renameThread = (input: { readonly threadId: ThreadId; readonly title: string }) => {
     const title = input.title.trim() || mSource(msg("Untitled thread"));
     // apps/web: the new title shows until the server publishes it.

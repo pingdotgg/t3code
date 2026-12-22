@@ -142,6 +142,8 @@ export const ComposerCatalog = Schema.Struct({
   keybindings: Schema.optional(ResolvedKeybindingsConfig),
   /** The largest file the server takes as an attachment; null when it takes no uploads. */
   fileAttachmentMaxBytes: Schema.NullOr(Schema.Number),
+  /** The route that holds uploads to the usual cap; absent or null when direct. */
+  indirectUploadRoute: Schema.optional(Schema.NullOr(Schema.Literals(["t3-connect", "other"]))),
 });
 export type ComposerCatalog = typeof ComposerCatalog.Type;
 

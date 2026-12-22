@@ -20,9 +20,11 @@ import { formatComposerModelMention } from "@t3tools/client-runtime/composer-mod
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+import type { IndirectUploadRoute } from "@t3tools/client-runtime/connection";
 import {
   fileAttachmentTooLargeMessage,
   formatAttachmentSize,
+  uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
@@ -5583,6 +5585,7 @@ const emptyImageError = (source: File, m: Messages) =>
 const admitFile = (
   source: File,
   fileLimit: number | null,
+  route: IndirectUploadRoute | null,
   m: Messages,
 ): { readonly file: File; readonly type: "image" | "file" } | { readonly error: string } => {
   const kind = classifyComposerAttachmentFile(source);
@@ -5601,7 +5604,14 @@ const admitFile = (
     return { error: m(msg`'${{ name: source.name }}' is empty or could not be read.`) };
   }
   if (source.size > fileLimit) {
-    return { error: fileAttachmentTooLargeMessage(source.name, fileLimit, m) };
+    return {
+      error: uploadTooLargeMessage(
+        { name: source.name, sizeBytes: source.size },
+        fileLimit,
+        route,
+        m,
+      ),
+    };
   }
   const mimeType = composerFileAttachmentMimeType(source);
   return {
@@ -5675,9 +5685,14 @@ const insertLocalPaths = ($: ComposerStep, paths: ReadonlyArray<string>) => {
 };
 
 /** Why the server cannot take `source`, when the path fallback can stand in for it. */
-const unstageableError = (source: File, fileLimit: number | null, m: Messages) => {
+const unstageableError = (
+  source: File,
+  fileLimit: number | null,
+  route: IndirectUploadRoute | null,
+  m: Messages,
+) => {
   if (source.size <= 0) return null;
-  const admitted = admitFile(source, fileLimit, m);
+  const admitted = admitFile(source, fileLimit, route, m);
   if ("error" in admitted) return admitted.error;
   return admitted.type === "image" && source.size > MAX_COMPRESSIBLE_SOURCE_BYTES
     ? m(msg`'${{ name: source.name }}' is too large to attach, even after compression.`)
@@ -5698,6 +5713,7 @@ const intake = (
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
+  const route = catalog?.indirectUploadRoute ?? null;
   // apps/web: an image only gets an inline chip when the prompt already says something.
   const imageChips =
     replaceComposerContextReferences(options.draft ?? $.model.draft, () => "").trim().length > 0;
@@ -5733,7 +5749,7 @@ const intake = (
                 candidate.mimeType === composerFileAttachmentMimeType(source)),
           )
         : undefined;
-    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    const unstageable = fallback ? unstageableError(source, fileLimit, route, m) : null;
     // A direct route would upload a file past the usual cap; its path avoids the copy. A pick
     // that restores a needs-reattach marker uploads, or the marker would stay broken.
     const oversized =
@@ -5765,7 +5781,7 @@ const intake = (
       );
       continue;
     }
-    const admitted = admitFile(source, fileLimit, m);
+    const admitted = admitFile(source, fileLimit, route, m);
     if ("error" in admitted) {
       error = admitted.error;
       continue;
@@ -5962,6 +5978,7 @@ const attachToQuestion = (
   const fileLimit = fileAttachmentStagingLimit(
     catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
   );
+  const route = catalog?.indirectUploadRoute ?? null;
   let reserved =
     reservedRequestAttachments($.model, target.requestId) - (landed?.live === true ? 1 : 0);
   let error: string | null = null;
@@ -5975,7 +5992,7 @@ const attachToQuestion = (
     localPathFallback($);
   const byPath: Array<{ readonly file: File; readonly error: string }> = [];
   for (const source of files) {
-    const unstageable = fallback ? unstageableError(source, fileLimit, m) : null;
+    const unstageable = fallback ? unstageableError(source, fileLimit, route, m) : null;
     if (unstageable !== null) {
       byPath.push({ file: source, error: unstageable });
       continue;
@@ -5991,7 +6008,7 @@ const attachToQuestion = (
       );
       continue;
     }
-    const admitted = admitFile(source, fileLimit, m);
+    const admitted = admitFile(source, fileLimit, route, m);
     if ("error" in admitted) {
       error = admitted.error;
       continue;
