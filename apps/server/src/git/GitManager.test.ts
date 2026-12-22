@@ -969,10 +969,19 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       expect(remote?.pr ?? null).toBeNull();
       const hostingConfigReads = (commands: ReadonlyArray<string>) =>
-        commands.filter((args) => args.startsWith("config -z --get-regexp ")).length;
+        commands.filter((args) => args.startsWith("config ") && args.includes("remote\\..*\\.url"))
+          .length;
       expect(hostingConfigReads(gitCommands)).toBe(1);
       expect(count("config --get branch.feature/turn-end.remote")).toBe(0);
       expect(count("config -z --get-all remote.origin.url")).toBe(0);
+
+      yield* manager.invalidateLocalStatus(repoDir);
+      gitCommands.length = 0;
+      yield* manager.localStatus({ cwd: repoDir }, { includeBranchChanges: false });
+      expect(
+        gitCommands.filter((args) => args.startsWith("config ")).length,
+        "redundant git config processes per status refresh",
+      ).toBe(1);
 
       // The thread's PR backfill can reach the lookup before the status refresh does.
       const backfillCommands: string[] = [];
@@ -1001,6 +1010,44 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { freshGitState: true },
       );
       expect(count("config -z --get-all remote.origin.url")).toBe(1);
+    }),
+  );
+
+  it.effect("local status names the host of the remote the checkout uses now", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", "https://github.com/acme/app.git"]);
+      yield* runGit(repoDir, ["remote", "add", "Fork.One", "https://gitlab.com/acme/app.git"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/Host"]);
+      let gateStatus = false;
+      const gate = {
+        matches: (args: ReadonlyArray<string>) => gateStatus && args.includes("status"),
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const { manager } = yield* makeManager({ gitSpawnGate: gate });
+      const host = Effect.gen(function* () {
+        yield* manager.invalidateLocalStatus(repoDir);
+        return (yield* manager.localStatus({ cwd: repoDir })).sourceControlProvider?.kind;
+      });
+
+      expect(yield* host).toBe("github");
+      yield* runGit(repoDir, ["config", "branch.feature/Host.remote", "origin"]);
+      yield* runGit(repoDir, ["config", "--add", "branch.feature/Host.remote", "Fork.One"]);
+      expect(yield* host).toBe("gitlab");
+      yield* runGit(repoDir, ["checkout", "--detach"]);
+      expect(yield* host).toBe("github");
+      yield* runGit(repoDir, ["checkout", "feature/Host"]);
+
+      // Config edited by a T3 action while status runs must not be answered from the older read.
+      gateStatus = true;
+      const inFlight = yield* Effect.forkChild(host);
+      yield* Deferred.await(gate.reached);
+      yield* runGit(repoDir, ["remote", "set-url", "Fork.One", "https://bitbucket.org/acme/app"]);
+      yield* manager.invalidateStatus(repoDir);
+      yield* Deferred.succeed(gate.release, undefined);
+      expect(yield* Fiber.join(inFlight)).toBe("bitbucket");
     }),
   );
 

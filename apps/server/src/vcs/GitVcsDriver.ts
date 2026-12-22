@@ -130,7 +130,15 @@ export interface GitLocalStatusOptions {
   readonly includeNumstat?: boolean;
   /** Guards that act on a clean tree must not use the relaxed drive-mount check. */
   readonly fullStatCheck?: boolean;
+  /**
+   * Receives NUL-delimited config output holding every `HOSTING_CONFIG_KEYS` entry, in order.
+   * Not called when that read fails or `GIT_CONFIG` redirects plain `git config`.
+   */
+  readonly onHostingConfig?: (stdout: string) => void;
 }
+
+/** Pattern for the config keys that name a branch's remote and the remotes' URLs. */
+export const HOSTING_CONFIG_KEYS = "branch\\..*\\.remote|remote\\..*\\.url";
 
 export interface GitRemoteStatusDetails {
   isRepo: boolean;

@@ -4927,21 +4927,39 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const hostEnv = yield* HostProcess.Environment;
     // Only `git config` honors `GIT_CONFIG`; `status` and `update-index` read the full config stack.
     const configEnv: NodeJS.ProcessEnv = { GIT_CONFIG: undefined };
+    let configRedirected = false;
     for (const key of Object.keys(hostEnv)) {
-      if (key.toUpperCase() === "GIT_CONFIG") configEnv[key] = undefined;
+      if (key.toUpperCase() !== "GIT_CONFIG") continue;
+      configEnv[key] = undefined;
+      configRedirected = true;
     }
+    const readConfig = (extraKeys = "") =>
+      executeGit(
+        "GitVcsDriver.statusDetails.config",
+        cwd,
+        [
+          "config",
+          "--null",
+          "--get-regexp",
+          `^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache)${extraKeys})$`,
+        ],
+        { allowNonZeroExit: true, env: configEnv },
+      );
+    const onHostingConfig = configRedirected ? undefined : options?.onHostingConfig;
     const [configResult, paths] = yield* Effect.all(
       [
-        executeGit(
-          "GitVcsDriver.statusDetails.config",
-          cwd,
-          [
-            "config",
-            "--null",
-            "--get-regexp",
-            "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
-          ],
-          { allowNonZeroExit: true, env: configEnv },
+        (onHostingConfig === undefined
+          ? readConfig()
+          : readConfig(`|${GitVcsDriver.HOSTING_CONFIG_KEYS}`).pipe(
+              Effect.tap(({ exitCode, stdout }) =>
+                Effect.sync(() => {
+                  // Exit 1 means no key matched.
+                  if (exitCode === 0 || exitCode === 1) onHostingConfig(stdout);
+                }),
+              ),
+              // Thousands of branches can exceed the output limit; status still needs its own keys.
+              Effect.catch(() => readConfig()),
+            )
         ).pipe(Effect.orElseSucceed(() => null)),
         readPaths(
           "--path-format=absolute",
