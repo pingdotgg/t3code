@@ -79,7 +79,7 @@ describe("restoring pasted Markdown links", () => {
     {
       case: "links beside an HTML title the page displays",
       plain: "See Docs",
-      html: '<div><title style="display:inline">See</title> <a href="https://example.com/docs">Docs</a></div>',
+      html: '<style>title.shown{display:inline}</style><div><title class="shown">See</title> <a href="https://example.com/docs">Docs</a></div>',
       expected: "See [Docs](https://example.com/docs)",
     },
   ])("keeps $case", ({ plain, html, expected }) => {

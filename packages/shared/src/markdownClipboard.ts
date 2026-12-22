@@ -348,19 +348,12 @@ export function setBareLinkMeasure(measure: (text: string) => number | undefined
 
 const LIST_MARKER = /(?:\d{1,9}[.)]|[•◦▪‣·*+-])(?=\s)/y;
 
-/** Whether browsers leave this element's text out of the plain clipboard text. */
-function isOmittedFromPlain(element: Element, plain: string): boolean {
-  if (element instanceof SVGElement) return /^(?:title|desc|metadata)$/.test(element.localName);
-  // Hidden only by the browser stylesheet, so an inline display makes the title visible text.
-  if (element instanceof HTMLTitleElement) return element.style.display === "";
-  if (element.localName !== "noscript") return false;
-  // Pages copied with scripting off show this text, and then the plain text has it too.
-  const text = (element.textContent ?? "").replace(/\s/g, "");
-  return text !== "" && !plain.replace(/\s/g, "").includes(text);
-}
-
 /** Restores link destinations only when the HTML and plain clipboard describe the same text. */
-export function restorePastedMarkdownLinks(plain: string, html: string): string {
+export function restorePastedMarkdownLinks(
+  plain: string,
+  html: string,
+  dropUsuallyHidden = false,
+): string {
   if (!plain || !/<a[\s>]/i.test(html)) return plain;
   // Template contents stay inert, including resources and custom elements.
   const template = document.createElement("template");
@@ -368,6 +361,10 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
   const fragment = template.content;
   const destinations = new Map<Node, string>();
   for (const element of fragment.querySelectorAll("script, style, [hidden]")) element.remove();
+  if (dropUsuallyHidden) {
+    const usuallyHidden = 'title:not([style*="display"]), noscript, desc, metadata';
+    for (const element of fragment.querySelectorAll(usuallyHidden)) element.remove();
+  }
   for (const element of fragment.querySelectorAll<HTMLElement | SVGElement>("[style]")) {
     if (element.style.display === "none") element.remove();
   }
@@ -382,10 +379,6 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
     if (node instanceof Text) {
       if (inheritsHidden) node.remove();
     } else if (node instanceof Element) {
-      if (isOmittedFromPlain(node, plain)) {
-        node.remove();
-        continue;
-      }
       const visibility =
         node instanceof HTMLElement || node instanceof SVGElement ? node.style.visibility : "";
       if (
@@ -435,7 +428,12 @@ export function restorePastedMarkdownLinks(plain: string, html: string): string 
         }
       }
       if (item) markedItems.add(item);
-      if (match?.[0] !== character[0]) return plain;
+      if (match?.[0] !== character[0]) {
+        // Whether a page showed these is not in the HTML, so drop them only once their text fails.
+        return !dropUsuallyHidden && /<(?:title|noscript|desc|metadata)[\s>]/i.test(html)
+          ? restorePastedMarkdownLinks(plain, html, true)
+          : plain;
+      }
       start ??= match.index;
       end = match.index + 1;
     }
