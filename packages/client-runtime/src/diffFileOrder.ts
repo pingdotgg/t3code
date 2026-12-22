@@ -86,6 +86,17 @@ const REQUIRE_SUFFIXES = [
   ...REQUIRE_EXTENSIONS.map((extension) => `/index${extension}`),
 ];
 
+function isMemberAccess(match: RegExpExecArray): boolean {
+  const prefix = match.input.slice(0, match.index).trimEnd();
+  return prefix.endsWith(".") && !prefix.endsWith("...");
+}
+
+function continuedImportPrefix(line: string): string | undefined {
+  if (DANGLING_IMPORT.test(line)) return "import ";
+  const call = DANGLING_CALL.exec(line);
+  return call && !isMemberAccess(call) ? call[0] : undefined;
+}
+
 function importedPaths(
   path: string,
   files: ReadonlyArray<OrderableDiffFile>,
@@ -100,6 +111,7 @@ function importedPaths(
     if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
     if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
+      if (isMemberAccess(match)) continue;
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
@@ -141,9 +153,7 @@ function importedPaths(
     lines.forEach((line, index) => {
       const previous = lines[index - 1];
       if (previous && QUOTED_LINE_START.test(line) && !COMMENT_LINE.test(previous)) {
-        const prefix = DANGLING_IMPORT.test(previous)
-          ? "import "
-          : DANGLING_CALL.exec(previous)?.[0];
+        const prefix = continuedImportPrefix(previous);
         if (prefix && !file.hunks?.some((hunk) => hunk[hunkStart] === index)) {
           return scan(prefix + line.trimStart());
         }
