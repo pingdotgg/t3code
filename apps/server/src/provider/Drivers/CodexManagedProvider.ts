@@ -81,6 +81,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     continuationGroupKey: continuationIdentity.continuationKey,
   });
   const installation = runtime.installation;
+  if (enabled) yield* installation.prepare;
   const updateChecksEnabled = host.settings.get.pipe(
     Effect.map((current) => current.enableProviderUpdateChecks),
     Effect.orElseSucceed(() => true),

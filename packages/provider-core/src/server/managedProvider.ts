@@ -146,6 +146,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   );
   const initialSettings = yield* input.getSettings;
   const initialSnapshot = yield* input.initialSnapshot(initialSettings);
+  // Checks, installer lookups, and version requests run only for a provider the user turned on.
+  // The registry rebuilds the instance when that changes, so this holds for its lifetime.
+  const { enabled } = initialSnapshot;
+  const checkProvider = enabled
+    ? input.checkProvider
+    : input.getSettings.pipe(Effect.flatMap(input.initialSnapshot));
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
@@ -323,7 +329,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
     // A probe without usage must not erase a report published while its I/O was in flight.
     const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
-    const probedSnapshot = yield* input.checkProvider.pipe(
+    const probedSnapshot = yield* checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
@@ -761,9 +767,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     resolveMaintenance: input.resolveMaintenance,
     getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
     isAwaitingFirstCheck: Ref.get(snapshotStateRef).pipe(Effect.map((state) => !state.checked)),
-    refresh: input
-      .resolveMaintenance({ fresh: true })
-      .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
+    refresh: (enabled ? input.resolveMaintenance({ fresh: true }) : Effect.void).pipe(
+      Effect.andThen(refreshSnapshot),
+      Effect.tapError(Effect.logError),
+      Effect.orDie,
+    ),
     applyUsageLimits,
     refreshUsage: () => refreshUsage(),
     get streamChanges() {

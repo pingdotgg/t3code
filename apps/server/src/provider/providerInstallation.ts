@@ -123,6 +123,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       installation.remove(protectedPaths).pipe(Effect.andThen(installation.state)),
   });
 
+  const managedCodexRoute: InstallRoute = {
+    ...managedRoute(codexInstallation),
+    changes: Stream.unwrap(codexInstallation.prepare.pipe(Effect.as(codexInstallation.changes))),
+  };
+
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
     start: vendorInstallation.start({ driver, env }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
@@ -237,7 +242,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       }
       // Managed setup keeps T3's private download; any other Codex uses OpenAI's script.
       return config.setupMode === "managed"
-        ? { driver, route: managedRoute(codexInstallation) }
+        ? { driver, route: managedCodexRoute }
         : { driver, route: vendorRoute("codex", env) };
     }
     if (driver === CLAUDE) {

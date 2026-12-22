@@ -579,6 +579,30 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("runs none of a disabled provider's checks, at startup or on refresh", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const disabledSnapshot = { ...initialSnapshot, enabled: false };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.die("must not look up the installer"),
+          getSettings: Effect.succeed({ enabled: false }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(disabledSnapshot),
+          checkProvider: Effect.die("must not check the provider"),
+          checkUsageLimits: Effect.die("must not read usage"),
+          enrichSnapshot: () => Effect.die("must not look up versions"),
+          refreshInterval: "1 hour",
+        });
+
+        assert.deepStrictEqual(yield* provider.refresh, disabledSnapshot);
+        yield* provider.refreshUsage!();
+        assert.deepStrictEqual(yield* provider.getSnapshot, disabledSnapshot);
+        assert.strictEqual(yield* provider.isAwaitingFirstCheck!, false);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
     Effect.scoped(
       Effect.gen(function* () {

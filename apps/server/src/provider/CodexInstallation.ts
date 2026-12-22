@@ -151,6 +151,11 @@ interface CodexInstallationService {
   readonly compatibility: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
+  /**
+   * Reads what is installed into `state`, once. Runs a local `codex` and can start a runtime
+   * update, so only an enabled managed Codex or its open setup panel asks for it.
+   */
+  readonly prepare: Effect.Effect<void>;
   readonly start: Effect.Effect<ProviderInstallState, CodexInstallationError>;
   readonly cancel: (
     operationId: string,
@@ -954,7 +959,7 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
 
-  yield* Effect.gen(function* () {
+  const readInstalled = Effect.gen(function* () {
     // Shared-home installs do not refresh parent mtimes; remove only staging directories far older than the 45-minute download cap.
     let canRemove = false;
     if (yield* fs.exists(managedDirectory)) {
@@ -1012,15 +1017,21 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
     ),
   );
 
-  // A startup install prunes when it activates; pruning now could delete the release it is verifying.
-  if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
+  const prepare = yield* readInstalled.pipe(
+    Effect.andThen(SubscriptionRef.get(state)),
+    // A startup install prunes when it activates; pruning now could delete the release it is verifying.
+    Effect.flatMap((current) => (isRunning(current) ? Effect.void : pruneInactiveReleases)),
+    Effect.uninterruptible,
+    Effect.cached,
+  );
 
   return CodexInstallation.of({
     managedDirectory,
     resolve,
     acquire,
     compatibility,
-    start,
+    prepare,
+    start: prepare.pipe(Effect.andThen(start)),
     cancel,
     state: SubscriptionRef.get(state),
     changes: SubscriptionRef.changes(state),
