@@ -46,7 +46,7 @@ function setup(
   const make = makeSavedThreadLimit({
     held: (environmentId) =>
       state.registered ? (environmentId === busy ? held : new Set()) : null,
-    isConnected: () => Effect.sync(() => state.connected),
+    connection: () => Effect.succeed(() => state.connected),
   }).pipe(Effect.provideService(Persistence.EnvironmentCacheStore, cache));
   return {
     pages,

@@ -1987,18 +1987,15 @@ const make = Effect.gen(function* () {
             ),
           )
         : null,
-    isConnected: (environmentId) =>
-      registry
-        .run(
-          environmentId,
-          Effect.flatMap(EnvironmentSupervisor.EnvironmentSupervisor, ({ session }) =>
-            SubscriptionRef.get(session),
-          ),
-        )
-        .pipe(
-          Effect.map(Option.isSome),
-          Effect.orElseSucceed(() => false),
+    connection: (environmentId) =>
+      registry.run(environmentId, EnvironmentSupervisor.EnvironmentSupervisor).pipe(
+        Effect.map(
+          ({ session }) =>
+            () =>
+              Option.isSome(SubscriptionRef.getUnsafe(session)),
         ),
+        Effect.orElseSucceed(() => () => false),
+      ),
   });
   // Counts only pages that arrived. A client that cannot list its files relies on that.
   const cache: typeof store = {

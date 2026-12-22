@@ -27,11 +27,12 @@ const lastUses = persistQuery(LastUses);
  */
 export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function* ({
   held,
-  isConnected,
+  connection,
 }: {
   /** The threads whose page must stay, or null once the environment was removed. */
   readonly held: (environmentId: EnvironmentId) => ReadonlySet<ThreadId> | null;
-  readonly isConnected: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+  /** Whether the environment is connected, answered at once for as long as a pass runs. */
+  readonly connection: (environmentId: EnvironmentId) => Effect.Effect<() => boolean>;
 }) {
   const cache = yield* Persistence.EnvironmentCacheStore;
   const passes = yield* FiberMap.make<EnvironmentId>();
@@ -87,12 +88,13 @@ export const makeSavedThreadLimit = Effect.fn("SavedThreadLimit.make")(function*
       if (Option.isSome(shell)) for (const thread of shell.value.threads) pages.add(thread.id);
     }
     const usedAt = (id: string) => uses.get(id) ?? 0;
+    const isConnected = yield* connection(environmentId);
     const oldestFirst = Array.from(pages).sort((left, right) => usedAt(left) - usedAt(right));
     for (const id of oldestFirst) {
       if (pages.size <= MAX_SAVED_THREADS) break;
       const stored = (yield* load(environmentId)).uses[id] ?? 0;
       // Nothing below waits until the removal, so what it reads still holds then.
-      if (!(yield* isConnected(environmentId))) break;
+      if (!isConnected()) break;
       const latest = Math.max(stored, ownUses.get(environmentId)?.get(id) ?? 0);
       const threadId = ThreadId.make(id);
       const kept = held(environmentId);
