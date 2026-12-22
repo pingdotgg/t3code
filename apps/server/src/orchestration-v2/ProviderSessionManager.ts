@@ -3459,9 +3459,12 @@ export const layerWithOptions = (
           }),
         );
 
-      const makeSessionUpdatePersister = (entry: LiveSessionEntry) => {
+      const makeSessionUpdatePersister = (
+        entry: LiveSessionEntry,
+        initialPersisted: OrchestrationV2ProviderSession,
+      ) => {
         const lock = Semaphore.makeUnsafe(1);
-        let lastPersisted = entry.runtime.providerSession;
+        let lastPersisted = initialPersisted;
         let lastExtensionAt: number | null = null;
         let pendingExtension: Extract<
           ProviderAdapter.ProviderAdapterEvent,
@@ -3541,11 +3544,15 @@ export const layerWithOptions = (
         return { persist, cancel };
       };
 
-      const startEventPump = (entry: LiveSessionEntry, sessionClosed: Deferred.Deferred<void>) => {
+      const startEventPump = (
+        entry: LiveSessionEntry,
+        sessionClosed: Deferred.Deferred<void>,
+        initialPersisted: OrchestrationV2ProviderSession,
+      ) => {
         let stoppedByProvider = false;
         let lastSessionStatus = entry.runtime.providerSession.status;
         const retryStalls = makeRetryStallWatch(entry);
-        const sessionUpdates = makeSessionUpdatePersister(entry);
+        const sessionUpdates = makeSessionUpdatePersister(entry, initialPersisted);
         return entry.runtime.events.pipe(
           // Several adapters never end their event stream, and a parked pump retains the whole session.
           Stream.interruptWhen(Deferred.await(sessionClosed)),
@@ -4047,7 +4054,7 @@ export const layerWithOptions = (
               yield* dropReservation;
               // Deletion plans and commits under this lock: it either sees this attachment and
               // detaches it, or committed first and this open must not outlive the thread.
-              yield* withActivityError(
+              const attachedSession = yield* withActivityError(
                 input.providerSessionId,
                 threadCommands.withLock(
                   input.threadId,
@@ -4060,12 +4067,14 @@ export const layerWithOptions = (
                         cause: `Thread ${input.threadId} was deleted while its session opened.`,
                       });
                     }
+                    const snapshot = runtime.providerSession;
                     yield* writeProviderSessionEvents({
                       runtime,
                       threadIds: [input.threadId],
                       type: "provider-session.attached",
-                      payload: runtime.providerSession,
+                      payload: snapshot,
                     });
+                    return snapshot;
                   }),
                 ),
               ).pipe(
@@ -4086,7 +4095,7 @@ export const layerWithOptions = (
                   ).pipe(logReleaseFailure(input.providerSessionId)),
                 ),
               );
-              yield* startEventPump(entry, sessionClosed);
+              yield* startEventPump(entry, sessionClosed, attachedSession);
               if (adapter.retired !== undefined) {
                 yield* releaseWhenRetired(entry, adapter.retired, sessionClosed);
               }
