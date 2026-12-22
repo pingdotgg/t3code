@@ -176,9 +176,13 @@ final class KeyboardInsetHostView: UIView {
   }
 
   private static func pillCornerRadius(in composer: UIView) -> CGFloat {
-    // ComposerSurface, LiquidGlassView, and ReadOnlyComposerBar set layer.cornerRadius on their pill.
-    for subview in composer.subviews.reversed() where !subview.isHidden && subview.layer.cornerRadius >= 16 {
-      return subview.layer.cornerRadius
+    // LiquidGlassView and ReadOnlyComposerBar set layer.cornerRadius directly; a shadowed
+    // ComposerSurface puts it on its inner content view.
+    for subview in composer.subviews.reversed() where !subview.isHidden {
+      for candidate in [subview] + subview.subviews.reversed()
+      where !candidate.isHidden && candidate.layer.cornerRadius >= 16 {
+        return candidate.layer.cornerRadius
+      }
     }
     return 24
   }
