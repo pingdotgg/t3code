@@ -316,6 +316,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               onTaskFolderChange={taskFolderQuery.refresh}
               explainsEmpty={!folderIsRepo}
               showActions={visible.gitActions}
+              availableEditors={props.availableEditors}
+              showOpenInPicker={show.openIn}
             />
           ) : null,
           servers:

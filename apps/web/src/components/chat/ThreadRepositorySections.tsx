@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type {
+  EditorId,
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
@@ -43,6 +44,7 @@ import { GitActionsControl } from "../GitActionsControl";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { useDiffTotalFormat } from "./DiffStatLabel";
+import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
@@ -68,6 +70,8 @@ interface ThreadRepositorySectionsProps {
   /** Says so when no repository is listed, instead of leaving the section blank. */
   explainsEmpty: boolean;
   showActions: boolean;
+  availableEditors: ReadonlyArray<EditorId>;
+  showOpenInPicker: boolean;
 }
 
 const RepositorySection = memo(function RepositorySection(props: {
@@ -80,6 +84,8 @@ const RepositorySection = memo(function RepositorySection(props: {
   overflow: boolean;
   owner: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
   showActions: boolean;
+  availableEditors: ReadonlyArray<EditorId>;
+  showOpenInPicker: boolean;
   onToggle: (key: string) => void;
   onRemove: (key: string) => void;
 }) {
@@ -152,6 +158,16 @@ const RepositorySection = memo(function RepositorySection(props: {
       </ThreadDetailsControl>
       {expanded ? (
         <div id={bodyId} className="flex flex-col ps-4">
+          {props.showOpenInPicker ? (
+            <OpenInPicker
+              environmentId={props.threadRef.environmentId}
+              openFavoriteEditorShortcutLabel={null}
+              availableEditors={props.availableEditors}
+              openInCwd={props.cwd}
+              enableShortcut={false}
+              displayMode="panel"
+            />
+          ) : null}
           {props.showActions ? (
             <GitActionsControl
               target={{ key: props.sectionKey, cwd: props.cwd, name: props.name }}
@@ -309,6 +325,8 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
       overflow={index >= THREAD_REPOSITORY_SECTIONS_VISIBLE}
       owner={owner}
       showActions={props.showActions}
+      availableEditors={props.availableEditors}
+      showOpenInPicker={props.showOpenInPicker}
       onToggle={toggle}
       onRemove={remove}
     />
