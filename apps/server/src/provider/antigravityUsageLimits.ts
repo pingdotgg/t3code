@@ -269,6 +269,10 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
       if (!limits.windows.length) return limits;
+      if (!token || !stored) {
+        lastRead = undefined;
+        return { ...limits, cliEmail: undefined };
+      }
 
       // The JSON omits identity; prefer this invocation's auth log over a token file without an email.
       const log = yield* collectUint8StreamText({
@@ -277,8 +281,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       const email =
         log?.text.match(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
-        )?.[1] ?? stored?.email;
-      lastRead = token && stored ? { token, fingerprint: stored.fingerprint, email } : undefined;
+        )?.[1] ?? stored.email;
+      lastRead = { token, fingerprint: stored.fingerprint, email };
       return { ...limits, cliEmail: email };
     }
     if (/please sign in|not signed in/i.test(stderr.text)) {
