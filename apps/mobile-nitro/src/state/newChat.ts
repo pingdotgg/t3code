@@ -38,6 +38,7 @@ import {
   whenComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { readNewChatSeed } from "./newThreadProject.ts";
 import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
@@ -85,6 +86,13 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
   if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
+}
+
+/** Clears a removed project from the draft, unless the draft has since moved to another one. */
+export function leaveNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId !== environmentId || draft.projectId !== projectId) return;
+  updateNewChat({ projectId: null, baseBranch: null, repositories: null });
 }
 
 export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
@@ -216,24 +224,22 @@ export function newChatSent(threadId: ThreadId): Promise<void> {
 /** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
   const preferences = readPreferences();
-  if (!preferences.useLastProjectForNewThreads) {
-    appAtomRegistry.set(newChatDraftAtom, freshDraft());
-    return;
-  }
   const previous = appAtomRegistry.get(newChatDraftAtom);
   const remembered = preferences.lastThreadProject;
-  const seed =
-    remembered !== null
+  const seed = !preferences.useLastProjectForNewThreads
+    ? null
+    : remembered !== null
       ? {
           environmentId: EnvironmentId.make(remembered.environmentId),
           projectId: ProjectId.make(remembered.projectId),
         }
-      : previous !== null
-        ? { environmentId: previous.environmentId, projectId: previous.projectId }
-        : undefined;
+      : previous;
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
-    ...(seed === undefined ? {} : seed),
+    ...readNewChatSeed({
+      environmentId: seed?.environmentId ?? null,
+      projectId: seed?.projectId ?? null,
+    }),
   });
 }
 

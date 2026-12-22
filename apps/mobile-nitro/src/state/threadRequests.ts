@@ -8,6 +8,7 @@ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   appendUnsentAnswers,
   declinePendingApprovals,
+  displacedCustomAnswer,
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
   questionAnswerModel,
@@ -104,9 +105,19 @@ export function selectUserInputOption(
   question: ThreadUserInputQuestion,
   value: string,
 ) {
-  updateDraft(ref, request, question, (draft) =>
-    togglePendingUserInputOptionSelection(question, draft, value),
-  );
+  let displaced = "";
+  updateDraft(ref, request, question, (draft) => {
+    const next = togglePendingUserInputOptionSelection(question, draft, value);
+    displaced = displacedCustomAnswer(draft, next);
+    return next;
+  });
+  // The typed text is the user's own words: keep it in the thread's composer, not nowhere.
+  if (displaced) {
+    whenComposerDraftsLoaded(() => {
+      const text = readComposerDraft(`${ref.environmentId}:${ref.threadId}`).text;
+      queueComposerDraft(ref, appendUnsentAnswers(text, [displaced]), "append");
+    });
+  }
 }
 
 export function setUserInputCustomAnswer(
