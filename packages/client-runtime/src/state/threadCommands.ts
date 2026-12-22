@@ -76,6 +76,7 @@ import { connectionProjectionPhase } from "../connection/model.ts";
 import type { EnvironmentNotRegisteredError, EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
+import type { IdlePages } from "./idleThreadPages.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
@@ -166,15 +167,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     );
   });
 
-  const saveLatestPage = Effect.fn("ThreadCommands.saveLatestPage")(function* (input: {
-    readonly threadId: ThreadId;
-  }) {
+  const saveIdlePages = Effect.fn("ThreadCommands.saveIdlePages")(function* (input: IdlePages) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
-    yield* threads.saveLatestPage({
-      environmentId: supervisor.target.environmentId,
-      threadId: input.threadId,
-    });
+    const { environmentId } = supervisor.target;
+    yield* threads.saveFirstLooks(environmentId, input.firstLooks);
+    yield* Effect.forEach(
+      input.pages,
+      (threadId) => threads.saveLatestPage({ environmentId, threadId }),
+      { discard: true },
+    );
   });
 
   // Runs whether or not the server accepted the interrupt, so a stale cached item still
@@ -323,9 +325,9 @@ export function createThreadEnvironmentAtoms<R, E>(
     ),
     editQueuedRun: threadCommand("edit-queued-run", editQueuedRun),
     // One page at a time per environment, so a burst of finished threads cannot crowd the socket.
-    saveLatestPage: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:save-latest-page",
-      execute: saveLatestPage,
+    saveIdlePages: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:save-idle-pages",
+      execute: saveIdlePages,
       scheduler,
       concurrency: {
         mode: "serial",

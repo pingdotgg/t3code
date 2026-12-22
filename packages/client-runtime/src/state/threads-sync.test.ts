@@ -140,8 +140,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   /** Answers per load call; the last one repeats. Overrides `httpSnapshot`. */
   readonly httpSnapshots?: readonly ThreadSnapshotLoadResult[];
   readonly firstLooks?: (
-    updatedAfter: string,
-  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot> | null>;
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>;
   /** The test sends the completion marker itself instead of the fake server sending it first. */
   readonly completionMarker?: boolean;
   readonly resumeCache?: NonNullable<Parameters<typeof makeEnvironmentThreadState>[1]>;
@@ -222,8 +222,8 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     Option.some(PREPARED),
   );
   const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-    loadFirstLooks: (_prepared, updatedAfter) =>
-      options?.firstLooks?.(updatedAfter) ?? Effect.succeed([]),
+    loadFirstLooks: (_prepared, threadIds) =>
+      options?.firstLooks?.(threadIds) ?? Effect.succeed([]),
     load: (_prepared, threadId) =>
       Ref.updateAndGet(loaderCalls, (count) => count + 1).pipe(
         Effect.map((count) =>
@@ -364,6 +364,20 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       );
       return Context.get(context, EnvironmentThreads.EnvironmentThreads);
     }),
+    /** The connected server starts answering first looks. */
+    offerFirstLooks: SubscriptionRef.set(
+      prepared,
+      Option.some({
+        ...PREPARED,
+        descriptor: {
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          platform: { os: "linux", arch: "x64" },
+          serverVersion: "0.0.0-test",
+          capabilities: { repositoryIdentity: true, threadFirstLooks: true },
+        },
+      }),
+    ),
     backgroundSaves,
     inputs,
     observed,
@@ -2289,157 +2303,69 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
-  it.effect("saves every first look before a full page, and none over a thread in use", () =>
+  it.effect("saves first looks for several unread threads, never for one or for one in use", () =>
     Effect.gen(function* () {
-      const arrived = yield* Deferred.make<void>();
+      const asked: Array<ReadonlyArray<ThreadId>> = [];
       const look = (id: ThreadId): OrchestrationV2ThreadDetailSnapshot => ({
         snapshotSequence: 11,
         firstLook: true,
         projection: { ...BASE_PROJECTION, thread: { ...BASE_PROJECTION.thread, id } },
       });
-      const other = ThreadId.make("thread:other");
+      const [first, second] = [ThreadId.make("thread:first"), ThreadId.make("thread:second")];
       const harness = yield* makeHarness({
         socketSnapshots: true,
-        firstLooks: () => Deferred.await(arrived).pipe(Effect.as([look(THREAD_ID), look(other)])),
         httpSnapshot: {
           _tag: "present",
           snapshot: { snapshotSequence: 11, projection: BASE_PROJECTION },
           history: { historyCursor: null, hasMoreHistory: false },
         },
-      });
-      yield* awaitSubscriptionCount(harness, 1);
-      const ref = { environmentId: TARGET.environmentId, threadId: THREAD_ID };
-      const threads = yield* harness.threads;
-      const looks = yield* threads
-        .saveFirstLooks(ref.environmentId, PREPARED, "2026-06-20T00:00:00.000Z")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      const page = yield* threads
-        .saveLatestPage(ref)
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
-      yield* Deferred.succeed(arrived, undefined);
-      yield* Fiber.join(looks);
-      yield* Fiber.join(page);
-      const saved = (yield* Ref.get(harness.backgroundSaves)).map(
-        ({ firstLook, projection }) => [projection.thread.id, firstLook] as const,
-      );
-      expect(saved).toEqual([
-        [THREAD_ID, true],
-        [other, true],
-        [THREAD_ID, undefined],
-      ]);
-
-      yield* threads.changes(ref).pipe(
-        Stream.filter((value) => value.status === "live"),
-        Stream.runHead,
-      );
-      yield* threads.saveFirstLooks(ref.environmentId, PREPARED, "2026-06-20T00:00:00.000Z");
-      expect(
-        (yield* Ref.get(harness.backgroundSaves))
-          .slice(saved.length)
-          .map(({ projection }) => projection.thread.id),
-      ).toEqual([other]);
-    }),
-  );
-
-  it.effect("does not hold a full page back for long when first looks never arrive", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({ socketSnapshots: true, firstLooks: () => Effect.never });
-      yield* awaitSubscriptionCount(harness, 1);
-      const { environmentId } = TARGET;
-      const threads = yield* harness.threads;
-      yield* threads
-        .saveFirstLooks(environmentId, PREPARED, "2026-06-20T00:00:00.000Z")
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      const page = yield* threads
-        .saveLatestPage({ environmentId, threadId: THREAD_ID })
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* TestClock.adjust("2900 millis");
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(0);
-      yield* TestClock.adjust("100 millis");
-      yield* Fiber.join(page);
-      expect(yield* Ref.get(harness.loaderCalls)).toBe(1);
-    }),
-  );
-
-  it.effect("asks again for threads that finish together while the client is open", () =>
-    Effect.gen(function* () {
-      const order: string[] = [];
-      const look = (id: ThreadId, minute: number): OrchestrationV2ThreadDetailSnapshot => ({
-        snapshotSequence: 11,
-        firstLook: true,
-        projection: {
-          ...BASE_PROJECTION,
-          // It kept changing for half an hour after it finished, while others were still running.
-          thread: {
-            ...BASE_PROJECTION.thread,
-            id,
-            updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20, 0, minute + 30)),
-          },
-          runs: [
-            {
-              id: RunId.make(`run:${id}`),
-              threadId: id,
-              ordinal: 1,
-              providerInstanceId: ProviderInstanceId.make("codex"),
-              modelSelection: BASE_PROJECTION.thread.modelSelection,
-              providerThreadId: null,
-              userMessageId: MessageId.make(`message:${id}`),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "completed",
-              requestedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20)),
-              startedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20)),
-              completedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 20, 0, minute)),
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          ],
-        },
-      });
-      const [first, second] = [ThreadId.make("thread:first"), ThreadId.make("thread:second")];
-      const answers = [[], [look(second, 9), look(first, 8)], [], null];
-      const harness = yield* makeHarness({
-        socketSnapshots: true,
-        firstLooks: (updatedAfter) =>
+        firstLooks: (threadIds) =>
           Effect.sync(() => {
-            order.push(`looks after ${updatedAfter.slice(14, 16)}`);
-            return answers.shift() ?? null;
+            asked.push(threadIds);
+            return threadIds.map(look);
           }),
       });
       yield* awaitSubscriptionCount(harness, 1);
-      const threads = yield* harness.threads;
       const { environmentId } = TARGET;
-      const savePage = (threadId: ThreadId) =>
-        threads
-          .saveLatestPage({ environmentId, threadId })
-          .pipe(Effect.andThen(Effect.sync(() => order.push(threadId))));
+      const threads = yield* harness.threads;
+      yield* threads.changes({ environmentId, threadId: THREAD_ID }).pipe(
+        Stream.filter((value) => value.status === "live"),
+        Stream.runHead,
+      );
 
-      // Nothing to cover until a wake has asked once, and never on a server without the route.
-      yield* savePage(first);
-      yield* threads.saveFirstLooks(environmentId, PREPARED, "2026-06-20T00:05:00.000Z");
-      yield* savePage(second);
-      yield* savePage(first);
-      // Past the server's limit a thread has no look: ask once, then leave the rest to their pages.
-      yield* savePage(first);
-      yield* savePage(second);
-      // Later it asks again, and a failed request is not repeated for the next page either.
-      yield* TestClock.adjust("5 seconds");
-      yield* savePage(first);
-      yield* savePage(second);
-      expect(order).toEqual([
-        first,
-        "looks after 05",
-        "looks after 05",
-        second,
-        first,
-        "looks after 09",
-        first,
-        second,
-        "looks after 09",
-        first,
-        second,
+      yield* threads.saveFirstLooks(environmentId, [first]);
+      yield* threads.saveFirstLooks(environmentId, [THREAD_ID, first]);
+      expect(asked).toEqual([]);
+      // An older server never gets the request.
+      yield* threads.saveFirstLooks(environmentId, [first, second]);
+      expect(asked).toEqual([]);
+
+      yield* harness.offerFirstLooks;
+      yield* threads.saveFirstLooks(environmentId, [THREAD_ID, first, second]);
+      expect(asked).toEqual([[first, second]]);
+      expect(
+        (yield* Ref.get(harness.backgroundSaves)).map(({ firstLook, projection }) => [
+          projection.thread.id,
+          firstLook,
+        ]),
+      ).toEqual([
+        [first, true],
+        [second, true],
       ]);
+    }),
+  );
+
+  it.effect("gives up on first looks that do not arrive, so full pages can load", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ socketSnapshots: true, firstLooks: () => Effect.never });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* harness.offerFirstLooks;
+      const threads = yield* harness.threads;
+      const looks = yield* threads
+        .saveFirstLooks(TARGET.environmentId, [ThreadId.make("a"), ThreadId.make("b")])
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("3 seconds");
+      yield* Fiber.join(looks);
     }),
   );
 

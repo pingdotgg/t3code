@@ -1,7 +1,6 @@
 import type { ThreadId } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -67,13 +66,13 @@ const fetchEnvironmentThreadFirstLooks = Effect.fn(
   "clientRuntime.state.fetchEnvironmentThreadFirstLooks",
 )(function* (input: {
   readonly prepared: PreparedConnection;
-  readonly updatedAfter: string;
+  readonly threadIds: ReadonlyArray<ThreadId>;
   readonly signer: Option.Option<ManagedRelay.ManagedRelayDpopSigner["Service"]>;
   readonly remoteAuthorization: Option.Option<
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
 }) {
-  const endpoint = { query: { updatedAfter: DateTime.makeUnsafe(input.updatedAfter) } };
+  const endpoint = { query: { threadIds: input.threadIds } };
   const { looks } = yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -107,10 +106,10 @@ export const layer: Layer.Layer<
       RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
     );
     return ThreadSnapshotLoader.ThreadSnapshotLoader.of({
-      loadFirstLooks: Effect.fn("ThreadSnapshotLoader.loadFirstLooks")((prepared, updatedAfter) =>
+      loadFirstLooks: Effect.fn("ThreadSnapshotLoader.loadFirstLooks")((prepared, threadIds) =>
         fetchEnvironmentThreadFirstLooks({
           prepared,
-          updatedAfter,
+          threadIds,
           signer,
           remoteAuthorization,
         }).pipe(
@@ -118,7 +117,7 @@ export const layer: Layer.Layer<
           Effect.catchCause((cause) =>
             Effect.logDebug("Could not load first looks; full pages load as usual.").pipe(
               Effect.annotateLogs({ cause: Cause.pretty(cause) }),
-              Effect.as(null),
+              Effect.as([]),
             ),
           ),
         ),

@@ -339,15 +339,12 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadFirstLooks")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          const looks = yield* loadThreadFirstLooks(args.query.updatedAfter).pipe(
+          const looks = yield* loadThreadFirstLooks(args.query.threadIds).pipe(
             Effect.provideService(
               ThreadManagementService.ThreadManagementService,
               threadManagement,
             ),
             traceLocalHandlerWork,
-            Effect.catch((cause) =>
-              failEnvironmentInternal("orchestration_thread_bounded_snapshot_failed", cause),
-            ),
           );
           return { looks };
         }),

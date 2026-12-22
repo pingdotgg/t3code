@@ -643,7 +643,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
   }),
 );
 
-it.effect("answers a first look for each listed thread that finished or asked after a time", () =>
+it.effect("answers a first look for each named thread in one response", () =>
   Effect.gen(function* () {
     let allowed = true;
     const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
@@ -737,7 +737,6 @@ it.effect("answers a first look for each listed thread that finished or asked af
     };
     yield* eventSink.write({
       events: [
-        ...seed("finished-first", 10, 1),
         ...seed("finished-last", 30, 9),
         ...seed("finished-fork", 20, 1, {
           forkedFrom: {
@@ -746,8 +745,6 @@ it.effect("answers a first look for each listed thread that finished or asked af
             runId: RunId.make("finished-last:run:8"),
           },
         }),
-        ...seed("finished-before", 4, 1),
-        ...seed("running", null, 2),
         ...seed("asking", null, 2),
         {
           id: EventId.make("asking:question"),
@@ -769,41 +766,56 @@ it.effect("answers a first look for each listed thread that finished or asked af
             resolvedAt: null,
           },
         },
-        ...seed("asking-secret", null, 1),
-        {
-          id: EventId.make("asking-secret:card"),
-          type: "turn-item.updated",
-          threadId: ThreadId.make("asking-secret"),
-          occurredAt: at(8),
-          payload: decodeTurnItemSync({
-            ...base,
-            id: "asking-secret:card",
-            threadId: "asking-secret",
-            runId: "asking-secret:run:0",
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 9,
-            status: "waiting",
-            title: null,
-            startedAt: at(8),
-            completedAt: null,
-            updatedAt: at(8),
-            type: "secret_request",
-            label: "Token",
-            reason: "Deploy",
-            secretStatus: "pending",
-          }),
-        },
-        ...seed("settled", 20, 1, { settledOverride: "settled", settledAt: at(20) }),
-        ...seed("side-chat", 20, 1, { lineage: { ...thread.lineage, sideChat: true } }),
+        // Follow-ups the user queued behind the run that asks. They have no row yet.
+        ...[1, 2].flatMap((index) => {
+          const threadId = ThreadId.make("asking");
+          const runId = RunId.make(`asking:queued:${index}`);
+          const messageId = MessageId.make(`${runId}:prompt`);
+          const event = { threadId, occurredAt: at(9) };
+          return [
+            {
+              ...event,
+              id: EventId.make(`${runId}:message`),
+              type: "message.updated" as const,
+              payload: {
+                id: messageId,
+                threadId,
+                runId,
+                nodeId: null,
+                role: "user" as const,
+                text: `Follow-up ${index}`,
+                attachments: [],
+                streaming: false,
+                createdBy: "user" as const,
+                creationSource: "web" as const,
+                createdAt: at(9),
+                updatedAt: at(9),
+              },
+            },
+            {
+              ...event,
+              id: EventId.make(`${runId}:created`),
+              type: "run.created" as const,
+              payload: {
+                ...rolledBackRun,
+                id: runId,
+                threadId,
+                ordinal: 2 + index,
+                userMessageId: messageId,
+                status: "queued" as const,
+                startedAt: null,
+                completedAt: null,
+              },
+            },
+          ];
+        }),
       ],
     });
 
     const request = Effect.promise(() =>
       handler(
         new Request(
-          // Minute 5 as another time zone writes it, so comparing it as text would match nothing.
-          `http://localhost/api/orchestration/first-looks?updatedAfter=${encodeURIComponent("2026-09-30T02:05:00+02:00")}`,
+          "http://localhost/api/orchestration/first-looks?threadIds=finished-last&threadIds=missing&threadIds=finished-fork&threadIds=asking",
           { headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT } },
         ),
       ),
@@ -815,13 +827,14 @@ it.effect("answers a first look for each listed thread that finished or asked af
     expect(looks.map((look) => look.projection.thread.id)).toEqual([
       "finished-last",
       "finished-fork",
-      "finished-first",
       "asking",
-      "asking-secret",
     ]);
-    expect(looks[3]!.projection.runtimeRequests.map((request) => request.id)).toEqual([
-      "asking:question",
-    ]);
+    const asking = looks[2]!.projection;
+    expect(asking.runs.filter((run) => run.status === "queued")).toHaveLength(2);
+    expect(asking.messages.map((message) => message.text)).toEqual(
+      expect.arrayContaining(["Follow-up 1", "Follow-up 2"]),
+    );
+    expect(asking.runtimeRequests.map((request) => request.id)).toEqual(["asking:question"]);
 
     const [last, fork] = looks;
     const rows = last!.projection.visibleTurnItems.map((row) => row.item);

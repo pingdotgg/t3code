@@ -1,7 +1,7 @@
 import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadsThatWentIdle } from "./idleThreadPages.ts";
+import { idlePagesByEnvironment, threadsThatWentIdle } from "./idleThreadPages.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const now = "2026-06-01T01:00:00.000Z";
@@ -118,5 +118,21 @@ describe("threadsThatWentIdle", () => {
     );
     expect(ids(stillPaused)).toEqual([]);
     expect(ids(threadsThatWentIdle(stillPaused.seen, [thread("a", "idle")], now))).toEqual(["a"]);
+  });
+});
+
+describe("idlePagesByEnvironment", () => {
+  it("asks for more first looks than pages, each environment for its own threads", () => {
+    const other = EnvironmentId.make("environment-2");
+    const threadIds = Array.from({ length: 14 }, (_, index) => ThreadId.make(`t${index}`));
+    const shares = idlePagesByEnvironment([
+      { environmentId: other, threadId: ThreadId.make("elsewhere") },
+      ...threadIds.map((threadId) => ({ environmentId, threadId })),
+    ]);
+    expect(shares.get(other)).toEqual({ firstLooks: ["elsewhere"], pages: ["elsewhere"] });
+    expect(shares.get(environmentId)).toEqual({
+      firstLooks: threadIds.slice(0, 12),
+      pages: threadIds.slice(0, 7),
+    });
   });
 });

@@ -34,10 +34,10 @@ export class ThreadSnapshotLoader extends Context.Service<
       threadId: ThreadId,
       options?: ThreadSnapshotLoadOptions,
     ) => Effect.Effect<ThreadSnapshotLoadResult>;
-    /** Threads that finished after `updatedAfter`, newest first; null when the request fails. */
+    /** The end of each thread the server could fit; none when the request fails. */
     readonly loadFirstLooks: (
       prepared: PreparedConnection,
-      updatedAfter: string,
-    ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot> | null>;
+      threadIds: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>;
   }
 >()("@t3tools/client-runtime/state/threadSnapshotHttp/ThreadSnapshotLoader") {}

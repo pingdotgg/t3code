@@ -799,9 +799,11 @@ export const EnvironmentOrchestrationThreadBoundedSnapshotQuery = Schema.Struct(
   historyGap: Schema.optionalKey(Schema.String),
 });
 
+export const MAX_THREAD_FIRST_LOOKS = 12;
+
 export const EnvironmentOrchestrationThreadFirstLooksQuery = Schema.Struct({
-  /** The newest `updatedAt` among the client's rows, by the server's clock. */
-  updatedAfter: Schema.DateTimeUtcFromString,
+  /** Repeated once per thread. */
+  threadIds: Schema.ArrayEnsure(ThreadId).check(Schema.isMaxLength(MAX_THREAD_FIRST_LOOKS)),
 });
 
 export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
@@ -867,9 +869,10 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   )
   .add(
     /**
-     * The end of each thread that finished or asked while a client was away, newest first, so a waking
-     * client can draw them before it loads full pages. They draw only: they lack the records
-     * that events need. Ask only servers whose descriptor has `threadFirstLooks`.
+     * The end of each named thread in one answer, in the order asked, so a client can draw several
+     * finished threads before it loads their full pages. They draw only: they lack the records
+     * that events need. A thread that is missing, or does not fit the answer, is left out.
+     * Ask only servers whose descriptor has `threadFirstLooks`.
      */
     HttpApiEndpoint.get("threadFirstLooks", "/api/orchestration/first-looks", {
       headers: OrchestrationProtocolHeaders,

@@ -966,14 +966,6 @@ export interface ProjectionStoreV2Shape {
     query: OlderSettledThreadsQuery,
   ) => Effect.Effect<OlderSettledThreadsListing, ProjectionStoreV2Error>;
   /**
-   * Listed, unsettled threads whose latest run finished, or stopped to ask the user, after
-   * `updatedAfter`, newest first.
-   */
-  readonly listFinishedThreadIds: (query: {
-    readonly updatedAfter: DateTime.Utc;
-    readonly limit: number;
-  }) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
-  /**
    * Callers that combine the shell with other reads run this inside their own
    * transaction and the returned decode after it commits, so the shared
    * connection is not held while thousands of rows are converted.
@@ -14148,56 +14140,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
-    const listFinishedThreadIds: ProjectionStoreV2Shape["listFinishedThreadIds"] = Effect.fn(
-      "ProjectionStore.listFinishedThreadIds",
-    )(function* ({ updatedAfter, limit }) {
-      const after = DateTime.formatIso(updatedAfter);
-      // CROSS JOIN keeps the newest-first index walk outermost, so it stops at the limit.
-      const rows = yield* sql<{ readonly thread_id: string }>`
-        SELECT t.thread_id
-        FROM orchestration_v2_projection_threads t
-          INDEXED BY orchestration_v2_projection_threads_active_shell_idx
-        CROSS JOIN orchestration_v2_projection_runs r ON r.run_id = (
-          SELECT latest.run_id FROM orchestration_v2_projection_runs latest
-          WHERE latest.thread_id = t.thread_id
-            AND latest.status <> 'queued'
-            AND NOT (
-              latest.status = 'cancelled'
-              AND json_extract(latest.payload_json, '$.startedAt') IS NULL
-            )
-          -- latestExecutedRun: the run that ended last (runRanAfter).
-          ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
-            latest.ordinal DESC, latest.run_id DESC
-          LIMIT 1
-        )
-        WHERE ${activeListedShellSql}
-          AND ${indexedField("$.settledOverride")} IS NOT 'settled'
-          AND t.updated_at > ${after}
-          AND (
-            r.completed_at > ${after}
-            OR r.status = 'waiting'
-            -- A question or a secret card leaves its run running. Same reads as the shell's.
-            OR EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
-              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
-                AND request.kind <> 'auth_refresh' AND request.created_at > ${after}
-            )
-            OR EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_turn_items secret
-                INDEXED BY orchestration_v2_projection_turn_items_active_run_idx
-              WHERE secret.thread_id = t.thread_id AND secret.run_id = r.run_id
-                AND r.status IN ('preparing', 'starting', 'running')
-                AND secret.status IN ('pending', 'running', 'waiting')
-                AND secret.type = 'secret_request' AND secret.status = 'waiting'
-                AND secret.updated_at > ${after}
-            )
-          )
-        ORDER BY t.updated_at DESC
-        LIMIT ${limit}
-      `;
-      return rows.map((row) => ThreadId.make(row.thread_id));
-    }, Effect.mapError(shellSnapshotReadError));
-
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -14350,7 +14292,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
-      listFinishedThreadIds: readOnReader(listFinishedThreadIds),
       getThreadShell: readOnReader(getThreadShell),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
