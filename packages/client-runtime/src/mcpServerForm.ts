@@ -121,6 +121,10 @@ function oauthDraftOf(
 export const keepsSavedValue = (variable: McpVariableDraft) =>
   variable.savedAs !== undefined && variable.value.length === 0;
 
+/** A variable added and left without entering anything, which mobile's editor drops. */
+export const isBlankVariable = (variable: McpVariableDraft) =>
+  variable.savedAs === undefined && variable.name.trim() === "" && variable.value === "";
+
 export type McpServerDraftProblem =
   | { readonly field: "name"; readonly reason: "invalid" | "taken" }
   | { readonly field: "command" | "url"; readonly reason: "missing" | "invalid" }
@@ -162,6 +166,24 @@ export function draftProblemCopy(problem: McpServerDraftProblem): string {
 
 /** Mobile's note under the variables; web sets the reference in code type. */
 export const VARIABLE_REFERENCE_HINT = msg`Write ${{ reference: "${NAME}" }} to read a value from the environment's variables instead of saving it here.`;
+
+/** The form's section that holds the field with the problem. */
+export function draftProblemSection(
+  problem: McpServerDraftProblem,
+): "server" | "variables" | "client" {
+  switch (problem.field) {
+    case "name":
+    case "command":
+    case "url":
+      return "server";
+    case "variable":
+      return "variables";
+    case "clientId":
+    case "issuer":
+    case "tokenEndpoint":
+      return "client";
+  }
+}
 
 const isServerName = Schema.is(McpServerName);
 const VARIABLE_NAME = /^[^\s=:]+$/;

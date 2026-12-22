@@ -214,6 +214,7 @@ function EnvironmentTools(props: {
     <>
       {canManage && failures.length > 0 ? (
         <SettingsSection
+          separated
           title={titled(gt`Needs attention`)}
           {...(editDisabledReason !== undefined &&
           failures.some(
@@ -222,7 +223,7 @@ function EnvironmentTools(props: {
             ? { footer: editDisabledReason }
             : {})}
         >
-          {failures.map((failure, index) => {
+          {failures.map((failure) => {
             const { projectId } = failure;
             const checkout = projectId
               ? projectCheckouts(environmentId, props.groups).get(projectId)
@@ -247,7 +248,6 @@ function EnvironmentTools(props: {
                   locked === undefined &&
                   (failure.definedBy === "project" ? canWriteSettings : canEdit)
                 }
-                separated={index > 0}
                 onSignIn={setSigningIn}
               />
             );
@@ -377,7 +377,6 @@ function McpFailureRow(props: {
   readonly projectLabel: string | undefined;
   readonly lockedReason: string | undefined;
   readonly canRemove: boolean;
-  readonly separated: boolean;
   readonly onSignIn: (target: McpSignInTarget) => void;
 }) {
   const gt = useGT();
@@ -385,41 +384,39 @@ function McpFailureRow(props: {
   const { removing, remove } = useRemoveMcpServer(props.environmentId);
   const { source } = props;
   const { name, provider, signIn } = props.failure;
-  const actions: ReactNode[] = [];
+  const actions: ToolAction[] = [];
   if (signIn) {
     actions.push(
-      <RowAction
-        key="sign-in"
-        label={gt`Sign in`}
-        accessibilityLabel={gt`Sign in to ${{ server: name }}`}
-        onPress={() => props.onSignIn({ ...signIn, server: name })}
-      />,
-      <RowAction
-        key="thread"
-        label={gt`Open thread`}
-        onPress={() =>
+      {
+        id: "sign-in",
+        label: gt`Sign in`,
+        accessibilityLabel: gt`Sign in to ${{ server: name }}`,
+        onPress: () => props.onSignIn({ ...signIn, server: name }),
+        primary: true,
+      },
+      {
+        id: "thread",
+        label: gt`Open thread`,
+        onPress: () =>
           openDetail({
             name: "Thread",
             params: {
               environmentId: String(props.environmentId),
               threadId: String(signIn.threadId),
             },
-          })
-        }
-      />,
+          }),
+      },
     );
   }
   if (source !== null) {
-    actions.push(
-      <RowAction
-        key="remove"
-        label={gt`Remove`}
-        accessibilityLabel={gt`Remove ${{ server: name }} from T3 Code`}
-        tone="danger"
-        disabled={removing || !props.canRemove}
-        onPress={() => remove(name, source, props.projectLabel)}
-      />,
-    );
+    actions.push({
+      id: "remove",
+      label: gt`Remove`,
+      accessibilityLabel: gt`Remove ${{ server: name }} from T3 Code`,
+      destructive: true,
+      disabled: removing || !props.canRemove,
+      onPress: () => remove(name, source, props.projectLabel),
+    });
   }
   return (
     <ToolRow
@@ -427,8 +424,7 @@ function McpFailureRow(props: {
       detail={signIn ? gt`${{ provider }} needs a sign-in` : gt`Failed to start in ${{ provider }}`}
       note={props.checkoutLabel}
       locked={source === null ? undefined : props.lockedReason}
-      separated={props.separated}
-      actions={actions.length > 0 ? actions : undefined}
+      trailing={actions.length > 0 ? <RowActions name={name} actions={actions} /> : undefined}
     />
   );
 }
@@ -496,7 +492,7 @@ function McpServerSection(props: {
   const footer = notices.length > 0 ? { footer: notices.join("\n") } : {};
   const hasActions = add !== undefined || impact !== null;
   const actions = hasActions ? (
-    <SettingsSection {...footer}>
+    <SettingsSection separated {...footer}>
       {add === undefined ? null : (
         <ListActionRow
           icon="plus"
@@ -531,7 +527,7 @@ function McpServerSection(props: {
             <ToolRow
               title={gt`Couldn't check your MCP servers`}
               detail={query.error}
-              actions={<RowAction label={gt`Try again`} onPress={() => query.refresh()} />}
+              trailing={<RowAction label={gt`Try again`} onPress={() => query.refresh()} />}
             />
           )}
         </SettingsSection>
@@ -562,6 +558,7 @@ function McpServerSection(props: {
       {groups.map(({ group, servers }, index) => (
         <SettingsSection
           key={group}
+          separated
           title={
             showGroupHeaders
               ? index === 0
@@ -571,7 +568,7 @@ function McpServerSection(props: {
           }
           {...(index === groups.length - 1 ? listFooter : {})}
         >
-          {servers.map((server, rowIndex) => (
+          {servers.map((server) => (
             <McpServerRow
               key={server.name}
               environmentId={props.environmentId}
@@ -579,7 +576,6 @@ function McpServerSection(props: {
               server={server}
               config={configOf(props.configs, server.name)}
               startup={props.startup}
-              separated={rowIndex > 0}
               canManage={canManage}
               canEdit={props.canEdit && props.lockedReason(server.name) === undefined}
               lockedReason={props.lockedReason(server.name)}
@@ -609,7 +605,6 @@ function McpServerRow(props: {
   readonly server: McpGatewayServer;
   readonly startup: RenderStartup;
   readonly config: McpServerConfig | undefined;
-  readonly separated: boolean;
   readonly canManage: boolean;
   readonly canEdit: boolean;
   readonly lockedReason: string | undefined;
@@ -635,98 +630,86 @@ function McpServerRow(props: {
     setRunning(false);
   };
 
-  const actions: ReactNode[] = [];
+  const actions: ToolAction[] = [];
   if (props.canManage) {
     if (server.signIn === "signed-in") {
-      actions.push(
-        <RowAction
-          key="sign-out"
-          label={gt`Sign out`}
-          accessibilityLabel={gt`Sign out of ${{ server: server.name }}`}
-          disabled={busy}
-          onPress={() =>
-            void run(() =>
-              signOut({
-                environmentId: props.environmentId,
-                input: {
-                  server: server.name,
-                  ...(project === undefined ? {} : { projectId: project.id }),
-                },
-              }),
-            )
-          }
-        />,
-      );
-    } else if (classifyMcpServerGroup(server) === "needs-sign-in") {
-      actions.push(
-        <RowAction
-          key="sign-in"
-          label={gt`Sign in`}
-          accessibilityLabel={gt`Sign in to ${{ server: server.name }}`}
-          disabled={!offersMcpSignIn(server)}
-          onPress={props.onSignIn}
-        />,
-      );
-    } else if (note?.kind === "unreachable") {
-      actions.push(
-        <RowAction
-          key="recheck"
-          label={props.isRefreshing ? gt`Checking…` : gt`Check again`}
-          accessibilityLabel={gt`Check ${{ server: server.name }} again`}
-          disabled={props.isRefreshing}
-          onPress={props.onRecheck}
-        />,
-      );
-    }
-    if (onEdit && config !== undefined && config.enabled === false) {
-      actions.push(
-        <RowAction
-          key="turn-on"
-          label={gt({ context: "lets agents load an MCP server again" })`Turn on`}
-          accessibilityLabel={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
-          disabled={busy || !props.canEdit}
-          onPress={() =>
-            void run(() =>
-              save({
-                environmentId: props.environmentId,
-                input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
-              }),
-            )
-          }
-        />,
-      );
-    }
-    if (onEdit && config !== undefined) {
-      actions.push(
-        <RowAction
-          key="edit"
-          label={gt`Edit`}
-          accessibilityLabel={gt`Edit ${{ server: server.name }}`}
-          disabled={busy || !props.canEdit}
-          onPress={() => onEdit(server.name, config)}
-        />,
-      );
-    }
-    if (config !== undefined) {
-      actions.push(
-        <RowAction
-          key="remove"
-          label={gt`Remove`}
-          accessibilityLabel={gt`Remove ${{ server: server.name }} from T3 Code`}
-          tone="danger"
-          disabled={busy || !props.canEdit}
-          onPress={() =>
-            remove(
-              server.name,
-              {
-                transport: config.transport,
+      actions.push({
+        id: "sign-out",
+        label: gt`Sign out`,
+        accessibilityLabel: gt`Sign out of ${{ server: server.name }}`,
+        disabled: busy,
+        onPress: () =>
+          void run(() =>
+            signOut({
+              environmentId: props.environmentId,
+              input: {
+                server: server.name,
                 ...(project === undefined ? {} : { projectId: project.id }),
               },
-              project?.workspaceRoot,
-            )
-          }
-        />,
-      );
+            }),
+          ),
+      });
+    } else if (classifyMcpServerGroup(server) === "needs-sign-in") {
+      actions.push({
+        id: "sign-in",
+        label: gt`Sign in`,
+        accessibilityLabel: gt`Sign in to ${{ server: server.name }}`,
+        disabled: !offersMcpSignIn(server),
+        onPress: props.onSignIn,
+        primary: true,
+      });
+    } else if (note?.kind === "unreachable") {
+      actions.push({
+        id: "recheck",
+        label: props.isRefreshing ? gt`Checking…` : gt`Check again`,
+        accessibilityLabel: gt`Check ${{ server: server.name }} again`,
+        disabled: props.isRefreshing,
+        onPress: props.onRecheck,
+        primary: true,
+      });
+    }
+    if (onEdit && config !== undefined && config.enabled === false) {
+      actions.push({
+        id: "turn-on",
+        label: gt({ context: "lets agents load an MCP server again" })`Turn on`,
+        accessibilityLabel: gt`Turn ${{ server: server.name }} back on for agents in T3 Code`,
+        disabled: busy || !props.canEdit,
+        onPress: () =>
+          void run(() =>
+            save({
+              environmentId: props.environmentId,
+              input: { patch: { mcpServers: { [server.name]: { ...config, enabled: true } } } },
+            }),
+          ),
+        primary: true,
+      });
+    }
+    if (onEdit && config !== undefined) {
+      actions.push({
+        id: "edit",
+        label: gt`Edit`,
+        accessibilityLabel: gt`Edit ${{ server: server.name }}`,
+        disabled: busy || !props.canEdit,
+        onPress: () => onEdit(server.name, config),
+      });
+    }
+    if (config !== undefined) {
+      actions.push({
+        id: "remove",
+        label: gt`Remove`,
+        accessibilityLabel: gt`Remove ${{ server: server.name }} from T3 Code`,
+        destructive: true,
+        disabled: busy || !props.canEdit,
+        onPress: () =>
+          remove(
+            server.name,
+            {
+              transport: config.transport,
+              ...(project === undefined ? {} : { projectId: project.id }),
+            },
+            project?.workspaceRoot,
+          ),
+      });
     }
   }
 
@@ -739,8 +722,9 @@ function McpServerRow(props: {
       mono
       note={copy === null ? undefined : `${m(copy.label)} · ${m(copy.detail)}`}
       locked={props.lockedReason}
-      separated={props.separated}
-      actions={actions.length > 0 ? actions : undefined}
+      trailing={
+        actions.length > 0 ? <RowActions name={server.name} actions={actions} /> : undefined
+      }
     />
   );
 }
@@ -813,7 +797,7 @@ function AgentMcpServerSection(props: {
   );
   if (query.data === null) {
     return (
-      <SettingsSection title={props.title} footer={footer}>
+      <SettingsSection separated title={props.title} footer={footer}>
         {query.error === null ? (
           <StatusRow>
             <AppActivityIndicator size="small" />
@@ -830,13 +814,7 @@ function AgentMcpServerSection(props: {
         )}
         {/* Turning one back on needs only settings, not the configs being read. */}
         {unlisted.map((name) => (
-          <ToolRow
-            key={`off:${name}`}
-            title={name}
-            dimmed
-            separated
-            trailing={turnOnAction(name)}
-          />
+          <ToolRow key={`off:${name}`} title={name} dimmed trailing={turnOnAction(name)} />
         ))}
       </SettingsSection>
     );
@@ -870,14 +848,14 @@ function AgentMcpServerSection(props: {
       </Menu>
     );
   return (
-    <SettingsSection title={props.title} footer={footer} trailing={filter}>
+    <SettingsSection separated title={props.title} footer={footer} trailing={filter}>
       {servers.length === 0 && unlisted.length === 0 ? (
         <ToolRow
           title={gt`No MCP servers found`}
           detail={gt`None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.`}
         />
       ) : null}
-      {servers.map((server, index) => {
+      {servers.map((server) => {
         const added = isAgentMcpServerInT3(server, settings.mcpServers);
         const off = isOff(server.name);
         const summary =
@@ -904,7 +882,6 @@ function AgentMcpServerSection(props: {
                     ? gt({ context: "agent MCP server uses unsupported transport" })`Unsupported`
                     : undefined
             }
-            separated={index > 0}
             trailing={
               off ? (
                 turnOnAction(server.name)
@@ -920,14 +897,8 @@ function AgentMcpServerSection(props: {
           />
         );
       })}
-      {unlisted.map((name, index) => (
-        <ToolRow
-          key={`off:${name}`}
-          title={name}
-          dimmed
-          separated={servers.length + index > 0}
-          trailing={turnOnAction(name)}
-        />
+      {unlisted.map((name) => (
+        <ToolRow key={`off:${name}`} title={name} dimmed trailing={turnOnAction(name)} />
       ))}
     </SettingsSection>
   );
@@ -967,15 +938,10 @@ function ToolRow(props: {
   readonly status?: string | undefined;
   readonly locked?: string | undefined;
   readonly dimmed?: boolean;
-  readonly separated?: boolean;
-  /** A row's only action, beside its title; `actions` holds several, under the text. */
   readonly trailing?: ReactNode;
-  readonly actions?: ReactNode;
 }) {
   return (
-    <View
-      className={`min-h-14 gap-2 px-4 py-3 ${props.separated ? "border-t border-border-subtle" : ""}`}
-    >
+    <View className="min-h-14 gap-2 px-4 py-3">
       <View className="flex-row items-center gap-3">
         <Text
           textRole="body"
@@ -1011,8 +977,56 @@ function ToolRow(props: {
         </Text>
       )}
       {props.startup}
-      {props.actions === undefined ? null : (
-        <View className="flex-row flex-wrap justify-end gap-1">{props.actions}</View>
+    </View>
+  );
+}
+
+interface ToolAction {
+  readonly id: string;
+  readonly label: string;
+  readonly accessibilityLabel?: string;
+  readonly destructive?: boolean;
+  readonly disabled?: boolean;
+  /** Shown as a button; the others wait in the row's menu. */
+  readonly primary?: boolean;
+  readonly onPress: () => void;
+}
+
+/** One button for what the row needs now, and a menu with the rest. A lone action needs no menu. */
+function RowActions(props: { readonly name: string; readonly actions: readonly ToolAction[] }) {
+  const gt = useGT();
+  const buttons =
+    props.actions.length === 1 ? props.actions : props.actions.filter((action) => action.primary);
+  const rest = props.actions.filter((action) => !buttons.includes(action));
+  return (
+    <View className="flex-row items-center">
+      {buttons.map(({ id, destructive, primary: _primary, ...action }) => (
+        <RowAction key={id} {...action} {...(destructive ? { tone: "danger" as const } : {})} />
+      ))}
+      {rest.length === 0 ? null : (
+        <Menu
+          actions={rest.map((action) => ({
+            id: action.id,
+            title: action.label,
+            attributes: { destructive: action.destructive, disabled: action.disabled },
+          }))}
+          onPressAction={({ nativeEvent }) =>
+            rest.find((action) => action.id === nativeEvent.event)?.onPress()
+          }
+        >
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`Actions for ${{ title: props.name }}`}
+            className="size-11 items-center justify-center active:opacity-60"
+          >
+            <SymbolView
+              name="ellipsis"
+              size={18}
+              tintColorClassName="accent-icon"
+              type="monochrome"
+            />
+          </Pressable>
+        </Menu>
       )}
     </View>
   );

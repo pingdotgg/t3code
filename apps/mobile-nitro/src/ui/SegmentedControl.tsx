@@ -1,9 +1,8 @@
 import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { SegmentedControlView } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
-import { registerView, type SharedViewProps, View, viewPropsSetters } from "nitro-ui-renderer";
+import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
-import { Pressable } from "./Pressable.tsx";
 import { type Theme, useTheme } from "./theme.ts";
 
 interface NativeSegmentedControlProps extends SharedViewProps {
@@ -59,8 +58,6 @@ const NativeSegmentedControl = registerView(
   },
 );
 
-const COVER_LAYOUT = { position: "absolute", top: 0, left: 0, right: 0, bottom: 0 } as const;
-
 function segmentedColors(theme: Theme) {
   const dark = theme.appearance === "dark";
   // Leave track empty so iOS UISegmentedControl uses native translucent chrome instead of
@@ -88,7 +85,6 @@ export function SegmentedControl<Value extends string | number>(props: {
   readonly apportionsSegmentWidthsByContent?: boolean;
   readonly fontSize?: number;
   readonly flex?: number;
-  readonly disabled?: boolean;
 }) {
   const theme = useTheme();
   const colors = segmentedColors(theme);
@@ -114,7 +110,7 @@ export function SegmentedControl<Value extends string | number>(props: {
     };
   }, []);
 
-  const control = (
+  return (
     <NativeSegmentedControl
       labels={props.options.map((option) => option.label)}
       selectedIndex={selectedIndex}
@@ -128,16 +124,5 @@ export function SegmentedControl<Value extends string | number>(props: {
       layout={props.flex === undefined ? { height } : { height, flex: props.flex }}
       ref={ref}
     />
-  );
-  if (props.disabled === undefined) return control;
-  // The native control moves its own highlight on touch, so a cover takes the touches instead.
-  return (
-    <View
-      layout={props.flex === undefined ? {} : { flex: props.flex }}
-      style={{ opacity: props.disabled ? 0.5 : 1 }}
-    >
-      {control}
-      {props.disabled ? <Pressable disabled onPress={() => {}} layout={COVER_LAYOUT} /> : null}
-    </View>
   );
 }

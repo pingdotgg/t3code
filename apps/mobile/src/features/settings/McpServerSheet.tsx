@@ -3,41 +3,40 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   draftProblem,
   draftProblemCopy,
+  draftProblemSection,
   initialDraft,
+  isBlankVariable,
   keepsSavedValue,
   newVariableDraft,
   saveServerDraft,
   takenServerNames,
   VARIABLE_REFERENCE_HINT,
   type McpServerDraft,
-  type McpServerDraftProblem,
   type McpServerFormMode,
   type McpVariableDraft,
 } from "@t3tools/client-runtime/mcp-server-form";
-import { plainTypedText } from "@t3tools/client-runtime/typed-text";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, McpServerConfig } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { Platform, ScrollView, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRef, useState, type ReactNode } from "react";
+import { Keyboard, Platform, ScrollView, View, type ScrollViewInstance } from "react-native";
 
-import {
-  AppText as Text,
-  AppTextInput as TextInput,
-  type AppTextInputProps,
-} from "../../components/ui/AppText";
-import { Button } from "../../components/ui/Button";
-import { SecretTextInput } from "../../components/ui/SecretTextInput";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { ListInputRow } from "../../components/ui/ListInputRow";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Sheet } from "../../components/ui/Sheet";
-import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
+import { useSheetContentBottomInset } from "../../components/ui/useBarInset";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+type FormSection = ReturnType<typeof draftProblemSection>;
 
 /** Adds, edits or imports one of an environment's MCP servers, which every agent there gets. */
 export function McpServerSheet(props: {
@@ -49,7 +48,6 @@ export function McpServerSheet(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const insets = useSafeAreaInsets();
   const { environmentId, mode } = props;
   // A failure's cause can hold what was typed, so it's shown here and not logged.
   const quiet = { reportFailure: false, reportDefect: false };
@@ -68,6 +66,12 @@ export function McpServerSheet(props: {
   const [removed, setRemoved] = useState(false);
   if (!removed && mode.kind === "edit" && !names.includes(mode.name)) setRemoved(true);
   const problem = attempted ? draftProblem(draft, taken) : undefined;
+  const [variableId, setVariableId] = useState<number | null>(null);
+  const variable = draft.variables.find(({ id }) => id === variableId);
+  const scroll = useRef<ScrollViewInstance | null>(null);
+  const sectionTops = useRef(new Map<FormSection, number>());
+  const showSection = (section: FormSection) =>
+    scroll.current?.scrollTo({ y: (sectionTops.current.get(section) ?? 0) - SHEET_BAR_HEIGHT });
 
   const update = (patch: Partial<McpServerDraft>) =>
     setDraft((current) => ({ ...current, ...patch }));
@@ -83,7 +87,13 @@ export function McpServerSheet(props: {
 
   const submit = async () => {
     setAttempted(true);
-    if (saving || removed || draftProblem(draft, taken) !== undefined) return;
+    Keyboard.dismiss();
+    if (saving || removed) return;
+    const found = draftProblem(draft, taken);
+    if (found !== undefined) {
+      showSection(draftProblemSection(found));
+      return;
+    }
     setSaving(true);
     setFailure(null);
     const { name, config, result } = await saveServerDraft(mode, draft, {
@@ -98,6 +108,7 @@ export function McpServerSheet(props: {
     if (result === null) {
       setSaving(false);
       setRemoved(true);
+      showSection("server");
       return;
     }
     if (result._tag === "Success") {
@@ -106,6 +117,7 @@ export function McpServerSheet(props: {
       return;
     }
     setSaving(false);
+    showSection("server");
     setFailure(
       isAtomCommandInterrupted(result)
         ? gt`The connection dropped before this finished.`
@@ -115,8 +127,22 @@ export function McpServerSheet(props: {
   };
 
   const http = draft.kind === "http";
-  const problemIn = (field: McpServerDraftProblem["field"]) =>
-    problem?.field === field ? m(draftProblemCopy(problem)) : undefined;
+  const problemIn = (section: FormSection) =>
+    problem !== undefined && draftProblemSection(problem) === section
+      ? m(draftProblemCopy(problem))
+      : undefined;
+  const leaveVariable = (id: number) => {
+    setVariableId((current) => (current === id ? null : current));
+    setDraft((current) => ({
+      ...current,
+      variables: current.variables.filter((entry) => entry.id !== id || !isBlankVariable(entry)),
+    }));
+  };
+  const section = (id: FormSection, children: ReactNode) => (
+    <View onLayout={(event) => sectionTops.current.set(id, event.nativeEvent.layout.y)}>
+      {children}
+    </View>
+  );
   return (
     <Sheet
       title={
@@ -126,354 +152,303 @@ export function McpServerSheet(props: {
             ? gt`Edit ${{ server: mode.name }}`
             : gt`Add ${{ server: mode.name }} to T3 Code`
       }
+      fullHeight
       dismissDisabled={saving}
+      confirm={{
+        label: mode.kind === "edit" ? gt`Save` : gt`Add server`,
+        disabled: removed,
+        loading: saving,
+        onPress: () => void submit(),
+      }}
+      page={
+        variable && {
+          title: http ? gt`Header` : gt`Environment variable`,
+          onBack: () => leaveVariable(variable.id),
+          children: (
+            <VariablePage
+              variable={variable}
+              http={http}
+              problem={
+                problem?.field === "variable" && problem.id === variable.id
+                  ? m(draftProblemCopy(problem))
+                  : undefined
+              }
+              onChange={(patch) => updateVariable(variable.id, patch)}
+              onRemove={() => {
+                setVariableId(null);
+                update({ variables: draft.variables.filter(({ id }) => id !== variable.id) });
+              }}
+            />
+          ),
+        }
+      }
       onClose={props.onClose}
     >
-      <ScrollView
-        className="flex-1 bg-sheet-solid"
-        contentInsetAdjustmentBehavior="automatic"
-        automaticallyAdjustKeyboardInsets
-        contentContainerClassName="gap-5 p-5"
-        contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
-          {mode.kind === "import"
-            ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
-            : gt`Every agent in this environment gets it.`}
-        </Text>
-        <Field
-          label={gt`Name`}
-          value={draft.name}
-          problem={problemIn("name")}
-          editable={!saving && mode.kind !== "edit"}
-          onChangeText={(name) => update({ name })}
-        />
+      <FormScrollView scrollRef={scroll}>
         {mode.kind === "add" ? (
-          <LockedWhile saving={saving}>
-            <SegmentedControl
-              options={[
-                { value: "stdio", label: gt`Command` },
-                { value: "http", label: gt`URL` },
-              ]}
-              selected={draft.kind}
-              onSelect={(kind) => update({ kind })}
-            />
-          </LockedWhile>
-        ) : null}
-        {http ? (
-          <Field
-            label={gt`URL`}
-            value={draft.url}
-            problem={problemIn("url")}
-            editable={!saving}
-            keyboardType="url"
-            placeholder="https://"
-            onChangeText={(url) => update({ url })}
-          />
-        ) : (
-          <>
-            <Field
+          <ListSection title={gt`How T3 Code reaches it`} separated>
+            <ListChoiceRow
               label={gt`Command`}
-              value={draft.command}
-              problem={problemIn("command")}
-              editable={!saving}
-              placeholder="npx"
-              onChangeText={(command) => update({ command })}
+              selected={!http}
+              disabled={saving}
+              onPress={() => update({ kind: "stdio" })}
             />
-            <Field
-              label={gt`Arguments, one per line`}
+            <ListChoiceRow
+              label={gt`URL`}
+              selected={http}
+              disabled={saving}
+              onPress={() => update({ kind: "http" })}
+            />
+          </ListSection>
+        ) : null}
+        {section(
+          "server",
+          <ListSection
+            separated
+            problem={
+              removed
+                ? gt`This MCP server no longer exists.`
+                : (problemIn("server") ?? failure ?? undefined)
+            }
+            footer={[
+              mode.kind === "import"
+                ? gt`Every agent gets it from T3 Code. The agent's own config stays as it is.`
+                : gt`Every agent in this environment gets it.`,
+              ...(mode.kind === "import" && mode.server.dropped.length > 0
+                ? [
+                    gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`,
+                  ]
+                : []),
+            ].join("\n")}
+          >
+            <ListInputRow
+              label={gt`Name`}
+              value={draft.name}
+              keyboard="verbatim"
+              disabled={saving || mode.kind === "edit"}
+              onChangeText={(name) => update({ name })}
+            />
+            {http ? (
+              <ListInputRow
+                key="url"
+                label={gt`URL`}
+                value={draft.url}
+                keyboard="url"
+                disabled={saving}
+                placeholder="https://"
+                onChangeText={(url) => update({ url })}
+              />
+            ) : (
+              <ListInputRow
+                key="command"
+                label={gt`Command`}
+                value={draft.command}
+                keyboard="verbatim"
+                disabled={saving}
+                placeholder="npx"
+                onChangeText={(command) => update({ command })}
+              />
+            )}
+          </ListSection>,
+        )}
+        {http ? null : (
+          <ListSection title={gt`Arguments`} footer={gt`One per line`}>
+            <ListInputRow
+              accessibilityLabel={gt`Arguments`}
               value={draft.args}
-              editable={!saving}
+              keyboard="verbatim"
+              disabled={saving}
               multiline
               onChangeText={(args) => update({ args })}
             />
-          </>
+          </ListSection>
         )}
-        <View className="gap-3">
-          <Text accessibilityRole="header" className="text-sm font-t3-medium text-foreground">
-            {http ? gt`Headers` : gt`Environment variables`}
-          </Text>
-          {draft.variables.map((variable) => (
-            <VariableFields
-              key={variable.id}
-              variable={variable}
-              http={http}
-              saving={saving}
-              problem={
-                problem?.field === "variable" && problem.id === variable.id ? problem : undefined
-              }
-              onChange={(patch) => updateVariable(variable.id, patch)}
-              onRemove={() =>
-                update({ variables: draft.variables.filter(({ id }) => id !== variable.id) })
-              }
-            />
-          ))}
-          <Button
-            icon="plus"
-            size="compact"
-            label={http ? gt`Add header` : gt`Add variable`}
-            disabled={saving}
-            onPress={() => update({ variables: [...draft.variables, newVariableDraft()] })}
-          />
-          <Text className="font-sans text-xs text-foreground-muted">
-            {m(VARIABLE_REFERENCE_HINT)}
-          </Text>
-        </View>
-        {http ? (
-          <View className="gap-3">
-            <Text accessibilityRole="header" className="text-sm font-t3-medium text-foreground">
-              {gt`Client registration`}
-            </Text>
-            <LockedWhile saving={saving}>
-              <SegmentedControl
-                options={[
-                  { value: "automatic", label: gt`Automatic` },
-                  { value: "manual", label: gt`Manual` },
-                ]}
-                selected={draft.oauth.manual ? "manual" : "automatic"}
-                onSelect={(choice) => updateOauth({ manual: choice === "manual" })}
+        {section(
+          "variables",
+          <ListSection
+            title={http ? gt`Headers` : gt`Environment variables`}
+            separated
+            problem={problemIn("variables")}
+            footer={m(VARIABLE_REFERENCE_HINT)}
+          >
+            {draft.variables.map((entry) => (
+              <ListRow
+                key={entry.id}
+                label={entry.name.trim() || gt`Unnamed`}
+                detail={entry.sensitive ? gt`Secret` : entry.value}
+                tone={
+                  problem?.field === "variable" && problem.id === entry.id ? "danger" : "default"
+                }
+                disabled={saving}
+                onPress={() => setVariableId(entry.id)}
               />
-            </LockedWhile>
-            <Text className="font-sans text-xs text-foreground-muted">
-              {draft.oauth.manual
-                ? gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`
-                : gt`T3 Code registers a client itself when the server signs in with OAuth and allows it.`}
-            </Text>
-            {draft.oauth.manual ? (
-              <>
-                <Field
-                  label={gt`Client ID`}
-                  value={draft.oauth.clientId}
-                  problem={problemIn("clientId")}
-                  editable={!saving}
-                  onChangeText={(clientId) => updateOauth({ clientId })}
+            ))}
+            <ListActionRow
+              icon="plus"
+              label={http ? gt`Add header` : gt`Add variable`}
+              disabled={saving}
+              onPress={() => {
+                const added = newVariableDraft();
+                update({ variables: [...draft.variables, added] });
+                setVariableId(added.id);
+              }}
+            />
+          </ListSection>,
+        )}
+        {http
+          ? section(
+              "client",
+              <ListSection
+                title={gt`Client registration`}
+                separated
+                problem={problemIn("client")}
+                footer={
+                  draft.oauth.manual
+                    ? [
+                        gt`Use a client you registered with the server, for servers such as Google's that don't let T3 Code register one.`,
+                        gt`Set the issuer only if it isn't the server itself, and the token endpoint only if it isn't on the issuer's address.`,
+                      ].join("\n")
+                    : gt`T3 Code registers a client itself when the server signs in with OAuth and allows it.`
+                }
+              >
+                <ListChoiceRow
+                  label={gt`Automatic`}
+                  selected={!draft.oauth.manual}
+                  disabled={saving}
+                  onPress={() => updateOauth({ manual: false })}
                 />
-                <LabelledField label={gt`Client secret`}>
-                  <SecretField
-                    label={gt`Client secret`}
-                    placeholder={
-                      draft.oauth.secretSaved
-                        ? gt`Saved. Type to replace it.`
-                        : gt`Only if the client has one`
-                    }
-                    value={draft.oauth.clientSecret}
-                    saving={saving}
-                    onChangeText={(clientSecret) => updateOauth({ clientSecret })}
-                  />
-                </LabelledField>
-                <Field
-                  label={gt`Issuer, if not the server's own`}
-                  value={draft.oauth.issuer}
-                  problem={problemIn("issuer")}
-                  editable={!saving}
-                  keyboardType="url"
-                  placeholder="https://"
-                  onChangeText={(issuer) => updateOauth({ issuer })}
+                <ListChoiceRow
+                  label={gt`Manual`}
+                  selected={draft.oauth.manual}
+                  disabled={saving}
+                  onPress={() => updateOauth({ manual: true })}
                 />
-                <Field
-                  label={gt`Token endpoint, if not on the issuer's address`}
-                  value={draft.oauth.tokenEndpoint}
-                  problem={problemIn("tokenEndpoint")}
-                  editable={!saving}
-                  keyboardType="url"
-                  placeholder="https://"
-                  onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
-                />
-              </>
-            ) : null}
-          </View>
-        ) : null}
-        {mode.kind === "import" && mode.server.dropped.length > 0 ? (
-          <Text className="font-sans text-xs text-foreground-muted">
-            {gt`T3 Code doesn't keep these settings: ${{ settings: mode.server.dropped.join(", ") }}.`}
-          </Text>
-        ) : null}
-        {removed ? <ProblemText>{gt`This MCP server no longer exists.`}</ProblemText> : null}
-        {/* On a long form the field with the problem can be scrolled out of view. */}
-        {problem === undefined ? null : <ProblemText>{m(draftProblemCopy(problem))}</ProblemText>}
-        {failure === null ? null : <ProblemText>{failure}</ProblemText>}
-        <Button
-          label={mode.kind === "edit" ? gt`Save` : gt`Add server`}
-          tone="primary"
-          fullWidth
-          loading={saving}
-          disabled={saving || removed}
-          onPress={() => void submit()}
-        />
-        <Button
-          label={gt`Cancel`}
-          tone="secondary"
-          fullWidth
-          disabled={saving}
-          onPress={props.onClose}
-        />
-      </ScrollView>
+                {draft.oauth.manual
+                  ? [
+                      <ListInputRow
+                        key="client-id"
+                        label={gt`Client ID`}
+                        value={draft.oauth.clientId}
+                        keyboard="verbatim"
+                        disabled={saving}
+                        onChangeText={(clientId) => updateOauth({ clientId })}
+                      />,
+                      <ListInputRow
+                        key="client-secret"
+                        label={gt`Client secret`}
+                        secret
+                        stored={draft.oauth.secretSaved}
+                        placeholder={gt`Only if the client has one`}
+                        // iOS offers to save a masked field that leaves the screen with text in it.
+                        value={saving && Platform.OS === "ios" ? "" : draft.oauth.clientSecret}
+                        disabled={saving}
+                        onChangeText={(clientSecret) => updateOauth({ clientSecret })}
+                      />,
+                      <ListInputRow
+                        key="issuer"
+                        label={gt`Issuer`}
+                        value={draft.oauth.issuer}
+                        keyboard="url"
+                        disabled={saving}
+                        placeholder="https://"
+                        onChangeText={(issuer) => updateOauth({ issuer })}
+                      />,
+                      <ListInputRow
+                        key="token-endpoint"
+                        label={gt`Token endpoint`}
+                        value={draft.oauth.tokenEndpoint}
+                        keyboard="url"
+                        disabled={saving}
+                        placeholder="https://"
+                        onChangeText={(tokenEndpoint) => updateOauth({ tokenEndpoint })}
+                      />,
+                    ]
+                  : null}
+              </ListSection>,
+            )
+          : null}
+      </FormScrollView>
     </Sheet>
   );
 }
 
-/** The native segmented control moves its own highlight, so a tap must not reach it. */
-function LockedWhile(props: { readonly saving: boolean; readonly children: ReactNode }) {
-  return (
-    <View
-      pointerEvents={props.saving ? "none" : "auto"}
-      className={props.saving ? "opacity-50" : undefined}
-    >
-      {props.children}
-    </View>
-  );
-}
+/** How far the iOS sheet's glass bar covers its content; Android draws the bar above it. */
+const SHEET_BAR_HEIGHT = Platform.OS === "ios" ? 64 : 0;
 
-function ProblemText(props: { readonly children: string }) {
-  return (
-    <Text
-      accessibilityRole="alert"
-      accessibilityLiveRegion="polite"
-      className="font-sans text-sm text-danger-foreground"
-    >
-      {props.children}
-    </Text>
-  );
-}
-
-function LabelledField(props: {
-  readonly label: string;
-  readonly problem?: string | undefined;
+function FormScrollView(props: {
+  readonly scrollRef?: React.RefObject<ScrollViewInstance | null>;
   readonly children: ReactNode;
 }) {
+  const paddingBottom = useSheetContentBottomInset();
   return (
-    <View className="gap-1.5">
-      <Text className="text-sm font-t3-medium text-foreground-muted">{props.label}</Text>
+    <ScrollView
+      ref={props.scrollRef}
+      className="flex-1 bg-sheet-solid"
+      contentInsetAdjustmentBehavior="automatic"
+      automaticallyAdjustKeyboardInsets
+      // Lets the first section scroll clear of the bar.
+      scrollToOverflowEnabled
+      contentContainerClassName="gap-6 px-5 pt-4"
+      contentContainerStyle={{ paddingBottom }}
+      keyboardShouldPersistTaps="handled"
+    >
       {props.children}
-      {props.problem === undefined ? null : <ProblemText>{props.problem}</ProblemText>}
-    </View>
+    </ScrollView>
   );
 }
 
-/** A labelled field for names, commands and addresses, which the keyboard must not rewrite. */
-function Field({
-  label,
-  problem,
-  value,
-  onChangeText,
-  ...input
-}: Pick<AppTextInputProps, "editable" | "keyboardType" | "multiline" | "placeholder"> & {
-  readonly label: string;
-  readonly problem?: string | undefined;
-  readonly value: string;
-  readonly onChangeText: (value: string) => void;
-}) {
-  return (
-    <LabelledField label={label} problem={problem}>
-      <TextInput
-        {...input}
-        accessibilityLabel={label}
-        value={value}
-        onChangeText={(next) => onChangeText(plainTypedText(value, next))}
-        className={
-          input.multiline
-            ? "min-h-24 font-mono"
-            : input.editable === false
-              ? "text-foreground-muted"
-              : undefined
-        }
-        textAlignVertical={input.multiline ? "top" : "center"}
-        autoCorrect={false}
-        autoCapitalize="none"
-        autoComplete="off"
-        textContentType="none"
-        importantForAutofill="no"
-        spellCheck={false}
-      />
-    </LabelledField>
-  );
-}
-
-function SecretField(props: {
-  readonly label: string;
-  readonly placeholder: string;
-  readonly value: string;
-  readonly secret?: boolean;
-  readonly saving: boolean;
-  readonly onChangeText: (value: string) => void;
-}) {
-  const secret = props.secret !== false;
-  return (
-    <SecretTextInput
-      accessibilityLabel={props.label}
-      placeholder={props.placeholder}
-      secret={secret}
-      // iOS offers to save a masked field that leaves the screen with text in it as a password.
-      value={secret && props.saving && Platform.OS === "ios" ? "" : props.value}
-      onChangeText={(next) => {
-        if (!props.saving) props.onChangeText(secret ? next : plainTypedText(props.value, next));
-      }}
-      editable={!props.saving}
-      onSubmitEditing={() => undefined}
-    />
-  );
-}
-
-function VariableFields(props: {
+function VariablePage(props: {
   readonly variable: McpVariableDraft;
   readonly http: boolean;
-  readonly saving: boolean;
-  readonly problem: McpServerDraftProblem | undefined;
+  readonly problem: string | undefined;
   readonly onChange: (patch: Partial<McpVariableDraft>) => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const { variable, http, saving } = props;
+  const { variable, http } = props;
   const saved = keepsSavedValue(variable);
   return (
-    <View className="gap-3 rounded-2xl border border-border-subtle p-3">
-      <Field
-        label={http ? gt`Header name` : gt`Variable name`}
-        value={variable.name}
-        editable={!saving}
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
-        placeholder={http ? "Authorization" : "API_KEY"}
-        onChangeText={(name) => props.onChange({ name })}
-      />
-      <LabelledField label={gt`Value`}>
-        <SecretField
-          label={
+    <FormScrollView>
+      <ListSection separated problem={props.problem} footer={m(VARIABLE_REFERENCE_HINT)}>
+        <ListInputRow
+          label={gt`Name`}
+          accessibilityLabel={http ? gt`Header name` : gt`Variable name`}
+          value={variable.name}
+          keyboard="verbatim"
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- example names, which stay English
+          placeholder={http ? "Authorization" : "API_KEY"}
+          onChangeText={(name) => props.onChange({ name })}
+        />
+        <ListInputRow
+          label={gt`Value`}
+          accessibilityLabel={
             http
               ? gt`Value of header ${{ name: variable.name }}`
               : gt`Value of ${{ name: variable.name }}`
           }
-          placeholder={saved ? gt`Saved. Type to replace it.` : gt`Value`}
           value={variable.value}
+          keyboard="verbatim"
           secret={variable.sensitive}
-          saving={saving}
+          stored={saved}
           onChangeText={(value) => props.onChange({ value })}
         />
-      </LabelledField>
-      {props.problem === undefined ? null : (
-        <ProblemText>{m(draftProblemCopy(props.problem))}</ProblemText>
-      )}
-      <View className="flex-row items-center justify-between gap-3">
-        <View className="flex-row items-center gap-3">
-          <ThemedSwitch
-            accessibilityLabel={gt`Secret`}
-            value={variable.sensitive}
-            // A saved secret becomes plain text only once its value is typed again.
-            disabled={saving || saved}
-            onValueChange={(sensitive) => props.onChange({ sensitive })}
-          />
-          <Text className="text-sm text-foreground">{gt`Secret`}</Text>
-        </View>
-        <Button
-          label={gt`Remove`}
-          accessibilityLabel={http ? gt`Remove header` : gt`Remove variable`}
-          tone="text"
-          size="compact"
-          disabled={saving}
+        <ListToggleRow
+          label={gt`Secret`}
+          value={variable.sensitive}
+          // A saved secret becomes plain text only once its value is typed again.
+          disabled={saved}
+          onValueChange={(sensitive) => props.onChange({ sensitive })}
+        />
+      </ListSection>
+      <ListSection>
+        <ListActionRow
+          icon="trash"
+          tone="danger"
+          label={http ? gt`Remove header` : gt`Remove variable`}
           onPress={props.onRemove}
         />
-      </View>
-    </View>
+      </ListSection>
+    </FormScrollView>
   );
 }
