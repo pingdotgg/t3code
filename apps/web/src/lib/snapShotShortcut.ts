@@ -1,3 +1,4 @@
+import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
 import {
   isModifierPairShortcut,
   snapShotModifierPairLabel,
@@ -9,12 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 
-import {
-  canWhenClauseMatch,
-  formatShortcutKeyLabel,
-  formatShortcutLabel,
-  shortcutConflictKey,
-} from "../keybindings";
+import { formatShortcutKeyLabel, formatShortcutLabel, shortcutConflictKey } from "../keybindings";
 import { isMacPlatform, isWindowsPlatform } from "./utils";
 
 const DESKTOP_KEY_ALIASES: Readonly<Record<string, string>> = {
