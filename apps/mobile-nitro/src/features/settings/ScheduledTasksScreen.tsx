@@ -1,10 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
-  DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
+  promptForScheduleMode,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   webhookFilterDraftsChanged,
@@ -1172,8 +1172,9 @@ function ScheduledTaskEditor(props: {
             selected={draft.schedule.mode}
             onSelect={(mode) => {
               if (disabled) return;
-              if (mode === "webhook" && !draft.prompt.trim()) {
-                updateDraft((current) => ({ ...current, prompt: DEFAULT_WEBHOOK_PROMPT }));
+              const prompt = promptForScheduleMode(draft.prompt, mode);
+              if (prompt !== draft.prompt) {
+                updateDraft((current) => ({ ...current, prompt }));
                 setPromptRevision((revision) => revision + 1);
               }
               updateDraft((current) => ({

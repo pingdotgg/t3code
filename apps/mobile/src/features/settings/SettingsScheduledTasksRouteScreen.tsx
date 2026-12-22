@@ -34,10 +34,10 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { resolvePastedPath } from "@t3tools/shared/path";
 import {
-  DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
+  promptForScheduleMode,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   webhookFilterDraftsChanged,
@@ -1246,10 +1246,7 @@ function TaskForm({
                 setRunAtPicker(null);
                 setDraft((current) => ({
                   ...current,
-                  prompt:
-                    mode === "webhook" && !current.prompt.trim()
-                      ? DEFAULT_WEBHOOK_PROMPT
-                      : current.prompt,
+                  prompt: promptForScheduleMode(current.prompt, mode),
                   schedule: {
                     ...current.schedule,
                     mode,

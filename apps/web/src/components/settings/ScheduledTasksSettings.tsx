@@ -38,9 +38,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
-  DEFAULT_WEBHOOK_PROMPT,
   emptyWebhookFilterDraft,
   parseWebhookFilterDrafts,
+  promptForScheduleMode,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
   webhookFilterDraftsChanged,
@@ -2274,10 +2274,7 @@ function ScheduledTaskEditorForm({
                               runAt: toDateTimeLocalValue(suggested),
                               savedRunAt: suggested.toISOString(),
                             }),
-                        prompt:
-                          mode === "webhook" && !current.prompt.trim()
-                            ? DEFAULT_WEBHOOK_PROMPT
-                            : current.prompt,
+                        prompt: promptForScheduleMode(current.prompt, mode),
                       };
                     });
                 }}

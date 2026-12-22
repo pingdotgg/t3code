@@ -11,7 +11,14 @@ import * as Schema from "effect/Schema";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
+const DEFAULT_WEBHOOK_PROMPT = "Handle this webhook:\n{{body}}";
+
+/** The prompt after a schedule type change. Only webhook runs fill in `{{body}}`, so an untouched
+ * default leaves with that type. */
+export function promptForScheduleMode(prompt: string, mode: string): string {
+  if (mode === "webhook") return prompt.trim() ? prompt : DEFAULT_WEBHOOK_PROMPT;
+  return prompt === DEFAULT_WEBHOOK_PROMPT ? "" : prompt;
+}
 
 /** Blank means "no limit"; undefined means the input is not a valid limit, which blocks saving. */
 export function parseMaxDeliveryAge(value: string): number | null | undefined {
