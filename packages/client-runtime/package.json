@@ -584,6 +584,10 @@
       "types": "./src/state/threadGroups.ts",
       "default": "./src/state/threadGroups.ts"
     },
+    "./state/thread-group-titles": {
+      "types": "./src/state/threadGroupTitles.ts",
+      "default": "./src/state/threadGroupTitles.ts"
+    },
     "./state/thread-list": {
       "types": "./src/state/threadList.ts",
       "default": "./src/state/threadList.ts"

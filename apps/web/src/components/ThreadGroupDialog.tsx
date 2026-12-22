@@ -2,19 +2,23 @@ import { useAtomValue } from "@effect/atom-react";
 import { randomUUID } from "../lib/utils";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { threadGroupName } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { T, useGT, useMessages } from "gt-react";
+import { type M, msg, T, useGT, useMessages } from "gt-react";
 import { ListTreeIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readEnvironmentThreadGroupsEnabled, readThreadShells } from "../state/entities";
-import { environmentThreadShells, threadEnvironment } from "../state/threads";
+import { environmentThreadShells, threadEnvironment, threadGroupTitles } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { textDirection } from "../textDirection";
 import { Button } from "./ui/button";
@@ -29,7 +33,7 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { Input } from "./ui/input";
-import { toastManager } from "./ui/toast";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { ThreadGroupIcon } from "./ProjectFavicon";
 
 // The full Lucide set loads only when a group is edited.
@@ -78,6 +82,36 @@ export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null
   return appAtomRegistry
     .get(environmentThreadShells.listedThreadGroupsAtom)
     .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
+}
+
+/** Names the group after its threads; the heading shows progress. */
+export async function regenerateThreadGroupTitle(group: ThreadGroup, m: M) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadGroupTitles.regenerateGroupTitle,
+    group,
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    if (isAtomCommandInterrupted(result)) return;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Could not regenerate title")),
+        description:
+          thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+          m(msg("Check the connection and try again.")),
+      }),
+    );
+  } else if (result.value === "unchanged") {
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: m(msg("Title kept")),
+        description: m(msg("The current title already fits this group.")),
+      }),
+    );
+  }
 }
 
 /**

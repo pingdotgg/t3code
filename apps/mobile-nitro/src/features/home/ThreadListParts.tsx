@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
@@ -18,6 +19,7 @@ import { useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { threadGroupTitles } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { ContextMenu, type MenuEntry } from "../../ui/ContextMenu.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -29,7 +31,11 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ThreadGroupIcon, ThreadGroupTint } from "./ThreadGroupEditSheet.tsx";
-import { runThreadGroupHeadingAction, ungroupThreadGroup } from "./threadGroupActions.ts";
+import {
+  regenerateThreadGroupTitle,
+  runThreadGroupHeadingAction,
+  ungroupThreadGroup,
+} from "./threadGroupActions.ts";
 import { chooseCustomSnooze } from "./threadListActions.ts";
 
 const SHELF_LABELS = {
@@ -93,6 +99,7 @@ const FOLDER_DOT_COLOR: Record<ProjectFolderDot, (theme: Theme) => string> = {
 
 const GROUP_MENU_ACTION_IDS = {
   edit: "group:edit",
+  regenerateTitle: "group:regenerate-title",
   ungroup: "group:ungroup",
   pin: "group:pin",
   settle: "group:settle",
@@ -102,6 +109,8 @@ const GROUP_MENU_ACTION_IDS = {
 } as const;
 const GROUP_HEADER_MIN_HEIGHT = Platform.OS === "android" ? 48 : 44;
 const GROUP_CHEVRON_LAYOUT = { width: 20, alignItems: "flex-start" as const };
+const OPACITY_DIM_STYLE = { opacity: 0.55 } as const;
+const OPACITY_FULL_STYLE = { opacity: 1 } as const;
 const GROUP_TITLE_LAYOUT = { flex: 1 } as const;
 const GROUP_DOT_LAYOUT = { width: 6, height: 6 } as const;
 const GROUP_WAKE_LAYOUT = { flexDirection: "row" as const, alignItems: "center" as const, gap: 4 };
@@ -158,6 +167,12 @@ export function ThreadGroupHeader(props: {
   const customSnoozeTitle = m(msg({ context: "custom snooze time" })`Custom…`);
   // Resolved when the long-press menu opens, so the presets' times are current there.
   const shownSnoozePresets = useRef<ReturnType<typeof resolveThreadListSnoozePresets>>([]);
+  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
+  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
+  const canRegenerateTitle =
+    props.canEdit &&
+    !regenerating &&
+    heading.environmentIds.some((id) => namingEnvironmentIds.includes(id));
   const leadingEntries: ReadonlyArray<MenuEntry> = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -182,6 +197,12 @@ export function ThreadGroupHeader(props: {
       title: m(msg("Edit group")),
       systemImage: "pencil",
       disabled: !props.canEdit,
+    },
+    {
+      id: GROUP_MENU_ACTION_IDS.regenerateTitle,
+      title: regenerating ? m(msg("Regenerating…")) : m(msg("Regenerate title")),
+      systemImage: "arrow.clockwise",
+      disabled: !canRegenerateTitle,
     },
     {
       id: GROUP_MENU_ACTION_IDS.ungroup,
@@ -253,6 +274,9 @@ export function ThreadGroupHeader(props: {
   }));
   const handleMenuAction = (id: string) => {
     if (id === GROUP_MENU_ACTION_IDS.edit) navigation.push("ThreadGroupEdit", heading.group);
+    if (id === GROUP_MENU_ACTION_IDS.regenerateTitle && canRegenerateTitle) {
+      void regenerateThreadGroupTitle(heading.group);
+    }
     if (id === GROUP_MENU_ACTION_IDS.ungroup) void ungroupThreadGroup(heading.group);
     if (id === GROUP_MENU_ACTION_IDS.pin && props.canPin) {
       void runThreadGroupHeadingAction(heading, "pin");
@@ -321,6 +345,7 @@ export function ThreadGroupHeader(props: {
             numberOfLines={1}
             iosRenderer="core-text"
             layout={GROUP_TITLE_LAYOUT}
+            style={regenerating ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE}
           >
             {heading.group.name}
           </Text>

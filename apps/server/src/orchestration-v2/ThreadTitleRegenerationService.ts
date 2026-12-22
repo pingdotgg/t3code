@@ -67,7 +67,7 @@ const PROVIDER_REFUSAL = /\b(?:40[13]|forbidden|unauthori[sz]ed|quota|usage limi
 const isRetryableFailure = (error: unknown) =>
   !(isTextGenerationError(error) && PROVIDER_REFUSAL.test(error.detail));
 
-function failureMessage(cause: Cause.Cause<unknown>): string {
+export function titleGenerationFailureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   const output = isTextGenerationError(error) ? error.detail.trimEnd() : "";
   if (output.length === 0) return "Title generation failed.";
@@ -253,7 +253,12 @@ const make = Effect.gen(function* () {
               threadId: input.threadId,
               requestId: input.requestId,
               cause,
-            }).pipe(Effect.as({ status: "failed" as const, message: failureMessage(cause) })),
+            }).pipe(
+              Effect.as({
+                status: "failed" as const,
+                message: titleGenerationFailureMessage(cause),
+              }),
+            ),
       ),
     );
 

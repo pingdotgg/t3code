@@ -18,7 +18,11 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
+import {
+  staleThreadRowEnvironmentIdsAtom,
+  threadEnvironment,
+  threadGroupTitles,
+} from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
@@ -127,6 +131,7 @@ import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadInt
 import {
   addThreadToNewGroup,
   joinThreadGroup,
+  regenerateThreadGroupTitle,
   removeThreadFromGroup,
   runThreadGroupHeadingAction,
   ungroupThreadGroup,
@@ -751,6 +756,7 @@ function ThreadGroupRail(props: {
 
 const GROUP_MENU_ACTION_IDS = {
   edit: "group:edit",
+  regenerateTitle: "group:regenerate-title",
   ungroup: "group:ungroup",
   pin: "group:pin",
   settle: "group:settle",
@@ -813,6 +819,12 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const settled = heading.section === "settled";
   const snoozed = heading.section === "snoozed";
   const pinned = heading.section === "pinned";
+  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(heading.group.id));
+  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
+  const canRegenerateTitle =
+    props.canEdit &&
+    !regenerating &&
+    heading.environmentIds.some((id) => namingEnvironmentIds.includes(id));
   const menuActions: MenuAction[] = [
     ...(threadGroupPinnable(heading.section)
       ? [
@@ -864,6 +876,12 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
       attributes: { disabled: !props.canEdit },
     },
     {
+      id: GROUP_MENU_ACTION_IDS.regenerateTitle,
+      title: regenerating ? gt`Regenerating…` : gt`Regenerate title`,
+      image: "arrow.clockwise",
+      attributes: { disabled: !canRegenerateTitle },
+    },
+    {
       id: GROUP_MENU_ACTION_IDS.ungroup,
       title: gt`Ungroup threads`,
       image: "list.bullet.indent",
@@ -875,6 +893,8 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
   const onMenuAction = ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
     const { event } = nativeEvent;
     if (event === GROUP_MENU_ACTION_IDS.edit) navigation.navigate("ThreadGroupEdit", heading.group);
+    if (event === GROUP_MENU_ACTION_IDS.regenerateTitle && canRegenerateTitle)
+      void regenerateThreadGroupTitle(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.ungroup) ungroupThreadGroup(heading.group, m);
     if (event === GROUP_MENU_ACTION_IDS.pin && props.canPin) run("pin");
     if (event === GROUP_MENU_ACTION_IDS.settle && props.canSettle) run("settle");
@@ -964,6 +984,7 @@ export const ThreadListGroupHeader = memo(function ThreadListGroupHeader(props: 
             className={cn(
               "min-w-0 flex-1 text-sm font-t3-medium",
               heading.active && (sidebarPane ? "text-drawer-foreground" : "text-foreground"),
+              regenerating && "opacity-55",
             )}
             style={heading.active ? undefined : { color: inactiveNameColor }}
             numberOfLines={1}

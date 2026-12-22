@@ -1,6 +1,6 @@
 import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadGroupEditTargets,
@@ -19,7 +19,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment, threadGroupTitles } from "../../state/threads";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
@@ -142,6 +142,25 @@ export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>, m: M
   const targets = changes.map(({ thread }) => thread);
   if (targets.length === 0 || !canChange(targets, m)) return;
   void setThreadGroups(changes);
+}
+
+/** Names the group after its threads; the heading shows progress. */
+export async function regenerateThreadGroupTitle(group: ThreadGroup, m: M) {
+  if (!canChange(threadGroupEditTargets(liveThreads(), group.id), m)) return;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadGroupTitles.regenerateGroupTitle,
+    group,
+    { reportFailure: false },
+  );
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  const error = Cause.squash(result.cause);
+  const latest = await getMessages();
+  Dialog.alert(
+    latest(msg("Could not regenerate title")),
+    (error instanceof Error ? errorDisplayMessage(error, latest) : null) ??
+      latest(msg("Check the connection and try again.")),
+  );
 }
 
 export function ungroupThreadGroup(group: ThreadGroup, m: M) {

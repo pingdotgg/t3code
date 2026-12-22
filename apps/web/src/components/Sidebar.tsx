@@ -261,6 +261,7 @@ import { textDirection } from "../textDirection";
 import {
   joinableGroups,
   openThreadGroupDialog,
+  regenerateThreadGroupTitle,
   ungrouped,
   useSetThreadGroups,
 } from "./ThreadGroupDialog";
@@ -4290,12 +4291,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               const members = threads.filter(
                                 (t) => t.group?.id === outline.group.id && t.archivedAt === null,
                               );
-                              if (checkThreadOperations(members, undefined, messages))
-                                openThreadGroupDialog({
-                                  kind,
-                                  group: outline.group,
-                                  threads: members,
-                                });
+                              if (!checkThreadOperations(members, undefined, messages)) return;
+                              if (kind === "regenerate-title") {
+                                void regenerateThreadGroupTitle(outline.group, messages);
+                                return;
+                              }
+                              openThreadGroupDialog({
+                                kind,
+                                group: outline.group,
+                                threads: members,
+                              });
                             }}
                           />,
                         );

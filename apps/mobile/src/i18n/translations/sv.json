@@ -8175,6 +8175,7 @@
   "dd07bcf545851ad4": "Kunde inte skicka feedback till OpenAI",
   "b194c0c461e28712": ["Feedback skickad till OpenAI.\n\nTråd-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Kunde inte skicka feedback till OpenAI.\n\n", ["errorMessage"]],
+  "1e5061cae42ac79e": "Ingen ansluten miljö kan namnge den här gruppen.",
   "99176868269d7231": "Mer",
   "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
   "9d8419ae066f8832": "Ändra ordning",

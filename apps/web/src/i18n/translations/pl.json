@@ -4369,6 +4369,7 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
+  "1e5061cae42ac79e": "Żadne połączone środowisko nie może nazwać tej grupy.",
   "24d9cbd49d4a3685": "Połączenie zerwało się, zanim to się zakończyło.",
   "99176868269d7231": "Więcej",
   "768276567a03861e": "Dokończ",
@@ -8812,6 +8813,7 @@
   "4f55be1fe16f685e": "Na innym komputerze, więc agent tego komputera nie może tego odczytać. Usuń to albo przełącz z powrotem na wysyłanie.",
   "5bbac0e5afeec779": "Bieżący wątek",
   "1f5e04895bb5ed00": ["Wątek, ", ["title"]],
+  "6ed54762d4e20404": "Nie udało się ponownie wygenerować tytułu",
   "109d9b2e249f0b3b": "Nie udało się zaktualizować części wątków",
   "44ef83b3044fe629": "Nie udało się zaktualizować grupy wątku",
   "69b4919df47f81df": "Sprawdź połączenie i spróbuj ponownie.",
@@ -9654,6 +9656,7 @@
     ]
   ],
   "6176f0700c0ea7b8": "Tytuł zachowany",
+  "c2271ba52b0c66ef": "Bieżący tytuł już pasuje do tej grupy.",
   "c85c92977dbafe5b": "Bieżący tytuł już pasuje do tego wątku.",
   "ddad5f3e1b49fc82": "Tytuły zachowane",
   "ae3f2cf068bdab63": [
@@ -25322,6 +25325,8 @@
   "4ee6b4e9f9d6e111": "Zmień nazwę, ikonę i kolor grupy.",
   "6e2bc642c17e5d14": "Usuń ikonę",
   "69d1141bccec3edb": "Edytuj grupę",
+  "b6562953fe1ebfca": "Ponowne generowanie…",
+  "c4bce5b488b861ee": "Wygeneruj tytuł ponownie",
   "59ca3b2b117d0f54": "Praca",
   "afbbef0baf3004c3": "Kod",
   "24d6ed67b6dcbe09": "Pliki",

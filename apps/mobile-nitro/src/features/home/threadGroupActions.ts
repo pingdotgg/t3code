@@ -1,6 +1,6 @@
 import { groupDraft, threadGroupEdits } from "@t3tools/client-runtime/thread-group-editor";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   threadGroupEditTargets,
@@ -19,7 +19,11 @@ import { m } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope } from "../../state/server.ts";
-import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
+import {
+  environmentThreadShells,
+  threadEnvironment,
+  threadGroupTitles,
+} from "../../state/threads.ts";
 import { alert, confirm, impactHaptic, prompt } from "../../ui/uikit.ts";
 import * as Actions from "./threadListActions.ts";
 
@@ -142,6 +146,25 @@ export function editThreadGroup(draft: ReturnType<typeof threadGroupDraft>) {
   if (targets.length === 0 || !canChange(targets)) return;
   impactHaptic();
   void setThreadGroups(changes);
+}
+
+/** Names the group after its threads; the heading shows progress. */
+export async function regenerateThreadGroupTitle(group: ThreadGroup) {
+  if (!canChange(threadGroupEditTargets(liveThreads(), group.id))) return;
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadGroupTitles.regenerateGroupTitle,
+    group,
+    { reportFailure: false },
+  );
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  const error = Cause.squash(result.cause);
+  alert(
+    m(msg("Could not regenerate title")),
+    (error instanceof Error ? errorDisplayMessage(error, m) : null) ??
+      m(msg("Check the connection and try again.")),
+  );
 }
 
 export async function ungroupThreadGroup(group: ThreadGroup) {

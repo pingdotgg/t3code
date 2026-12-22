@@ -1,4 +1,5 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   threadGroupPinnable,
@@ -23,6 +24,9 @@ import { useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { threadGroupTitles } from "../../state/threads";
+import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { useUiStateStore } from "../../uiStateStore";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
@@ -37,6 +41,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  RefreshCwIcon,
   SquarePenIcon,
   Undo2Icon,
   UngroupIcon,
@@ -257,7 +262,7 @@ export function SidebarThreadGroup(props: {
   timestampFormat: TimestampFormat;
   onSnooze: (choice: Pick<SnoozePreset, "snoozedUntil">) => void;
   onWake: () => void;
-  onEdit: (action: "rename" | "dissolve") => void;
+  onEdit: (action: "rename" | "regenerate-title" | "dissolve") => void;
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
@@ -319,6 +324,12 @@ export function SidebarThreadGroup(props: {
   const status = headingStatus
     ? resolveThreadStatusPresentation(gt, { ...headingStatus, woke: false })
     : null;
+  const regenerating = useAtomValue(threadGroupTitles.regeneratingAtom(group.id));
+  const namingEnvironmentIds = useAtomValue(threadGroupTitles.namingEnvironmentIdsAtom);
+  const canRegenerateTitle =
+    props.canEdit &&
+    !regenerating &&
+    members.some((member) => namingEnvironmentIds.includes(member.environmentId));
   const pullRequestCount = threadGroupPullRequestCount(members);
   const pullRequestLabel = `${pullRequestCount}${props.outline.partial ? "+" : ""}`;
   const { listeners, node, setNodeRef, transform, transition, isDragging } = useSortable({
@@ -405,11 +416,20 @@ export function SidebarThreadGroup(props: {
             <span
               ref={(name) => {
                 if (name === null) return;
-                return observeResize(name, () =>
+                const stopResize = observeResize(name, () =>
                   setCutOffName(name.scrollWidth > name.clientWidth ? group.name : null),
                 );
+                if (!regenerating) return stopResize;
+                const stopAnimation = observeVisibleAnimation(name);
+                return () => {
+                  stopResize();
+                  stopAnimation?.();
+                };
               }}
-              className="min-w-0 flex-1 truncate"
+              className={cn(
+                "min-w-0 flex-1 truncate",
+                regenerating && "relative text-muted-foreground",
+              )}
               dir={textDirection(group.name)}
             />
           }
@@ -418,6 +438,9 @@ export function SidebarThreadGroup(props: {
           disabled={cutOffName !== group.name || isDragging || menuOpen}
         >
           {group.name}
+          {regenerating ? (
+            <ActivityShimmerOverlay className="truncate">{group.name}</ActivityShimmerOverlay>
+          ) : null}
         </SharedTooltipTrigger>
         {sharedWake ? (
           <span className="flex shrink-0 items-center gap-1 text-xs font-normal text-info-foreground">
@@ -587,6 +610,10 @@ export function SidebarThreadGroup(props: {
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("rename")}>
             <PencilIcon />
             <T>Edit group</T>
+          </MenuItem>
+          <MenuItem disabled={!canRegenerateTitle} onClick={() => props.onEdit("regenerate-title")}>
+            <RefreshCwIcon />
+            {regenerating ? <T>Regenerating…</T> : <T>Regenerate title</T>}
           </MenuItem>
           <MenuItem disabled={!props.canEdit} onClick={() => props.onEdit("dissolve")}>
             <UngroupIcon />

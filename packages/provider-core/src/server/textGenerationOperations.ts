@@ -209,6 +209,7 @@ export function fromRunner(
         previousTitle: input.previousTitle,
         forkSource: input.forkSource,
         linkedContext: input.linkedContext,
+        groupThreadTitles: input.groupThreadTitles,
         attachments: input.attachments,
         instructions: input.instructions,
       }),
