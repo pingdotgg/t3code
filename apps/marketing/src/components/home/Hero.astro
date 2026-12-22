@@ -10,6 +10,7 @@ import { MARKETING_STATS } from "../../lib/stats";
 import DownloadButtons from "./DownloadButtons.astro";
 import FloatingLogos from "./FloatingLogos.astro";
 import GithubMark from "./GithubMark.astro";
+import Laurel from "./Laurel.astro";
 import Phone from "./Phone.astro";
 
 interface Props {
@@ -35,15 +36,14 @@ const t = messagesFor(locale).home;
         <span class="stars">★ {MARKETING_STATS.githubStars}</span>
       </a>
       <a class="award" href={MACSTORIES_AWARD.url} target="_blank" rel="noopener noreferrer">
-        <svg class="trophy" viewBox="0 0 64 64" aria-hidden="true">
-          <path class="handles" d="M17 14H7v5c0 8 5 13 12 14M47 14h10v5c0 8-5 13-12 14" />
-          <path d="M16 7h32v18c0 10-7 17-16 17S16 35 16 25z" />
-          <path d="M28.5 41h7l1.5 9h-10z" />
-          <path d="M19 50h26v7H19z" />
-          <path class="shine" d="M22 12h4v14c0 4 1 7 3 9-5-2-7-6-7-11z" />
-        </svg>
-        <strong>{t.appOfTheYear}</strong>
-        <span>{MACSTORIES_AWARD.name}</span>
+        <span class="wreath">
+          <Laurel side="left" />
+          <span>
+            <strong>{t.appOfTheYear}</strong>
+            <span>{MACSTORIES_AWARD.name}</span>
+          </span>
+          <Laurel side="right" />
+        </span>
         <q lang="en">{MACSTORIES_AWARD.heroQuote}</q>
       </a>
     </div>
@@ -122,37 +122,20 @@ const t = messagesFor(locale).home;
   .stars { color: var(--fg-muted); font-weight: 500; }
 
   .award {
-    position: relative;
     display: grid;
-    gap: 6px;
-    width: calc(var(--u) * 440);
-    margin: calc(var(--u) * 26) 0 0 26px;
-    padding: 24px 22px 26px 118px;
-    border: 1px solid var(--border-strong);
-    border-radius: 16px;
-    background: #111;
-    rotate: -4deg;
-    transition: border-color 0.16s ease;
+    gap: 24px;
+    width: max-content;
+    max-width: calc(var(--u) * 450);
+    margin: calc(var(--u) * 44) 0 0 4px;
   }
 
-  .award:hover { border-color: rgba(255, 255, 255, 0.24); }
-  .award strong { font-size: 34px; letter-spacing: -0.04em; line-height: 1.02; }
-  .award span { color: var(--fg-muted); font-size: 14px; }
-  .award q { margin-top: 14px; font-size: 20px; letter-spacing: -0.015em; line-height: 1.35; quotes: none; text-wrap: balance; }
-
-  /* The trophy stands on the card and sticks out of it. */
-  .trophy {
-    position: absolute;
-    top: -30px;
-    left: -18px;
-    width: 122px;
-    height: 122px;
-    fill: #f0b429;
-    rotate: -7deg;
-  }
-
-  .trophy .handles { fill: none; stroke: #d99a1c; stroke-width: 5; }
-  .trophy .shine { fill: #ffe08a; }
+  .wreath { display: flex; align-items: center; gap: 12px; }
+  .wreath > span { display: grid; gap: 6px; text-align: center; }
+  .award :global(.laurel) { height: 112px; }
+  .award strong { font-size: 38px; letter-spacing: -0.035em; line-height: 1.05; }
+  .wreath > span > span { color: var(--fg-muted); font-size: 17px; }
+  .award q { color: var(--fg-muted); font-size: 21px; letter-spacing: -0.01em; line-height: 1.4; quotes: none; text-wrap: balance; transition: color 0.16s ease; }
+  .award:hover q { color: var(--fg); }
 
   .hero-desktop {
     --r: -4deg;
@@ -179,17 +162,17 @@ const t = messagesFor(locale).home;
   }
 
   @media (max-width: 1240px) {
-    .award { width: min(330px, 100vw - 76px); margin: 26px 0 0 22px; padding: 20px 20px 22px 104px; }
-    .award strong { font-size: 26px; }
-    .award q { margin-top: 8px; font-size: 16px; }
-    .trophy { top: -24px; left: -14px; width: 104px; height: 104px; }
+    .award { gap: 16px; max-width: min(340px, 100%); margin: 6px 0 0; }
+    .award :global(.laurel) { height: 78px; }
+    .award strong { font-size: 23px; }
+    .wreath > span > span { font-size: 14px; }
+    .award q { font-size: 16px; }
   }
 
-  /* Here the window leaves less height, so the card keeps only the award. */
+  /* Here the window leaves less height, so only the award stays. */
   @media (min-width: 901px) and (max-width: 1240px) {
-    .award { width: 310px; margin-top: 12px; padding-block: 15px 16px; }
-    .proof { gap: 22px; margin-top: 20px; }
     .award q { display: none; }
+    .proof { gap: 22px; margin-top: 20px; }
   }
 
   /* Three buttons fit in one row next to the phone or the window. */

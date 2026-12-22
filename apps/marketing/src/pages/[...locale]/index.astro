@@ -4,6 +4,7 @@ import BringYourOwn from "../../components/home/BringYourOwn.astro";
 import Cta from "../../components/home/Cta.astro";
 import Hero from "../../components/home/Hero.astro";
 import Phones from "../../components/home/Phones.astro";
+import Praise from "../../components/home/Praise.astro";
 import Ship from "../../components/home/Ship.astro";
 import Wall from "../../components/home/Wall.astro";
 import { messagesFor } from "../../i18n";
@@ -29,6 +30,7 @@ const t = messagesFor(locale);
   <BringYourOwn locale={locale} />
   <Phones locale={locale} />
   <Ship locale={locale} />
+  <Praise locale={locale} />
   <Wall locale={locale} />
   <Cta locale={locale} />
 </Layout>
