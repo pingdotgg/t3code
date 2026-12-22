@@ -170,6 +170,32 @@ describe("renderCliShim", () => {
     ]);
   });
 
+  // WSL puts the Windows launcher folder on PATH, where Linux finds the extensionless file.
+  it("hands off from the Git Bash launcher to the system's own t3 outside Windows", () => {
+    const root = tempRoot();
+    const target: CliShimTarget = {
+      kind: "git-bash",
+      executable: "C:\\Apps\\T3 Code.exe",
+      entry: "C:\\Apps\\bin.mjs",
+    };
+    const shim = writeShim(root, target);
+    const other = NodePath.dirname(writeShim(NodePath.join(root, "other"), target));
+    const system = "/usr/bin:/bin";
+    const windowsOnly = run(shim, [], { PATH: `${NodePath.dirname(shim)}:${other}:${system}` });
+    expect(windowsOnly.status).toBe(127);
+    expect(windowsOnly.stderr).toContain("no t3 for this system is on PATH");
+
+    // An empty last PATH entry is the current folder.
+    writeExecutable(NodePath.join(root, "cwd", "t3"), REPORTER);
+    const result = NodeChildProcess.spawnSync(shim, ["a b"], {
+      cwd: NodePath.join(root, "cwd"),
+      encoding: "utf8",
+      env: { PATH: `${NodePath.dirname(shim)}:${other}:${system}:`, T3CODE_HOME: "/mine" },
+    });
+    expect(result.status).toBe(3);
+    expect(result.stdout).toBe("node= cli= home=/mine appimage=\na b\n");
+  });
+
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
     const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T3 Code.exe";
     const script = renderCliShim({

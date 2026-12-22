@@ -310,6 +310,12 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const command = yield* commandIn({ home, platform: "win32" }, noSpawn, store);
       yield* command.install;
       expect(native.path).toBe(`C:\\Tools;${launcherDir}`);
+      // Git Bash finds only an extensionless t3; one the user wrote is kept.
+      const gitBashLauncher = path.join(launcherDir, "t3");
+      expect(yield* fs.readFileString(gitBashLauncher)).toContain(DesktopCliShim.MARKER);
+      yield* fs.writeFileString(gitBashLauncher, "my own t3");
+      yield* command.install;
+      expect(yield* fs.readFileString(gitBashLauncher)).toBe("my own t3");
       yield* command.uninstall;
       expect(native.path).toBe("C:\\Tools");
 
