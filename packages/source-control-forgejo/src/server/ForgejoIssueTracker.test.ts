@@ -357,8 +357,23 @@ describe("ForgejoIssueTracker", () => {
       // Comments and milestones on the timeline are not events in the shared vocabulary.
       expect(issue.events.map((event) => [event.kind, event.detail])).toEqual([
         ["labeled", "bug"],
-        ["referenced", "#50"],
-        ["referenced", "#50"],
+        ["referenced", "acme/web#50"],
+        ["referenced", "acme/api#50"],
+      ]);
+      // Each reference opens the pull request it came from.
+      expect(issue.events.flatMap((event) => event.reference ?? [])).toEqual([
+        {
+          repository: "acme/web",
+          number: 50,
+          kind: "pull-request",
+          url: "https://forgejo.test:3000/acme/web/pulls/50",
+        },
+        {
+          repository: "acme/api",
+          number: 50,
+          kind: "pull-request",
+          url: "https://forgejo.test:3000/acme/api/pulls/50",
+        },
       ]);
       // The same number in another repository is its own pull request, read from there.
       expect(issue.linkedPullRequests).toEqual([
@@ -398,6 +413,16 @@ describe("ForgejoIssueTracker", () => {
       );
       const legacyIssue = yield* legacyWipApi.getIssue(TARGET);
       expect(legacyIssue.linkedPullRequests[0]?.isDraft).toBe(true);
+
+      // Under a URL subpath the project's scope keeps it, and so must what a reference opens.
+      const mountedApi = yield* tracker((input) =>
+        answer(input.path.replace("repos/git/", "repos/")),
+      );
+      const mounted = yield* mountedApi.getIssue({ ...TARGET, scope: "git/acme/web" });
+      expect(mounted.events.flatMap((event) => event.reference?.repository ?? [])).toEqual([
+        "git/acme/web",
+        "git/acme/api",
+      ]);
     }),
   );
 
