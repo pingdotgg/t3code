@@ -11,7 +11,7 @@ import { connectionAtomRuntime } from "./runtime";
 const onboardingScheduler = createAtomCommandScheduler();
 
 export const getRemoteEnvironmentsDenial = async () =>
-  (await window.desktopBridge?.getRemoteEnvironmentsDenial()) ?? null;
+  (await window.desktopBridge?.getRemoteEnvironmentsDenial?.()) ?? null;
 
 const pairingOnboarding = Effect.gen(function* () {
   const detail = yield* Effect.promise(getRemoteEnvironmentsDenial);
