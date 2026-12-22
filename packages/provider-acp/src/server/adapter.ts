@@ -2131,6 +2131,7 @@ interface ActiveAcpTurn {
   readonly stoppedToolCallIds: Set<string>;
   readonly toolUpdatesSkipped: Map<string, number>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly compactionCompletedAt: Map<string, DateTime.Utc>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
@@ -7208,7 +7209,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           };
           const startedAt = context.toolStartedAt.get(toolCall.toolCallId) ?? now;
           context.toolStartedAt.set(toolCall.toolCallId, startedAt);
-          const completedAt = completedAtForStatus(status, now);
+          // Clients drop usage older than the compaction, so a late summary keeps its first time.
+          const completedAt =
+            (status === "completed" && previousStatus === "completed"
+              ? context.compactionCompletedAt.get(toolCall.toolCallId)
+              : undefined) ?? completedAtForStatus(status, now);
           const title = toolCall.title ?? null;
           yield* emitProviderEvent({
             type: "node.updated",
@@ -7295,6 +7300,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 : { beforeTokenCount: context.contextUsage.usedTokens }),
             };
             if (status === "completed") {
+              context.compactionCompletedAt.set(toolCall.toolCallId, completedAt ?? now);
               // A late summary patches a compaction whose next usage may already be known.
               if (previousStatus !== "completed") {
                 context.contextUsage = null;
@@ -13197,6 +13203,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stoppedToolCallIds: new Set(),
               toolUpdatesSkipped: new Map(),
               toolStartedAt: new Map(),
+              compactionCompletedAt: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
               pendingSubagentNotifications: new Map(),

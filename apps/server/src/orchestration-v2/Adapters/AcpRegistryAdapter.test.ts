@@ -2735,23 +2735,35 @@ describe("AcpRegistryAdapter", () => {
         settings: { source: "local", commandPath: "/opt/bin/other-agent" },
         runtime: {
           initializeResult: defaultAcpInitializeResult(),
-          onPrompt: emitPrompt(
-            u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
-            u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
-            u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
-            u.info("First title"),
-            u.info("First title"),
-            u.info("Second title"),
-            { sessionUpdate: "compaction_update", compactionId: "compact-1", status: "completed" },
-            u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
-            u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
-            {
-              sessionUpdate: "compaction_summary_chunk",
-              compactionId: "compact-1",
-              content: { type: "text", text: "Summary" },
-            },
-            u.info("Third title"),
-          ),
+          onPrompt: Effect.fnUntraced(function* (_p, _o, ctrl) {
+            yield* emit(
+              ctrl,
+              u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
+              u.usage(1200, 100_000, { amount: 0.01, currency: "USD" }),
+              u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+              u.info("First title"),
+              u.info("First title"),
+              u.info("Second title"),
+              {
+                sessionUpdate: "compaction_update",
+                compactionId: "compact-1",
+                status: "completed",
+              },
+              u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+              u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
+            );
+            yield* TestClock.adjust("1 second");
+            yield* emit(
+              ctrl,
+              {
+                sessionUpdate: "compaction_summary_chunk",
+                compactionId: "compact-1",
+                content: { type: "text", text: "Summary" },
+              },
+              u.info("Third title"),
+            );
+            return END_TURN;
+          }),
         },
       });
       yield* reg.thread.turn("test prompt");
@@ -2761,14 +2773,13 @@ describe("AcpRegistryAdapter", () => {
         u.usage(2400, 100_000, { amount: 0.02, currency: "USD" }),
       );
       yield* reg.awaitMarker("done");
+      const updates = reg.harness.eventsOf("provider_thread.updated");
       assert.deepEqual(
-        reg.harness
-          .eventsOf("provider_thread.updated")
-          .map((e) => [
-            e.providerThread.status,
-            e.providerThread.contextUsage?.usedTokens ?? null,
-            e.providerThread.nativeMetadata?.title ?? null,
-          ]),
+        updates.map((e) => [
+          e.providerThread.status,
+          e.providerThread.contextUsage?.usedTokens ?? null,
+          e.providerThread.nativeMetadata?.title ?? null,
+        ]),
         [
           ["active", null, null],
           ["active", 1200, null],
@@ -2781,6 +2792,12 @@ describe("AcpRegistryAdapter", () => {
           ["idle", 2400, "Third title"],
           ["idle", 2400, "done"],
         ],
+      );
+      const compaction = reg.harness.turnItems().findLast((item) => item.type === "compaction");
+      const usageAfterCompaction = updates[5]!.providerThread.updatedAt;
+      assert.isAtMost(
+        compaction!.completedAt!.epochMilliseconds,
+        usageAfterCompaction.epochMilliseconds,
       );
     }).pipe(Effect.provide(layerTest)),
   );
