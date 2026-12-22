@@ -421,40 +421,56 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         }),
       );
 
-    /** Pull requests the timeline shows citing this issue, each read once for its state. */
+    /** Pull requests the timeline shows citing this issue, reading only rows missing metadata. */
     const linkedPullRequests = (
       target: Target,
       timeline: ReadonlyArray<typeof ForgejoTimelineEntry.Type>,
     ): Effect.Effect<ReadonlyArray<IssueLinkedPullRequest>, IssueTrackerError> => {
+      const pullSchema = Schema.Struct({
+        number: Schema.Int,
+        title: Schema.String,
+        html_url: Schema.String,
+        state: Schema.String,
+        merged: Schema.Boolean,
+        draft: Schema.optional(Schema.Boolean),
+      });
       // A reference may come from another repository, which is where that pull request is read.
-      const cited = new Map<string, { readonly repository: string; readonly number: number }>();
+      const cited = new Map<
+        string,
+        {
+          readonly repository: string;
+          readonly ref: NonNullable<(typeof ForgejoTimelineEntry.Type)["ref_issue"]>;
+        }
+      >();
       for (const entry of timeline) {
-        if (entry.type !== "pull_ref" || !entry.ref_issue?.pull_request) continue;
-        const named = entry.ref_issue.repository?.full_name;
+        const ref = entry.ref_issue;
+        if (entry.type !== "pull_ref" || !ref?.pull_request) continue;
+        const named = ref.repository?.full_name;
         // The scope may carry the server's mount path in front of the same repository.
         const repository =
           named === undefined || target.scope.endsWith(`/${named}`) ? target.scope : named;
-        cited.set(`${repository}#${entry.ref_issue.number}`, {
-          repository,
-          number: entry.ref_issue.number,
-        });
+        cited.set(`${repository}#${ref.number}`, { repository, ref });
       }
       return Effect.forEach(
         cited.values(),
-        ({ repository, number }) =>
-          read(
-            target,
-            "getIssue",
-            { path: `${repoPath(repository)}/pulls/${number}` },
-            Schema.Struct({
-              number: Schema.Int,
-              title: Schema.String,
-              html_url: Schema.String,
-              state: Schema.String,
-              merged: Schema.Boolean,
-              draft: Schema.optional(Schema.Boolean),
-            }),
-          ).pipe(
+        ({ repository, ref }) => {
+          const load: Effect.Effect<typeof pullSchema.Type, IssueTrackerError> =
+            ref.pull_request && ref.title != null && ref.state != null && ref.state.length > 0
+              ? Effect.succeed({
+                  number: ref.number,
+                  title: ref.title,
+                  html_url: ref.html_url,
+                  state: ref.state,
+                  merged: ref.pull_request.merged,
+                  ...(ref.pull_request.draft == null ? {} : { draft: ref.pull_request.draft }),
+                })
+              : read(
+                  target,
+                  "getIssue",
+                  { path: `${repoPath(repository)}/pulls/${ref.number}` },
+                  pullSchema,
+                );
+          return load.pipe(
             Effect.map((pull) => [
               {
                 repository,
@@ -475,7 +491,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
               (error) => error.reason === "not-found",
               () => Effect.succeed([]),
             ),
-          ),
+          );
+        },
         { concurrency: 2 },
       ).pipe(Effect.map((links) => links.flat()));
     };

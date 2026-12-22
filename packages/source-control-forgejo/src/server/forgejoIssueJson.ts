@@ -58,10 +58,19 @@ export const ForgejoTimelineEntry = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         number: Schema.Int,
+        title: Schema.optional(Schema.NullOr(Schema.String)),
         html_url: Schema.String,
+        state: Schema.optional(Schema.NullOr(Schema.String)),
         /** Where the citing issue or pull request lives, which need not be this repository. */
         repository: Schema.optional(Schema.NullOr(Schema.Struct({ full_name: Schema.String }))),
-        pull_request: Schema.optional(Schema.NullOr(Schema.Struct({ merged: Schema.Boolean }))),
+        pull_request: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              merged: Schema.Boolean,
+              draft: Schema.optional(Schema.NullOr(Schema.Boolean)),
+            }),
+          ),
+        ),
       }),
     ),
   ),
