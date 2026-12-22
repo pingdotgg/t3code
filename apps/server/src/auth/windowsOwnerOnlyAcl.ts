@@ -29,16 +29,19 @@ export class WindowsAclError extends Schema.TaggedError<WindowsAclError>()("Wind
 
 let ownerOnlyAcl: { readonly apply: (path: string) => number } | undefined;
 
-const loadOwnerOnlyAcl = () => {
-  if (ownerOnlyAcl !== undefined) return ownerOnlyAcl;
-  let koffi: typeof import("koffi");
+const loadNativeLibraries = () => {
   try {
-    koffi = requireForKoffi("koffi") as typeof import("koffi");
+    const koffi = requireForKoffi("koffi") as typeof import("koffi");
+    // Both DLLs exist on every Windows; they fail to load only on a host that is not Windows.
+    return { koffi, kernel32: koffi.load("kernel32.dll"), advapi32: koffi.load("advapi32.dll") };
   } catch (cause) {
     throw new WindowsAclError({ call: "load koffi", cause });
   }
-  const kernel32 = koffi.load("kernel32.dll");
-  const advapi32 = koffi.load("advapi32.dll");
+};
+
+const loadOwnerOnlyAcl = () => {
+  if (ownerOnlyAcl !== undefined) return ownerOnlyAcl;
+  const { koffi, kernel32, advapi32 } = loadNativeLibraries();
   const getLastError = kernel32.func("__stdcall", "GetLastError", "uint32", []);
   const check = (ok: number, call: string) => {
     if (!ok) throw new WindowsAclError({ call, win32Error: getLastError() });
