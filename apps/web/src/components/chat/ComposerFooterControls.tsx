@@ -10,6 +10,7 @@ import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import {
   focusRequestedPermission,
   markPermissionsNavigation,
+  resetPermissionsNavigation,
   useComposerMenuProps,
 } from "./composerEventScope";
 import { ComposerPrimaryActions, type ComposerStopHandle } from "./ComposerPrimaryActions";
@@ -50,7 +51,10 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const permissionsChip = (
     <Menu
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(nextOpen) => {
+        resetPermissionsNavigation(permissionsChipRef.current);
+        setOpen(nextOpen);
+      }}
       onOpenChangeComplete={(isOpen) =>
         focusRequestedPermission(isOpen, permissionsChipRef.current)
       }
@@ -91,7 +95,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
         pickerMotion
         align="start"
         {...composerFloatingLayerProps}
-        onKeyDownCapture={markPermissionsNavigation}
+        onKeyDownCapture={(event) => markPermissionsNavigation(event, permissionsChipRef.current)}
       >
         <ComposerPermissionsSection
           runtimeMode={props.runtimeMode}

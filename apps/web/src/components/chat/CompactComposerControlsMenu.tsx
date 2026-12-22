@@ -7,6 +7,7 @@ import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
 import {
   focusRequestedPermission,
   markPermissionsNavigation,
+  resetPermissionsNavigation,
   useComposerMenuProps,
 } from "./composerEventScope";
 import { useComposerMenuState } from "./useComposerMenuState";
@@ -30,7 +31,10 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
   return (
     <Menu
       open={open}
-      onOpenChange={setOpen}
+      onOpenChange={(nextOpen) => {
+        resetPermissionsNavigation(triggerRef.current);
+        setOpen(nextOpen);
+      }}
       onOpenChangeComplete={(isOpen) => focusRequestedPermission(isOpen, triggerRef.current)}
     >
       <MenuTrigger
@@ -50,7 +54,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
         pickerMotion={props.showPermissions}
         align="start"
         {...composerFloatingLayerProps}
-        onKeyDownCapture={markPermissionsNavigation}
+        onKeyDownCapture={(event) => markPermissionsNavigation(event, triggerRef.current)}
       >
         {props.showPermissions ? (
           <ComposerPermissionsSection

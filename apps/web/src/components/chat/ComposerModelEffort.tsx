@@ -29,6 +29,7 @@ import {
   composerFloatingLayerProps,
   focusCheckedPermission,
   markPermissionsNavigation,
+  resetPermissionsNavigation,
 } from "./composerEventScope";
 import { EffortGlyph, FastBolt, resolveEffortGlyph } from "./EffortGlyph";
 import { DockedPickerContext } from "./ProviderModelPicker";
@@ -705,7 +706,10 @@ function PermissionsMenu(props: {
   return (
     <Menu
       open={menuOpen}
-      onOpenChange={setMenuOpen}
+      onOpenChange={(nextOpen) => {
+        resetPermissionsNavigation(triggerRef.current);
+        setMenuOpen(nextOpen);
+      }}
       onOpenChangeComplete={(open) => {
         if (open) focusCheckedPermission(triggerRef.current);
       }}
@@ -730,7 +734,7 @@ function PermissionsMenu(props: {
         side="top"
         align="end"
         {...composerFloatingLayerProps}
-        onKeyDownCapture={markPermissionsNavigation}
+        onKeyDownCapture={(event) => markPermissionsNavigation(event, triggerRef.current)}
         onBlur={(event) => {
           // Base UI skips focus-out dismissal when focus returns to the pre-open trigger.
           if (
