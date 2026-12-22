@@ -76,6 +76,16 @@ enum VoiceDraft {
     let minimum = costs.min() ?? 0
     // On a tie, prefer replacing a mistaken word to inserting its correction beside it.
     let boundary = columnStart + (costs.lastIndex(of: minimum) ?? 0)
+    if boundary > 0, let lastCorrected = correctedWords.last,
+      corrected[lastCorrected.range.upperBound...].allSatisfy(\.isWhitespace)
+    {
+      let aligned = provisionalWords[boundary - 1]
+      if aligned.value.count > lastCorrected.value.count,
+        aligned.value.hasPrefix(lastCorrected.value)
+      {
+        return String(corrected[..<lastCorrected.range.lowerBound]) + provisional[aligned.range.lowerBound...]
+      }
+    }
     guard boundary < provisionalWords.count else { return corrected }
     let tailStart = provisionalWords[boundary].range.lowerBound
     let previousEnd = boundary > 0 ? provisionalWords[boundary - 1].range.upperBound : provisional.startIndex

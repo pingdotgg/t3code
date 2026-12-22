@@ -67,7 +67,7 @@ public final class T3VoiceInputModule: Module {
       try await voice.start(locale: locale, limit: limit)
     } catch {
       await voice.cancel()
-      session = nil
+      if session === voice { session = nil }
       throw bridgeError(error)
     }
   }
