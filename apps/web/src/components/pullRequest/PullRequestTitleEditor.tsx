@@ -15,6 +15,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestDetailTitleRow } from "./PullRequestDetailLayout";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { readableFailure } from "./pullRequestDetail.logic";
+import { usePullRequestEdit } from "./usePullRequestEdit";
 import { canEditPullRequestChangeRequest } from "@t3tools/client-runtime/pull-request-editing";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -35,16 +36,13 @@ export function PullRequestTitleEditor({
 }) {
   const m = useMessages();
   const update = useAtomCommand(pullRequestEnvironment.update, { reportFailure: false });
-  const [titleScope, setTitleScope] = useState<{
-    readonly pullRequestKey: string;
-    readonly text: string;
-  } | null>(null);
-  const titleDraft = titleScope?.pullRequestKey === pullRequestKey ? titleScope.text : null;
+  const editor = usePullRequestEdit(`${environmentId}:${pullRequestKey}:title`, detail.title);
+  const titleDraft = editor.edit?.text ?? null;
   const gt = useGT();
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const closeTitleEditor = () => {
-    flushSync(() => setTitleScope(null));
+    flushSync(() => editor.close(titleDraft ?? ""));
     editButtonRef.current?.focus({ preventScroll: true });
   };
 
@@ -61,7 +59,7 @@ export function PullRequestTitleEditor({
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
-      setTitleScope({ pullRequestKey, text: title });
+      editor.reopen(title);
       toastManager.add({
         type: "error",
         title: m(msg("The title could not be saved")),
@@ -91,7 +89,7 @@ export function PullRequestTitleEditor({
           <PullRequestEditButton
             ref={editButtonRef}
             aria-label={gt`Edit title`}
-            onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
+            onClick={editor.open}
           />
         ) : null}
       </PullRequestDetailTitleRow>
@@ -109,8 +107,16 @@ export function PullRequestTitleEditor({
         closeTitleEditor();
       }}
     >
+      {editor.outdated && titleDraft !== detail.title ? (
+        <h1
+          className="wrap-anywhere text-base font-semibold leading-snug"
+          dir={textDirection(detail.title)}
+        >
+          {detail.title}
+        </h1>
+      ) : null}
       <Input
-        autoFocus
+        autoFocus={editor.edit?.autoFocus}
         size="sm"
         disabled={titleSaving}
         value={titleDraft}
@@ -123,7 +129,7 @@ export function PullRequestTitleEditor({
             other: "Pull request",
           },
         )} title`}
-        onChange={(event) => setTitleScope({ pullRequestKey, text: event.target.value })}
+        onChange={(event) => editor.change(event.target.value)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Enter") {

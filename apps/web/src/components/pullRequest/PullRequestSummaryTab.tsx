@@ -104,6 +104,7 @@ import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import { PullRequestMarkdownEditor } from "./PullRequestMarkdownEditor";
+import { usePullRequestEdit } from "./usePullRequestEdit";
 import {
   type PullRequestCompletionScope,
   pullRequestCompletionScope,
@@ -682,15 +683,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   });
   const canUpdate = useAtomValue(pullRequestEnvironment.update.permissionAtom(environmentId));
   const canEditDescription = canUpdate && canEditPullRequestChangeRequest(detail);
-  // The editor keeps the body it opened from, so a failed save cannot reset what was typed.
-  const [bodyScope, setBodyScope] = useState<{
-    readonly url: string;
-    readonly body: string;
-  } | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<DescriptionDraft | null>(null);
   const descriptionDraftKept = descriptionDraftInForce(descriptionDraft, detail.url, observedAt);
   if (descriptionDraftKept !== descriptionDraft) setDescriptionDraft(descriptionDraftKept);
   const description = descriptionDraftKept?.body ?? detail.body;
+  const editor = usePullRequestEdit(`${viewKey}:body`, description);
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
   // Hosts can reuse comment ids across pull requests.
@@ -764,7 +761,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
     onRevealSettled?.(revealUrl);
   });
-  const editingDescription = bodyScope?.url === detail.url;
+  const editingDescription = editor.edit !== null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls to a linked section, description or heading once it renders
   useEffect(() => {
     revealSummary();
@@ -802,7 +799,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
   const saveBody = async (body: string) => {
     if (descriptionSaving) return;
-    if (await saveDescription(body)) setBodyScope(null);
+    if (await saveDescription(body)) editor.close(body);
+    else editor.reopen(body);
   };
   const toggleTask = ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
     const body = setMarkdownTaskChecked(description, markerOffset, checked);
@@ -1109,11 +1107,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         keepMounted
         revealCount={descriptionReveals}
       >
-        <div className="group">
-          {editingDescription ? (
+        <div className="group space-y-3">
+          {editor.edit !== null ? (
             <PullRequestMarkdownEditor
               allowEmpty
-              value={bodyScope.body}
+              autoFocus={editor.edit.autoFocus}
+              value={editor.edit.text}
+              onDraftChange={editor.keep}
               cwd={detail.workspaceRoot}
               environmentId={environmentId}
               completionScope={completionScope}
@@ -1136,9 +1136,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               )}`}
               saving={descriptionSaving}
               onSave={(body) => void saveBody(body)}
-              onCancel={() => setBodyScope(null)}
+              onCancel={editor.close}
             />
-          ) : (
+          ) : null}
+          {editor.edit === null || (editor.outdated && !descriptionSaving) ? (
             <div className="flex items-start gap-1" data-pr-description>
               <PullRequestMarkdown
                 className="min-w-0 flex-1"
@@ -1148,14 +1149,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 threadRef={threadRef}
                 onTaskListChange={canEditDescription ? toggleTask : undefined}
               />
-              {canEditDescription ? (
-                <PullRequestEditButton
-                  aria-label={gt`Edit description`}
-                  onClick={() => setBodyScope({ url: detail.url, body: description })}
-                />
+              {canEditDescription && editor.edit === null ? (
+                <PullRequestEditButton aria-label={gt`Edit description`} onClick={editor.open} />
               ) : null}
             </div>
-          )}
+          ) : null}
         </div>
       </PullRequestSection>
 

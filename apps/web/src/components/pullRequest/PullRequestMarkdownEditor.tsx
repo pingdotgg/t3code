@@ -27,6 +27,7 @@ export function PullRequestMarkdownEditor({
   label,
   saving,
   allowEmpty = false,
+  autoFocus = true,
   className,
   onSave,
   onCancel,
@@ -41,15 +42,16 @@ export function PullRequestMarkdownEditor({
   readonly label: string;
   readonly saving: boolean;
   readonly allowEmpty?: boolean;
+  readonly autoFocus?: boolean;
   readonly className?: string | undefined;
   readonly onSave: (next: string) => void;
-  readonly onCancel: () => void;
+  readonly onCancel: (draft: string) => void;
   readonly onDraftChange?: (next: string) => void;
 }) {
   const gt = useGT();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const [draft, setDraft] = useState(value);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState<boolean>();
   const [seed, setSeed] = useState(value);
   if (seed !== value) {
     setSeed(value);
@@ -82,7 +84,7 @@ export function PullRequestMarkdownEditor({
         if (event.key !== "Escape" || saving) return;
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        onCancel(draft);
       }}
     >
       <ToggleGroup
@@ -119,7 +121,7 @@ export function PullRequestMarkdownEditor({
         </div>
       ) : (
         <PullRequestMarkdownTextarea
-          autoFocus
+          autoFocus={autoFocus || preview === false}
           disabled={saving}
           completionScope={completionScope}
           value={draft}
@@ -133,7 +135,7 @@ export function PullRequestMarkdownEditor({
         />
       )}
       <div className="flex justify-end gap-2">
-        <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>
+        <Button size="xs" variant="ghost" disabled={saving} onClick={() => onCancel(draft)}>
           <T>Cancel</T>
         </Button>
         <Button

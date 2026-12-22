@@ -50,6 +50,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
 });
 
 function setup() {
+  unsavedPullRequestEdits.clear();
   state.update.mockReset();
   state.update.mockResolvedValue({ _tag: "Success", value: undefined });
   state.canUpdate = true;
@@ -59,6 +60,7 @@ function setup() {
 
 import "~/index.css";
 import { act, render as renderUi } from "../../../test/render";
+import { unsavedPullRequestEdits } from "./usePullRequestEdit";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -166,6 +168,23 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
   expect(state.update).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
+});
+
+it("keeps an unsaved description when the view closes, beside a newer one from the host", async () => {
+  setup();
+  {
+    await using screen = await render();
+    await screen.getByRole("button", { name: "Edit description" }).click();
+    await screen.getByRole("textbox").fill("Unsaved description");
+  }
+  await using screen = await render();
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+  expect(screen.visibleText()).not.toContain("Original description");
+
+  await screen.rerender(tab({ ...detail, body: "Description a teammate wrote" }));
+  await expect.element(screen.getByRole("textbox")).toHaveValue("Unsaved description");
+  await screen.getByRole("textbox").fill("Original description");
+  await expect.element(screen.getByText("Description a teammate wrote")).toBeVisible();
 });
 
 it("ticks a description checkbox placed after an attachment and edits from the ticked body", async () => {
