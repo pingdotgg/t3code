@@ -149,14 +149,14 @@ export function createOptimisticThreadLifecycle<R, E>(
     Atom.make((get) => queuedThreadIds(get(queuedAtom(environmentId)))),
   );
 
-  const through = <Input extends { readonly threadId: ThreadId }, A, CE, B, BE>(
-    command: AtomCommand<Target<Input>, A, CE>,
+  const through = <W extends Target<{ readonly threadId: ThreadId }>, A, CE, B, BE>(
+    command: AtomCommand<W, A, CE>,
     run: (
       queue: ThreadCommandQueue["Service"],
-      target: Target<Input>,
+      target: W,
       sent: Effect.Effect<A, CE>,
     ) => Effect.Effect<B, BE>,
-  ): AtomCommand<Target<Input>, B, BE | E> => ({
+  ): AtomCommand<W, B, BE | E> => ({
     label: command.label,
     run: (registry, target) =>
       ThreadCommandQueue.use((queue) => run(queue, target, command.run(registry, target))).pipe(
@@ -169,12 +169,12 @@ export function createOptimisticThreadLifecycle<R, E>(
   });
 
   const wrap = <
-    Input extends { readonly threadId: ThreadId },
+    W extends Target<{ readonly threadId: ThreadId }>,
     A extends { readonly sequence: number },
     CE,
   >(
-    command: AtomCommand<Target<Input>, A, CE>,
-    update: (input: Input) => ThreadShellUpdate,
+    command: AtomCommand<W, A, CE>,
+    update: (input: W["input"]) => ThreadShellUpdate,
   ) =>
     through(command, (queue, target, sent) =>
       queue.optimistic(threadOf(target), update(target.input), sent),

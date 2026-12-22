@@ -1218,6 +1218,20 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
+        if (
+          !result.committed &&
+          !EventSink.matchesThreadReceipt(
+            result.receipt,
+            projection.thread.id,
+            "provider-runtime.reconcile",
+          )
+        ) {
+          return yield* new ProviderRuntimeRecoveryError({
+            operation: "reconcile",
+            threadId: projection.thread.id,
+            cause: "Conflicting provider recovery command receipt.",
+          });
+        }
         retiredEffects = result.cancelledEffectCount;
       }
       return {

@@ -501,11 +501,16 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      const pending = ({ sequence }: { readonly sequence: number }) =>
+        Effect.succeed({ sequence, subagentUpdatesPending: true as const });
       const byOwnAgent = caller?.id === projection.thread.id;
       if (input.action === "settle" || (input.action === "archive" && byOwnAgent)) {
         return yield* threads
           .closeThread({ ...common, action: input.action, byOwnAgent })
-          .pipe(Effect.mapError(dispatchFailure));
+          .pipe(
+            Effect.catchTags({ OrchestratorCascadePendingError: pending }),
+            Effect.mapError(dispatchFailure),
+          );
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
@@ -534,8 +539,11 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         default:
           command = { ...common, type: `thread.${input.action}` };
       }
-      const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
+      return yield* threads.dispatch(command).pipe(
+        Effect.map(({ sequence }) => ({ sequence })),
+        Effect.catchTags({ OrchestratorCascadePendingError: pending }),
+        Effect.mapError(dispatchFailure),
+      );
     }),
   ),
   t3_thread_group: writesThread((input) =>

@@ -89,6 +89,19 @@ const CurrentProviderBatch = Context.Reference<ProviderBatchPublication | undefi
   "t3/orchestration-v2/EventSink/CurrentProviderBatch",
   { defaultValue: () => undefined },
 );
+export function matchesThreadReceipt(
+  receipt: CommandReceiptStore.AnyCommandReceiptV2,
+  threadId: ThreadId,
+  commandType: string,
+) {
+  return (
+    "threadId" in receipt &&
+    receipt.threadId === threadId &&
+    receipt.commandType === commandType &&
+    receipt.status === "accepted"
+  );
+}
+
 // Projecting `provider-thread.updated` also rewrites its app thread's row.
 const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
   events.flatMap((event) =>
@@ -237,12 +250,13 @@ export interface EventSinkV2Shape {
     readonly acceptedAt: DateTime.Utc;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+    readonly archiveSourceCommandId?: CommandId;
     readonly cancelUnsettledEffects?: EffectCancellation;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<
     {
-      readonly receipt: CommandReceiptStore.CommandReceiptV2;
+      readonly receipt: CommandReceiptStore.AnyCommandReceiptV2;
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
@@ -1173,18 +1187,13 @@ const layerBase: Layer.Layer<
     const existingCommandResult =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (commandId: CommandId) {
-        const existing = yield* commandReceipts.getByCommandId(commandId);
+        const existing = yield* commandReceipts.getAnyByCommandId(commandId);
         if (Option.isNone(existing)) {
-          const projectExisting = yield* commandReceipts.getProjectByCommandId(commandId);
-          if (Option.isSome(projectExisting)) {
-            return yield* Effect.fail(
-              `Command ${commandId} was already used by a project command.` as const,
-            );
-          }
           return yield* Effect.die(
             new Error(`Command receipt ${commandId} disappeared during its transaction.`),
           );
         }
+        if ("projectId" in existing.value) return { receipt: existing.value, storedEvents: [] };
         const storedEvents = yield* eventStore.readByCommandId({ commandId }).pipe(
           Stream.runCollect,
           Effect.map((events): ReadonlyArray<OrchestrationV2StoredEvent> => Array.from(events)),
@@ -1302,8 +1311,35 @@ const layerBase: Layer.Layer<
             resultSequence: sequence,
             status: "accepted",
             error: null,
+            ...(input.archiveSourceCommandId === undefined
+              ? {}
+              : { archiveSourceCommandId: input.archiveSourceCommandId }),
           };
           yield* commandReceipts.upsert(receipt);
+          // Inline side-chat choices must outlive event pruning even when no child needs a job.
+          if (input.commandType === "thread.archive" || input.commandType === "thread.unarchive") {
+            const transition =
+              input.commandType === "thread.archive" ? "thread.archived" : "thread.unarchived";
+            for (const { event } of storedEvents) {
+              if (event.type !== transition || event.threadId === input.threadId) continue;
+              const commandId = CommandReceiptStore.sideChatLifecycleCommandId(
+                input.commandId,
+                event.threadId,
+              );
+              const reserved = yield* commandReceipts.insertIfAbsent({
+                ...receipt,
+                commandId,
+                threadId: event.threadId,
+                archiveSourceCommandId: input.commandId,
+              });
+              if (!reserved) {
+                return yield* new CommandReceiptStore.CommandReceiptStoreWriteError({
+                  commandId,
+                  cause: "Generated side-chat command ID is already in use.",
+                });
+              }
+            }
+          }
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>

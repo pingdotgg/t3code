@@ -88,6 +88,10 @@ On web and desktop, set **Settings → General → Project order** to **Manual**
 | **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or new messages.                  |
 | **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
+Archiving or deleting a thread also affects its subagents, including nested ones and those in side chats that follow the parent. Forks stay independent. The action skips subagents in another project. It also skips all subagents under a subagent or side chat in another project. Restoring the parent brings back only the subagents archived with it. Subagents you archived separately stay archived.
+
+When an agent makes the change, it skips any subagent or side chat above its permission limit. An agent in Plan mode also skips subagents and side chats outside Plan mode. Everything under a skipped subagent or side chat stays as it is.
+
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
 
 ### Settlement rules and hooks
@@ -155,4 +159,4 @@ Ask a quick side question about a thread without polluting its history. A side c
 - Side chats stay in their original project. To continue in another project, choose **Fork from this response** under a reply, then move the new thread. On web and desktop, **Context from** links back to the thread that supplied the side chat's context.
 - **Find later**: Listed under **Side chats** in thread details (web/desktop) or above the composer (mobile); hidden from the main sidebar.
 - **Bring results back**: Click **Add to chat** in the side chat, or `@`-mention its title in the parent composer (not readable by external OpenCode servers).
-- **Lifecycle**: Closing an unused side chat deletes it. Deleting or archiving the parent thread deletes or archives its side chats.
+- **Lifecycle**: Closing an unused side chat deletes it. Deleting the parent deletes its side chats. Archiving the parent skips side chats that are already archived or waiting on delegated tasks with a child thread in this environment. Tasks running only in a linked environment do not keep a side chat open. A busy side chat stays active, and its subagents keep their current state even after the tasks finish. Finish or stop those tasks before archiving the parent. If you ask an agent to do this, its mode limits still apply. If a side chat is in a different project from its parent, it still follows its parent, but its subagents stay as they are.

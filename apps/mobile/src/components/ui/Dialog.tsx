@@ -16,6 +16,10 @@ export async function choose(title: string, choices: readonly AlertButton[]): Pr
 
 export async function confirm(request: ConfirmDialogRequest): Promise<void> {
   const m = await getMessages();
+  if (request.signal?.aborted) {
+    if (request.messageOnAbort) Alert.alert(request.title, request.messageOnAbort);
+    return;
+  }
   Alert.alert(request.title, request.message, [
     { text: request.cancelText ?? m(msg("Cancel")), style: "cancel", onPress: request.onCancel },
     {

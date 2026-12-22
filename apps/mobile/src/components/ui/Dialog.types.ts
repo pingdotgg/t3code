@@ -1,4 +1,9 @@
 export type ConfirmDialogRequest = {
+  /** On Android, wait for the current dialog and resume if another request replaces this one. */
+  readonly queue?: boolean;
+  readonly signal?: AbortSignal;
+  /** Keep an independent error visible after the action is withdrawn. */
+  readonly messageOnAbort?: string;
   readonly title: string;
   readonly message?: string;
   readonly cancelText?: string;
