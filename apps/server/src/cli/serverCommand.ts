@@ -46,7 +46,7 @@ const runServerCommand = Effect.fnUntraced(function* (
   yield* markServerRunning;
   // Before config resolution, which claims a port and creates directories.
   const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
-    Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
+    Promise.all([import("../serverStartup.ts"), import("../persistence/DatabaseMaintenance.ts")]),
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const selectAutomaticPort = yield* AutomaticPort.make.pipe(Effect.provide(ProcessRunner.layer));
