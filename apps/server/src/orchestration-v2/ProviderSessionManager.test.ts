@@ -315,6 +315,7 @@ const runtimePolicy = {
 
 function makeProviderSession(input: {
   readonly providerSessionId: ProviderSessionId;
+  readonly cwd: string;
   readonly now: DateTime.Utc;
   readonly capabilities?: OrchestrationV2ProviderCapabilities;
 }): OrchestrationV2ProviderSession {
@@ -323,7 +324,7 @@ function makeProviderSession(input: {
     driver: CODEX_DRIVER,
     providerInstanceId: modelSelection.instanceId,
     status: "ready",
-    cwd: process.cwd(),
+    cwd: input.cwd,
     model: "gpt-5.4",
     capabilities: input.capabilities ?? CodexCapabilities,
     createdAt: input.now,
@@ -524,6 +525,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
         let session: OrchestrationV2ProviderSession = {
           ...makeProviderSession({
             providerSessionId: input.providerSessionId,
+            cwd: input.runtimePolicy.cwd ?? process.cwd(),
             now,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
@@ -2805,6 +2807,58 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect.each([
+  { kind: "exclusive", capabilities: ExclusiveCapabilities, reopen: true },
+  { kind: "shared", capabilities: CodexCapabilities, reopen: false },
+])("handles a workspace change for $kind sessions", ({ capabilities, reopen }) =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped();
+    yield* Effect.gen(function* () {
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const threadId = ThreadId.make("thread-relocated-workspace");
+      const providerSessionId = idAllocator.derive.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const input = { threadId, providerSessionId, modelSelection, runtimePolicy };
+      const original = yield* manager.open(input);
+      const moved = { ...input, runtimePolicy: { ...runtimePolicy, cwd } };
+      const error = yield* manager
+        .open({ ...moved, expectedDriver: ProviderDriverKind.make("antigravity") })
+        .pipe(Effect.flip);
+      assert.equal(error._tag, "ProviderSessionOpenError");
+      assert.strictEqual(yield* manager.open(input), original);
+      if (reopen) {
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now: yield* DateTime.now,
+        });
+        const busy = yield* manager.holdForTurnStart(
+          { providerSessionId, providerThreadId: providerThread.id, runOrdinal: 1 },
+          manager.open(moved).pipe(Effect.flip),
+        );
+        assert.instanceOf(busy, ProviderSessionManager.ProviderSessionOpenError);
+        assert.include(String(busy.cause), "busy in the previous working directory");
+        assert.strictEqual(yield* manager.open(input), original);
+      }
+      const replacement = yield* manager.open(moved);
+      assert.equal(replacement !== original, reopen);
+      assert.equal(replacement.providerSession.cwd, reopen ? cwd : runtimePolicy.cwd);
+      assert.strictEqual(yield* manager.open(moved), replacement);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, capabilities })));
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect.each(["missing", "file"] as const)(
