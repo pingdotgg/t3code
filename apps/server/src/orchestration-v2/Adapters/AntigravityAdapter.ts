@@ -2,7 +2,9 @@ import {
   ANTIGRAVITY_DEFAULT_MODEL,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelSelection,
   type ProviderSetupError,
+  type ServerProviderModel,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
 import type { SelfInvocation } from "@t3tools/shared/nodeRuntime";
@@ -29,6 +31,7 @@ import {
   antigravitySteersWithPrompt,
   applyAntigravityAcpModelSelection,
   buildAntigravityPrompt,
+  legacyAntigravityFamily,
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
@@ -66,6 +69,10 @@ import {
   makeAntigravityUserInputResponse,
   normalizeAntigravityToolCall,
 } from "../../provider/acp/AntigravityProtocol.ts";
+import {
+  antigravityPromptFailure,
+  diagnoseAntigravityExit,
+} from "../../provider/acp/AntigravityPromptFailure.ts";
 import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
 import {
   antigravityMentionedSkills,
@@ -100,6 +107,29 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly profileMcpLogFile?: string;
 };
 
+// A child transcript can still encode the thinking level in the model ID.
+function subagentModelSelection(
+  instanceId: ProviderInstanceId,
+  models: ReadonlyArray<ServerProviderModel>,
+  model: string,
+): ModelSelection | undefined {
+  const listed = models.map(({ slug }) => slug);
+  if (listed.includes(model)) return;
+  const family = legacyAntigravityFamily(listed, model);
+  if (!family) return;
+  const level = model.slice(family.length + 1);
+  const thinking = models
+    .find(({ slug }) => slug === family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option) =>
+        option.type === "select" &&
+        option.role === "reasoning" &&
+        option.options.some(({ id }) => id === level),
+    );
+  if (!thinking) return;
+  return { instanceId, model: family, options: [{ id: thinking.id, value: level }] };
+}
+
 export interface AntigravityAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly selfInvocation: SelfInvocation;
@@ -112,6 +142,7 @@ export interface AntigravityAdapterOptions {
   >;
   readonly withProcess: AntigravityAuth["withProcess"];
   readonly defaultModel: Effect.Effect<string | undefined>;
+  readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly supportsNativeGoals?: Effect.Effect<boolean>;
   readonly onSessionStarted?: (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
@@ -236,6 +267,15 @@ export function makeAntigravityAcpAdapterFlavor(
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
+      const prompt: typeof runtime.prompt = (...args) =>
+        runtime.prompt(...args).pipe(
+          Effect.catchTags({
+            AcpProcessExitedError: (error) =>
+              diagnoseAntigravityExit(error, profileMcpLogFile).pipe(
+                Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              ),
+          }),
+        );
       // Repair keeps state across updates, so each runtime must have one session-update handler.
       const reads = makeAntigravityReadRepair();
       const plans = makeAntigravityUpdateStepsPlans();
@@ -281,7 +321,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ) {
           if (startupDone || profileDirectory === undefined || profileMcpLogFile === undefined) {
             reads.reset();
-            return yield* runtime.prompt(payload, promptOptions);
+            return yield* prompt(payload, promptOptions);
           }
           // A steer sent while the first prompt starts up must reach agy after that prompt.
           const dispatched = promptOptions?.dispatched ?? (yield* Deferred.make<void>());
@@ -316,9 +356,9 @@ export function makeAntigravityAcpAdapterFlavor(
               reads.reset();
               const first = startupDone ? undefined : yield* Deferred.make<void>();
               startupActivity = first;
-              const sending = yield* runtime
-                .prompt(payload, { ...promptOptions, dispatched })
-                .pipe(Effect.forkChild({ startImmediately: true }));
+              const sending = yield* prompt(payload, { ...promptOptions, dispatched }).pipe(
+                Effect.forkChild({ startImmediately: true }),
+              );
               // agy takes concurrent prompts in any order, so a steer behind the first prompt
               // waits until agy works on it. Later prompts bypass the gate entirely.
               yield* Effect.raceFirst(
@@ -504,10 +544,10 @@ export function makeAntigravityAcpAdapterFlavor(
     supportsImagePrompts: true,
     compactViaAdvertisedCommand: true,
     requiresSignIn: isAntigravitySignInRequiredError,
+    promptFailure: antigravityPromptFailure,
     checksVersionAtHandshake: true,
     // Antigravity can leave a prompt open without updates; long tools and approvals pause this.
     promptInactivityTimeout: "15 minutes",
-    reportsPerTurnPromptUsage: true,
     geminiPromptUsage: true,
     ...(profileDirectory === undefined
       ? {}
@@ -534,23 +574,24 @@ export function makeAntigravityAcpAdapterFlavor(
           toolMayChangeOutlivingSubagents: antigravityToolMayChangeOutlivingSubagents,
           outlivingSubagentsAtWork: ({ sessionId }) =>
             readAntigravityDetachedChildrenAtWork({ profileDirectory, rootSessionId: sessionId }),
-          readSubagentTranscript: ({
-            sessionId,
-            nativeTaskId,
-            childSessionId,
-            launch,
-            siblings,
-            finalize,
-          }) =>
-            readAntigravitySubagentTranscript({
-              profileDirectory,
-              rootSessionId: sessionId,
-              nativeTaskId,
-              childSessionId,
-              launch,
-              siblings,
-              finalize,
-            }),
+          readSubagentTranscript: Effect.fn("AntigravityAdapter.readSubagentTranscript")(
+            function* ({ sessionId, ...input }) {
+              const transcript = yield* readAntigravitySubagentTranscript({
+                ...input,
+                profileDirectory,
+                rootSessionId: sessionId,
+              });
+              if (!transcript.model || !options.models) return transcript;
+              return {
+                ...transcript,
+                modelSelection: subagentModelSelection(
+                  options.instanceId,
+                  yield* options.models,
+                  transcript.model,
+                ),
+              };
+            },
+          ),
           hasPendingReply: (sessionId: string) =>
             readAntigravityPendingReply({
               profileDirectory,

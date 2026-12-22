@@ -17,16 +17,26 @@ const makeSsoFixture = (uploadUrl: string) => {
   const rendered: Array<GitHubRest.GitHubRestInput> = [];
   const signedUrls: Array<string> = [];
   const requests: Array<{ url: string; authorization?: string; range?: string }> = [];
-  const credential = (host: string) =>
-    Effect.sync(() => ({
-      host,
-      token: Redacted.make(state.account),
-      fingerprint: state.account,
-      source: "gh" as const,
-    }));
+  /** The repositories credential lookups and renders were scoped to. */
+  const credentialScopes: Array<string | null | undefined> = [];
+  const renderScopes: Array<string | null> = [];
+  const credential = (host: string, repository?: string | null) =>
+    Effect.sync(
+      () => (
+        credentialScopes.push(repository),
+        {
+          host,
+          token: Redacted.make(state.account),
+          fingerprint: state.account,
+          source: "gh" as const,
+        }
+      ),
+    );
   const layer = Layer.mergeAll(
     Layer.mock(GitHubCredentials.GitHubCredentials)({ get: credential }),
     Layer.mock(GitHubRest.GitHubRest)({
+      withRepositoryAccount: (input, effect) =>
+        Effect.sync(() => renderScopes.push(input.repository)).pipe(Effect.andThen(effect)),
       rest: (input) =>
         Effect.sync(() => {
           rendered.push(input);
@@ -72,7 +82,7 @@ const makeSsoFixture = (uploadUrl: string) => {
       ),
     ),
   );
-  return { layer, state, rendered, signedUrls, requests };
+  return { layer, state, rendered, signedUrls, requests, credentialScopes, renderScopes };
 };
 
 describe("GitHubMediaFetch", () => {
@@ -199,6 +209,9 @@ describe("GitHubMediaFetch", () => {
           { url: fixture.signedUrls[0] },
           { url: fixture.signedUrls[0], range: "bytes=2-5" },
         ]);
+        // Every credential lookup and the render run as the pull request repository's account.
+        expect(new Set(fixture.credentialScopes)).toEqual(new Set([PR_REPOSITORY]));
+        expect(fixture.renderScopes).toEqual([PR_REPOSITORY]);
       }).pipe(Effect.provide(fixture.layer));
     },
   );
