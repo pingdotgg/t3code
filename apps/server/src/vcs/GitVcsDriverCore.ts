@@ -368,6 +368,7 @@ function rawChangeType(status: string): ReviewDiffChangeType {
 }
 
 interface ParsedReviewRawMeta {
+  readonly previousPath: string | null;
   readonly oldMode: string;
   readonly newMode: string;
   readonly oldOid: string;
@@ -394,11 +395,12 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     if (field.startsWith(":")) {
       const parts = field.slice(1).split(" ");
       const status = parts[parts.length - 1] ?? "";
-      if (/^[RC]/.test(status)) index++;
+      const previousPath = /^[RC]/.test(status) ? fields[++index]! : null;
       const filePath = fields[++index]!;
       changeTypes.set(filePath, rawChangeType(status));
       if (parts.length >= 5) {
         rawByPath.set(filePath, {
+          previousPath,
           oldMode: parts[0]!,
           newMode: parts[1]!,
           oldOid: parts[2]!,
@@ -9085,9 +9087,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return { ...result, stdout: whole.join(""), stdoutTruncated: false };
     };
     // A file read's patch reads the repo again after its stat. Keep a fingerprint only when the
-    // patch's header shows Git diffed the hashed content, and hashing the worktree, attributes and
-    // config again after the patch still agrees, so clients re-read the rest. The header already
-    // proves the stat's OIDs and modes, so `restat` needs no second Git diff.
+    // patch's header shows Git diffed the hashed content and a stat after the patch, with nothing
+    // cached, still agrees, so clients re-read the rest.
     const confirmFingerprints = Effect.fnUntraced(function* <E, R>(
       files: ReadonlyArray<ReviewDiffFileStat>,
       patch: string,
@@ -9218,14 +9219,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ref: string,
       env?: NodeJS.ProcessEnv,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
+      const rawArgs = [...diffArgs, "--raw", "--no-abbrev", "-z"];
+      const args = [...rawArgs, "--numstat"];
       const attach = Effect.fnUntraced(function* (statRef: string, stdout: string) {
         const parsed = parseReviewNumstatWithMeta(stdout);
         const options = { comparesWorktree: true, env };
+        // Fingerprints hash no line counts, so reading the ref, index and worktree again needs
+        // only the raw records, not a second content diff.
+        const restat = withConversionInputs(
+          executeGit(
+            "GitVcsDriver.getReviewDiffPreview.restat",
+            cwd,
+            [...rawArgs, statRef, "--", ...pathArgs],
+            { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES, env },
+          ),
+          env,
+        ).pipe(
+          Effect.flatMap((result) => {
+            const { rawByPath } = parseReviewNumstatWithMeta(result.stdout);
+            const files = parsed.files.filter(
+              (file) => rawByPath.get(file.path)?.previousPath === file.previousPath,
+            );
+            return attachFileFingerprints({ ...parsed, files, rawByPath }, options);
+          }),
+        );
         return {
           ref: statRef,
           files: yield* attachFileFingerprints(parsed, { ...options, probeEol: true }),
-          restat: attachFileFingerprints(parsed, options),
+          restat,
         };
       });
       const result = yield* withConversionInputs(

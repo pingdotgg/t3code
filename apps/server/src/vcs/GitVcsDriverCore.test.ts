@@ -4052,6 +4052,26 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(binaryCommit.diff, "Binary files");
           assert.isUndefined(binaryCommit.fingerprint);
           assert.equal((yield* readPatch(commitSha)).fingerprint, commitFingerprint);
+
+          // Git takes a staged file's blob from the index, so only another diff sees a later edit
+          // of the worktree or a commit that moves HEAD.
+          yield* git(cwd, ["add", "a.txt"]);
+          const stagedFingerprint = yield* readPreview();
+          assert.isDefined(stagedFingerprint);
+          assert.equal((yield* readPatch()).fingerprint, stagedFingerprint);
+          const commitStaged = git(cwd, ["commit", "-m", "Commit staged a"]).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+            Effect.orDie,
+            Effect.asVoid,
+          );
+          for (const after of [write("a.txt", "CCC\n"), commitStaged]) {
+            yield* writeTextFile(cwd, "a.txt", "AAA\n");
+            race.current = { before: Effect.void, after };
+            const moved = yield* readPatch();
+            race.current = undefined;
+            assert.include(moved.diff, "+AAA");
+            assert.isUndefined(moved.fingerprint);
+          }
         }),
     );
 
