@@ -231,6 +231,10 @@ it("parses emphasis and code around script-punctuated URLs in quotes, tabbed tex
       "> 见\n> https://a.com，`foo`，https://b.com。",
       "见\nlink(https://a.com)，code(foo)，link(https://b.com)。",
     ],
+    [
+      '[info](https://i.com "more\ninfo") https://a.com，https://b.com。',
+      "link(info) link(https://a.com)，link(https://b.com)。",
+    ],
     // Left alone: the code span would keep the quote's marker, and the `>` is not the quote's.
     [
       "> 见 `a\n> b` https://a.com，https://b.com。",

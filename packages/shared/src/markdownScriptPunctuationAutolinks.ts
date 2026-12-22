@@ -156,7 +156,7 @@ function reparseAtScriptPunctuation(
           (node.value.includes(marker) ||
             (indented && node.position?.start.line !== node.position?.end.line))) ||
         ("url" in node && node.url.includes(marker)) ||
-        ("title" in node && node.title && /[\r\n]/.test(node.title))
+        (indented && "title" in node && node.title && /[\r\n]/.test(node.title))
       ) {
         return false;
       } else if (node.type === "inlineCode" && block.type === "tableCell") {
