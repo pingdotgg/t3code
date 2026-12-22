@@ -16,9 +16,16 @@ import {
   TextFieldSpeechControls,
   type TextFieldSpeech,
 } from "~/speech/useTextFieldSpeech";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { markdownProseDirection } from "~/textDirection";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
+import {
+  markBoxFocused,
+  takesKeyboard,
+  typeLineComment,
+  type UnsentLineComment,
+} from "./unsentLineComments";
 
 interface DiffCommentSecondaryAction {
   readonly label: string;
@@ -35,7 +42,8 @@ interface DiffCommentAnnotationProps {
   kind: "draft" | "comment";
   rangeLabel: string;
   text: string;
-  onTextChange?: (text: string) => void;
+  /** Saves a draft's text as it is typed, so it survives this box. */
+  unsent?: UnsentLineComment;
   onCancel: () => void;
   onComment: (text: string) => void;
   onDelete?: () => void;
@@ -55,7 +63,7 @@ export function DiffCommentAnnotation({
   kind,
   rangeLabel,
   text,
-  onTextChange,
+  unsent,
   onCancel,
   onComment,
   onDelete,
@@ -68,19 +76,29 @@ export function DiffCommentAnnotation({
 }: DiffCommentAnnotationProps) {
   const gt = useGT();
   const messages = useMessages();
-  const [localDraftText, setLocalDraftText] = useState("");
-  const displayedText = kind === "draft" && !onTextChange ? localDraftText : text;
+  const box = unsent?.box;
+  const [typed, setTyped] = useState({ box, text: box?.text ?? text });
+  const draftText = typed.box === box ? typed.text : (box?.text ?? text);
+  const setDraftText = (next: string) => {
+    setTyped({ box, text: next });
+    if (unsent) typeLineComment(unsent, next);
+  };
+  const displayedText = kind === "draft" ? draftText : text;
   const trimmedText = displayedText.trim();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const ownerWindow = useOwnerWindow();
+  const [takesFocus] = useState(
+    () => focusOnMount && (!box || takesKeyboard(box, ownerWindow.document.activeElement)),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the draft textarea on the next animation frame after mount
   useLayoutEffect(() => {
-    if (kind !== "draft" || !focusOnMount) return;
+    if (kind !== "draft" || !takesFocus) return;
     const frame = window.requestAnimationFrame(() => {
       textareaRef.current?.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [focusOnMount, kind]);
+  }, [takesFocus, kind]);
 
   if (kind === "comment") {
     return (
@@ -154,14 +172,15 @@ export function DiffCommentAnnotation({
           ref={textareaRef}
           completionScope={completionScope}
           readOnly={speech?.freezesEditor}
-          autoFocus={focusOnMount}
+          autoFocus={takesFocus}
           size="sm"
           value={displayedText}
           dir={markdownProseDirection(displayedText)}
           placeholder={placeholder ?? gt`Add a comment…`}
           aria-label={gt`Comment on lines ${{ rangeLabel: reviewCommentRangeText(rangeLabel, messages) }}`}
-          onValueChange={onTextChange ?? setLocalDraftText}
+          onValueChange={setDraftText}
           onFocus={(event) => {
+            if (box) markBoxFocused(box);
             const end = event.currentTarget.value.length;
             event.currentTarget.setSelectionRange(end, end);
           }}
@@ -219,7 +238,7 @@ export function DiffCommentAnnotation({
       ownerKey={ownerKey ?? rangeLabel}
       text={displayedText}
       textareaRef={textareaRef}
-      onTextChange={onTextChange ?? setLocalDraftText}
+      onTextChange={setDraftText}
       disabled={pending}
     >
       {renderDraft}

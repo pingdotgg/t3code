@@ -12,7 +12,7 @@ import { useGT } from "gt-react";
 import { QuoteIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode, type Ref } from "react";
 
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { type DraftId, resolveComposerThreadId, useComposerDraftStore } from "~/composerDraftStore";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
@@ -27,6 +27,7 @@ import {
 import { nextFileCommentId } from "../files/fileCommentAnnotations";
 import { DiffCommentAnnotation } from "./DiffCommentAnnotation";
 import { StyledDiffCodeView, type StyledDiffCodeViewOptions } from "./StyledDiffCodeView";
+import { type UnsentLineComment, useUnsentLineComment } from "./unsentLineComments";
 
 interface DiffCommentAnnotationEntry {
   id: string;
@@ -46,33 +47,9 @@ export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGrou
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 const EMPTY_ANNOTATIONS: DiffCommentLineAnnotation[] = [];
 
-interface DraftTextStore {
-  readonly get: (entryId: string) => string;
-  readonly set: (entryId: string, text: string) => void;
-  readonly clear: (entryId?: string) => void;
-}
-
-function createDraftTextStore(): DraftTextStore {
-  let activeId: string | null = null;
-  let activeText = "";
-  return {
-    get: (entryId) => (activeId === entryId ? activeText : ""),
-    set: (entryId, text) => {
-      activeId = entryId;
-      activeText = text;
-    },
-    clear: (entryId) => {
-      if (entryId === undefined || activeId === entryId) {
-        activeId = null;
-        activeText = "";
-      }
-    },
-  };
-}
-
 interface DiffCommentDraftComposerProps {
   readonly entryId: string;
-  readonly draftTextStore: DraftTextStore;
+  readonly unsent: UnsentLineComment;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
@@ -83,7 +60,7 @@ interface DiffCommentDraftComposerProps {
 
 function DiffCommentDraftComposer({
   entryId,
-  draftTextStore,
+  unsent,
   environmentId,
   projectId,
   ownerKey,
@@ -92,20 +69,15 @@ function DiffCommentDraftComposer({
   onSubmit,
 }: DiffCommentDraftComposerProps) {
   const gt = useGT();
-  const [text, setText] = useState(() => draftTextStore.get(entryId));
-  const handleTextChange = (nextText: string) => {
-    draftTextStore.set(entryId, nextText);
-    setText(nextText);
-  };
   return (
     <DiffCommentAnnotation
+      unsent={unsent}
       environmentId={environmentId}
       projectId={projectId}
       ownerKey={ownerKey}
       kind="draft"
       rangeLabel={rangeLabel}
-      text={text}
-      onTextChange={handleTextChange}
+      text=""
       onCancel={() => onCancel(entryId)}
       onComment={(submittedText) => onSubmit(entryId, submittedText)}
       onDelete={() => onCancel(entryId)}
@@ -223,18 +195,29 @@ export function AnnotatableCodeView({
   const reviewComments = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
-  const [selectedLines, setSelectedLines] = useState<{
-    id: string;
-    range: SelectedLineRange;
-  } | null>(null);
-  const [draft, setDraft] = useState<{
+  // The thread rather than the composer target, which changes when a new thread is sent.
+  const threadId = useComposerDraftStore((store) =>
+    resolveComposerThreadId(store, composerDraftTarget),
+  );
+  const { unsent, draft, setDraft, moveDraft } = useUnsentLineComment<{
     fileKey: string;
     filePath: string;
     previousFilePath: string;
     fileVersion: number;
     comment: ReviewCommentContext;
-  } | null>(null);
-  const [draftTextStore] = useState(createDraftTextStore);
+  }>(`${environmentId}:${threadId}:${projectId}:${sectionId}`);
+  const draftLines = draft?.comment.selection
+    ? { id: draft.fileKey, range: draft.comment.selection }
+    : null;
+  const [selectedLines, setSelectedLines] = useState<{
+    id: string;
+    range: SelectedLineRange;
+  } | null>(draftLines);
+  const [selectionScope, setSelectionScope] = useState(unsent.scope);
+  if (selectionScope !== unsent.scope) {
+    setSelectionScope(unsent.scope);
+    setSelectedLines(draftLines);
+  }
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
@@ -251,6 +234,8 @@ export function AnnotatableCodeView({
   }
   if (
     draft !== null &&
+    // A comment the user returned to stays hidden until its file is back.
+    !unsent.box.isSaved &&
     !filesByKey.has(draft.fileKey) &&
     // Lazy placeholders have provisional change types, so match both paths instead.
     !pendingFiles.some(
@@ -259,14 +244,14 @@ export function AnnotatableCodeView({
         resolveFileDiffPreviousPath(file) === draft.previousFilePath,
     )
   ) {
-    setDraft(null);
+    moveDraft(null);
     setSelectedLines(null);
   }
   const draftFile = draft ? filesByKey.get(draft.fileKey) : undefined;
   if (draft && draftFile && draftFile.fileVersion !== draft.fileVersion) {
     // A refresh can move the quoted lines; keep the draft on them, not on their old line numbers.
     const moved = relocateDiffReviewComment(draftFile.fileDiff, draft.comment);
-    setDraft({ ...draft, fileVersion: draftFile.fileVersion, comment: moved ?? draft.comment });
+    moveDraft({ ...draft, fileVersion: draftFile.fileVersion, comment: moved ?? draft.comment });
     if (moved?.selection && selectedLines?.id === draft.fileKey) {
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
     }
@@ -302,6 +287,13 @@ export function AnnotatableCodeView({
   }, [composerDraftTarget, files, reviewComments, sectionId, setReviewComments]);
 
   const draftEntry = draft ? draftAnnotation(draft.comment) : null;
+  // A comment the user returned to can be out of sight, and must not keep other lines from one.
+  const canBeginComment =
+    draftEntry === null ||
+    (unsent.box.isSaved &&
+      (!draftFile ||
+        draftFile.collapsed ||
+        !resolveDiffReviewPosition(draftFile.fileDiff, draftEntry.lineNumber, draftEntry.side)));
   const commentsByFilePath =
     reviewComments.length === 0 ? null : new Map<string, Array<(typeof reviewComments)[number]>>();
   if (commentsByFilePath !== null) {
@@ -376,7 +368,6 @@ export function AnnotatableCodeView({
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
     if (draft?.comment.id === entryId) {
-      draftTextStore.clear(entryId);
       setDraft(null);
     } else {
       removeReviewComment(composerDraftTarget, entryId);
@@ -386,7 +377,6 @@ export function AnnotatableCodeView({
 
   const submitEntry = (entryId: string, text: string) => {
     if (draft?.comment.id !== entryId) return;
-    draftTextStore.clear(entryId);
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
@@ -410,7 +400,6 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    draftTextStore.clear();
     setDraft({
       fileKey: item.id,
       filePath,
@@ -439,8 +428,8 @@ export function AnnotatableCodeView({
       onSelectedLinesChange={setSelectedLines}
       options={{
         ...options,
-        enableGutterUtility: draft === null,
-        enableLineSelection: draft === null,
+        enableGutterUtility: canBeginComment,
+        enableLineSelection: canBeginComment,
         onGutterUtilityClick: beginComment,
         onItemCollapsedChange: (_item, nextItem) =>
           onFileCollapsedChange(nextItem.id, nextItem.collapsed === true),
@@ -474,7 +463,7 @@ export function AnnotatableCodeView({
                   <DiffCommentDraftComposer
                     key={entry.id}
                     entryId={entry.id}
-                    draftTextStore={draftTextStore}
+                    unsent={unsent}
                     environmentId={environmentId}
                     projectId={projectId}
                     ownerKey={ownerKey}

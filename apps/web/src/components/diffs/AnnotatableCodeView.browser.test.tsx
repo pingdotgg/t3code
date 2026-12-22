@@ -52,6 +52,7 @@ vi.mock("./StyledDiffCodeView", () => ({
 
 import { AnnotatableCodeView } from "./AnnotatableCodeView";
 import type { StyledDiffCodeView } from "./StyledDiffCodeView";
+import { clearSavedLineComments } from "./unsentLineComments";
 
 const target = DraftId.make("diff-draft-test");
 const defaultRange: SelectedLineRange = { start: 1, end: 1, side: "additions" };
@@ -131,6 +132,7 @@ function setup(nextRange: SelectedLineRange = defaultRange): Disposable {
   const reset = () => {
     range = defaultRange;
     useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+    clearSavedLineComments("");
   };
   reset();
   range = nextRange;
@@ -175,5 +177,33 @@ describe("diff comment drafts", () => {
       }),
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
+  });
+
+  it("keeps typed text and follows its line through refreshes after a remount", async () => {
+    using _drafts = setup({ start: 2, end: 2, side: "additions" });
+    const lines = (version: number, ...added: string[]) => {
+      const body = added.map((line) => `+${line}\n`).join("");
+      return file(
+        "a.ts",
+        version,
+        "change",
+        undefined,
+        `@@ -1 +1,${added.length} @@\n-old\n${body}`,
+      );
+    };
+    {
+      await using _screen = await render(view([lines(1, "one", "same")]), { container });
+      await click("Comment on a.ts");
+      await typeComment("Keep this draft");
+    }
+    const slot = () => editor().closest("[data-annotation]")?.getAttribute("data-annotation");
+    await using screen = await render(view([lines(2, "x", "x", "x", "one", "same")]), {
+      container,
+    });
+    expect(editor().value).toBe("Keep this draft");
+    expect(slot()).toBe("additions:5");
+    // The nearest copy to where the comment is now, not to where it was opened.
+    await screen.rerender(view([lines(3, "x", "x", "same", "x", "x", "same")]));
+    expect(slot()).toBe("additions:6");
   });
 });

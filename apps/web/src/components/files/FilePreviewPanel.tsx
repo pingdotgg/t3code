@@ -98,7 +98,7 @@ import { isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { type DraftId, resolveComposerThreadId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
 import { useFileDownload } from "./useFileDownload";
@@ -158,6 +158,7 @@ import { countLineBreaks } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
+import { useUnsentLineComment } from "../diffs/unsentLineComments";
 import { useLongLineNotes } from "../diffs/StyledDiffCodeView";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
@@ -1070,8 +1071,22 @@ function EditableFileSurface({
         store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
     ).map((comment) => comment.id),
   );
-  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
-  const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
+  const threadId = useComposerDraftStore((store) =>
+    resolveComposerThreadId(store, composerDraftTarget),
+  );
+  const { unsent, draft, setDraft, moveDraft } = useUnsentLineComment<FileCommentAnnotationEntry>(
+    `${environmentId}:${threadId}:${projectId}:${JSON.stringify([cwd, relativePath])}`,
+  );
+  const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
+    draft && draft.endLine <= countLineBreaks(contents) + 1
+      ? [{ lineNumber: draft.endLine, metadata: { entries: [draft] } }]
+      : [],
+  );
+  const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(
+    draft && lineAnnotations.length > 0
+      ? { revealRequestId, range: { start: draft.startLine, end: draft.endLine } }
+      : null,
+  );
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
   const setSelectedRange = (range: SelectedLineRange | null) => {
@@ -1101,6 +1116,7 @@ function EditableFileSurface({
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
     const lineCount = lineAnnotations.length ? countLineBreaks(contents) + 1 : 0;
     if (lineAnnotations.some((annotation) => annotation.lineNumber > lineCount)) {
+      if (draft && draft.endLine > lineCount) moveDraft(null);
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
           if (annotation.lineNumber <= lineCount) return [annotation];
@@ -1147,8 +1163,11 @@ function EditableFileSurface({
     const remapped = remapFileCommentAnnotations(nextLineAnnotations);
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
+    // An edit can delete the line the draft sits on, and undoing it brings the draft back.
+    moveDraft(null);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
+        if (entry.kind === "draft") moveDraft(entry);
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
@@ -1166,6 +1185,7 @@ function EditableFileSurface({
   };
 
   const removeAnnotationEntry = (entryId: string) => {
+    if (draft?.id === entryId) setDraft(null);
     setSelectedRange(null);
     removeReviewComment(composerDraftTarget, entryId);
     setLineAnnotations((current) => {
@@ -1180,6 +1200,7 @@ function EditableFileSurface({
     editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
+    moveDraft(null);
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
@@ -1216,6 +1237,7 @@ function EditableFileSurface({
       submitAnnotationEntry(entryId, text);
       return;
     }
+    setDraft(null);
     setSelectedRange(null);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
@@ -1255,6 +1277,7 @@ function EditableFileSurface({
       endLine,
       text: "",
     };
+    setDraft(draftEntry);
     setLineAnnotations((current) => {
       const withoutDraft = current.flatMap((annotation) => {
         const entries = annotation.metadata.entries.filter((entry) => entry.kind !== "draft");
@@ -1432,6 +1455,7 @@ function EditableFileSurface({
                       onDelete={() => removeAnnotationEntry(entry.id)}
                       {...(entry.kind === "draft"
                         ? {
+                            unsent,
                             secondaryAction: {
                               label: gt({
                                 context: "verb, quotes selected code into the prompt",
@@ -2386,7 +2410,7 @@ function FilePreviewPanelContent({
             ) : (
               <DiffWorkerPoolProvider>
                 <EditableFileSurface
-                  key={`${threadRef.threadId}:${relativePath}:${resolvedTheme}`}
+                  key={`${threadRef.threadId}:${projectId}:${relativePath}:${resolvedTheme}`}
                   environmentId={environmentId}
                   projectId={projectId}
                   cwd={cwd}
