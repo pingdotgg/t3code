@@ -463,15 +463,33 @@ export function applyProviderInstanceMutation(
     (mutation.operation === "remove" &&
       removedDriver !== undefined &&
       mutation.instanceId !== defaultInstanceIdForDriver(removedDriver));
+  const namesRemovedInstance = (selection: ModelSelection | null | undefined) =>
+    selection?.instanceId === mutation.instanceId;
   const projectSettingsOverrides = clearProjectOverrides
     ? Object.fromEntries(
         Object.entries(settings.projectSettingsOverrides).map(([projectId, override]) => {
-          if (!override?.providerInstances?.[mutation.instanceId]) return [projectId, override];
-          const { [mutation.instanceId]: _removed, ...remaining } = override.providerInstances;
-          return [projectId, { ...override, providerInstances: remaining }];
+          if (override === undefined) return [projectId, override];
+          const next = { ...override };
+          if (next.providerInstances?.[mutation.instanceId] !== undefined) {
+            const { [mutation.instanceId]: _removed, ...remaining } = next.providerInstances;
+            next.providerInstances = remaining;
+          }
+          for (const key of PROJECT_MODEL_SELECTION_KEYS) {
+            if (namesRemovedInstance(next[key])) delete next[key];
+          }
+          return [projectId, next];
         }),
       )
     : settings.projectSettingsOverrides;
+  const clearedSelections = clearProjectOverrides
+    ? Object.fromEntries(
+        NULLABLE_MODEL_SELECTION_KEYS.flatMap((key) =>
+          namesRemovedInstance(settings[key]) ? [[key, null]] : [],
+        ),
+      )
+    : {};
+  const { [mutation.instanceId]: _preferences, ...remainingPreferences } =
+    settings.providerModelPreferences ?? {};
   const nativeSubagentDefaults =
     mutation.operation === "delete"
       ? (Object.fromEntries(
@@ -513,14 +531,42 @@ export function applyProviderInstanceMutation(
         : settings.delegationProfiles;
   return {
     ...settings,
+    ...clearedSelections,
     providerInstances,
     providerInstanceOrder,
     projectSettingsOverrides,
     removedProviderInstances: [...removedIds],
     nativeSubagentDefaults,
     delegationProfiles,
+    ...(clearProjectOverrides
+      ? {
+          favorites:
+            settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ??
+            null,
+          providerModelPreferences:
+            settings.providerModelPreferences === null ? null : remainingPreferences,
+          textGenerationModelSelection: namesRemovedInstance(settings.textGenerationModelSelection)
+            ? DEFAULT_SERVER_SETTINGS.textGenerationModelSelection
+            : settings.textGenerationModelSelection,
+        }
+      : {}),
   };
 }
+
+const NULLABLE_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "fallbackModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+  "speechPostProcessingModelSelection",
+] as const satisfies ReadonlyArray<keyof ServerSettings>;
+
+const PROJECT_MODEL_SELECTION_KEYS = [
+  "defaultModelSelection",
+  "textGenerationModelSelection",
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const satisfies ReadonlyArray<keyof ProjectSettingsOverrides>;
 
 const secretProviderConfigGuards = new Map(
   secretProviderDefinitions.definitions.map((definition) => [

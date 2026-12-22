@@ -48,6 +48,7 @@ import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
+import { isSubstantiveReply } from "@t3tools/shared/turnFoldReplies";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
@@ -412,15 +413,15 @@ function addAcpUsage(
 }
 
 /**
- * Maps one per-turn usage sample (flavors with reportsPerTurnPromptUsage)
- * directly onto TurnTokenUsage: the response's counters already cover exactly
- * this prompt.
+ * Maps one per-turn `PromptResponse.usage` sample directly onto `TurnTokenUsage`:
+ * the response's counters already cover exactly this prompt.
  */
 export function acpPerTurnPromptUsage(
   usage: EffectAcpSchema.Usage | null | undefined,
   hasSubagents: boolean,
   terminalStatus: OrchestrationV2ProviderTurn["status"],
   geminiUsage = false,
+  partial = false,
 ): TurnTokenUsage {
   if (usage == null) {
     return { usageScope: "main_agent", usageStatus: "unavailable", hasSubagents };
@@ -443,7 +444,7 @@ export function acpPerTurnPromptUsage(
   const reasoningTokens = clampSubset(usage.thoughtTokens, outputTokens);
   return {
     usageScope: "main_agent",
-    usageStatus: terminalStatus === "completed" ? "complete" : "partial",
+    usageStatus: terminalStatus === "completed" && !partial ? "complete" : "partial",
     hasSubagents,
     inputTokens,
     outputTokens,
@@ -874,11 +875,6 @@ export interface AcpAdapterFlavor {
     readonly isStart: (update: EffectAcpSchema.SessionUpdate) => boolean;
     readonly bound: Duration.Input;
   };
-  /**
-   * The agent's PromptResponse.usage counters read per-turn. The ACP spec
-   * leaves usage semantics open, so this stays unset until proven live.
-   */
-  readonly reportsPerTurnPromptUsage?: boolean;
   /** Antigravity 1.5+ usage: inputTokens leaves out cachedReadTokens, while outputTokens already includes thoughtTokens. */
   readonly geminiPromptUsage?: boolean;
   /**
@@ -2008,7 +2004,12 @@ export interface AcpPromptSteerBoundary {
     readonly hasPendingSteers: boolean;
     readonly hasCompletedPreSteerReply: boolean;
     readonly isKnownToolCall: boolean;
-  }) => "mark_reply_complete" | "release_deferred" | "finalize_reply" | "none";
+  }) =>
+    | "mark_reply_complete"
+    | "release_deferred"
+    | "finalize_reply"
+    | "finalize_substantive_reply"
+    | "none";
   /** Called for a root-session `session/request_permission` before emitting its question or approval item. */
   readonly onPermissionRequest?: (input: {
     readonly request: EffectAcpSchema.RequestPermissionRequest;
@@ -2141,6 +2142,7 @@ interface ActiveAcpTurn {
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
   readonly promptStarted: Deferred.Deferred<void, never>;
   promptUsage: EffectAcpSchema.Usage | undefined;
+  promptUsageCount: number;
   backgroundFinalizeGeneration: number;
   unsettledReplyVerifyGeneration: number;
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
@@ -4914,9 +4916,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             };
           } else if (action === "release_deferred") {
             yield* releaseDeferredPromptSteers(context);
-          } else if (action === "finalize_reply") {
+          } else if (action === "finalize_reply" || action === "finalize_substantive_reply") {
             const reply = lastAssistantReply(context);
-            if (reply !== null && reply.text.trim().length > 0) {
+            if (
+              reply !== null &&
+              (action === "finalize_reply"
+                ? reply.text.trim().length > 0
+                : isSubstantiveReply(reply))
+            ) {
               yield* finalizePreSteerReply(context, reply);
             }
           }
@@ -8382,6 +8389,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (work.stopReason === "cancelled" && pendingStopCloseTurn === context) {
             context.interrupted = true;
           }
+          // On ACP v2, idle state_update carries the turn's usage and settles the turn before
+          // followPrompt's deferred returns. Clear consumed usage on agentWork so a later turn
+          // cannot re-read it.
+          if (context.workAccepted && work.usage != null) {
+            context.promptUsage = addAcpUsage(context.promptUsage, work.usage);
+            agentWork = { ...work, usage: null };
+          }
           const failure = context.interrupted
             ? undefined
             : stopReasonFailure(work.stopReason, work.error);
@@ -11578,13 +11592,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ...(status === "running" || status === "pending"
             ? {}
             : {
-                // The prompt tap only captures usage for flavors that declared
-                // per-turn counters, so undeclared agents stay unavailable here.
+                // Records per-turn PromptResponse.usage when the agent reports it;
+                // agents that omit usage stay unavailable here.
                 turnTokenUsage: acpPerTurnPromptUsage(
                   context.promptUsage,
                   context.subagents.size > 0,
                   status,
                   flavor.geminiPromptUsage,
+                  !followsAgentWorkState && context.promptUsageCount < context.promptSequence,
                 ),
               }),
         });
@@ -12799,11 +12814,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           ).pipe(
             // Settle the wire before the completion callback's permit so a settled-soft
             // Stop sees the native return. Capture usage only before finalize: a late
-            // response must not flip a settled turn.
+            // response must not flip a settled turn, and ACP v2 work-state settlement
+            // captures usage from `state_update` idle in `settleIdleWork` instead.
             Effect.tap((result) =>
               Effect.suspend(() => {
-                if (flavor.reportsPerTurnPromptUsage === true && !context.finalized) {
+                if (!context.finalized && !followsAgentWorkState && result.usage != null) {
                   context.promptUsage = addAcpUsage(context.promptUsage, result.usage);
+                  context.promptUsageCount += 1;
                 }
                 return superseded()
                   ? Effect.void
@@ -13314,6 +13331,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
+              promptUsageCount: 0,
               backgroundFinalizeGeneration: 0,
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,

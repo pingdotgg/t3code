@@ -5372,6 +5372,40 @@
   "bd4f319919f61b8c": "Run interrupted",
   "499d4cb718be8538": "Usage limit reached",
   "257edec5a125ff6e": "Provider error",
+  "8d7d4c2cb1e435e6": ["Retrying provider (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider recovered (", ["progress"], " retry)"],
+        "other": ["Provider recovered (", ["progress"], " retries)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Usage limit reached after ", ["progress"], " retry"],
+        "other": ["Usage limit reached after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Provider error after ", ["progress"], " retry"],
+        "other": ["Provider error after ", ["progress"], " retries"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Provider retry stopped (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Retrying in ", ["delay"], "ms."],
+  "6a566abbb26c0730": ["Retrying in ", ["delay"], "s."],
   "dd4c9171aa1932db": "Context handed off",
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
@@ -12108,11 +12142,12 @@
   "599789f783e8fee1": "No sign-in",
   "c81395b5770debd2": "Needs no sign-in. Every agent in this project gets it.",
   "9eac33b5dfe37339": "Needs no sign-in. Every agent gets it.",
-  "df44fd2648fe2216": "Runs on this machine; agents start it themselves.",
+  "ad480c858a398334": "Runs on this machine.",
   "9707bea3eb79cb1a": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
   "87f474254f5564fe": "Turned off in settings.",
   "44b60fcd0e8fdf12": "This connection lacks permission to change settings on the selected environment.",
   "a9a28873cfcc18bd": "These servers apply to the whole environment. Select All projects to change them.",
+  "737cf82c622fa96f": "Start with every Claude session",
   "b8b32c36a22b96b2": [["title"], " · ", ["label"]],
   "ed16b7112186fcee": "Found in your agents",
   "8459848bb2b3b3ec": "Checking your MCP servers…",
