@@ -149,3 +149,28 @@ it.effect("lists a server several agents share once, with each file", () =>
     Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
   ),
 );
+
+it.effect("expands ~/ in CLAUDE_CONFIG_DIR during agent MCP discovery", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped();
+    yield* fs.makeDirectory(path.join(home, "custom-claude"));
+    yield* fs.writeFileString(
+      path.join(home, "custom-claude", ".claude.json"),
+      JSON.stringify({ mcpServers: { "custom-home": { command: "echo" } } }),
+    );
+    const agentServers = yield* AgentMcpServers.AgentMcpServers;
+    const { servers } = yield* agentServers.list.pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, { CLAUDE_CONFIG_DIR: "~/custom-claude" }),
+    );
+    assert.deepStrictEqual(
+      servers.map(({ name }) => name),
+      ["custom-home"],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(AgentMcpServers.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+  ),
+);

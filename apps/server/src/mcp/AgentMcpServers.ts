@@ -8,6 +8,7 @@ import {
   type AgentMcpServerSource,
   McpServerTransport,
 } from "@t3tools/contracts";
+import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -214,7 +215,9 @@ const configFiles = Effect.gen(function* () {
   const env = yield* HostProcess.Environment;
   const dir = (variable: string, fallback: string) => {
     const value = env[variable]?.trim();
-    return value === undefined || value.length === 0 ? path.join(home, fallback) : value;
+    return value === undefined || value.length === 0
+      ? path.join(home, fallback)
+      : expandHomeVariable(variable, value, home);
   };
   return [
     {
