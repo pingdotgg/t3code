@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
 import type * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -395,6 +396,51 @@ it.effect.each([
     const exit = yield* Effect.exit(session.listPermissionRules);
     if (testCase.readable) assert.deepEqual(exit, Exit.succeed(rules));
     else assert.isTrue(Exit.isFailure(exit));
+  }),
+);
+
+it.effect("starts the next CLI of a session once the closed one has exited", () =>
+  Effect.gen(function* () {
+    const clis: Array<NodeEvents.EventEmitter> = [];
+    const runner = yield* ClaudeAgentSdkQueryRunner.pipe(
+      Effect.provide(
+        makeTestQueryRunner({
+          query: ({ options }) => {
+            const { signal } = new AbortController();
+            options!.spawnClaudeCodeProcess!({ command: "claude", args: [], env: {}, signal });
+            return { interrupt: async () => {}, close: () => {} } as unknown as ClaudeSdk.Query;
+          },
+        }),
+      ),
+    );
+    const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
+    const spawnClaudeCodeProcess = () => {
+      const cli = Object.assign(new NodeEvents.EventEmitter(), { exitCode: null });
+      clis.push(cli);
+      return cli as unknown as ClaudeSdk.SpawnedProcess;
+    };
+    const open = runner.open({
+      ...resumedMcpQueryInput,
+      options: { ...options, spawnClaudeCodeProcess },
+    });
+
+    yield* (yield* open).close;
+    const second = yield* Effect.forkChild(open);
+    yield* TestClock.adjust("9 seconds");
+    assert.lengthOf(clis, 1);
+    clis[0]!.emit("exit", 0, null);
+    const stopped = yield* Fiber.join(second);
+
+    // The message after a Stop starts at once, even if the user forced it on a CLI that hangs.
+    yield* stopped.interrupt;
+    yield* stopped.close;
+    const hanging = yield* open;
+
+    yield* hanging.close;
+    const last = yield* Effect.forkChild(open);
+    yield* TestClock.adjust("10 seconds");
+    yield* Fiber.join(last);
+    assert.lengthOf(clis, 4);
   }),
 );
 
