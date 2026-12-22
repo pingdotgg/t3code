@@ -55,6 +55,15 @@ describe("toolActivity", () => {
     ).toBe("pnpm test --filter");
   });
 
+  it("keeps a literal command joiner in a truncated single-command label", () => {
+    const notice = {
+      source: { kind: "command" as const, commandCount: 1 },
+      summary: 'Command "alpha" and command "beta…" failed (exit 3)',
+    };
+    expect(commandNotificationLabel(notice)?.suffix).toBe('" failed (exit 3)');
+    expect(truncatedCommandNotificationPrefix(notice)).toBe('alpha" and command "beta');
+  });
+
   it("maps OpenCode 2 single-file patch statuses and leaves multi-file changes undefined", () => {
     const fileChange = (
       extra: Pick<
