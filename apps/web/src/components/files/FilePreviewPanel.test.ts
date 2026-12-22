@@ -248,6 +248,25 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>\u2022\tone<br>1.\ttwo<br></p>");
   });
 
+  it("shows the characters Word saved as Symbol fields with an empty result", () => {
+    const symbol = (code: string, result: string) =>
+      String.raw`{\field{\*\fldinst SYMBOL ${code} \\s 12}{\fldrslt${result}}}`;
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}}` +
+          // Word wraps long lines inside the field code.
+          String.raw`TdS ${symbol(String.raw`179 \\f "Symbol"`, String.raw`\f3\fs24`)} dQ, {\b ${symbol('109 \\\\f "S\r\nymbol"', String.raw`\f3\fs17`)}}-law, ` +
+          // A result that writes its own character is not doubled, and hidden fields stay hidden.
+          symbol(String.raw`179 \\f "Symbol"`, String.raw`\uc0\u8805`) +
+          String.raw`{\v ${symbol(String.raw`98 \\f "Symbol"`, String.raw`\f3`)}} end}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>TdS \u2265 dQ, <strong>\u03bc</strong>-law, \u2265 end</p>",
+    );
+  });
+
   it("shows the text of LibreOffice placeholder fields saved as MACROBUTTON", () => {
     const result = openRtf(
       bytes(
