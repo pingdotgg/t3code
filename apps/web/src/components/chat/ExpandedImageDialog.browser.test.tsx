@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -443,5 +443,60 @@ describe("ExpandedImageDialog", () => {
     const modKey = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
     await press("z", modKey);
     expect(overlay.querySelector("text")).toBeNull();
+  });
+
+  it("returns focus to its opener in a thread pop-out", async () => {
+    const popoutWindow = window.open("about:blank", "", "popup,width=640,height=480");
+    if (popoutWindow === null) throw new Error("expected pop-out window to open");
+    using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+    // The main window keeps focus on its own button while the user works in the pop-out.
+    const mainButton = document.body.appendChild(document.createElement("button"));
+    using _mainButton = { [Symbol.dispose]: () => mainButton.remove() };
+    mainButton.focus();
+    const popoutBody = popoutWindow.document.body;
+
+    let setOpen: (open: boolean) => void = () => {};
+    function Host() {
+      const [open, setOpenState] = useState(false);
+      setOpen = setOpenState;
+      return (
+        <OwnerWindowContext value={popoutWindow}>
+          <PortalContainerContext value={popoutBody}>
+            {open && (
+              <ExpandedImageDialog
+                preview={{ images: [{ src: null, name: "shot.png" }], index: 0 }}
+                onClose={() => setOpenState(false)}
+              />
+            )}
+          </PortalContainerContext>
+        </OwnerWindowContext>
+      );
+    }
+    await using _screen = await render(createPortal(<Host />, popoutBody), { router: false });
+
+    // A pop-out's nodes can be made by either window's document.
+    for (const opener of [document, popoutWindow.document].map((doc) =>
+      popoutBody.appendChild(doc.createElement("button")),
+    )) {
+      await act(async () => {
+        opener.focus();
+        setOpen(true);
+      });
+      const closeButton = await vi.waitFor(() => {
+        const button = popoutWindow.document.querySelector<HTMLButtonElement>(
+          'button[aria-label="Close image preview"]',
+        );
+        if (button === null || popoutWindow.document.activeElement !== button) {
+          throw new Error("waiting for the focused Close image preview button");
+        }
+        return button;
+      });
+      await act(async () => {
+        closeButton.click();
+      });
+
+      expect(popoutWindow.document.activeElement).toBe(opener);
+      expect(document.activeElement).toBe(mainButton);
+    }
   });
 });
