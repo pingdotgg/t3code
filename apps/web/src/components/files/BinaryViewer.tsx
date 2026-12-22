@@ -460,7 +460,10 @@ export default function BinaryViewer(props: {
                         {item.path.slice(folder.length)}
                       </span>
                       {item.link ? (
-                        <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
+                        <span
+                          dir="ltr"
+                          className="min-w-0 shrink-[4] truncate text-muted-foreground"
+                        >
                           → {item.link}
                         </span>
                       ) : null}
