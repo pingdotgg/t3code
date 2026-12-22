@@ -1,4 +1,12 @@
 import {
+  type OrchestrationV2Actor,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2CreationSource,
+  type OrchestrationV2Run,
+  type RunId,
+  sideChatContextThreadId,
+  type ThreadGroup,
+  type ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadProjection,
   threadIssueKeysEqual,
@@ -156,3 +164,144 @@ export const issueLinkedThreadRecord = (
     updatedAt: now,
   };
 };
+
+/** apps/server thread.delete `onlyIfUnused`: a thread a message or run reached is kept. */
+export const keptByOnlyIfUnused = (usage: {
+  readonly runs: ReadonlyArray<unknown>;
+  readonly messages: ReadonlyArray<unknown>;
+}) => usage.runs.length > 0 || usage.messages.length > 0;
+
+/**
+ * apps/server thread.delete's cascade: the thread's side chats, then every live thread nested under
+ * it or them, by lineage, ancestors before descendants. The thread itself is left out.
+ */
+export const deletionCascadeIds = <Id extends string>(
+  threadId: Id,
+  sideChatIds: ReadonlyArray<Id>,
+  nested: ReadonlyArray<{ readonly threadId: Id; readonly parentThreadId: Id | null }>,
+): ReadonlyArray<Id> => {
+  const visited = new Set<Id>([threadId, ...sideChatIds]);
+  const queue: Array<Id> = [threadId, ...sideChatIds];
+  for (let index = 0; index < queue.length; index += 1) {
+    for (const child of nested) {
+      if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
+      visited.add(child.threadId);
+      queue.push(child.threadId);
+    }
+  }
+  return queue.slice(1);
+};
+
+/** apps/server ThreadForkService: the forked thread's record, from its source's. */
+export const forkedThreadRecord = (input: {
+  readonly source: OrchestrationV2AppThread;
+  readonly sourceRunId: RunId | null;
+  readonly targetThreadId: ThreadId;
+  readonly title?: string | undefined;
+  readonly sideChat?: boolean | undefined;
+  readonly group?: ThreadGroup | undefined;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+  readonly createdAt: DateTime.Utc;
+}): OrchestrationV2AppThread => {
+  // The remote parent delegated the source thread, not its forks.
+  // Nor is a fork a step of the run its source was one of, or part of its move.
+  const {
+    delegatedFrom: _delegatedFrom,
+    workflowRun: _workflowRun,
+    handoff: _handoff,
+    movedSubagentBranches: _movedSubagentBranches,
+    // The source's rewind is not the fork's to wait on.
+    rollbackRequestId: _rollbackRequestId,
+    // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
+    group: _group,
+    ...inherited
+  } = input.source;
+  const contextThreadId = input.sideChat ? null : sideChatContextThreadId(input.source.lineage);
+  return {
+    ...inherited,
+    ...(input.group === undefined ? {} : { group: input.group }),
+    // PR context follows the conversation; watches and review ownership stay with the source.
+    pullRequests: input.source.pullRequests?.map(
+      ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) => link,
+    ),
+    createdBy: input.createdBy,
+    creationSource: input.creationSource,
+    id: input.targetThreadId,
+    title: input.title ?? `${input.source.title} fork`,
+    // The source's title job and rename stay with the source thread.
+    titleRegeneration: null,
+    lastTitleRegeneration: null,
+    titleRenamed: false,
+    activeProviderThreadId: null,
+    lineage: {
+      parentThreadId: input.source.id,
+      relationshipToParent: "fork",
+      rootThreadId: input.source.lineage.rootThreadId,
+      ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
+      ...(input.sideChat ? { sideChat: true } : {}),
+    },
+    forkedFrom:
+      input.sourceRunId === null
+        ? null
+        : { type: "run", threadId: input.source.id, runId: input.sourceRunId },
+    createdAt: input.createdAt,
+    updatedAt: input.createdAt,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    lastSnoozeWakeAt: null,
+    limitRecovery: null,
+    rollbackFailure: null,
+    rollbackUnrestored: null,
+    pinnedAt: null,
+    pinOrderKey: null,
+    activeOrderKey: null,
+    activeOrderAt: null,
+    autoSettleDisabledAt: null,
+    // A guest link belongs to the thread it was made for.
+    guestShare: null,
+    lastVisitedAt: null,
+    // A fork is a new thread; it does not inherit how often the source was opened.
+    opens: null,
+    deletedAt: null,
+  };
+};
+
+/** apps/server: the newest completed run with a checkpoint, which a fork starts from. */
+export function latestStableRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
+): OrchestrationV2Run | null {
+  return (
+    projection.runs
+      .filter((run) => run.status === "completed" && run.checkpointId !== null)
+      .sort((left, right) => right.ordinal - left.ordinal)[0] ?? null
+  );
+}
+
+/** apps/server: the run a fork or merge-back source point names, if any. */
+export function runForSourcePoint(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "checkpoints">,
+  sourcePoint: Extract<
+    OrchestrationV2Command,
+    { readonly type: "thread.fork" | "thread.merge_back" }
+  >["sourcePoint"],
+): OrchestrationV2Run | null {
+  switch (sourcePoint.type) {
+    case "latest_stable":
+      return latestStableRun(projection);
+    case "run":
+      return projection.runs.find((run) => run.id === sourcePoint.runId) ?? null;
+    case "checkpoint": {
+      const checkpoint = projection.checkpoints.find(
+        (candidate) => candidate.id === sourcePoint.checkpointId,
+      );
+      return checkpoint?.runId === null || checkpoint === undefined
+        ? null
+        : (projection.runs.find((run) => run.id === checkpoint.runId) ?? null);
+    }
+  }
+}

@@ -155,7 +155,6 @@ it.effect(
         diffApp(
           {
             branch: {
-              deferred: true,
               files: Array.from({ length: 6 }, (_, index) => ({
                 path: `src/file${index}.ts`,
                 hunks: hunk(`patch of src/file${index}.ts`),

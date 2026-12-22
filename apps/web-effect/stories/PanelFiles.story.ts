@@ -38,7 +38,10 @@ const panelApp = Layer.mergeAll(
           }),
         ],
       },
-      workspace: { files: FILES },
+      workspace: {
+        files: FILES,
+        searches: { usage: ["apps/web-effect/src/components/UsageView.ts"] },
+      },
     },
   }),
   TestGlobalEvents.layer,

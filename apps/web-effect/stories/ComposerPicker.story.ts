@@ -134,7 +134,10 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
   }).pipe(
     Effect.provide(
       playComposer({
-        workspace: { files: WORKSPACE_FILES },
+        workspace: {
+          files: WORKSPACE_FILES,
+          searches: { Thread: ["apps/web-effect/src/components/ThreadView.ts"] },
+        },
         pullRequests: { entries: PULL_REQUESTS },
       }),
     ),

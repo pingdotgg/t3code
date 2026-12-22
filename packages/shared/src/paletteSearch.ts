@@ -1975,6 +1975,35 @@ export function recordThreadOpen(
   return { openedAt, ...(at !== openedAt ? { scoredAt: at } : {}), score, picks };
 }
 
+/**
+ * The read receipt a visit records: `lastVisitedAt` moves only forward, and an open (timed by the
+ * server clock, `nowMs`) updates the open stats. Null when neither changes.
+ */
+export function threadVisitRecord<Time>(
+  thread: {
+    readonly lastVisitedAt: Time | null;
+    readonly opens?: ThreadOpenStats | null | undefined;
+  },
+  visit: {
+    readonly visitedAt: Time;
+    readonly opened?: boolean | undefined;
+    readonly searchQuery?: string | undefined;
+  },
+  nowMs: number,
+  toMillis: (time: Time) => number,
+): { readonly lastVisitedAt: Time | null; readonly opens?: ThreadOpenStats } | null {
+  const movesForward =
+    thread.lastVisitedAt === null || toMillis(visit.visitedAt) > toMillis(thread.lastVisitedAt);
+  const opens = visit.opened
+    ? recordThreadOpen(thread.opens ?? null, nowMs, visit.searchQuery)
+    : null;
+  if (!movesForward && opens === null) return null;
+  return {
+    lastVisitedAt: movesForward ? visit.visitedAt : thread.lastVisitedAt,
+    ...(opens ? { opens } : {}),
+  };
+}
+
 export interface ThreadSearchSubject {
   /** Matched only by the whole query, like references. */
   readonly id?: string;

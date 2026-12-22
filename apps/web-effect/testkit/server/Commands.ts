@@ -10,16 +10,19 @@ import {
   type OrchestrationV2ThreadShell,
   OrchestrationDispatchCommandError,
   WS_METHODS,
+  RUN_STOPPED_BY_USER_REASON,
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import { decideGuestMessageSend, decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import {
+  nextQueuePosition,
+  nextRunOrdinal,
+  queueReleaseEvents,
   queuedRunCancellationEvents,
   queuedRunEditEvents,
   queuedRunReorderEvents,
   queuedRunsInDeliveryOrder,
-  queueReleaseEvents,
 } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import {
   isActivityRunForShell,
@@ -36,6 +39,13 @@ import { recordChange, type ThreadRecordEvent } from "./ThreadRecords.ts";
 import type { ServerContext } from "./Context.ts";
 import type { FakeShell } from "./Shell.ts";
 import type { FakeThreads } from "./Threads.ts";
+import {
+  deletionCascadeIds,
+  forkedThreadRecord,
+  keptByOnlyIfUnused,
+  runForSourcePoint,
+} from "@t3tools/shared/orchestrationV2ThreadRecord";
+import { threadVisitRecord } from "@t3tools/shared/paletteSearch";
 
 /** How the server takes the commands it is sent. */
 export interface CommandsOptions {
@@ -257,7 +267,7 @@ export const install = (
     }
     const text = guestSend === undefined ? command.text : guestSend.success.text;
     const queued = projection.runs.some(isActivityRunForShell);
-    const ordinal = projection.runs.length + 1;
+    const ordinal = nextRunOrdinal(projection.runs);
     const runId = RunId.make(`${command.threadId}-run-${ordinal}`);
     const itemOrdinal = Math.max(-1, ...projection.turnItems.map((item) => item.ordinal)) + 1;
     const run = Timeline.run(
@@ -267,9 +277,7 @@ export const install = (
       queued ? "queued" : "starting",
       command.messageId,
       {
-        queuePosition: queued
-          ? projection.runs.filter((other) => other.status === "queued").length + 1
-          : null,
+        queuePosition: queued ? nextQueuePosition(projection.runs) : null,
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -326,19 +334,45 @@ export const install = (
       switch (command.type) {
         case "message.dispatch":
           return takeMessage(command, now);
+        case "thread.visit": {
+          // apps/server dispatchThreadVisit: a read receipt, not the thread's record.
+          const projection = threads.projection(command.threadId);
+          if (projection === undefined) break;
+          const visit = threadVisitRecord(
+            projection.thread,
+            {
+              visitedAt: DateTime.makeUnsafe(command.visitedAt),
+              opened: command.opened,
+              searchQuery: command.searchQuery,
+            },
+            DateTime.toEpochMillis(now),
+            DateTime.toEpochMillis,
+          );
+          if (visit === null) return;
+          return threads.emit(command.threadId, [
+            {
+              type: "thread.visit-recorded",
+              threadId: command.threadId,
+              providerInstanceId: projection.thread.providerInstanceId,
+              occurredAt: now,
+              payload: visit,
+            },
+          ]);
+        }
         case "thread.fork": {
-          const source = shell.thread(command.sourceThreadId);
-          return shell.setRow(
-            thread({
-              id: command.targetThreadId,
-              projectId: source?.projectId ?? "proj-1",
-              title: command.title ?? "Side chat",
-              lineage: {
-                rootThreadId: source?.lineage.rootThreadId ?? command.sourceThreadId,
-                parentThreadId: command.sourceThreadId,
-                relationshipToParent: "fork",
-                ...(command.sideChat === true ? { sideChat: true } : {}),
-              },
+          // apps/server ThreadForkService: the fork's record, from its source's.
+          const source = threads.projection(command.sourceThreadId);
+          if (source === undefined) break;
+          return threads.createThread(
+            forkedThreadRecord({
+              source: source.thread,
+              sourceRunId: runForSourcePoint(source, command.sourcePoint)?.id ?? null,
+              targetThreadId: command.targetThreadId,
+              title: command.title,
+              sideChat: command.sideChat,
+              createdBy: command.createdBy,
+              creationSource: command.creationSource,
+              createdAt: command.createdAt ?? now,
             }),
           );
         }
@@ -455,7 +489,9 @@ export const install = (
         case "run.interrupt":
         case "thread.stop": {
           // The server records the Stop on the run; the provider confirms it or the server marks
-          // it unresponsive later, which a story emits.
+          // it unresponsive later, which a story emits. Holding the queue runs the server's
+          // holdStoppedThread, which the fake does not apply.
+          if (command.type === "run.interrupt" && command.holdQueue === true) break;
           const projection = threads.projection(command.threadId);
           const run =
             command.type === "run.interrupt"
@@ -466,14 +502,15 @@ export const install = (
             command.threadId,
             Math.max(-1, ...projection.turnItems.map((other) => other.ordinal)) + 1,
             {
+              // apps/server dispatchRunInterrupt's interruptRequestItem.
               id: `interrupt-${command.commandId}`,
               type: "run_interrupt_request",
               runId: run.id,
-              status: "running",
-              title: "Interrupt",
-              message: "Stopped by user",
+              status: "completed",
+              title: "Interrupt requested",
+              message: command.reason ?? RUN_STOPPED_BY_USER_REASON,
               startedAt: now,
-              completedAt: null,
+              completedAt: now,
               updatedAt: now,
             },
           );
@@ -487,8 +524,35 @@ export const install = (
             },
           ]);
         }
-        case "thread.delete":
-          return threads.removeThread(command.threadId);
+        case "thread.delete": {
+          // apps/server thread.delete: an unused-only delete keeps a thread a message reached, and
+          // a delete takes the thread's side chats and the threads nested under them.
+          const projection = threads.projection(command.threadId);
+          if (
+            command.onlyIfUnused === true &&
+            projection !== undefined &&
+            keptByOnlyIfUnused(projection)
+          ) {
+            return;
+          }
+          const { threads: live } = shell.current();
+          const sideChats = live.flatMap((row) =>
+            row.lineage.sideChat === true && row.lineage.parentThreadId === command.threadId
+              ? [row.id]
+              : [],
+          );
+          const nested = live.map((row) => ({
+            threadId: row.id,
+            parentThreadId: row.lineage.parentThreadId,
+          }));
+          for (const threadId of [
+            command.threadId,
+            ...deletionCascadeIds(command.threadId, sideChats, nested),
+          ]) {
+            threads.removeThread(threadId);
+          }
+          return;
+        }
       }
       ctx.miss(`the command ${command.type}, which the fake server does not apply yet`);
     });

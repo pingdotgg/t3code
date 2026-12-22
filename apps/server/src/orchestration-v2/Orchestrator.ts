@@ -5,6 +5,8 @@ import {
   queuedRunReorderEvents,
   queuedRunsInDeliveryOrder,
   queueReleaseEvents,
+  nextQueuePosition,
+  nextRunOrdinal as nextRunOrdinalOf,
 } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import {
   archivedThreadRecord,
@@ -15,6 +17,9 @@ import {
   unsettledThreadRecord,
   unsnoozedThreadRecord,
   withPullRequestWatch,
+  deletionCascadeIds,
+  keptByOnlyIfUnused,
+  runForSourcePoint,
 } from "@t3tools/shared/orchestrationV2ThreadRecord";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
@@ -136,7 +141,7 @@ import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
-import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
+import { threadVisitRecord } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -731,9 +736,8 @@ export class OrchestratorV2 extends Context.Service<OrchestratorV2, Orchestrator
 ) {}
 
 /** Run ordinals can skip values: a queued run moves past newer runs when it starts. */
-function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs">): number {
-  return projection.runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
-}
+const nextRunOrdinal = (projection: Pick<OrchestrationV2ThreadProjection, "runs">) =>
+  nextRunOrdinalOf(projection.runs);
 
 /**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
@@ -1492,39 +1496,6 @@ function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): Orchestratio
     );
 }
 
-function latestStableRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
-): OrchestrationV2Run | null {
-  return (
-    projection.runs
-      .filter((run) => run.status === "completed" && run.checkpointId !== null)
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null
-  );
-}
-
-function runForSourcePoint(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "checkpoints">,
-  sourcePoint: Extract<
-    OrchestrationV2Command,
-    { readonly type: "thread.fork" | "thread.merge_back" }
-  >["sourcePoint"],
-): OrchestrationV2Run | null {
-  switch (sourcePoint.type) {
-    case "latest_stable":
-      return latestStableRun(projection);
-    case "run":
-      return projection.runs.find((run) => run.id === sourcePoint.runId) ?? null;
-    case "checkpoint": {
-      const checkpoint = projection.checkpoints.find(
-        (candidate) => candidate.id === sourcePoint.checkpointId,
-      );
-      return checkpoint?.runId === null || checkpoint === undefined
-        ? null
-        : (projection.runs.find((run) => run.id === checkpoint.runId) ?? null);
-    }
-  }
-}
-
 const DELEGATED_CHILD_RUN_WINDOW = 20;
 
 type DelegatedChildControls = ProjectionRecords<
@@ -2274,16 +2245,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const visited = new Set([threadId, ...sideChatIds]);
-    const queue = [threadId, ...sideChatIds];
-    for (let index = 0; index < queue.length; index += 1) {
-      for (const child of nested) {
-        if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
-        visited.add(child.threadId);
-        queue.push(child.threadId);
-      }
-    }
-    return queue.slice(1);
+    return deletionCascadeIds(threadId, sideChatIds, nested);
   });
 
   const getProjectionWithPendingEvents =
@@ -4995,19 +4957,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} visit time ${command.visitedAt} is not a valid timestamp.`,
       });
     }
-    const movesForward =
-      thread.lastVisitedAt === null ||
-      DateTime.toEpochMillis(visitedAt.value) > DateTime.toEpochMillis(thread.lastVisitedAt);
     const occurredAt = yield* DateTime.now;
     // Opens are timed by the server clock so devices with skewed clocks agree.
-    const opens = command.opened
-      ? recordThreadOpen(
-          thread.opens ?? null,
-          DateTime.toEpochMillis(occurredAt),
-          command.searchQuery,
-        )
-      : null;
-    if (!movesForward && opens === null) return;
+    const visit = threadVisitRecord(
+      thread,
+      { visitedAt: visitedAt.value, opened: command.opened, searchQuery: command.searchQuery },
+      DateTime.toEpochMillis(occurredAt),
+      DateTime.toEpochMillis,
+    );
+    if (visit === null) return;
     // Viewing a thread changes read state only. Loading its transcript, bumping
     // updatedAt, or copying the thread into the event makes a read receipt scale with it.
     yield* emit(
@@ -5018,10 +4976,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt,
-      payload: {
-        lastVisitedAt: movesForward ? visitedAt.value : thread.lastVisitedAt,
-        ...(opens ? { opens } : {}),
-      },
+      payload: visit,
     });
   });
 
@@ -9597,13 +9552,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition:
           queuedRunStop !== undefined
             ? 1
-            : (steerFollowUpQueuePosition ??
-              Math.max(
-                0,
-                ...projection.runs
-                  .filter((candidate) => candidate.status === "queued")
-                  .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
-              ) + 1),
+            : (steerFollowUpQueuePosition ?? nextQueuePosition(projection.runs)),
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -18621,9 +18570,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
               ),
             );
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
-            return { events: [], effects: [] };
-          }
+          if (keptByOnlyIfUnused(usage)) return { events: [], effects: [] };
         }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
         const plans = [

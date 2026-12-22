@@ -128,7 +128,8 @@ export const install = (ctx: ServerContext, options: WorkflowsOptions = {}) => {
         (question) => !(question.runId === input.runId && question.name === input.name),
       ),
     };
-    updateRun(input.runId, { status: "completed", detail: null, updatedAt: NOW, endedAt: NOW });
+    // apps/server Workflows.answer signals the wait: the run wakes and goes on, not done.
+    updateRun(input.runId, { status: "running", detail: null, updatedAt: NOW });
     return Deferred.await(answersHeld);
   });
   answer(ctx.host, WS_METHODS.workflowsResume, ({ runId }) =>

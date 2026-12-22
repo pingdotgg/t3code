@@ -76,15 +76,6 @@ export const recordChange = (
           ),
       };
     }
-    case "thread.visit":
-      return {
-        threadId: command.threadId,
-        type: "thread.visited",
-        change: (current) => ({
-          ...current,
-          lastVisitedAt: DateTime.makeUnsafe(command.visitedAt),
-        }),
-      };
     case "thread.runtime-mode.set":
       return {
         threadId: command.threadId,

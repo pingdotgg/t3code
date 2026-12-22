@@ -21,8 +21,6 @@ export interface FakeReviewFile {
 /** The changes git reports for one scope of the checkout. */
 export interface FakeReviewSource {
   readonly files: ReadonlyArray<FakeReviewFile>;
-  /** Too big to send whole: the list goes first and each patch is read as its file opens. */
-  readonly deferred?: boolean;
 }
 
 /** A commit on the branch, newest first. */
@@ -103,8 +101,8 @@ export const install = (ctx: ServerContext, options: ReviewOptions = {}) => {
     diff: patches ? files.map(patchOf).join("") : "",
     diffHash: hashOf(`${kind}\0${files.map(patchOf).join("\0")}`),
     truncated: false,
-    // As the server, a single file's read never says its patch is deferred.
-    ...(source.deferred === true && !patches ? { patchesDeferred: true } : {}),
+    // apps/server GitVcsDriverCore: a metadata-only list read defers every patch to its file's read.
+    ...(!patches ? { patchesDeferred: true } : {}),
     files: files.map(statOf),
   });
 
@@ -150,7 +148,7 @@ export const install = (ctx: ServerContext, options: ReviewOptions = {}) => {
         const files = tracked
           ? source.files.filter((file) => file.untracked !== true)
           : source.files;
-        return [previewOf(kind, source, files, source.deferred !== true)];
+        return [previewOf(kind, source, files, input.metadataOnly !== true)];
       });
       const pending =
         tracked &&

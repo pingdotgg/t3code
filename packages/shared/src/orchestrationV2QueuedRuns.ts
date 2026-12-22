@@ -285,3 +285,18 @@ export function queueReleaseEvents(input: {
     };
   });
 }
+
+/** apps/server: a new run's ordinal. Ordinals can skip values, as a queued run moves past newer ones. */
+export const nextRunOrdinal = (runs: ReadonlyArray<Pick<OrchestrationV2Run, "ordinal">>): number =>
+  runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
+
+/** apps/server: the queue slot a message joins, after every queued run's slot (or ordinal). */
+export const nextQueuePosition = (
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "ordinal" | "queuePosition">>,
+): number =>
+  Math.max(
+    0,
+    ...runs
+      .filter((candidate) => candidate.status === "queued")
+      .map((candidate) => candidate.queuePosition ?? candidate.ordinal),
+  ) + 1;

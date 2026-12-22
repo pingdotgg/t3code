@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 
 import { type ServerContext, endpoints, raw, serve } from "./Context.ts";
 
+import { thread } from "../fixtures/ServerData.ts";
 import type { FakeShell } from "./Shell.ts";
 
 /** One page of older history, as the server returns it. */
@@ -295,6 +296,15 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         );
       }
       held.set(threadId, projection);
+      shell.setRow(threadShellFromProjection(projection, threadPullRequestsOf));
+    },
+    /** A thread the server created, such as a fork: its record, and the row derived from it. */
+    createThread: (record: OrchestrationV2ThreadProjection["thread"]) => {
+      const projection = {
+        ...threadProjection(thread({ id: record.id, projectId: record.projectId })),
+        thread: record,
+      };
+      held.set(record.id, projection);
       shell.setRow(threadShellFromProjection(projection, threadPullRequestsOf));
     },
     /** Deletes a thread: its projection and its row. */

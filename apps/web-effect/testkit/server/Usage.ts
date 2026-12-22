@@ -1,5 +1,4 @@
 import {
-  defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderConsumeResetCreditResult,
@@ -11,6 +10,7 @@ import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
 import { USAGE_SUMMARY } from "../fixtures/Usage.ts";
 import type { ServerContext } from "./Context.ts";
+import { usageInstanceEntries } from "@t3tools/shared/usageLimits";
 
 /** What the server's usage scan found; its limits are each provider's `usageLimits` in config. */
 export interface UsageOptions {
@@ -33,16 +33,15 @@ export const install = (ctx: ServerContext, options: UsageOptions = {}) => {
   const { host } = ctx;
   const accessRequests = (): Array<UsageAccessRequest> => {
     const instances = host.serverConfig.settings.providerInstances;
-    return USAGE_READERS.flatMap(({ driver, provider }) => {
-      const entries = Object.entries(instances).filter(
-        ([, instance]) => instance.driver === driver,
-      );
-      const defaultId = defaultInstanceIdForDriver(driver);
-      if (!Object.hasOwn(instances, defaultId)) entries.push([defaultId, { driver }]);
-      return entries
-        .filter(([, instance]) => instance.enabled !== false && instance.usageAccess === undefined)
-        .map(([id]) => ({ instanceId: ProviderInstanceId.make(id), driver, provider, paths: [] }));
-    });
+    // Both built-in readers have a default instance, as their drivers' metadata says.
+    return USAGE_READERS.flatMap(({ driver, provider }) =>
+      usageInstanceEntries(driver, true, instances, "unasked").map(([id]) => ({
+        instanceId: ProviderInstanceId.make(id),
+        driver,
+        provider,
+        paths: [],
+      })),
+    );
   };
   const summaries = answer(host, WS_METHODS.serverGetUsageSummary, (input) => ({
     ...(options.summary ?? USAGE_SUMMARY),
