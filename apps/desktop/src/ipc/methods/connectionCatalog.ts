@@ -9,6 +9,15 @@ import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
 
+export const getRemoteEnvironmentsDenial = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_REMOTE_ENVIRONMENTS_DENIAL_CHANNEL,
+  payload: Schema.Void,
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.connectionCatalog.getRemoteEnvironmentsDenial")(function* () {
+    return (yield* remoteEnvironmentsDenial)?.message ?? null;
+  }),
+});
+
 export const getConnectionCatalog = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.GET_CONNECTION_CATALOG_CHANNEL,
   payload: Schema.Void,

@@ -22,6 +22,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("../connection/onboarding", () => ({
   connectPairing: "connect",
+  getRemoteEnvironmentsDenial: async () => null,
   reachesEnvironment: "reaches",
 }));
 vi.mock("./peerLinks", () => ({

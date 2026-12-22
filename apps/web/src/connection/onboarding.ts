@@ -1,4 +1,4 @@
-import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { ConnectionBlockedError, ConnectionOnboarding } from "@t3tools/client-runtime/connection";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -10,6 +10,15 @@ import { connectionAtomRuntime } from "./runtime";
 
 const onboardingScheduler = createAtomCommandScheduler();
 
+export const getRemoteEnvironmentsDenial = async () =>
+  (await window.desktopBridge?.getRemoteEnvironmentsDenial()) ?? null;
+
+const pairingOnboarding = Effect.gen(function* () {
+  const detail = yield* Effect.promise(getRemoteEnvironmentsDenial);
+  if (detail !== null) return yield* new ConnectionBlockedError({ reason: "permission", detail });
+  return yield* ConnectionOnboarding.ConnectionOnboarding;
+});
+
 export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:connect-pairing",
   scheduler: onboardingScheduler,
@@ -18,9 +27,7 @@ export const connectPairing = createRuntimeCommand(connectionAtomRuntime, {
     key: (input: ConnectionOnboarding.PairingConnectionInput) => JSON.stringify(input),
   },
   execute: (input: ConnectionOnboarding.PairingConnectionInput) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
-    ),
+    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.registerPairing(input))),
 });
 
 export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime, {
@@ -39,9 +46,7 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.reaches(input)),
-    ),
+    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.reaches(input))),
 });
 
 export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
@@ -52,7 +57,5 @@ export const pairRouteDirectly = createRuntimeCommand(connectionAtomRuntime, {
     key: (input: ConnectionOnboarding.DirectPairingInput) => input.routeId,
   },
   execute: (input: ConnectionOnboarding.DirectPairingInput) =>
-    ConnectionOnboarding.ConnectionOnboarding.pipe(
-      Effect.flatMap((onboarding) => onboarding.pairDirectly(input)),
-    ),
+    pairingOnboarding.pipe(Effect.flatMap((onboarding) => onboarding.pairDirectly(input))),
 });
