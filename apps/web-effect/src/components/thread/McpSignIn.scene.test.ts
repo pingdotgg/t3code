@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { serverConfig } from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import * as Toast from "../../ui/Toast.ts";
 import {
   CompleteSignIn,

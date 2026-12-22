@@ -17,7 +17,7 @@ import {
   reviewComment,
   stashedTerminalRecord,
   terminalContext,
-} from "./appsWebDrafts.test-fixtures.ts";
+} from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
 
 const threadComposerKey = `${environmentId}\u0000thread-1`;

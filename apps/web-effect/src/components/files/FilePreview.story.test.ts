@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import { ThreadId } from "@t3tools/contracts";
 
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   CreateImageUrl,
   FilePreviewEvents,
@@ -22,7 +22,7 @@ const contents = "# Plan\n\n- [ ] ship\n- [x] test\n";
 it.effect("a rendered task checkbox rewrites its marker and saves the file", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(FilePreviewNoDeps, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: "/repo",
       projectName: "repo",
       relativePath: "PLAN.md",
@@ -32,7 +32,7 @@ it.effect("a rendered task checkbox rewrites its marker and saves the file", () 
       explorerOpen: false,
       commentable: false,
     });
-    s.loaded("config", ServerConfigFixtures.serverConfig())
+    s.loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -59,7 +59,7 @@ it.effect("a rendered task checkbox rewrites its marker and saves the file", () 
 it.effect("an open file reads again when the agent may have changed the workspace (#49458)", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(FilePreviewNoDeps, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: "/repo",
       projectName: "repo",
       relativePath: "notes.txt",
@@ -70,7 +70,7 @@ it.effect("an open file reads again when the agent may have changed the workspac
       commentable: false,
       workspaceRevision: '["cmd-1",null]',
     });
-    s.loaded("config", ServerConfigFixtures.serverConfig())
+    s.loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -95,7 +95,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const s = yield* Story.make(FilePreviewNoDeps, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         projectName: "repo",
         relativePath: "diagram.png",
@@ -107,7 +107,7 @@ it.effect(
         threadId: ThreadId.make("thread-1"),
         workspaceRevision: '["cmd-1",null]',
       });
-      s.loaded("config", ServerConfigFixtures.serverConfig())
+      s.loaded("config", serverConfig())
         .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
         .loaded("remoteEditors", [])
         .loaded("writeAccess", true)
@@ -139,7 +139,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const s = yield* Story.make(FilePreviewNoDeps, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         projectName: "repo",
         relativePath: "notes.txt",
@@ -149,7 +149,7 @@ it.effect(
         explorerOpen: false,
         commentable: false,
       });
-      s.loaded("config", ServerConfigFixtures.serverConfig())
+      s.loaded("config", serverConfig())
         .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
         .loaded("remoteEditors", [])
         .loaded("writeAccess", true)
@@ -161,7 +161,7 @@ it.effect(
         )
         .emitted(FilePreviewEvents.ChangedPendingSave({ pending: true }))
         .subscription(
-          `regainedWriteAccess:${JSON.stringify(memoryEnvironmentId)}`,
+          `regainedWriteAccess:${JSON.stringify(LOCAL_ENVIRONMENT_ID)}`,
           FilePreviewMessage.ChangedWriteAccess({ writable: true }),
         )
         .expectHas(ResumeFileSave)

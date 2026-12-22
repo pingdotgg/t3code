@@ -10,7 +10,7 @@ import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../testkit/fixtures/ViewModels.ts";
 
 // One repository, cloned on this machine and on the build box, so either can run its threads.
 const repository = {
@@ -72,7 +72,7 @@ const twoMachines = Layer.merge(
       },
     ],
     seeds: { "remote-env": { shell: shellOn(remote, "proj-box", "t3code-box") } },
-    server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code") },
+    server: { shell: shellOn(LOCAL_ENVIRONMENT_ID, "proj-local", "t3code") },
   }),
   appHostLayer,
 );

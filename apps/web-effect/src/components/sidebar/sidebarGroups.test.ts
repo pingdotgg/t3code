@@ -1,7 +1,7 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { collapseKey, groupIconsOf, sectionEntries, toggledCollapse } from "./sidebarGroups.ts";
 import { partitionThreads, sidebarThreadOf } from "./sidebarLogic.ts";
 
@@ -9,7 +9,7 @@ const group = { id: "g1", name: "Launch" };
 const thread = (id: string, extra: { pinned?: boolean; grouped?: boolean } = {}) =>
   sidebarThreadOf({
     id: ThreadId.make(id),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make("app"),
     title: id,
     status: "idle",

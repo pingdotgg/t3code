@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import * as ServerConfigFixtures from "../ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { projection } from "../../../testkit/fixtures/Timeline.ts";
 import { make, makeQueryStore } from "./cacheStore.ts";
 
@@ -82,7 +82,7 @@ const PROJECT = {
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-01T00:00:00.000Z",
 };
-const CONFIG = ServerConfigFixtures.serverConfig({
+const CONFIG = serverConfig({
   environment: { environmentId: BOX, label: "Build box" },
   settings: { environmentIcon: "cloud" },
 });

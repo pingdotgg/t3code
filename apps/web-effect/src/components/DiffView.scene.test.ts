@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import {
   DiffViewEvents,
   DiffViewNoDeps,
@@ -22,7 +22,7 @@ const props = {
   files: [],
   theme: "dark",
   threadId: ThreadId.make("thread-sheet"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   terminalOpen: false,
   detailsOpen: false,
 } as const;
@@ -126,7 +126,7 @@ describe("DiffView linked-thread tab", () => {
         kind: "linked-thread",
         path: ThreadId.make("thread-remote-1"),
         revealLine: 0,
-        viaEnvironmentId: memoryEnvironmentId,
+        viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
         environmentId: EnvironmentId.make("studio"),
         label: "Studio",
         title: null,

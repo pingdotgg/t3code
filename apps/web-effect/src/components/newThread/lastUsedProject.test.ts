@@ -4,10 +4,10 @@ import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import type { ProjectItem } from "../../model.ts";
 import { AppRoute } from "../../routes.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { NewThreadViewNoDeps } from "../NewThreadView.ts";
 import { rememberLastUsedProject, routeProjectOf, saveLastUsedProject } from "./lastUsedProject.ts";
 
@@ -15,7 +15,7 @@ const KEY = "t3code:last-used-project:v1";
 
 const project = (id: string): ProjectItem => ({
   id: ProjectId.make(id),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title: id,
   workspaceRoot: `/workspace/${id}`,
   defaultProvider: ProviderInstanceId.make("codex"),
@@ -33,10 +33,10 @@ const withStorage = (entries: Record<string, string>) =>
 it.effect("a new thread opened without a project starts in the one apps/web used last", () =>
   Effect.gen(function* () {
     // apps/web's scopedProjectKey, as its useLocalStorage writes it.
-    yield* withStorage({ [KEY]: JSON.stringify(`${memoryEnvironmentId}:other`) });
+    yield* withStorage({ [KEY]: JSON.stringify(`${LOCAL_ENVIRONMENT_ID}:other`) });
     const s = Story.start(NewThreadViewNoDeps, {
       projects: [project("app"), project("other")],
-      primaryEnvironmentId: memoryEnvironmentId,
+      primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
       modelOptions: [],
     });
     assert.strictEqual(s.current.model.selectedProjectId, "other");
@@ -51,7 +51,7 @@ it.effect("the project of the thread or draft on screen is the one remembered", 
       routeProjectOf(
         AppRoute.EnvironmentThread({ params: { environmentId, threadId: ThreadId.make("t") } }),
         thread,
-        memoryEnvironmentId,
+        LOCAL_ENVIRONMENT_ID,
       ),
       thread,
     );
@@ -59,11 +59,11 @@ it.effect("the project of the thread or draft on screen is the one remembered", 
       routeProjectOf(
         AppRoute.NewThread({ search: { project: ProjectId.make("p-new") } }),
         null,
-        memoryEnvironmentId,
+        LOCAL_ENVIRONMENT_ID,
       ),
-      { environmentId: memoryEnvironmentId, projectId: "p-new" },
+      { environmentId: LOCAL_ENVIRONMENT_ID, projectId: "p-new" },
     );
-    assert.isNull(routeProjectOf(AppRoute.Usage(), null, memoryEnvironmentId));
+    assert.isNull(routeProjectOf(AppRoute.Usage(), null, LOCAL_ENVIRONMENT_ID));
     assert.isFalse(rememberLastUsedProject(null));
     const values = yield* withStorage({});
     yield* saveLastUsedProject(scopedProjectKey(thread));

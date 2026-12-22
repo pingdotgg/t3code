@@ -2,7 +2,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
 import { assert, describe, it } from "@effect/vitest";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   addProjectRemoteSources,
   buildPaletteGroups,
@@ -16,18 +16,18 @@ import { sidebarThreadOf, type SidebarProject } from "./sidebarLogic.ts";
 
 const project = (id: string, title: string, workspaceRoot: string): SidebarProject => ({
   id: ProjectId.make(id),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title,
   workspaceRoot,
   defaultProvider: null,
   defaultModel: null,
-  ref: { environmentId: memoryEnvironmentId, projectId: ProjectId.make(id) },
+  ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make(id) },
 });
 
 const thread = (title: string) =>
   sidebarThreadOf({
     id: ThreadId.make(`thread-${title}`),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make("app"),
     title,
     status: "idle",
@@ -90,14 +90,14 @@ describe("command palette rows", () => {
     }
     const after = ids(
       input({
-        environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+        environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true }],
         capabilities: capabilities({
           pullRequests: true,
           issues: true,
           workflows: true,
-          newProjects: [memoryEnvironmentId],
-          scratchEnvironmentId: memoryEnvironmentId,
-          scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+          newProjects: [LOCAL_ENVIRONMENT_ID],
+          scratchEnvironmentId: LOCAL_ENVIRONMENT_ID,
+          scratchRoots: [{ environmentId: LOCAL_ENVIRONMENT_ID, root: "/scratch" }],
         }),
       }),
     );
@@ -151,7 +151,7 @@ describe("command palette rows", () => {
     const groups = buildPaletteGroups(
       input({
         environments: [
-          { id: memoryEnvironmentId, label: "Local", primary: true },
+          { id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true },
           { id: wslId, label: "Ubuntu", primary: false, desktopLocal: true, wsl: true },
         ],
       }),
@@ -171,7 +171,7 @@ describe("command palette rows", () => {
   it("pin the add-project environments, pinned first, and keep a held order while open", () => {
     const studio = EnvironmentId.make("studio");
     const environments = [
-      { id: memoryEnvironmentId, label: "Local", primary: true },
+      { id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true },
       { id: studio, label: "Studio", primary: false, pinned: true },
     ];
     const rows = (overrides: Partial<PaletteInput>) =>
@@ -182,18 +182,18 @@ describe("command palette rows", () => {
       rows({}).map((item) => item.pin),
       [
         { _tag: "Environment", environmentId: studio, name: "Studio", pinned: true },
-        { _tag: "Environment", environmentId: memoryEnvironmentId, name: "Local", pinned: false },
+        { _tag: "Environment", environmentId: LOCAL_ENVIRONMENT_ID, name: "Local", pinned: false },
       ],
     );
     assert.deepStrictEqual(
-      rows({ heldEnvironmentOrder: [memoryEnvironmentId, studio] }).map((item) => item.label),
+      rows({ heldEnvironmentOrder: [LOCAL_ENVIRONMENT_ID, studio] }).map((item) => item.label),
       ["Local", "Studio"],
     );
   });
 
   it("offer Find on page in browser only while the thread's preview is in front", () => {
     const activeThread = {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       threadId: ThreadId.make("thread-a"),
     };
     assert.notInclude(ids(input({ activeThread })), "action:find-in-browser-page");
@@ -361,8 +361,8 @@ describe("command palette rows", () => {
       input({
         submenu: "new-thread-in",
         capabilities: capabilities({
-          scratchEnvironmentId: memoryEnvironmentId,
-          scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+          scratchEnvironmentId: LOCAL_ENVIRONMENT_ID,
+          scratchRoots: [{ environmentId: LOCAL_ENVIRONMENT_ID, root: "/scratch" }],
         }),
       }),
     );
@@ -418,7 +418,7 @@ describe("command palette rows", () => {
         input({
           query: "local",
           threads: [thread("Ported")],
-          environments: [{ id: memoryEnvironmentId, label: "Studio", primary: true }],
+          environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Studio", primary: true }],
           environmentCount,
         }),
       ).flatMap((group) => group.items.map((item) => item.label));
@@ -453,7 +453,7 @@ describe("command palette rows", () => {
             project("scratch", "Scratch", "/scratch"),
           ],
           capabilities: capabilities({
-            scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+            scratchRoots: [{ environmentId: LOCAL_ENVIRONMENT_ID, root: "/scratch" }],
           }),
         }),
       ).flatMap((group) => group.items.map((item) => item.label));
@@ -477,7 +477,7 @@ describe("command palette rows", () => {
           threads: [inScratch],
           projects: [scratch],
           capabilities: capabilities({
-            scratchRoots: [{ environmentId: memoryEnvironmentId, root: "/scratch" }],
+            scratchRoots: [{ environmentId: LOCAL_ENVIRONMENT_ID, root: "/scratch" }],
           }),
         }),
       )
@@ -495,7 +495,7 @@ describe("command palette rows", () => {
     const options = buildPaletteGroups(
       input({
         threads: [open],
-        activeThread: { environmentId: memoryEnvironmentId, threadId: open.id },
+        activeThread: { environmentId: LOCAL_ENVIRONMENT_ID, threadId: open.id },
         submenu: "thread:auto-settle",
       }),
     ).flatMap((group) => group.items);
@@ -544,14 +544,14 @@ describe("command palette rows", () => {
   it("offer the open thread's groups to join, a new one, and leaving, as apps/web (#51000)", () => {
     const open = { ...thread("Open"), group: { id: "g1", name: "Launch" } };
     const other = { ...thread("Other"), group: { id: "g2", name: "Docs" } };
-    const ref = { environmentId: memoryEnvironmentId, threadId: open.id };
+    const ref = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: open.id };
     const rows = (submenu: string | null, enabled: boolean) =>
       buildPaletteGroups(
         input({
           threads: [open, other],
           activeThread: ref,
           submenu,
-          ...(enabled ? { threadGroupEnvironments: [memoryEnvironmentId] } : {}),
+          ...(enabled ? { threadGroupEnvironments: [LOCAL_ENVIRONMENT_ID] } : {}),
         }),
       ).flatMap((group) => group.items.map((item) => item.label));
     assert.notInclude(rows(null, false), "Move to group");
@@ -563,7 +563,7 @@ describe("command palette rows", () => {
     const row = (id: string, worktreePath: string | null) =>
       sidebarThreadOf({
         id: ThreadId.make(id),
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         projectId: ProjectId.make("app"),
         title: `Thread ${id}`,
         status: "idle",
@@ -583,7 +583,7 @@ describe("command palette rows", () => {
     const groups = buildPaletteGroups(
       input({
         threads: [row("a", "/repo/wt"), row("b", null)],
-        environments: [{ id: memoryEnvironmentId, label: "Laptop", primary: true }],
+        environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Laptop", primary: true }],
       }),
     );
     const recent = groups.find((group) => group.id === "recent-threads")?.items ?? [];
@@ -673,7 +673,7 @@ describe("add project sources", () => {
     const [group] = buildPaletteGroups(
       input({
         submenu: "add-project",
-        environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+        environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true }],
         remoteSources: sources,
       }),
     );
@@ -726,9 +726,9 @@ describe("the palette's project rows", () => {
     ...project(id, title, root),
     ...(pinned ? { pinned: true } : {}),
     layoutKeys: {
-      project: `${memoryEnvironmentId}:${root}`,
+      project: `${LOCAL_ENVIRONMENT_ID}:${root}`,
       expansion: [],
-      order: [`${memoryEnvironmentId}:${root}`],
+      order: [`${LOCAL_ENVIRONMENT_ID}:${root}`],
     },
   });
   const rows = [
@@ -748,13 +748,13 @@ describe("the palette's project rows", () => {
         input({
           projects: rows,
           projectSortOrder: "manual",
-          projectOrder: [`${memoryEnvironmentId}:/work/b`, `${memoryEnvironmentId}:/work/a`],
+          projectOrder: [`${LOCAL_ENVIRONMENT_ID}:/work/b`, `${LOCAL_ENVIRONMENT_ID}:/work/a`],
         }),
       ),
       [
-        `new-in:${memoryEnvironmentId}\u0000c`,
-        `new-in:${memoryEnvironmentId}\u0000b`,
-        `new-in:${memoryEnvironmentId}\u0000a`,
+        `new-in:${LOCAL_ENVIRONMENT_ID}\u0000c`,
+        `new-in:${LOCAL_ENVIRONMENT_ID}\u0000b`,
+        `new-in:${LOCAL_ENVIRONMENT_ID}\u0000a`,
       ],
     );
   });

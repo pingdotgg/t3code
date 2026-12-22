@@ -6,7 +6,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { AppRoute, DraftId } from "../../routes.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { AppNoDeps } from "../App.ts";
 import { DraftReviewComments } from "../composer/reviewComments.ts";
 import {
@@ -21,10 +21,10 @@ import { RevealDesktopWindow } from "./threadPopout.ts";
 import { emptyStore, withRightPanelOpen, withTerminalOpen } from "./appState.ts";
 import { QueueAgentDevice } from "../device/agentOpenedDevices.ts";
 
-const thread = { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") };
+const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") };
 const key = scopedThreadKey(thread);
 const reference = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   host: "github.com",
   repository: "pingdotgg/t3code",
@@ -154,7 +154,7 @@ describe("App panel stores", () => {
     () =>
       Effect.gen(function* () {
         const thread = {
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           threadId: ThreadId.make("draft-thread"),
         };
         const draftId = DraftId.make("draft-1");
@@ -164,13 +164,13 @@ describe("App panel stores", () => {
         });
         s.send(
           AppMessage.RequestedOpenAskDraft({
-            project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+            project: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("proj-1") },
             prompt: "Why here?",
             draft: { pullRequest: reference, reviewComments: [] },
           }),
         );
         assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
-          project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+          project: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("proj-1") },
           prompt: "Why here?",
           draft: { pullRequest: reference, reviewComments: [] },
         });
@@ -205,7 +205,7 @@ describe("App panel stores", () => {
       });
       s.send(
         AppMessage.RequestedOpenAskDraft({
-          project: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("proj-1") },
+          project: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("proj-1") },
           prompt: "",
           draft: { reviewComments: [] },
         }),
@@ -214,7 +214,7 @@ describe("App panel stores", () => {
         OpenAskDraft,
         AppMessage.OpenedAskDraft({
           draftId,
-          thread: { environmentId: memoryEnvironmentId, threadId: ThreadId.make("draft-thread") },
+          thread: { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("draft-thread") },
           reviewComments: [],
           keepGuide: false,
         }),
@@ -236,7 +236,7 @@ describe("App kept thread views", () => {
       const s = yield* appStory({ rightPanel, terminal });
       s.shared(SidebarOpenPreference, true);
       const threads = Array.from({ length: 8 }, (_, index) => ({
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         threadId: ThreadId.make(`thread-${index + 2}`),
       }));
       for (const next of threads) {

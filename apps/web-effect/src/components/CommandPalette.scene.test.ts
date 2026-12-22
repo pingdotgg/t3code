@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { CommandPaletteMessage, CommandPaletteNoDeps } from "./CommandPalette.ts";
 import { sidebarProjectOf } from "./sidebar/sidebarLogic.ts";
 
@@ -16,11 +16,11 @@ it.effect(
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(CommandPaletteNoDeps, {
         open: true,
-        primaryEnvironmentId: memoryEnvironmentId,
+        primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
         projects: [
           sidebarProjectOf({
             id: ProjectId.make("proj-rtl"),
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             title: rtlProjectName,
             workspaceRoot: "/workspace/rtl",
             defaultProvider: ProviderInstanceId.make("devReplay"),

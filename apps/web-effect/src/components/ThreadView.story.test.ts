@@ -16,11 +16,11 @@ import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
-import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../testkit/fixtures/AppsWebDrafts.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
 import { citationPath } from "../lib/markdown/citations.ts";
-import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { T3ServerRequestError } from "../services/T3Server.ts";
 import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
@@ -82,7 +82,7 @@ const props = {
   threadId,
   projectTitle: "codething-mvp",
   projectIcon: null,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   modelOptions: [],
   diffPanelOpen: false,
@@ -130,7 +130,7 @@ describe("ThreadView", () => {
 
       s.send(ThreadViewMessage.PressedRetryStream()).expectExact(RetryThreadStream);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         threadId,
       });
       s.resolve(RetryThreadStream, Component.noop);
@@ -434,7 +434,7 @@ describe("ThreadView", () => {
             ["m-2", "needle two"],
           ]),
         )
-        .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .loaded("config", serverConfig({ threadFind: true }))
         .loaded("childInputs", [])
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
       assert.strictEqual(s.model.findIndex, 0);
@@ -461,7 +461,7 @@ describe("ThreadView", () => {
             ["m-2", "needle two"],
           ]),
         )
-        .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .loaded("config", serverConfig({ threadFind: true }))
         .loaded("childInputs", [])
         .send(
           ThreadViewMessage.ReceivedRequest({
@@ -508,7 +508,7 @@ describe("ThreadView", () => {
               ["m-2", "We offer décafé, then café with dessert."],
             ]),
           )
-          .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+          .loaded("config", serverConfig({ threadFind: true }))
           .loaded("childInputs", [])
           .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.FindText(find) }))
           .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
@@ -682,7 +682,7 @@ describe("ThreadView", () => {
             .loaded("worktreeSetup", null)
             .keepPending("serverOrigin")
             .loaded("childInputs", [])
-            .loaded("config", ServerConfigFixtures.serverConfig())
+            .loaded("config", serverConfig())
             .loaded("thread", snapshot([["m-1", "hello"]]))
             .loaded("settings", settings),
         );
@@ -724,7 +724,7 @@ describe("ThreadView", () => {
       s.loaded("worktreeSetup", null)
         .keepPending("serverOrigin")
         .loaded("childInputs", [])
-        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("config", serverConfig())
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", DEFAULT_CLIENT_SETTINGS)
         .send(ThreadViewMessage.PressedOpenThread({ threadId: first }))
@@ -808,7 +808,7 @@ describe("ThreadView", () => {
   it.effect("a remote subagent read through the link opens where the setting and click say", () =>
     Effect.gen(function* () {
       const target = {
-        viaEnvironmentId: memoryEnvironmentId,
+        viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
         environmentId: EnvironmentId.make("studio"),
         threadId: ThreadId.make("thread-remote-1"),
         label: "Studio",
@@ -1396,7 +1396,7 @@ describe("ThreadView branch change", () => {
 
 const thread = (overrides: Partial<ThreadItem>): ThreadItem => ({
   id: threadId,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   title: "Find things",
   status: "idle",
@@ -1502,7 +1502,7 @@ describe("ThreadView handoff", () => {
           Router.Push.make({
             route: AppRoute.LinkedThread({
               params: {
-                viaEnvironmentId: memoryEnvironmentId,
+                viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
                 linkedEnvironmentId: there,
                 linkedThreadId: moved,
               },
@@ -1541,13 +1541,13 @@ describe("ThreadView handoff follower", () => {
         .loaded("handoffDestination", false)
         .expectExact(
           MoveDepartedDraft.make({
-            from: threadKey({ environmentId: memoryEnvironmentId, threadId }),
+            from: threadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId }),
             to: threadKey({ environmentId: there, threadId: moved }),
           }),
           Router.Replace.make({
             route: AppRoute.LinkedThread({
               params: {
-                viaEnvironmentId: memoryEnvironmentId,
+                viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
                 linkedEnvironmentId: there,
                 linkedThreadId: moved,
               },
@@ -1595,7 +1595,7 @@ describe("ThreadView progressive find", () => {
         .keepPending("serverOrigin")
         .loaded(
           "config",
-          ServerConfigFixtures.serverConfig({
+          serverConfig({
             threadFindProgressive: true,
             threadFindServerSkills: true,
           }),
@@ -1652,7 +1652,7 @@ describe("ThreadView progressive find", () => {
   );
 
   describe("the draft holds the composer's picks until a message carries them, as apps/web", () => {
-    const key = `${memoryEnvironmentId}\u0000${threadId}`;
+    const key = `${LOCAL_ENVIRONMENT_ID}\u0000${threadId}`;
     const loaded = () =>
       Effect.map(Story.make(ThreadView, props), (s) =>
         s

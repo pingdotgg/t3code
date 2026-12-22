@@ -12,6 +12,7 @@ import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures
 import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as SidebarApiFixtures from "../../services/SidebarApi.test-fixtures.ts";
 import * as T3ServerFixtures from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import type { Question } from "../../ui/ConfirmDialog.ts";
 import { CheckAuth, DeleteThread } from "./appCommands.ts";
@@ -108,7 +109,7 @@ const deleteWithWorktree = (
   );
   const run = DeleteThread.make({
     threads: threadIds.map((id) => ({
-      environmentId: T3ServerFixtures.memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       threadId: ThreadId.make(id),
     })),
     locale: "en",

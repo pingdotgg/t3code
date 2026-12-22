@@ -1,6 +1,6 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
-import { terminalContextRecord } from "../../components/terminal/terminalContext.ts";
+import { terminalContextRecord } from "../../src/components/terminal/terminalContext.ts";
 import {
   environmentContextRecord,
   formatComposerContextReference,
@@ -8,7 +8,7 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID as memoryEnvironmentId } from "./ViewModels.ts";
 
 export const APPS_WEB_DRAFTS_KEY = "t3code:composer-drafts:v1";
 export const APPS_WEB_STASH_KEY = "t3code:prompt-stash:v2";

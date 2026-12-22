@@ -19,8 +19,8 @@ import { UpdateUiState } from "../lib/appsWebUiState.ts";
 import { groupProjects } from "../lib/projectGroups.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
-import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import {
   AttachDroppedDraftFiles,
   AttachDroppedFiles,
@@ -66,7 +66,7 @@ const SHELVES = { settledExpanded: false, snoozedExpanded: false, workingExpande
 
 const project = (id: string, title: string): ProjectItem => ({
   id: ProjectId.make(id),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title,
   workspaceRoot: `/workspace/${title}`,
   defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -75,7 +75,7 @@ const project = (id: string, title: string): ProjectItem => ({
 
 const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
   id: ThreadId.make(id),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   title,
   status: "idle",
@@ -105,7 +105,7 @@ const props: SidebarProps = {
   projects,
   threads,
   selectedThread: first!.ref,
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   activeRouteTag: "EnvironmentThread",
   connectionStatus: "live",
   theme: "dark",
@@ -275,7 +275,7 @@ describe("Sidebar", () => {
       threads: [moving, { ...second!, projectId: effect.id, groupProject: effect.ref }],
     })
       .send(
-        SidebarMessage.ChangedWorkspaceMoveEnvironments({ environmentIds: [memoryEnvironmentId] }),
+        SidebarMessage.ChangedWorkspaceMoveEnvironments({ environmentIds: [LOCAL_ENVIRONMENT_ID] }),
       )
       .send(SidebarMessage.StartedThreadDrag({ thread: moving.ref, section: "active" }));
     // Its own folder takes no drop.
@@ -561,7 +561,7 @@ describe("Sidebar", () => {
     const grouped = threads.map((row) => ({ ...row, group }));
     const s = story({ ...props, threads: [...grouped, third] }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     const groupOps = () => {
@@ -646,7 +646,7 @@ describe("Sidebar", () => {
       threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
     }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     // A heading can't land among the ungrouped threads.
@@ -673,7 +673,7 @@ describe("Sidebar", () => {
       threads: [lone!, { ...a!, group }, { ...b!, group }, { ...c!, group: other }],
     }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     // A heading among the ungrouped threads lands nowhere; past the next group it lands below it.
@@ -866,14 +866,14 @@ describe("Sidebar", () => {
     assert.isFalse(offered(story()));
     const s = story().loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({
         environment: { capabilities: { peerLinks: true } },
       }),
     );
     assert.isTrue(offered(s));
     // A session without the operate scope may not move the thread.
-    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [memoryEnvironmentId] }));
+    s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [LOCAL_ENVIRONMENT_ID] }));
     assert.isFalse(offered(s));
     s.send(SidebarMessage.ChangedReadOnlyEnvironments({ environmentIds: [] }))
       .send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
@@ -897,7 +897,7 @@ describe("Sidebar", () => {
   it("adds a thread to a group named in the dialog, and takes it out again, as apps/web (#51000)", () => {
     const s = story().loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
@@ -936,7 +936,7 @@ describe("Sidebar", () => {
   it("keeps the group dialog open for the threads that failed to move, as apps/web (#58559)", () => {
     const s = story().loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     const second = threads[1]!;
@@ -979,7 +979,7 @@ describe("Sidebar", () => {
       threads: [threads[0]!, ...settledMembers, ...threads.slice(3)],
     }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     s.send(SidebarMessage.RightClickedThread({ thread: first!.ref, x: 10, y: 10 }))
@@ -1003,7 +1003,7 @@ describe("Sidebar", () => {
     const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));
     const s = story({ ...props, threads: [...grouped, ...threads.slice(2)] }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     const section = "active";
@@ -1044,7 +1044,7 @@ describe("Sidebar", () => {
     const grouped = threads.slice(0, 2).map((row) => ({ ...row, group }));
     const s = story({ ...props, threads: [...grouped, ...threads.slice(2)] }).loaded(
       "configs",
-      { environmentId: memoryEnvironmentId },
+      { environmentId: LOCAL_ENVIRONMENT_ID },
       serverConfig({ settings: { threadGroupsEnabled: true } }),
     );
     const edit = () =>
@@ -1158,13 +1158,13 @@ describe("Sidebar", () => {
         settledAt,
       });
     // The primary's shell holds settled rows down to the 20th, the remote's only to the 25th.
-    const primaryRow = settledRow("thread-old", memoryEnvironmentId, "2026-11-22T00:00:00.000Z");
+    const primaryRow = settledRow("thread-old", LOCAL_ENVIRONMENT_ID, "2026-11-22T00:00:00.000Z");
     const s = story().props((current) => ({
       ...current,
       threads: [...current.threads, primaryRow],
       olderSettledCuts: [
         {
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           cut: { before: "2026-11-20T00:00:00.000Z", count: 3 },
         },
         { environmentId: remote, cut: { before: "2026-11-25T00:00:00.000Z", count: 1 } },
@@ -1199,7 +1199,7 @@ describe("Sidebar", () => {
       }),
     ).expectExact(LoadOlderSettled);
     assert.deepInclude(s.current.pending[0]?.command.args, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       settledAt: "2026-11-20T00:00:00.000Z",
     });
     assert.deepStrictEqual(
@@ -1211,7 +1211,7 @@ describe("Sidebar", () => {
     s.resolve(
       LoadOlderSettled,
       SidebarMessage.SucceededLoadOlderSettled({
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         generation: 0,
         threads: [],
         remaining: 0,
@@ -1286,9 +1286,9 @@ describe("Sidebar", () => {
     const asked = searchArgs(s);
     assert.deepStrictEqual(
       asked.map((args) => args.environmentId).toSorted(),
-      [memoryEnvironmentId, remote].toSorted(),
+      [LOCAL_ENVIRONMENT_ID, remote].toSorted(),
     );
-    const own = asked.find((args) => args.environmentId === memoryEnvironmentId)!;
+    const own = asked.find((args) => args.environmentId === LOCAL_ENVIRONMENT_ID)!;
     const theirs = asked.find((args) => args.environmentId === remote)!;
     s.loaded("messageSearchAcross", theirs, {
       matches: [{ thread: remoteThread.ref, snippet: "a zebra", source: "user" as const }],
@@ -1345,7 +1345,7 @@ describe("Sidebar", () => {
           threads: [],
         },
       );
-      return { s, own: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
+      return { s, own: asked.find((args) => args.environmentId === LOCAL_ENVIRONMENT_ID)! };
     };
     // This machine's whole-word match is better, and an older settled thread's title matches.
     const older = {
@@ -1435,7 +1435,7 @@ describe("Sidebar", () => {
       .keepPending("finalPullRequests")
       .send(
         SidebarMessage.ChangedEnvironmentLabels({
-          labels: { [memoryEnvironmentId]: "Studio", [remote]: "Build box" },
+          labels: { [LOCAL_ENVIRONMENT_ID]: "Studio", [remote]: "Build box" },
         }),
       )
       .send(SidebarMessage.UpdatedSearch({ value: "scratch" }))

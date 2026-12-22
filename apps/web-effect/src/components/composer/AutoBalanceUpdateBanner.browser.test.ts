@@ -15,9 +15,9 @@ import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as UpdateEverything from "../../services/desktop/UpdateEverything.ts";
 import * as UpdateFleet from "../../services/desktop/UpdateFleet.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Confirmations } from "../../ui/Confirmations.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
@@ -54,7 +54,7 @@ const HostedComposer = Html.component({
 
 // A new thread's draft while load balancing picks its machine, as NewThreadView passes it.
 const draftProps = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   isRunning: false,
   isSending: false,
@@ -76,7 +76,7 @@ const behindFleet = (updated: Array<string>, selfUpdates = true) =>
         hostedByThisApp: false,
         updateState: { status: "idle" },
         providerUpdates: [],
-        serverConfig: ServerConfigFixtures.serverConfig({
+        serverConfig: serverConfig({
           environment: {
             serverVersion: "0.0.1",
             capabilities: selfUpdates ? { serverSelfUpdate: "respawn" } : {},
@@ -175,7 +175,7 @@ it.effect("the update notice comes last among the machine's notices, as apps/web
       ComposerApiFixtures.makeMemory({
         notices: Stream.make({
           connection: {
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             label: "Local",
             phase: "offline",
             error: null,

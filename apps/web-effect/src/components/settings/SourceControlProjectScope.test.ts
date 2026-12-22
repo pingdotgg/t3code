@@ -7,7 +7,7 @@ import {
   scopedSourceControl,
   UNREACHABLE_SOURCE_CONTROL_SETTINGS,
 } from "./SourceControlProjectScope.ts";
-import { serverConfig } from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { projectSourceControlSettings } from "../../services/settings/AgentsSourceControlApi.ts";
 
 const projectId = ProjectId.make("project-fake");

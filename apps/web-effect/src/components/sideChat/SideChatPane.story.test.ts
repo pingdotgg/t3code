@@ -13,8 +13,8 @@ import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
 import {
@@ -58,7 +58,7 @@ const snapshot = (title: string, messages: ReadonlyArray<string>) =>
 
 const props = {
   threadId,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   theme: "dark" as const,
 };
@@ -250,7 +250,7 @@ it.effect("counts as listed only once the thread list names it, so a new fork is
       projects: [],
       threads: ids.map((id) => ({
         id,
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         projectId: ProjectId.make("project-1"),
         title: "Side chat",
         status: "idle",
@@ -293,7 +293,7 @@ it.effect("finds in the side chat's own turns and reveals each match it steps to
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("client")
       .keepPending("shells")
-      .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+      .loaded("config", serverConfig({ threadFind: true }))
       .loaded("thread", snapshot("Side chat", ["a needle", "no match", "another needle"]))
       .emitted(
         SideChatPaneEvents.ChangedTab({
@@ -336,7 +336,7 @@ it.effect("finds in the side chat's unloaded history through the server, loading
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("client")
       .keepPending("shells")
-      .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+      .loaded("config", serverConfig({ threadFind: true }))
       .loaded("thread", recent)
       .emitted(
         SideChatPaneEvents.ChangedTab({
@@ -406,7 +406,7 @@ it.effect("leaves the find shortcut to the browser where the server does not sea
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("client")
       .keepPending("shells")
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("thread", snapshot("Side chat", ["a needle"]))
       .emitted(
         SideChatPaneEvents.ChangedTab({
@@ -444,7 +444,7 @@ it.effect("opens a commit link pressed in the side chat in its parent's Diff tab
       .expectExact(
         ResolveChangeRequestLink.make({
           url,
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           threadId,
           pullRequestsInApp: true,
           issuesSupported: false,
@@ -530,7 +530,7 @@ it.effect(
         )
         .expectExact(
           FindChatFileLink.make({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             threadId,
             cwd: "/scratch/side",
             lookupPath: "user.ts",

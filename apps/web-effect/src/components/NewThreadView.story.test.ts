@@ -23,8 +23,8 @@ import { I18n } from "../i18n/I18n.ts";
 import type { WorktreeRepositories } from "../queries/LiveWorktreeRepositories.ts";
 import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem } from "../model.ts";
-import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { DraftId } from "../routes.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import { emptyStore, withRightPanelOpen } from "./app/appState.ts";
@@ -64,7 +64,7 @@ const codex = ProviderInstanceId.make("codex");
 
 const project = (id: string, workspaceRoot: string): ProjectItem => ({
   id: ProjectId.make(id),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title: id,
   workspaceRoot,
   defaultProvider: codex,
@@ -78,7 +78,7 @@ const config = (fields: {
   readonly codexExhaustedUntil?: string;
   readonly defaultRuntimeMode?: "approval-required";
 }): ServerConfigValue =>
-  ServerConfigFixtures.serverConfig({
+  serverConfig({
     ...(fields.scratchWorkspaceRoot === undefined
       ? {}
       : { scratchWorkspaceRoot: fields.scratchWorkspaceRoot }),
@@ -141,7 +141,7 @@ const catalog = (multipleModelsSupported: boolean): ComposerCatalog => ({
   freshContextSupported: true,
   fileAttachmentMaxBytes: 50 * 1024 * 1024,
   multipleModelsSupported,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   serverVersion: null,
 });
 
@@ -157,7 +157,7 @@ const modelOptions = [
 
 const props = {
   projects: [project("scratch", "/scratch"), project("app", "/workspace/app")],
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   modelOptions,
 };
 
@@ -415,7 +415,7 @@ describe("NewThreadView", () => {
             }),
           )
           .subscription(
-            `held-send:${JSON.stringify(`${memoryEnvironmentId}:app`)}`,
+            `held-send:${JSON.stringify(`${LOCAL_ENVIRONMENT_ID}:app`)}`,
             NewThreadMessage.LoadedHeldSendMachine(),
           )
           .expectNone();
@@ -578,7 +578,7 @@ describe("NewThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, {
         ...props,
-        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("gone") },
+        initialProject: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("gone") },
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
@@ -632,10 +632,10 @@ describe("NewThreadView", () => {
           },
         ],
         environments: [
-          { environmentId: memoryEnvironmentId, label: "Local" },
+          { environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" },
           { environmentId: remoteEnvironmentId, label: "Build box" },
         ],
-        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+        initialProject: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("app") },
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
@@ -672,10 +672,10 @@ describe("NewThreadView", () => {
           },
         ],
         environments: [
-          { environmentId: memoryEnvironmentId, label: "Local" },
+          { environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" },
           { environmentId: remoteEnvironmentId, label: "Build box" },
         ],
-        initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+        initialProject: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("app") },
       });
       s.shared(I18n, { locale: "en" })
         .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
@@ -696,7 +696,7 @@ describe("NewThreadView", () => {
         );
       assert.deepStrictEqual(
         [s.model.selectedEnvironmentId, s.model.selectedProjectId],
-        [memoryEnvironmentId, ProjectId.make("app")],
+        [LOCAL_ENVIRONMENT_ID, ProjectId.make("app")],
       );
     }),
   );
@@ -704,7 +704,7 @@ describe("NewThreadView", () => {
   it.effect("keeps a draft's terminal and right panel under its thread, which it starts as", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("draft-thread");
-      const key = scopedThreadKey({ environmentId: memoryEnvironmentId, threadId });
+      const key = scopedThreadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId });
       const s = yield* Story.make(NewThreadViewNoDeps, {
         ...props,
         projects: [project("app", "/workspace/app")],
@@ -742,7 +742,7 @@ describe("NewThreadView", () => {
     () =>
       Effect.gen(function* () {
         const threadId = ThreadId.make("draft-thread");
-        const key = scopedThreadKey({ environmentId: memoryEnvironmentId, threadId });
+        const key = scopedThreadKey({ environmentId: LOCAL_ENVIRONMENT_ID, threadId });
         const s = yield* Story.make(NewThreadViewNoDeps, {
           ...props,
           projects: [project("app", "/workspace/app")],
@@ -1020,13 +1020,13 @@ describe("NewThreadView", () => {
           ({ command }) => command.name === "t3/NewThreadLinkCheckoutPullRequest",
         );
         assert.deepStrictEqual(link?.command.args, {
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           threadId: ThreadId.make("thread-pr"),
           url,
         });
         s.emitted(
           NewThreadEvents.StartedThread({
-            thread: { environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-pr") },
+            thread: { environmentId: LOCAL_ENVIRONMENT_ID, threadId: ThreadId.make("thread-pr") },
           }),
         )
           .resolve(LinkCheckoutPullRequest, Component.noop)
@@ -1048,7 +1048,7 @@ describe("NewThreadView", () => {
       .keepPending("status");
     return s;
   });
-  const heldSend = `held-send:${JSON.stringify(`${memoryEnvironmentId}:app`)}`;
+  const heldSend = `held-send:${JSON.stringify(`${LOCAL_ENVIRONMENT_ID}:app`)}`;
   const listsRefs = (s: { readonly subscriptions: ReadonlyArray<string> }) =>
     s.subscriptions.some((key) => key.startsWith("refs:"));
 
@@ -1059,7 +1059,7 @@ describe("NewThreadView", () => {
       assert.isFalse(listsRefs(s));
       s.send(NewThreadMessage.RequestedOpenPicker({ picker: "branch" }));
       assert.isTrue(listsRefs(s));
-      s.loaded("sourceControlWrite", [memoryEnvironmentId]);
+      s.loaded("sourceControlWrite", [LOCAL_ENVIRONMENT_ID]);
       s.send(NewThreadMessage.RequestedClosePicker());
       assert.isFalse(listsRefs(s));
     }),
@@ -1270,13 +1270,13 @@ describe("NewThreadView", () => {
         },
       ],
       environments: [
-        { environmentId: memoryEnvironmentId, label: "Local" },
+        { environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" },
         { environmentId: remoteEnvironmentId, label: "Build box" },
       ],
-      initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+      initialProject: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("app") },
     };
     const machineCheck = `machine-check:${JSON.stringify(
-      JSON.stringify([[memoryEnvironmentId, remoteEnvironmentId], {}]),
+      JSON.stringify([[LOCAL_ENVIRONMENT_ID, remoteEnvironmentId], {}]),
     )}`;
     const isCheck = Schema.is(
       Schema.Struct({
@@ -1310,7 +1310,7 @@ describe("NewThreadView", () => {
           CheckMachines,
         );
         assert.deepStrictEqual(checked(s), {
-          machines: [memoryEnvironmentId, remoteEnvironmentId],
+          machines: [LOCAL_ENVIRONMENT_ID, remoteEnvironmentId],
           forSend: false,
         });
         s.resolve(
@@ -1355,15 +1355,15 @@ describe("NewThreadView", () => {
         // The build box drops off: the next check moves the draft to a connected machine.
         s.props((current) => ({
           ...current,
-          environments: [{ environmentId: memoryEnvironmentId, label: "Local" }],
+          environments: [{ environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" }],
         }))
           .send(NewThreadMessage.ElapsedMachineCheckInterval())
           .expectExact(CheckMachines);
-        assert.deepStrictEqual(checked(s)?.machines, [memoryEnvironmentId]);
+        assert.deepStrictEqual(checked(s)?.machines, [LOCAL_ENVIRONMENT_ID]);
         s.resolve(
           CheckMachines,
           NewThreadMessage.CheckedMachines({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             failed: false,
             forSend: false,
           }),
@@ -1371,7 +1371,7 @@ describe("NewThreadView", () => {
         s.keepPending("catalog").keepPending("config");
         assert.deepStrictEqual(
           [s.model.selectedProjectId, s.model.loadBalancedEnvironmentId],
-          [ProjectId.make("app"), memoryEnvironmentId],
+          [ProjectId.make("app"), LOCAL_ENVIRONMENT_ID],
         );
       }),
     );
@@ -1400,13 +1400,13 @@ describe("NewThreadView", () => {
             .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
             .resolve(PersistStoredValue, Component.noop);
           const toLocal = NewThreadMessage.CheckedMachines({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             failed: false,
             forSend: false,
           });
           s.props((current) => ({
             ...current,
-            environments: [{ environmentId: memoryEnvironmentId, label: "Local" }],
+            environments: [{ environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" }],
           }));
           // Attachments uploaded there keep the draft where they are.
           s.send(NewThreadMessage.ChangedComposerAttachments({ present: true }))
@@ -1417,9 +1417,9 @@ describe("NewThreadView", () => {
           s.send(NewThreadMessage.ChangedComposerAttachments({ present: false }))
             .send(NewThreadMessage.ElapsedMachineCheckInterval())
             .expectExact(CheckMachines);
-          assert.deepStrictEqual(checked(s)?.machines, [memoryEnvironmentId]);
+          assert.deepStrictEqual(checked(s)?.machines, [LOCAL_ENVIRONMENT_ID]);
           s.resolve(CheckMachines, toLocal);
-          assert.strictEqual(s.model.loadBalancedEnvironmentId, memoryEnvironmentId);
+          assert.strictEqual(s.model.loadBalancedEnvironmentId, LOCAL_ENVIRONMENT_ID);
         }),
     );
 
@@ -1446,7 +1446,7 @@ describe("NewThreadView", () => {
         s.given((model) => ({
           ...model,
           environmentSelection: "auto",
-          loadBalancedEnvironmentId: memoryEnvironmentId,
+          loadBalancedEnvironmentId: LOCAL_ENVIRONMENT_ID,
         }))
           .send(submitted)
           .expectExact(CheckMachines);
@@ -1454,7 +1454,7 @@ describe("NewThreadView", () => {
         s.resolve(
           CheckMachines,
           NewThreadMessage.CheckedMachines({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             failed: false,
             forSend: true,
           }),
@@ -1467,7 +1467,7 @@ describe("NewThreadView", () => {
     it.effect("a machine picked by hand ends load balancing for the draft", () =>
       Effect.gen(function* () {
         const s = yield* balancedStory;
-        s.send(NewThreadMessage.SelectedEnvironment({ environmentId: memoryEnvironmentId }))
+        s.send(NewThreadMessage.SelectedEnvironment({ environmentId: LOCAL_ENVIRONMENT_ID }))
           .send(submitted)
           .expectExact(LaunchThreads);
         assert.strictEqual(s.model.environmentSelection, "manual");
@@ -1531,7 +1531,7 @@ describe("NewThreadView", () => {
         s.given((model) => ({
           ...model,
           environmentSelection: "auto",
-          loadBalancedEnvironmentId: memoryEnvironmentId,
+          loadBalancedEnvironmentId: LOCAL_ENVIRONMENT_ID,
         }))
           .send(
             NewThreadMessage.SubmittedComposerPrompt({

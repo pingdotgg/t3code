@@ -5,7 +5,7 @@ import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { AppRoute } from "../routes.ts";
-import { memoryThreads } from "../services/T3Server.test-fixtures.ts";
+import { THREAD_DETAILS } from "../../testkit/fixtures/ViewModels.ts";
 import {
   ConnectLinked,
   LinkedThreadView,
@@ -79,7 +79,7 @@ describe("LinkedThreadView", () => {
 
   it.effect("in a right panel tab it names the tab, and hands the thread over once paired", () =>
     Effect.gen(function* () {
-      const detail = Object.values(memoryThreads)[0];
+      const detail = Object.values(THREAD_DETAILS)[0];
       assert.isDefined(detail);
       if (detail === undefined) return;
       const { viaLabel: _, ...tab } = props;
@@ -132,7 +132,7 @@ describe("LinkedThreadView", () => {
 
   it.effect("a hidden tab stops reading the thread, and keeps showing what it read", () =>
     Effect.gen(function* () {
-      const detail = Object.values(memoryThreads)[0];
+      const detail = Object.values(THREAD_DETAILS)[0];
       assert.isDefined(detail);
       if (detail === undefined) return;
       const { viaLabel: _, ...tab } = props;

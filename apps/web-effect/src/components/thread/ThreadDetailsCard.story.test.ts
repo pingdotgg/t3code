@@ -8,7 +8,7 @@ import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import * as T3ServerMemory from "../../services/T3Server.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ThreadApi } from "../../services/ThreadApi.ts";
 import * as ThreadApiMemory from "../../services/ThreadApi.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
@@ -39,7 +39,7 @@ const status = (insertions: number, overrides: Partial<VcsStatusResult> = {}): V
 
 const props = {
   threadId: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/repo",
   environmentLabel: "Local",
   scripts: [],
@@ -195,7 +195,7 @@ describe("ThreadDetailsCard", () => {
           Toast.ScopedOwner,
           Toast.addScoped(
             scopedThreadKey({
-              environmentId: memoryEnvironmentId,
+              environmentId: LOCAL_ENVIRONMENT_ID,
               threadId: ThreadId.make("thread-1"),
             }),
             {

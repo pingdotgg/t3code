@@ -8,7 +8,7 @@ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { AppRoute, DraftId } from "../../routes.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { AppNoDeps } from "../App.ts";
 import { paletteShortcut } from "../CommandPalette.ts";
 import { CheckAuth } from "./appCommands.ts";
@@ -88,7 +88,7 @@ describe("App shortcuts", () => {
           s.model,
           press("f", { meta: true }),
           "bubble",
-          AsyncResult.success(ServerConfigFixtures.serverConfig({ threadFind })),
+          AsyncResult.success(serverConfig({ threadFind })),
         );
       assert.isUndefined(find(false));
       assert.deepStrictEqual(find(true), AppMessage.PressedShortcut({ command: "chat.find" }));

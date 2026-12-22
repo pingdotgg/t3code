@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { Story } from "effect/ui/testing";
 import { compileResolvedKeybindingRule } from "@t3tools/shared/keybindings";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   CiteSelectionEvents,
   CiteSelectionMessage,
@@ -15,7 +15,7 @@ import {
 const threadId = ThreadId.make("thread-1");
 const citation = {
   version: 1 as const,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   threadId,
   messageId: MessageId.make("msg-answer"),
   text: "clamp",
@@ -34,7 +34,7 @@ const placement = {
 it("Ask in side chat keeps the selection while another side chat starts, as apps/web (#50946)", () => {
   const asked = (sideChatStarting: boolean) =>
     Story.start(CiteSelectionToolbar, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       threadId,
       asksInSideChat: true,
       sideChatStarting,
@@ -59,7 +59,7 @@ it("Ask in side chat keeps the selection while another side chat starts, as apps
 
 it("the Cite Selection shortcut presses Cite, as apps/web (#52017)", () => {
   const story = Story.start(CiteSelectionToolbar, {
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     threadId,
     shortcutValues: {},
     sideChat: null,

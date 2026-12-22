@@ -9,7 +9,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   ThreadDetailsCard,
   ThreadDetailsCardEvents,
@@ -40,7 +40,7 @@ const projects = [project("api", "acme/api"), project("web", "acme/web")];
 const resolve = (url: string, options?: { inApp?: boolean; issues?: boolean }) =>
   changeRequestLinkAsk({
     url,
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make("api"),
     projects,
     pullRequestsInApp: options?.inApp ?? true,
@@ -114,7 +114,7 @@ describe("tracker issue links", () => {
     const ask = (withTrackers: boolean) =>
       changeRequestLinkAsk({
         url,
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         projectId: ProjectId.make("api"),
         projects,
         pullRequestsInApp: true,
@@ -185,7 +185,7 @@ describe("ThreadDetailsCard issue rows", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadDetailsCard, {
         threadId: ThreadId.make("thread-1"),
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         environmentLabel: "Local",
         scripts: [],

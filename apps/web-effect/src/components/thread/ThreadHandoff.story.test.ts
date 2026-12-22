@@ -14,7 +14,7 @@ import { HtmlScene } from "effect/ui/html/testing";
 
 import { I18n } from "../../i18n/I18n.ts";
 
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 
 import {
   AcceptHandoffRequest,
@@ -226,10 +226,10 @@ describe("HandoffRequestCard", () => {
         .loaded("sourceShell", { projects: [source], threads: [thread] })
         .loaded("targetShell", emptyShell)
         .loaded("cloneAccess", [studio])
-        .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+        .loaded("targetConfig", serverConfig())
         .send(HandoffRequestCardMessage.PressedMove())
         .check((current) => assert.isTrue(current.model.cloning))
-        .loaded("sourceConfig", ServerConfigFixtures.serverConfig())
+        .loaded("sourceConfig", serverConfig())
         .send(HandoffRequestCardMessage.ClonedProject({ projectId: cloned }))
         .expectExact(
           AcceptHandoffRequest.make({

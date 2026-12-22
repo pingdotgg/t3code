@@ -5,9 +5,9 @@ import * as Layer from "effect/Layer";
 import { Query } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
@@ -16,7 +16,7 @@ import { KeepTabScroll, timelineKey } from "./pullRequestTimelineMemory.ts";
 import { GetPullRequestDetail } from "./pullRequestWrites.ts";
 
 const reference = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   host: "github.com",
   repository: "pingdotgg/t3code",
@@ -24,7 +24,7 @@ const reference = {
 };
 // apps/web's pullRequestDetailSnapshotKey for the same pull request.
 const appsWebKey = `t3.pullRequests.detail:${JSON.stringify([
-  memoryEnvironmentId,
+  LOCAL_ENVIRONMENT_ID,
   "proj-1",
   "github.com",
   "pingdotgg/t3code",

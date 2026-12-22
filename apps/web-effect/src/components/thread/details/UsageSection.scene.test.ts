@@ -6,8 +6,8 @@ import * as Effect from "effect/Effect";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { Collapsible } from "../../../ui/index.ts";
-import { serverConfig } from "../../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
 import {
   CollapsedLimits,
   ReadNow,
@@ -21,7 +21,7 @@ const now = UsageSectionMessage.ReadClock({ nowMs: Date.parse("2026-11-26T12:00:
 
 const codex = ProviderInstanceId.make("codex");
 const props = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   providerInstanceId: codex,
   model: null,
   context: null,
@@ -55,7 +55,7 @@ const groupKey = JSON.stringify(["codex", undefined]);
 it.effect("folds a provider's limits into one row that starts closed and remembers opening", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(UsageSection, props);
-    const open = CollapsedLimits.set(collapsedLimitsKey(memoryEnvironmentId, codex), {
+    const open = CollapsedLimits.set(collapsedLimitsKey(LOCAL_ENVIRONMENT_ID, codex), {
       [groupKey]: false,
     });
     s.shared(I18n, { locale: "en" })

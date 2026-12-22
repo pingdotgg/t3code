@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
 import { PullRequestDetailPanelMessage } from "./pullRequestDetailSchema.ts";
 import {

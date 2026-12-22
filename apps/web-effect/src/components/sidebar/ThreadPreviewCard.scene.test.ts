@@ -13,7 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { mSource } from "gt-i18n";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { CopyWithoutSegmentBreak, FitMiddleTruncateHead } from "../../ui/MiddleTruncate.ts";
 import { SidebarPreviewCheckout } from "./SidebarBranchMismatch.ts";
@@ -23,7 +23,7 @@ import { SidebarMessage } from "./sidebarSchema.ts";
 
 const thread = sidebarThreadOf({
   id: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   title: "Port the hover card",
   status: "idle",
@@ -128,7 +128,7 @@ const checkoutRows = (isRepo: boolean) =>
   Effect.gen(function* () {
     const cwd = thread.worktreePath ?? "";
     const s = yield* HtmlScene.make(SidebarPreviewCheckout, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd,
       branch: thread.branch,
       worktreePath: thread.worktreePath ?? null,

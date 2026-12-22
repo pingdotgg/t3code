@@ -5,7 +5,7 @@ import * as Option from "effect/Option";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   PublishMessage,
   PublishRepository,
@@ -36,7 +36,7 @@ describe("PublishRepositoryDialog", () => {
   it.effect("prefills the signed-in account and publishes to the named repository", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(PublishRepositoryDialog, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         offered: null,
         canPublish: true,
@@ -73,7 +73,7 @@ describe("PublishRepositoryDialog", () => {
     Effect.gen(function* () {
       const gitlab = SourceControlProviderKind.make("gitlab");
       const s = yield* Story.make(PublishRepositoryDialog, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         offered: { gitlab: true },
         canPublish: true,
@@ -98,7 +98,7 @@ describe("PublishRepositoryDialog", () => {
         ],
       });
       assert.deepStrictEqual(s.queryInfo.find((info) => info.name === "publishHost")?.args, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         cwd: "/repo",
         provider: gitlab,
       });

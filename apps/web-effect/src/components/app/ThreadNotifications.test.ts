@@ -6,7 +6,7 @@ import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { memoryEnvironmentId, memoryShell } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import {
   CheckPageInView,
@@ -20,7 +20,7 @@ import {
 } from "./ThreadNotifications.ts";
 
 it("toasts a newly completed run on another thread, not a thread marked unread", () => {
-  const base = memoryShell.threads[0]!;
+  const base = SHELL_STATE.threads[0]!;
   const done = {
     ...base,
     id: ThreadId.make("thread-2"),
@@ -49,7 +49,7 @@ it("toasts a newly completed run on another thread, not a thread marked unread",
 });
 
 it("announces a failed run, a usage limit and a guest's message, as apps/web", () => {
-  const base = memoryShell.threads[0]!;
+  const base = SHELL_STATE.threads[0]!;
   const seen = {
     approval: false,
     completedAt: null,
@@ -71,7 +71,7 @@ it("announces a failed run, a usage limit and a guest's message, as apps/web", (
 });
 
 it("hears a thread read on another client by its later visit", () => {
-  const base = memoryShell.threads[0]!;
+  const base = SHELL_STATE.threads[0]!;
   const seen = {
     approval: false,
     completedAt: null,
@@ -87,11 +87,11 @@ it("hears a thread read on another client by its later visit", () => {
 
 it.effect("threads outside the sidebar's project filter stay quiet, as apps/web (#51172)", () =>
   Effect.gen(function* () {
-    const env = { environmentId: memoryEnvironmentId };
-    const base = memoryShell.threads[0]!;
-    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
     const done = (at: string) => ({
-      ...memoryShell,
+      ...SHELL_STATE,
       threads: [{ ...base, latestRunCompletedAt: at }],
     });
     const notification = {
@@ -103,11 +103,11 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
     const s = yield* Story.make(ThreadNotificationsNoDeps, {
       environments: [env],
       activeThread: null,
-      scopedProjects: [{ environmentId: memoryEnvironmentId, projectId: ProjectId.make("other") }],
+      scopedProjects: [{ environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("other") }],
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
     // Filtered to another project: the completed run is no news here.
     s.loaded("shells", env, done("2026-11-25T22:05:00.000Z"));
     s.props((props) => ({ ...props, scopedProjects: null }));
@@ -127,7 +127,7 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
     // Filtering to another project closes the toast.
     s.props((props) => ({
       ...props,
-      scopedProjects: [{ environmentId: memoryEnvironmentId, projectId: ProjectId.make("other") }],
+      scopedProjects: [{ environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("other") }],
     }));
     s.subscription(
       `left-scope::${threadKey(thread)}`,
@@ -143,9 +143,9 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
 
 it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29053)", () =>
   Effect.gen(function* () {
-    const env = { environmentId: memoryEnvironmentId };
-    const base = memoryShell.threads[0]!;
-    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
     const notification = {
       thread,
       projectId: base.projectId,
@@ -159,9 +159,9 @@ it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
     s.loaded("shells", env, {
-      ...memoryShell,
+      ...SHELL_STATE,
       threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
     }).resolve(
       CheckPageInView,
@@ -177,7 +177,7 @@ it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29
       }),
     );
     // The filter turns on: the shell leaves the thread out and names it hidden.
-    s.loaded("shells", env, { ...memoryShell, threads: [], hiddenThreadIds: new Set([base.id]) });
+    s.loaded("shells", env, { ...SHELL_STATE, threads: [], hiddenThreadIds: new Set([base.id]) });
     s.subscription(
       `tag-hidden::${threadKey(thread)}`,
       ThreadNotificationsMessage.HidThreadByTag({ thread }),
@@ -192,11 +192,11 @@ it.effect("a toast closes once the tag filter hides its thread, as apps/web (#29
 
 it.effect("the open thread still notifies while it is in its own window, as apps/web", () =>
   Effect.gen(function* () {
-    const env = { environmentId: memoryEnvironmentId };
-    const base = memoryShell.threads[0]!;
-    const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
     const done = (at: string) => ({
-      ...memoryShell,
+      ...SHELL_STATE,
       threads: [{ ...base, latestRunCompletedAt: at }],
     });
     const s = yield* Story.make(ThreadNotificationsNoDeps, {
@@ -206,7 +206,7 @@ it.effect("the open thread still notifies while it is in its own window, as apps
       inAppNotifications: true,
       notificationMode: "off",
     });
-    s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+    s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
     s.subscription(
       `active::${threadKey(thread)}`,
       ThreadNotificationsMessage.OpenedThread({ thread }),
@@ -235,9 +235,9 @@ it.effect(
   "finished turns stay quiet when only a thread that needs you alerts, as apps/web (#61466)",
   () =>
     Effect.gen(function* () {
-      const env = { environmentId: memoryEnvironmentId };
-      const base = memoryShell.threads[0]!;
-      const thread = { environmentId: memoryEnvironmentId, threadId: base.id };
+      const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+      const base = SHELL_STATE.threads[0]!;
+      const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
       const s = yield* Story.make(ThreadNotificationsNoDeps, {
         environments: [env],
         activeThread: null,
@@ -246,7 +246,7 @@ it.effect(
         notificationMode: "notifications-and-sound",
         notificationsOnlyWhenNeeded: true,
       });
-      s.shared(I18n, { locale: "en" }).loaded("shells", env, memoryShell);
+      s.shared(I18n, { locale: "en" }).loaded("shells", env, SHELL_STATE);
       const notify = (kind: "completion" | "failed") => ({
         thread,
         projectId: base.projectId,
@@ -255,7 +255,7 @@ it.effect(
       });
       const completion = notify("completion");
       s.loaded("shells", env, {
-        ...memoryShell,
+        ...SHELL_STATE,
         threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z" }],
       }).expectExact(CheckPageInView.make({ notification: completion }));
       s.resolve(
@@ -265,7 +265,7 @@ it.effect(
 
       const failed = notify("failed");
       s.loaded("shells", env, {
-        ...memoryShell,
+        ...SHELL_STATE,
         threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:05:00.000Z", status: "failed" }],
       }).expectExact(
         CheckPageInView.make({ notification: failed }),

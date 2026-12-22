@@ -2,8 +2,8 @@ import type { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Schema from "effect/Schema";
 
-import { Toast } from "../ui/index.ts";
-import { I18n } from "./I18n.ts";
+import { Toast } from "../src/ui/index.ts";
+import { I18n } from "../src/i18n/I18n.ts";
 
 /**
  * Mounts `component` under the language and Toast owners App gives every page, for a Play; events

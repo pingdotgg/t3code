@@ -14,7 +14,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { CollapseContextStripLabels } from "../newThread/contextStripLabels.ts";
 import { ThreadContextStrip, ThreadContextStripEvents } from "./ThreadContextStrip.ts";
 
@@ -46,7 +46,7 @@ const status: VcsStatusResult = {
 
 const strip = (issues: ReadonlyArray<ThreadIssueLink>) =>
   HtmlScene.make(ThreadContextStrip, {
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     threadId: ThreadId.make("thread-1"),
     cwd: "/work/app",
     worktreePath: null,
@@ -87,7 +87,7 @@ it.effect(
       const buildBox = EnvironmentId.make("build-box");
       const cloneable = (granted: ReadonlyArray<EnvironmentId>) =>
         HtmlScene.make(ThreadContextStrip, {
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           threadId: ThreadId.make("thread-1"),
           cwd: "/work/app",
           worktreePath: null,
@@ -96,7 +96,7 @@ it.effect(
           addToMachine: {
             project: {
               id: ProjectId.make("proj-1"),
-              environmentId: memoryEnvironmentId,
+              environmentId: LOCAL_ENVIRONMENT_ID,
               title: "app",
               workspaceRoot: "/work/app",
               repositoryIdentity: {

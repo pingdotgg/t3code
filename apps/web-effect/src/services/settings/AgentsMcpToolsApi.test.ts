@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 
-import { serverConfig } from "../ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { agentMcpServerOnPatch } from "./AgentsMcpToolsApi.ts";
 
 it("turns an agent's server back on alone, or rewrites the list on servers without that, as apps/web", () => {

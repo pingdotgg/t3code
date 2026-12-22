@@ -9,10 +9,10 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as FilesApi from "../../services/FilesApi.ts";
 import { layerMemory } from "../../services/FilesApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FileSaves } from "./fileSaves.ts";
 
-const target = { environmentId: memoryEnvironmentId, cwd: "/repo", relativePath: "README.md" };
+const target = { environmentId: LOCAL_ENVIRONMENT_ID, cwd: "/repo", relativePath: "README.md" };
 
 const readme = Effect.flatMap(FilesApi.FilesApi, (files) =>
   files.readFile({ cwd: "/repo", relativePath: "README.md" }),

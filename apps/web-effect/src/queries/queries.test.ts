@@ -19,11 +19,13 @@ import type { ShellState } from "../model.ts";
 import * as Environments from "../services/Environments.ts";
 import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import { inEnvironment } from "../services/EnvironmentServices.ts";
 import { FilesApi } from "../services/FilesApi.ts";
 import { SettingsCoreApi } from "../services/SettingsCoreApi.ts";
 import * as SettingsCoreApiFixtures from "../services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID, THREAD_DETAILS } from "../../testkit/fixtures/ViewModels.ts";
 import { GetEntryDetail } from "./GetEntryDetail.ts";
 import { GetWorkflowRun } from "./GetWorkflowRun.ts";
 import { ListDirectory } from "./ListDirectory.ts";
@@ -42,7 +44,7 @@ import { ReadFile } from "./ReadFile.ts";
 import { SearchEntries } from "./SearchEntries.ts";
 import { SearchThreadMessages } from "./SearchThreadMessages.ts";
 
-const primary = T3ServerFixtures.memoryEnvironmentId;
+const primary = LOCAL_ENVIRONMENT_ID;
 const remote = EnvironmentId.make("build-box");
 
 const remoteShell: ShellState = {
@@ -140,7 +142,7 @@ it.effect("LiveThreadSnapshot projects the thread detail when there are no rich 
 );
 
 it.effect("LiveThreadSnapshot projects its first snapshot for the tool call setting", () => {
-  const thread = T3ServerFixtures.memoryThreads["thread-1"]!;
+  const thread = THREAD_DETAILS["thread-1"]!;
   const withWork = {
     ...thread,
     items: [
@@ -196,7 +198,7 @@ it.effect("LiveThreadSnapshot projects its first snapshot for the tool call sett
 });
 
 it.effect("LiveServerConfig serves the environment's config", () => {
-  const config = ServerConfigFixtures.serverConfig({ cwd: "/workspace/codething-mvp" });
+  const config = serverConfig({ cwd: "/workspace/codething-mvp" });
   return Effect.gen(function* () {
     const read = yield* LiveServerConfig.get({ environmentId: primary });
     assert.strictEqual(read.cwd, "/workspace/codething-mvp");

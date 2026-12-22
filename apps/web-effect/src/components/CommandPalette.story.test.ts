@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";
 import {
   AddPaletteProject,
@@ -22,7 +22,7 @@ import { sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
 
 const props = {
   open: true,
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   projects: [],
   threads: [],
   theme: "dark",
@@ -57,7 +57,7 @@ describe("CommandPalette", () => {
       s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
       s.send(
         CommandPaletteMessage.ReceivedEnvironments({
-          environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+          environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true }],
         }),
       )
         .send(CommandPaletteMessage.Ticked({ now: NOW }))
@@ -65,7 +65,7 @@ describe("CommandPalette", () => {
       assert.deepStrictEqual(messageSearchArgs(s), []);
       s.send(CommandPaletteMessage.UpdatedQuery({ value: " ab " })).keepPending("messages");
       assert.deepStrictEqual(messageSearchArgs(s), [
-        { environmentId: memoryEnvironmentId, query: "ab" },
+        { environmentId: LOCAL_ENVIRONMENT_ID, query: "ab" },
       ]);
       s.send(CommandPaletteMessage.UpdatedQuery({ value: ">ab" }));
       assert.deepStrictEqual(messageSearchArgs(s), []);
@@ -106,7 +106,7 @@ describe("CommandPalette", () => {
       s.send(
         CommandPaletteMessage.PickedProjectFolder({
           path: "/srv/demo /",
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
         }),
       ).sent(
         Toast.Owner,
@@ -166,13 +166,13 @@ describe("CommandPalette", () => {
         s.keepPending("theme").keepPending("configs").keepPending("finalPullRequests");
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
-            environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+            environments: [{ id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true }],
           }),
         )
           .send(CommandPaletteMessage.Ticked({ now: NOW }))
           .send(CommandPaletteMessage.UpdatedQuery({ value: "/work/" }));
         assert.deepStrictEqual(s.queryInfo.find((info) => info.name === "browse")?.args, {
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           partialPath: "/work/",
           cwd: null,
         });
@@ -208,7 +208,7 @@ describe("CommandPalette", () => {
           .expectExact(
             AddPaletteProject.make({
               operation: SidebarOperation.AddProject({ workspaceRoot: "/work", title: "work" }),
-              key: `${memoryEnvironmentId}\0/work`,
+              key: `${LOCAL_ENVIRONMENT_ID}\0/work`,
             }),
           );
         // A held Enter submits the folder again before the add replies; it adds once.
@@ -220,11 +220,11 @@ describe("CommandPalette", () => {
           .loaded("browse", { parentPath: "/srv", entries: [] })
           .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }))
           .expectExact(AddPaletteProject, AddPaletteProject);
-        const project = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("work") };
-        const latest = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("srv") };
+        const project = { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("work") };
+        const latest = { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("srv") };
         s.resolve(
           AddPaletteProject,
-          CommandPaletteMessage.AddedProject({ project, key: `${memoryEnvironmentId}\0/work` }),
+          CommandPaletteMessage.AddedProject({ project, key: `${LOCAL_ENVIRONMENT_ID}\0/work` }),
         );
         // Opened from a group draft's project picker, the new thread keeps its group.
         const group = { id: "g1", name: "Launch" };
@@ -233,7 +233,7 @@ describe("CommandPalette", () => {
           AddPaletteProject,
           CommandPaletteMessage.AddedProject({
             project: latest,
-            key: `${memoryEnvironmentId}\0/srv`,
+            key: `${LOCAL_ENVIRONMENT_ID}\0/srv`,
           }),
         ).emitted(
           CommandPaletteEvents.RequestedCreateThread({ project: latest, group }),
@@ -294,7 +294,7 @@ describe("CommandPalette", () => {
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(
           CommandPaletteMessage.ReceivedBrowseAccess({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             readable: false,
           }),
         )
@@ -323,7 +323,7 @@ describe("CommandPalette", () => {
           hasPendingApproval: false,
           lastError: null,
         });
-      const own = row(memoryEnvironmentId, "own", "Try Effect UI");
+      const own = row(LOCAL_ENVIRONMENT_ID, "own", "Try Effect UI");
       const theirs = row(remote, "theirs", "Port the sidebar");
       const start = Effect.gen(function* () {
         const s = yield* Story.make(CommandPaletteNoDeps, { ...props, threads: [own, theirs] });
@@ -331,7 +331,7 @@ describe("CommandPalette", () => {
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
             environments: [
-              { id: memoryEnvironmentId, label: "Local", primary: true },
+              { id: LOCAL_ENVIRONMENT_ID, label: "Local", primary: true },
               { id: remote, label: "Build box", primary: false },
             ],
           }),
@@ -353,7 +353,7 @@ describe("CommandPalette", () => {
             threads: [],
           },
         );
-        return { s, ownArgs: asked.find((args) => args.environmentId === memoryEnvironmentId)! };
+        return { s, ownArgs: asked.find((args) => args.environmentId === LOCAL_ENVIRONMENT_ID)! };
       });
       // This machine's whole-word match is better, and an older settled thread's title matches.
       const better = {
@@ -361,7 +361,7 @@ describe("CommandPalette", () => {
         threads: [
           {
             id: ThreadId.make("older"),
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             projectId: ProjectId.make("proj-1"),
             title: "Zebra crossing",
             status: "idle" as const,
@@ -427,7 +427,7 @@ describe("CommandPalette", () => {
         s.send(
           CommandPaletteMessage.ReceivedEnvironments({
             environments: [
-              { id: memoryEnvironmentId, label: "Studio", primary: true },
+              { id: LOCAL_ENVIRONMENT_ID, label: "Studio", primary: true },
               { id: remote, label: "Build box", primary: false },
             ],
             count: 2,
@@ -438,7 +438,7 @@ describe("CommandPalette", () => {
           .send(CommandPaletteMessage.UpdatedQuery({ value: "zebra" }))
           .keepPending("messagesAcross");
         assert.deepStrictEqual(s.queryInfo.find((info) => info.name === "messagesAcross")?.args, [
-          { environmentId: memoryEnvironmentId, query: "zebra" },
+          { environmentId: LOCAL_ENVIRONMENT_ID, query: "zebra" },
           {
             environmentId: remote,
             query: "zebra",
@@ -454,18 +454,18 @@ it("a grouped project with no icon of its own shows a nested checkout's, as apps
   const nested = ProjectId.make("nested");
   const root = {
     id: ProjectId.make("root"),
-    environmentId: memoryEnvironmentId,
-    ref: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("root") },
+    environmentId: LOCAL_ENVIRONMENT_ID,
+    ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("root") },
     title: "acme",
     workspaceRoot: "/acme",
     defaultProvider: null,
     defaultModel: null,
     groupIconFallbacks: [
-      { environmentId: memoryEnvironmentId, id: nested, workspaceRoot: "/acme/web" },
+      { environmentId: LOCAL_ENVIRONMENT_ID, id: nested, workspaceRoot: "/acme/web" },
     ],
   };
   const favicons = new Map([
-    [projectKey({ environmentId: memoryEnvironmentId, projectId: nested }), "/favicon/web.png"],
+    [projectKey({ environmentId: LOCAL_ENVIRONMENT_ID, projectId: nested }), "/favicon/web.png"],
   ]);
   assert.strictEqual(withFavicon(root, favicons)?.faviconUrl, "/favicon/web.png");
   assert.strictEqual(

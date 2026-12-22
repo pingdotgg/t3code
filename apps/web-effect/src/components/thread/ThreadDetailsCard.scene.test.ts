@@ -17,8 +17,8 @@ import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { Tooltip } from "../../ui/index.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import * as SourceControlFixtures from "../../../testkit/fixtures/SourceControl.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
@@ -43,7 +43,7 @@ const { at } = Projection;
 
 const props = {
   threadId: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/repo",
   environmentLabel: "Local",
   scripts: [],
@@ -331,7 +331,7 @@ it.effect("keeps a thread's expanded issue list open across mounts, per thread",
 
     const collapse = ThreadDetailsIssuesExpanded.set(
       threadDetailsExpandedKey(
-        { environmentId: memoryEnvironmentId, threadId: props.threadId },
+        { environmentId: LOCAL_ENVIRONMENT_ID, threadId: props.threadId },
         "issues",
       ),
       false,
@@ -374,10 +374,7 @@ it.effect(
         .shared(ThreadDetailsIssuesExpanded, false)
         .keepPending("vcs")
         .keepPending("access")
-        .loaded(
-          "config",
-          ServerConfigFixtures.serverConfig({ environment: { capabilities: { issues: true } } }),
-        )
+        .loaded("config", serverConfig({ environment: { capabilities: { issues: true } } }))
         .keepPending("remoteOpen")
         .keepPending("remoteEditors")
         .keepPending("facts")
@@ -394,7 +391,7 @@ it.effect(
           "issueDetails",
           {
             reference: {
-              environmentId: memoryEnvironmentId,
+              environmentId: LOCAL_ENVIRONMENT_ID,
               projectId: detail.projectId,
               tracker: detail.tracker,
               host: detail.host ?? "",
@@ -531,7 +528,7 @@ it.effect("lists a task delegated to a linked environment, on it with its timer,
       .emitted(
         ThreadDetailsCardEvents.RequestedOpenLinkedThread({
           target: {
-            viaEnvironmentId: memoryEnvironmentId,
+            viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
             environmentId: EnvironmentId.make("build-box"),
             threadId: ThreadId.make("remote-thread"),
             label: "Build box",
@@ -751,7 +748,7 @@ it("leaves out forks the tag filter hides, as apps/web (#29053)", () => {
   const titles = (hidden: ReadonlySet<string> | null) =>
     deriveThreadRelations(parent, shells, new Map(), hidden).lineage.map((row) => row.title);
   assert.deepStrictEqual(titles(null), ["fork-open", "fork-secret"]);
-  assert.deepStrictEqual(titles(hiddenThreadIds(memoryEnvironmentId, shells, ["private"])), [
+  assert.deepStrictEqual(titles(hiddenThreadIds(LOCAL_ENVIRONMENT_ID, shells, ["private"])), [
     "fork-open",
   ]);
 });

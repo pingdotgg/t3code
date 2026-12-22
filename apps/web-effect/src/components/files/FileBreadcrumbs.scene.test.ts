@@ -5,14 +5,14 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import * as Tooltip from "../../ui/Tooltip.ts";
 import { FileBreadcrumbsEvents, FileBreadcrumbsNoDeps } from "./FileBreadcrumbs.ts";
 
 it.effect("a folder crumb asks to open its folder", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBreadcrumbsNoDeps, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: "/workspace/codething-mvp",
       projectName: "codething-mvp",
       relativePath: "src/app/main.ts",
@@ -28,7 +28,7 @@ it.effect("a folder crumb asks to open its folder", () =>
 it.effect("a folder crumb's path tooltip wraps at directory separators", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FileBreadcrumbsNoDeps, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: "/workspace/codething-mvp",
       projectName: "codething-mvp",
       relativePath: "src/app/main.ts",

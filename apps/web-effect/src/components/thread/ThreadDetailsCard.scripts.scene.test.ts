@@ -4,9 +4,9 @@ import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { StoredLastInvokedScripts } from "./lastInvokedScripts.ts";
 import {
@@ -19,7 +19,7 @@ const KEY = "t3code:last-invoked-script-by-project";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("project-1"),
   cwd: "/repo",
   environmentLabel: "Local",

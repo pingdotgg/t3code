@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import { I18n } from "../../i18n/I18n.ts";
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover.ts";
 import { CHECKS_ROW } from "./detailsStyles.ts";
 import { DetailsPullRequest, DetailsPullRequestMessage, LoadDetail } from "./detailsPullRequest.ts";
@@ -18,14 +18,14 @@ it.effect(
     Effect.gen(function* () {
       const api = yield* SourceControlApi;
       const detail = yield* api.pullRequestDetail({
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         projectId: ProjectId.make("proj-1"),
         repository: "pingdotgg/t3code",
         number: 142,
       });
       const s = yield* HtmlScene.make(DetailsPullRequest, {
         threadId: ThreadId.make("thread-1"),
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         projectId: ProjectId.make("proj-1"),
         number: 142,
         url: detail.url,

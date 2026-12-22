@@ -8,6 +8,7 @@ import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { SettingsCoreApi } from "../../services/SettingsCoreApi.ts";
 import { SettingsDataApi } from "../../services/SettingsDataApi.ts";
 import * as T3ServerFixtures from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { GetCloudSpeechKeys } from "./GetCloudSpeechKeys.ts";
 import { GetCloudSpeechModels } from "./GetCloudSpeechModels.ts";
 import { GetLicenses } from "./GetLicenses.ts";
@@ -23,7 +24,7 @@ import { GetWebhookDeliveries } from "./GetWebhookDeliveries.ts";
 import { GetWebhookDelivery } from "./GetWebhookDelivery.ts";
 import { SearchSettingsThreads } from "./SearchSettingsThreads.ts";
 
-const environmentId = T3ServerFixtures.memoryEnvironmentId;
+const environmentId = LOCAL_ENVIRONMENT_ID;
 const task = { environmentId, taskId: ScheduledTaskId.make("task-1") };
 
 const withQueries = <ROut, E, RIn>(queries: Layer.Layer<ROut, E, RIn>) =>

@@ -6,7 +6,7 @@ import { Locator, Story } from "effect/ui/testing";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
 import {
   AddTaskFolderRepository,
   ListMessage,
@@ -28,7 +28,7 @@ const taskFolder: TaskFolder = {
 };
 
 const props = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   threadId,
   projectId: ProjectId.make("proj-1"),
   threadCwd: "/workspace/app",
@@ -45,7 +45,7 @@ describe("RepositoryList", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(RepositoryList, props);
       const pinned = RepositoryPins.set({
-        [`${memoryEnvironmentId}\u0000${threadId}`]: [
+        [`${LOCAL_ENVIRONMENT_ID}\u0000${threadId}`]: [
           { repositoryPath: "/workspace/api", name: "api" },
         ],
       });
@@ -72,7 +72,7 @@ describe("RepositoryList", () => {
         .send(ListMessage.PickedRepository({ repositoryPath: "/workspace/api", name: "api" }))
         .expectExact(
           AddTaskFolderRepository.make({
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             threadId,
             worktreePath: "/tasks/fix/app",
             repositoryPath: "/workspace/api",

@@ -7,7 +7,7 @@ import { Story } from "effect/ui/testing";
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { attachmentMessage, jfifFileMessage } from "../../../testkit/fixtures/Turns.ts";
 import * as Toast from "../../ui/Toast.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import { McpAppEvent } from "./frames.ts";
 import { TimelineRow, TimelineRowEvents, TimelineRowMessage } from "./TimelineRow.ts";
@@ -62,7 +62,7 @@ const props = {
 describe("TimelineRow", () => {
   it.effect("reads an opened entry's full output and stops watching once it closes", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(TimelineRow, { ...props, environmentId: memoryEnvironmentId });
+      const s = yield* Story.make(TimelineRow, { ...props, environmentId: LOCAL_ENVIRONMENT_ID });
       assert.lengthOf(s.queries.details, 0);
 
       s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true })).emitted(
@@ -70,9 +70,9 @@ describe("TimelineRow", () => {
       );
       assert.deepStrictEqual(
         s.queries.details.map(({ args }) => args),
-        [{ environmentId: memoryEnvironmentId, ...fetch }],
+        [{ environmentId: LOCAL_ENVIRONMENT_ID, ...fetch }],
       );
-      s.loaded("details", { environmentId: memoryEnvironmentId, ...fetch }, null);
+      s.loaded("details", { environmentId: LOCAL_ENVIRONMENT_ID, ...fetch }, null);
 
       s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: false })).emitted(
         TimelineRowEvents.ToggledDisclosure(),
@@ -188,7 +188,7 @@ describe("TimelineRow user message", () => {
     const text = "See [Terminal 1 line 3](t3-context://v1/terminal/terminal_t-1)";
     const s = Story.start(TimelineRow, {
       ...props,
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       row: ThreadRow.UserMessage({
         id: "u1",
         messageId: "m1",
@@ -219,7 +219,7 @@ describe("TimelineRow user message", () => {
         : null;
     assert.deepStrictEqual(decodeComposerContextFragment(fragment), {
       version: 1,
-      source: { environmentId: memoryEnvironmentId, threadId, messageId: MessageId.make("m1") },
+      source: { environmentId: LOCAL_ENVIRONMENT_ID, threadId, messageId: MessageId.make("m1") },
       records: [record],
     });
     for (const pending of s.pending) s.keepPending(pending.command);
@@ -231,7 +231,7 @@ describe("TimelineRow assistant message", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(TimelineRow, {
         ...props,
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         row: ThreadRow.AssistantMessage({
           id: "answer-1",
           messageId: "msg-answer",
@@ -250,7 +250,7 @@ describe("TimelineRow assistant message", () => {
         TimelineRowEvents.RequestedReply({
           citation: {
             version: 1,
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             threadId,
             messageId: MessageId.make("msg-answer"),
             text: "Added clamp to src/math.ts.",

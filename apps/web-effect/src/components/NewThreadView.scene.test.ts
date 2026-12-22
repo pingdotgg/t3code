@@ -15,8 +15,8 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { I18n } from "../i18n/I18n.ts";
 import { DraftId } from "../routes.ts";
-import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { RightPanelStore, TerminalStore } from "./app/appCommands.ts";
 import { emptyStore } from "./app/appState.ts";
 import { MintDraftThread, NewThreadMessage, NewThreadViewNoDeps } from "./NewThreadView.ts";
@@ -46,7 +46,7 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
           defaultModel: "gpt-5",
         },
       ],
-      primaryEnvironmentId: memoryEnvironmentId,
+      primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
       modelOptions: [],
       draftId: DraftId.make("never-saved"),
       initialProject: { environmentId: remote, projectId: ProjectId.make("remote-app") },
@@ -65,7 +65,7 @@ it.effect("a draft's terminal drawer runs on the draft's machine and thread, as 
         version: 4,
       })
       .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("config", ServerConfigFixtures.serverConfig({}))
+      .loaded("config", serverConfig({}))
       .loaded("catalog", {
         providers: [],
         freshContextSupported: true,
@@ -100,14 +100,14 @@ it.effect("a pull request typed into the branch search offers to check it out, a
       projects: [
         {
           id: ProjectId.make("app"),
-          environmentId: memoryEnvironmentId,
+          environmentId: LOCAL_ENVIRONMENT_ID,
           title: "app",
           workspaceRoot: "/workspace/app",
           defaultProvider: ProviderInstanceId.make("codex"),
           defaultModel: "gpt-5",
         },
       ],
-      primaryEnvironmentId: memoryEnvironmentId,
+      primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
       modelOptions: [],
     });
     s.shared(I18n, { locale: "en" })
@@ -116,13 +116,13 @@ it.effect("a pull request typed into the branch search offers to check it out, a
       .shared(TerminalStore, emptyStore("terminal"))
       .shared(ProjectFileCopies, null)
       .loaded("clientSettings", DEFAULT_CLIENT_SETTINGS)
-      .loaded("config", ServerConfigFixtures.serverConfig({}))
+      .loaded("config", serverConfig({}))
       .loaded("catalog", {
         providers: [],
         freshContextSupported: true,
         fileAttachmentMaxBytes: 1,
         multipleModelsSupported: false,
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         serverVersion: null,
       })
       .loaded("repositories", { choices: [], tracksGitRepositories: false })
@@ -136,7 +136,7 @@ it.effect("a pull request typed into the branch search offers to check it out, a
     acknowledgeMounts();
     s.given((model) => ({ ...model, picker: "branch" as const }))
       .keepPending("status")
-      .loaded("sourceControlWrite", [memoryEnvironmentId]);
+      .loaded("sourceControlWrite", [LOCAL_ENVIRONMENT_ID]);
     acknowledgeMounts();
     // Refs still loading are not reported as missing.
     s.expect(Locator.text("Loading refs...")).toExist();

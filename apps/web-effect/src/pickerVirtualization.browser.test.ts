@@ -10,7 +10,7 @@ import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../testkit/fixtures/ViewModels.ts";
 
 const COUNT = 300;
 const pad = (index: number) => String(index).padStart(3, "0");
@@ -19,7 +19,7 @@ const pad = (index: number) => String(index).padStart(3, "0");
 const shell: ShellState = {
   projects: Array.from({ length: COUNT }, (_, index) => ({
     id: ProjectId.make(`p${index}`),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     title: `project-${pad(index)}`,
     workspaceRoot: `/workspace/project-${pad(index)}`,
     defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -28,7 +28,7 @@ const shell: ShellState = {
   threads: [
     {
       id: ThreadId.make("thread"),
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       projectId: ProjectId.make("p0"),
       title: "A thread",
       status: "idle",

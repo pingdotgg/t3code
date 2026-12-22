@@ -5,8 +5,8 @@ import * as Schema from "effect/Schema";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   AddProjectToMachineDialog,
   AddProjectToMachineEvents,
@@ -19,7 +19,7 @@ const buildBox = EnvironmentId.make("build-box");
 const props = {
   project: {
     id: ProjectId.make("app"),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     title: "app",
     workspaceRoot: "/workspace/app",
     defaultProvider: null,
@@ -39,7 +39,7 @@ const props = {
   initialTargetId: buildBox,
 };
 
-const listingConfig = ServerConfigFixtures.serverConfig({
+const listingConfig = serverConfig({
   environment: { capabilities: { ignoredFileListing: true, ignoredFileSearch: true } },
 });
 
@@ -60,7 +60,7 @@ describe("AddProjectToMachineDialog", () => {
       const s = yield* Story.make(AddProjectToMachineDialog, props);
       s.shared(I18n, { locale: "en" })
         .loaded("sourceConfig", listingConfig)
-        .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+        .loaded("targetConfig", serverConfig())
         .loaded("allFiles", {
           files: [
             { path: ".env", byteLength: 120 },
@@ -93,8 +93,8 @@ describe("AddProjectToMachineDialog", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(AddProjectToMachineDialog, props);
       s.shared(I18n, { locale: "en" })
-        .loaded("sourceConfig", ServerConfigFixtures.serverConfig())
-        .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+        .loaded("sourceConfig", serverConfig())
+        .loaded("targetConfig", serverConfig())
         .send(AddProjectToMachineMessage.PickedProtocol({ protocol: "https" }))
         .send(AddProjectToMachineMessage.Submitted())
         .expectExact(StartCloneToMachine);
@@ -117,8 +117,8 @@ describe("AddProjectToMachineDialog", () => {
       Effect.gen(function* () {
         const s = yield* Story.make(AddProjectToMachineDialog, { ...props, waitUntilReady: true });
         s.shared(I18n, { locale: "en" })
-          .loaded("sourceConfig", ServerConfigFixtures.serverConfig())
-          .loaded("targetConfig", ServerConfigFixtures.serverConfig())
+          .loaded("sourceConfig", serverConfig())
+          .loaded("targetConfig", serverConfig())
           .send(AddProjectToMachineMessage.Submitted())
           .expectExact(StartCloneToMachine);
         const args = s.pending[0]?.command.args;

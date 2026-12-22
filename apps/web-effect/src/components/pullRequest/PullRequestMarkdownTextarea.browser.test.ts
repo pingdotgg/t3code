@@ -9,7 +9,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
 
 const HostMessage = UiSchema.TaggedEnum({
@@ -48,7 +48,7 @@ const CommentBox = Html.component({
               id: "comment",
               value: model.value,
               scope: {
-                environmentId: memoryEnvironmentId,
+                environmentId: LOCAL_ENVIRONMENT_ID,
                 projectId: ProjectId.make("proj-1"),
                 mentions: true,
                 referenceSigils: ["#"],

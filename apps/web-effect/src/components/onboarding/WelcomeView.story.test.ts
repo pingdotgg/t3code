@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { AgentSessionScanResult, ProjectId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import { WelcomeEvents, WelcomeMessage, WelcomeView } from "./WelcomeView.ts";
 import { welcomeOffersPhone } from "./welcomeLogic.ts";
@@ -11,8 +11,8 @@ import { welcomeOffersPhone } from "./welcomeLogic.ts";
 it("holds the page from Start until the landing, with apps/web's toast", () => {
   const s = Story.start(WelcomeView, {
     keybindings: [],
-    primaryEnvironmentId: memoryEnvironmentId,
-    environmentIds: [memoryEnvironmentId],
+    primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
+    environmentIds: [LOCAL_ENVIRONMENT_ID],
     setupInstanceId: null,
   });
   const settle = () => {
@@ -56,8 +56,8 @@ it("holds the page from Start until the landing, with apps/web's toast", () => {
 it("lets go of the page when finishing setup fails", () => {
   const s = Story.start(WelcomeView, {
     keybindings: [],
-    primaryEnvironmentId: memoryEnvironmentId,
-    environmentIds: [memoryEnvironmentId],
+    primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
+    environmentIds: [LOCAL_ENVIRONMENT_ID],
     setupInstanceId: null,
   });
   for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -80,8 +80,8 @@ const progressOf = (threads: number) => ({
 const started = () => {
   const s = Story.start(WelcomeView, {
     keybindings: [],
-    primaryEnvironmentId: memoryEnvironmentId,
-    environmentIds: [memoryEnvironmentId],
+    primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
+    environmentIds: [LOCAL_ENVIRONMENT_ID],
     setupInstanceId: null,
   });
   for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -161,8 +161,8 @@ const scanOf = (paths: ReadonlyArray<string>) =>
 it("keeps the project choices until setup finishes, as apps/web", () => {
   const s = Story.start(WelcomeView, {
     keybindings: [],
-    primaryEnvironmentId: memoryEnvironmentId,
-    environmentIds: [memoryEnvironmentId],
+    primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
+    environmentIds: [LOCAL_ENVIRONMENT_ID],
     setupInstanceId: null,
   });
   const settle = () => {
@@ -171,7 +171,7 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
   settle();
   s.send(WelcomeMessage.ReadResumeHash({ hash: "" }));
   settle();
-  const key = (path: string) => JSON.stringify([memoryEnvironmentId, path]);
+  const key = (path: string) => JSON.stringify([LOCAL_ENVIRONMENT_ID, path]);
   // A visit cut short picked "/work/a" from a list that had "/work/a" and "/work/b".
   s.send(
     WelcomeMessage.ReadImportSelection({
@@ -199,7 +199,7 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
   const saved = s.current.pending.findLast(
     (pending) => pending.command.name === "PersistStoredValue",
   )?.command.args as { readonly key: string; readonly value: string | null } | undefined;
-  assert.strictEqual(saved?.key, `t3code:welcome-import-selection:${memoryEnvironmentId}`);
+  assert.strictEqual(saved?.key, `t3code:welcome-import-selection:${LOCAL_ENVIRONMENT_ID}`);
   assert.deepStrictEqual(JSON.parse(saved?.value ?? "null"), {
     knownKeys: [key("/work/a"), key("/work/b")],
     keys: [key("/work/a"), key("/work/b")],
@@ -213,7 +213,7 @@ it("keeps the project choices until setup finishes, as apps/web", () => {
     (pending) => pending.command.name === "PersistStoredValue",
   )?.command.args as { readonly key: string; readonly value: string | null } | undefined;
   assert.deepStrictEqual(cleared, {
-    key: `t3code:welcome-import-selection:${memoryEnvironmentId}`,
+    key: `t3code:welcome-import-selection:${LOCAL_ENVIRONMENT_ID}`,
     value: null,
   });
 });

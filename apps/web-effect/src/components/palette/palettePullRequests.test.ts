@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { AsyncResult } from "effect/reactivity";
 import { mSource } from "gt-i18n";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
 import { palettePullRequestStatuses } from "./palettePullRequests.ts";
 
@@ -21,7 +21,7 @@ const link = {
 const thread = (id: string, fields: object = {}) =>
   sidebarThreadOf({
     id: ThreadId.make(id),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make("proj-1"),
     title: id,
     status: "idle",
@@ -38,7 +38,7 @@ const thread = (id: string, fields: object = {}) =>
   });
 const project = sidebarProjectOf({
   id: ProjectId.make("proj-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title: "api",
   workspaceRoot: "/repo/api",
   repositoryIdentity: null,
@@ -46,7 +46,7 @@ const project = sidebarProjectOf({
   defaultModel: null,
 });
 const status = (cwd: string) => ({
-  args: { environmentId: memoryEnvironmentId as EnvironmentId, cwd },
+  args: { environmentId: LOCAL_ENVIRONMENT_ID as EnvironmentId, cwd },
   result: AsyncResult.success({
     refName: "feature",
     pr: { number: 42, url, title: "Feature", state: "open" as const },

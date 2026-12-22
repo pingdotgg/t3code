@@ -10,7 +10,7 @@ import { PersistStoredValue } from "../lib/storage.ts";
 import { RightPanelStore } from "./app/appCommands.ts";
 import { emptyStore, withRightPanelMaximized, withRightPanelOpen } from "./app/appState.ts";
 import { RememberClosedViews } from "./panel/closedViews.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { AppRoute } from "../routes.ts";
 import {
   ClosePreview,
@@ -31,7 +31,7 @@ const props = {
   files: [],
   theme: "dark",
   threadId: ThreadId.make("thread-focus"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   turnCount: 2,
 } as const;
 
@@ -199,7 +199,7 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
 
 it("a linked thread opens as its own tab, named for the thread once read, and moves to the main view", () => {
   const target = {
-    viaEnvironmentId: memoryEnvironmentId,
+    viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
     environmentId: EnvironmentId.make("studio"),
     threadId: ThreadId.make("thread-remote-1"),
     label: "Studio",
@@ -236,7 +236,7 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
     args: Router.Push.make({
       route: AppRoute.LinkedThread({
         params: {
-          viaEnvironmentId: memoryEnvironmentId,
+          viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
           linkedEnvironmentId: target.environmentId,
           linkedThreadId: target.threadId,
         },
@@ -248,7 +248,7 @@ it("a linked thread opens as its own tab, named for the thread once read, and mo
 
 it("a linked thread's tab closes once this device connects there, and the thread opens in place", () => {
   const target = {
-    viaEnvironmentId: memoryEnvironmentId,
+    viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
     environmentId: EnvironmentId.make("studio"),
     threadId: ThreadId.make("thread-remote-1"),
     label: "Studio",
@@ -272,7 +272,7 @@ it("a linked thread's tab closes once this device connects there, and the thread
 
 it("a linked thread's tab closes once paired, but moves nobody who left the page or the tab", () => {
   const target = {
-    viaEnvironmentId: memoryEnvironmentId,
+    viaEnvironmentId: LOCAL_ENVIRONMENT_ID,
     environmentId: EnvironmentId.make("studio"),
     threadId: ThreadId.make("thread-remote-1"),
     label: "Studio",
@@ -364,7 +364,7 @@ it("a thread's Subagents tab is offered once it has subagents, and opens one whe
 });
 
 const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
-  "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");
+  "linked-thread:" + [LOCAL_ENVIRONMENT_ID, target.environmentId, target.threadId].join(":");
 
 it("a thread's first open here shows the tabs apps/web had open for it, and saves them", () => {
   const values = new Map([

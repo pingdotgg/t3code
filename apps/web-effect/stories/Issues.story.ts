@@ -13,7 +13,7 @@ import { AppRoute } from "../src/routes.ts";
 import { project, thread } from "../testkit/FakeServer.ts";
 import { initialMemoryIssues } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { underI18n } from "../src/i18n/I18n.test-fixtures.ts";
+import { underI18n } from "../testkit/I18n.ts";
 import { IssueLinkCard } from "../src/components/issue/IssueLinkCard.ts";
 
 /** The issues page, over a tracker holding one open issue. */

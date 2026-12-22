@@ -13,8 +13,8 @@ import { Story } from "effect/ui/testing";
 import { I18n } from "../i18n/I18n.ts";
 import type { ProjectItem } from "../model.ts";
 import { DraftId } from "../routes.ts";
-import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { draftAutoUpdateEnvironments, NewThreadViewNoDeps } from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 
@@ -39,16 +39,16 @@ const project = (id: string, environmentId: EnvironmentId, workspaceRoot: string
 });
 const twoMachines = {
   projects: [
-    project("app", memoryEnvironmentId, "/workspace/app"),
+    project("app", LOCAL_ENVIRONMENT_ID, "/workspace/app"),
     project("remote-app", remoteEnvironmentId, "/srv/app"),
   ],
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   modelOptions: [],
   environments: [
-    { environmentId: memoryEnvironmentId, label: "Local" },
+    { environmentId: LOCAL_ENVIRONMENT_ID, label: "Local" },
     { environmentId: remoteEnvironmentId, label: "Build box" },
   ],
-  initialProject: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("app") },
+  initialProject: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("app") },
 };
 
 const story = (loadBalancingEnabled: boolean) =>
@@ -58,7 +58,7 @@ const story = (loadBalancingEnabled: boolean) =>
       .shared(I18n, { locale: "en" })
       .shared(SidebarClock, "2026-11-26T06:00:00.000Z")
       .loaded("clientSettings", { ...DEFAULT_CLIENT_SETTINGS, loadBalancingEnabled })
-      .loaded("config", ServerConfigFixtures.serverConfig({}))
+      .loaded("config", serverConfig({}))
       .keepPending("catalog")
       .keepPending("repositories")
       .keepPending("status");
@@ -71,7 +71,7 @@ it.effect(
     Effect.gen(function* () {
       const s = yield* story(true);
       assert.deepStrictEqual(draftAutoUpdateEnvironments(s.model, twoMachines, s.queries), {
-        autoBalanceUpdateEnvironments: [memoryEnvironmentId, remoteEnvironmentId],
+        autoBalanceUpdateEnvironments: [LOCAL_ENVIRONMENT_ID, remoteEnvironmentId],
       });
     }),
 );

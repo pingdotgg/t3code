@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as LayersFixtures from "./layers.test-fixtures.ts";
-import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as SourceControlApi from "./SourceControlApi.ts";
 import * as SourceControlApiFixtures from "./SourceControlApi.test-fixtures.ts";
@@ -26,7 +26,7 @@ import { listArgsOf } from "../components/pullRequest/pullRequestList.ts";
 import { listFilters } from "../components/pullRequest/pullRequestListQueries.ts";
 import { pullRequestListQueryKey } from "./pullRequestListQueryCache.ts";
 import { issueListErrors, mergedListAnswer } from "./SourceControlAcrossEnvironments.ts";
-import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 
 it("shows a repository's issue errors once when two environments hold it", () => {
   const repository = "github.com/acme/api";
@@ -119,7 +119,7 @@ const twoMachines = (
     Layer.provideMerge(
       Layer.mock(EnvironmentServers.EnvironmentServers, {
         subscription: {},
-        config: () => Stream.make(ServerConfigFixtures.serverConfig()),
+        config: () => Stream.make(serverConfig()),
       }),
     ),
     Layer.provideMerge(
@@ -146,7 +146,7 @@ it.effect("a repository on two machines is read on one, as apps/web assigns proj
     const api = yield* SourceControlApi.SourceControlApi;
     // The build box only has a clone of what this machine reads, so it is not asked.
     assert.deepStrictEqual(yield* api.listEnvironmentIds({ state: "open", involvement: "all" }), [
-      memoryEnvironmentId,
+      LOCAL_ENVIRONMENT_ID,
     ]);
   }).pipe(Effect.provide(twoMachines([{ id: "t3code-box", key: "github.com/pingdotgg/t3code" }]))),
 );
@@ -155,7 +155,7 @@ it.effect("a machine with a repository of its own is read for that one only", ()
   Effect.gen(function* () {
     const api = yield* SourceControlApi.SourceControlApi;
     assert.deepStrictEqual(yield* api.listEnvironmentIds({ state: "open", involvement: "all" }), [
-      memoryEnvironmentId,
+      LOCAL_ENVIRONMENT_ID,
       EnvironmentId.make("build-box"),
     ]);
   }).pipe(
@@ -185,7 +185,7 @@ it.effect("a live list across machines is merged as apps/web's mergePullRequestL
     });
     const merged = mergedListAnswer([
       {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         value: { ...listed, entries: [older], providers: [github(1)] },
       },
       {
@@ -203,7 +203,7 @@ it.effect("a live list across machines is merged as apps/web's mergePullRequestL
       merged.entries.map((entry) => [entry.environmentId, entry.number]),
       [
         [box, newer.number],
-        [memoryEnvironmentId, older.number],
+        [LOCAL_ENVIRONMENT_ID, older.number],
       ],
     );
     assert.deepStrictEqual(
@@ -220,11 +220,11 @@ it.effect("a project only a disconnected machine holds is read there and its fai
     const box = EnvironmentId.make("build-box");
     const input = { state: "open", involvement: "all" } as const;
     // The clone it shares with this machine is read here; its own repository stays with it.
-    assert.deepStrictEqual(yield* api.listEnvironmentIds(input), [memoryEnvironmentId, box]);
+    assert.deepStrictEqual(yield* api.listEnvironmentIds(input), [LOCAL_ENVIRONMENT_ID, box]);
     const listed = yield* api.listPullRequests(input);
     assert.deepStrictEqual(listed.failed, { environmentId: box, message: null, phase: "offline" });
     assert.isTrue(listed.entries.length > 0);
-    assert.isTrue(listed.entries.every((entry) => entry.environmentId === memoryEnvironmentId));
+    assert.isTrue(listed.entries.every((entry) => entry.environmentId === LOCAL_ENVIRONMENT_ID));
   }).pipe(
     Effect.provide(
       twoMachines(
@@ -273,7 +273,7 @@ const countedPrimary = (
           ),
       });
     }),
-  ).pipe(Layer.provide(SourceControlApiFixtures.makeMemory(memoryEnvironmentId)));
+  ).pipe(Layer.provide(SourceControlApiFixtures.makeMemory(LOCAL_ENVIRONMENT_ID)));
 
 // The list across machines over that server; the machines come from the layer around it.
 const acrossWith = (calls: Ref.Ref<number>, failing: Ref.Ref<boolean>, cause?: unknown) =>
@@ -290,7 +290,7 @@ it.effect("this machine's failed read leaves the other machines' rows, with its 
       const api = yield* SourceControlApi.SourceControlApi;
       const listed = yield* api.listPullRequests(openList);
       assert.deepStrictEqual(listed.failed, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         message: "Pull requests failed: Bad credentials",
         phase: null,
       });
@@ -317,7 +317,7 @@ it.effect("a Bitbucket read missing its credentials points to Settings, as apps/
     yield* Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
       const listed = yield* api.listPullRequests(openList);
-      assert.strictEqual(listed.failed?.environmentId, memoryEnvironmentId);
+      assert.strictEqual(listed.failed?.environmentId, LOCAL_ENVIRONMENT_ID);
       assert.isTrue(listed.failed?.opensSettings);
     }).pipe(
       Effect.provide(
@@ -365,7 +365,7 @@ it.effect("a machine still connecting keeps the list waiting on it, with the oth
     assert.deepStrictEqual(listed.waiting, [
       { environmentId: box, phase: "connecting", attempt: 0 },
     ]);
-    assert.isTrue(listed.entries.every((entry) => entry.environmentId === memoryEnvironmentId));
+    assert.isTrue(listed.entries.every((entry) => entry.environmentId === LOCAL_ENVIRONMENT_ID));
   }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connecting" }))),
 );
 
@@ -421,7 +421,7 @@ it.effect("an offline machine answers from apps/web's per-query cache, which rea
     );
     // This machine's answer is kept under its own row.
     assert.isTrue(
-      [...keptReads.keys()].some((key) => key.startsWith(`${memoryEnvironmentId}:v1:`)),
+      [...keptReads.keys()].some((key) => key.startsWith(`${LOCAL_ENVIRONMENT_ID}:v1:`)),
     );
   }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "offline" }, keptReads))),
 );
@@ -479,6 +479,6 @@ it.effect("a filtered list read is kept under apps/web's key for the same filter
         },
       },
     ]);
-    assert.isTrue(kept.has(`${memoryEnvironmentId}:v1:${appsWebKey}`));
+    assert.isTrue(kept.has(`${LOCAL_ENVIRONMENT_ID}:v1:${appsWebKey}`));
   }).pipe(Effect.provide(twoMachines(OWN_PROJECTS, { phase: "connected" }, kept)));
 });

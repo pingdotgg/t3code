@@ -19,8 +19,8 @@ import {
   threadReviewCommentsKey,
 } from "../composer/reviewComments.ts";
 import { buildFileReviewComment } from "../panel/reviewCommentContext.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { FocusFileCommentField, RenderEditableFile } from "./editableFile.ts";
 import {
   CreateFileUrl,
@@ -32,7 +32,7 @@ import {
 import { OpenRemoteEditorUrl } from "./remoteOpen.ts";
 
 const props = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/home/julius/codething-mvp",
   projectName: "codething-mvp",
   relativePath: "src/math.ts",
@@ -47,7 +47,7 @@ it.effect("a remote environment opens the file over SSH in this machine's editor
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig({ availableEditors: ["cursor"] }))
+      .loaded("config", serverConfig({ availableEditors: ["cursor"] }))
       .loaded("remoteOpen", {
         state: {
           mode: "remote-links",
@@ -92,7 +92,7 @@ it.effect("a remote environment with no SSH route says so instead of listing edi
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig({ availableEditors: ["cursor"] }))
+      .loaded("config", serverConfig({ availableEditors: ["cursor"] }))
       .loaded("remoteOpen", { state: { mode: "remote-unavailable" }, label: "sol" })
       .loaded("remoteEditors", ["vscode"])
       .keepPending("file")
@@ -115,7 +115,7 @@ it.effect("the Open button keeps an icon when no editor is installed", () =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(FilePreviewNoDeps, props);
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig({ availableEditors: [] }))
+      .loaded("config", serverConfig({ availableEditors: [] }))
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .keepPending("file")
@@ -149,7 +149,7 @@ it.effect("file comments sit under their lines, follow edits above them, and eac
     const slot = (line: number) => Locator.attr("slot", `annotation-${line}`);
     const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
     s.shared(DraftReviewComments, [saved])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -204,7 +204,7 @@ it.effect(
       const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
       const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
       s.shared(DraftReviewComments, [])
-        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("config", serverConfig())
         .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
         .loaded("remoteEditors", [])
         .loaded("writeAccess", true)
@@ -244,7 +244,7 @@ it.effect(
       const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
       const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
       s.shared(DraftReviewComments, [])
-        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("config", serverConfig())
         .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
         .loaded("remoteEditors", [])
         .loaded("writeAccess", true)
@@ -304,7 +304,7 @@ it.effect(
       });
       const s = yield* HtmlScene.make(FilePreviewNoDeps, { ...props, commentable: true, threadId });
       s.shared(DraftReviewComments, [])
-        .loaded("config", ServerConfigFixtures.serverConfig())
+        .loaded("config", serverConfig())
         .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
         .loaded("remoteEditors", [])
         .loaded("writeAccess", true)
@@ -330,7 +330,7 @@ it.effect("a document keeps its Save in the file header, with no second header r
       relativePath: "docs/report.docx",
     });
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .keepPending("writeAccess")
@@ -361,7 +361,7 @@ it.effect("the rendered toggle stays put when source view shows word wrap before
       }),
     );
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -401,7 +401,7 @@ it.effect("picking the rendered view over a line reveal settles it, as apps/web 
       revealLine: 3,
     });
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -439,7 +439,7 @@ it.effect("a CSV the server cannot read as text switches table and source with o
       threadId: ThreadId.make("thread-files"),
     });
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .loaded("writeAccess", true)
@@ -480,7 +480,7 @@ it.effect("a draft's large text file signs its download for the workspace, as ap
       draft: true,
     });
     s.shared(DraftReviewComments, [])
-      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("config", serverConfig())
       .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
       .loaded("remoteEditors", [])
       .keepPending("writeAccess")

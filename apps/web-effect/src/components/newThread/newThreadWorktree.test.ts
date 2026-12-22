@@ -3,7 +3,7 @@ import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import {
   rememberChoice,
   rememberedChoiceOf,

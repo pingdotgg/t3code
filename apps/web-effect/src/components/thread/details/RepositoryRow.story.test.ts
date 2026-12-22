@@ -5,8 +5,8 @@ import * as Layer from "effect/Layer";
 import { Story } from "effect/ui/testing";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { serverConfig } from "../../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
 import * as ThreadApiFixtures from "../../../services/ThreadApi.test-fixtures.ts";
 import { OpenChangedFile } from "../gitRun.ts";
@@ -15,7 +15,7 @@ import { RepositoryRow, RepositoryRowEvents } from "./RepositoryRow.ts";
 it.effect("opens a commit dialog's changed file in the editor the card picked", () =>
   Effect.gen(function* () {
     const s = yield* Story.make(RepositoryRow, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       threadId: ThreadId.make("thread-1"),
       sectionKey: "/workspace/api",
       name: "api",

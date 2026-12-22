@@ -15,7 +15,7 @@ import { HighlightSearchLines, type SearchLineToken } from "../../queries/Highli
 import { setAppliedThemeSyntax } from "../../lib/syntaxTheme.ts";
 import { SidebarApi, SidebarRequestError } from "../../services/SidebarApi.ts";
 import * as SidebarApiFixtures from "../../services/SidebarApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ProjectId } from "@t3tools/contracts";
 import {
   CommandPaletteMessage,
@@ -120,16 +120,16 @@ layer(WaitForSearchScan.layer)("WaitForSearchScan", (it) => {
 
 const props = {
   open: true,
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   projects: [
     {
       id: ProjectId.make("bench"),
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       title: "bench",
       workspaceRoot: "/work/bench",
       defaultProvider: null,
       defaultModel: null,
-      ref: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("bench") },
+      ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("bench") },
     },
   ],
   threads: [],

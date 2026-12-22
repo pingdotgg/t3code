@@ -8,7 +8,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { loadLocale } from "../../i18n/messages.ts";
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { DetailsPullRequestCard } from "./DetailsPullRequestCard.ts";
 
 const reference = {
@@ -19,7 +19,7 @@ const reference = {
 
 const memoryDetail = Effect.gen(function* () {
   const api = yield* SourceControlApi;
-  return yield* api.pullRequestDetail({ environmentId: memoryEnvironmentId, ...reference });
+  return yield* api.pullRequestDetail({ environmentId: LOCAL_ENVIRONMENT_ID, ...reference });
 }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory));
 
 it.effect(
@@ -28,7 +28,7 @@ it.effect(
     Effect.gen(function* () {
       const detail = yield* memoryDetail;
       const s = yield* HtmlScene.make(DetailsPullRequestCard, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         reference,
         detail,
       });
@@ -58,7 +58,7 @@ it.effect(
       const detail = yield* memoryDetail;
       const title = "إصلاح عرض الفواتير في لوحة التحكم عند تغيير العملة";
       const s = yield* HtmlScene.make(DetailsPullRequestCard, {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         reference,
         detail: { ...detail, title, additions: 0, deletions: 0 },
       });
@@ -71,7 +71,7 @@ it.effect("the card's line counts follow the app language, as apps/web (#56007)"
     const detail = yield* memoryDetail;
     yield* loadLocale("de");
     const s = yield* HtmlScene.make(DetailsPullRequestCard, {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       reference,
       detail: { ...detail, additions: 1240, deletions: 84 },
     });

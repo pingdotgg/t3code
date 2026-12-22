@@ -5,6 +5,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import {
   followAgentSidebarRowLayout,
   followDefaultTheme,
@@ -33,7 +34,7 @@ const fresh = (entries: Readonly<Record<string, string>>) =>
   );
 
 const serverDefault = ServerConfigFixtures.makeMemory(
-  ServerConfigFixtures.serverConfig({
+  serverConfig({
     settings: {
       defaultTheme: "grove",
       defaultThemeSetAt: SET_AT,

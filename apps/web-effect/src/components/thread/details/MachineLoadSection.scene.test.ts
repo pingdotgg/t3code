@@ -4,8 +4,8 @@ import { Locator } from "effect/ui/testing";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../../i18n/I18n.ts";
-import { serverConfig } from "../../../services/ServerConfig.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../../services/T3Server.test-fixtures.ts";
+import { serverConfig } from "../../../../testkit/fixtures/ServerConfig.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../../testkit/fixtures/ViewModels.ts";
 import { MachineLoadSection, MachineLoadMessage } from "./MachineLoadSection.ts";
 
 const GB = 1024 ** 3;
@@ -25,7 +25,7 @@ const sample = {
 
 it.effect("shows the machine's load, warns on pressure, and hides while disconnected", () =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: memoryEnvironmentId });
+    const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: LOCAL_ENVIRONMENT_ID });
     s.shared(I18n, { locale: "en" })
       .loaded(
         "config",
@@ -42,7 +42,7 @@ it.effect("shows the machine's load, warns on pressure, and hides while disconne
       )
       .expect(HtmlLocator.role("region", { name: "Machine load" }))
       .toBeAbsent();
-    const key = `host-resources:${JSON.stringify(memoryEnvironmentId)}`;
+    const key = `host-resources:${JSON.stringify(LOCAL_ENVIRONMENT_ID)}`;
     s.subscription(key, MachineLoadMessage.ReceivedSample({ sample }))
       .expect(HtmlLocator.role("button", { name: "CPU: 42%" }))
       .toExist()
@@ -69,8 +69,8 @@ it.effect("shows the machine's load, warns on pressure, and hides while disconne
 
 it.effect("stops sampling the machine while the tab is hidden", () =>
   Effect.gen(function* () {
-    const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: memoryEnvironmentId });
-    const key = `host-resources:${JSON.stringify(memoryEnvironmentId)}`;
+    const s = yield* HtmlScene.make(MachineLoadSection, { environmentId: LOCAL_ENVIRONMENT_ID });
+    const key = `host-resources:${JSON.stringify(LOCAL_ENVIRONMENT_ID)}`;
     s.keepPending("config");
     assert.include(s.subscriptions, key);
     s.visibility(false);

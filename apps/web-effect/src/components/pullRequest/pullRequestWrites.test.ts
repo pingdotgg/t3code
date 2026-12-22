@@ -8,11 +8,11 @@ import { Component, Query } from "effect/ui";
 
 import { SourceControlApi } from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { CheckPullRequestHead, PrefetchPullRequest, trimCommentBody } from "./pullRequestWrites.ts";
 
 const reference = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   projectId: ProjectId.make("proj-1"),
   host: "github.com",
   repository: "pingdotgg/t3code",

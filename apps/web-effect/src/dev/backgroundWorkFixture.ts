@@ -11,7 +11,7 @@ import type { SubagentMember } from "../domain/thread/timeline.ts";
 import { I18n } from "../i18n/I18n.ts";
 import * as LayersFixtures from "../services/layers.test-fixtures.ts";
 import * as ThreadApiFixtures from "../services/ThreadApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../ui/index.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 
@@ -116,7 +116,7 @@ const Page = Html.component({
           BackgroundWorkLine(h, {
             key: threadId,
             props: {
-              environmentId: memoryEnvironmentId,
+              environmentId: LOCAL_ENVIRONMENT_ID,
               threadId,
               stopDisabled: false,
               streamsOutput: false,

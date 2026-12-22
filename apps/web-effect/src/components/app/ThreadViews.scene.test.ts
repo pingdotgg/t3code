@@ -4,14 +4,14 @@ import * as Effect from "effect/Effect";
 import { HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 
 const view = (threadId: string) => ({
   threadId: ThreadId.make(threadId),
   projectTitle: "codething-mvp",
   projectIcon: null,
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   modelOptions: [],
   diffPanelOpen: false,

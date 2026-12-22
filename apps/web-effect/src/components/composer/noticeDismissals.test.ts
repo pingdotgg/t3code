@@ -3,9 +3,9 @@ import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { DraftUploads } from "../../services/AttachmentUploads.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
 import { ComposerMessage, ComposerNoDeps } from "../Composer.ts";
 import { ThreadView } from "../ThreadView.ts";
@@ -14,11 +14,11 @@ import { CodexFeedbackSubmissions } from "./codexFeedback.ts";
 import { HeldSendFailures } from "./heldSends.ts";
 import { DraftReviewComments } from "./reviewComments.ts";
 
-const FALLBACK_KEY = `t3code:fallback-notice-dismissed:${memoryEnvironmentId}`;
+const FALLBACK_KEY = `t3code:fallback-notice-dismissed:${LOCAL_ENVIRONMENT_ID}`;
 
 const props = {
   threadId: ThreadId.make("thread-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   isRunning: false,
   isSending: false,
@@ -73,12 +73,12 @@ it.effect("a thread where Claude's resume compaction was refused saves it for it
   Effect.gen(function* () {
     // What apps/web's useLocalStorage writes for another thread on the same provider.
     const { storage } = memoryStorage({
-      [`t3code:resume-compaction-dismissed:${memoryEnvironmentId}:claudeAgent`]: "true",
+      [`t3code:resume-compaction-dismissed:${LOCAL_ENVIRONMENT_ID}:claudeAgent`]: "true",
     });
     vi.stubGlobal("window", { localStorage: storage });
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
-    assert.isTrue(isResumeCompactionDismissed(memoryEnvironmentId, "claudeAgent"));
-    assert.isFalse(isResumeCompactionDismissed(memoryEnvironmentId, "codex"));
+    assert.isTrue(isResumeCompactionDismissed(LOCAL_ENVIRONMENT_ID, "claudeAgent"));
+    assert.isFalse(isResumeCompactionDismissed(LOCAL_ENVIRONMENT_ID, "codex"));
 
     const thread = snapshotFromDetail({
       threadId: props.threadId,
@@ -95,7 +95,7 @@ it.effect("a thread where Claude's resume compaction was refused saves it for it
       threadId: props.threadId,
       projectTitle: "codething-mvp",
       projectIcon: null,
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: props.cwd,
       modelOptions: [],
       diffPanelOpen: false,

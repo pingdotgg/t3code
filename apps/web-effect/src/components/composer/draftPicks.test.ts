@@ -2,7 +2,7 @@ import { ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { memoryStorage } from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { draftPickOf, SaveDraftPickOptions } from "./draftPicks.ts";
 
 const codex = ProviderInstanceId.make("codex");

@@ -14,7 +14,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps, appHostLayer } from "../App.ts";
 import { AppRoute } from "../../routes.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 
 const projectId = ProjectId.make("proj-local");
 
@@ -39,7 +39,7 @@ const layer = Layer.merge(
         projects: [
           {
             id: projectId,
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             title: "t3code",
             workspaceRoot: "/workspace/t3code",
             defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -49,7 +49,7 @@ const layer = Layer.merge(
         threads: [
           {
             id: ThreadId.make("issue-thread"),
-            environmentId: memoryEnvironmentId,
+            environmentId: LOCAL_ENVIRONMENT_ID,
             projectId,
             title: "Fix it",
             status: "idle",

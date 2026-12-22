@@ -10,7 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { I18n } from "../../i18n/I18n.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import { memoryEnvironmentId, memoryShell } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { ChatMarkdown } from "../wordsMarkdown.ts";
@@ -71,7 +71,7 @@ const Host = Html.component({
                   theme: "dark",
                   className: "t3-words-markdown t3-chat-markdown",
                   findText: false,
-                  ...(h.props.offline === true ? {} : { environmentId: memoryEnvironmentId }),
+                  ...(h.props.offline === true ? {} : { environmentId: LOCAL_ENVIRONMENT_ID }),
                   threadId: ThreadId.make("thread-1"),
                   ...(h.props.chips === undefined ? {} : { contextChips: h.props.chips }),
                 },
@@ -85,8 +85,8 @@ const Host = Html.component({
 // The project's GitHub remote, which binds its issue links to its tracker.
 const decodeRepositoryIdentity = Schema.decodeSync(RepositoryIdentity);
 const issueShell = {
-  ...memoryShell,
-  projects: memoryShell.projects.map((project) => ({
+  ...SHELL_STATE,
+  projects: SHELL_STATE.projects.map((project) => ({
     ...project,
     repositoryIdentity: decodeRepositoryIdentity({
       canonicalKey: "github.com/pingdotgg/t3code",

@@ -19,7 +19,7 @@ import type { TurnItemFields } from "../../../testkit/fixtures/Timeline.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import { ReadAloudRoot } from "./ReadAloud.ts";
 import { MountThoughtPreview } from "../../lib/markdown/thoughtPreview.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import type { WorkflowMember } from "../../domain/thread/workflowOpening.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { ObserveVisibleAnimation } from "../../lib/visibleAnimation.ts";
@@ -476,11 +476,7 @@ describe("TimelineRow", () => {
           ],
         }),
       });
-      s.loaded(
-        "subagentProviders",
-        { environmentId: EnvironmentId.make("studio") },
-        ServerConfigFixtures.serverConfig(),
-      )
+      s.loaded("subagentProviders", { environmentId: EnvironmentId.make("studio") }, serverConfig())
         .loaded(
           "remoteOpens",
           {
@@ -526,11 +522,7 @@ describe("TimelineRow", () => {
           ],
         }),
       });
-      s.loaded(
-        "subagentProviders",
-        { environmentId: EnvironmentId.make("studio") },
-        ServerConfigFixtures.serverConfig(),
-      )
+      s.loaded("subagentProviders", { environmentId: EnvironmentId.make("studio") }, serverConfig())
         .loaded(
           "remoteOpens",
           {

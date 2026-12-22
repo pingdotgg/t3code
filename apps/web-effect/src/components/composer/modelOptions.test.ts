@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 
 import type { ComposerCatalog } from "../../domain/composer/composerSchemas.ts";
 import { extractModelOptions, withKeptHiddenModel } from "../../model.ts";
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import {
   currentDescriptors,
   describeEffort,
@@ -205,7 +205,7 @@ it("lists models as Settings orders them, less hidden ones, but keeps a started 
     isCustom: false,
     capabilities: null,
   });
-  const config = ServerConfigFixtures.serverConfig({
+  const config = serverConfig({
     providers: [
       {
         instanceId: codex,

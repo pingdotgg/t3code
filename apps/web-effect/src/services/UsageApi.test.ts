@@ -11,6 +11,7 @@ import { TestClock } from "effect/testing";
 
 import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import * as T3RpcFixtures from "./T3Rpc.test-fixtures.ts";
 import * as UsageApi from "./UsageApi.ts";
@@ -24,7 +25,7 @@ const usageWith = (client: WsRpcProtocolClient) =>
           Effect.map(T3Rpc.T3Rpc, (rpc) => ({ ...rpc, client: Effect.succeed(client) })),
         ).pipe(Layer.provide(T3RpcFixtures.layerUnavailable)),
         EnvironmentsFixtures.makeMemory([]),
-        ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+        ServerConfigFixtures.makeMemory(serverConfig()),
       ),
     ),
   );

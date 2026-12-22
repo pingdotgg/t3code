@@ -1,14 +1,14 @@
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebarLogic.ts";
 import { avatarProject } from "./SidebarRows.ts";
 
 const remote = EnvironmentId.make("remote-env");
 const project = sidebarProjectOf({
   id: ProjectId.make("proj-local"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title: "t3code",
   workspaceRoot: "/work/t3code",
   defaultProvider: null,

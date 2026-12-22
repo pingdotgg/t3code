@@ -15,7 +15,7 @@ import { ProvidersSettingsModel } from "./components/settings/AgentsProvidersSta
 import { restoreProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { SecretRequestCard } from "./components/thread/RequestCards.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { underI18n } from "./i18n/I18n.test-fixtures.ts";
+import { underI18n } from "../testkit/I18n.ts";
 
 // Fake values only: the assertions look for them in what the Router writes to history.state.
 const FAKE_TOKEN = "fake-pairing-token-0000";

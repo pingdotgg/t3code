@@ -11,7 +11,7 @@ import {
   environmentId,
   imageDataUrl,
   memoryStorage,
-} from "../../domain/composer/appsWebDrafts.test-fixtures.ts";
+} from "../../../testkit/fixtures/AppsWebDrafts.ts";
 import { DraftUploads } from "../../services/AttachmentUploads.ts";
 import { ComposerNoDeps } from "../Composer.ts";
 import { listDraftSessions } from "../sidebar/draftSessions.ts";

@@ -65,10 +65,7 @@ import {
   storedLocally,
   writeFromAnotherTab,
 } from "../testkit/FakeBrowser.ts";
-import {
-  APPS_WEB_STASH_KEY,
-  appsWebPromptStash,
-} from "../src/domain/composer/appsWebDrafts.test-fixtures.ts";
+import { APPS_WEB_STASH_KEY, appsWebPromptStash } from "../testkit/fixtures/AppsWebDrafts.ts";
 
 const repliedCitation: AssistantCitation = {
   version: 1,

@@ -13,7 +13,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import { makeShellProjector, projectShellSnapshot, tagFilterShowsLinked } from "../../model.ts";
 import { mergeShells, tagFilterRoute } from "../app/appState.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   environmentConnectionOf,
   groupPullRequestCount,
@@ -29,7 +29,7 @@ const thread = (status: string, id = "thread-1", fields: object = {}) =>
   sidebarThreadOf({
     ...fields,
     id: ThreadId.make(id),
-    environmentId: memoryEnvironmentId,
+    environmentId: LOCAL_ENVIRONMENT_ID,
     projectId: ProjectId.make("proj-1"),
     title: "Try Effect UI",
     status,
@@ -240,7 +240,7 @@ const shell = (id: string, fields: object = {}) =>
 describe("pending requests from the shell, as apps/web (#51045)", () => {
   const statuses = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     Object.fromEntries(
-      projectShellSnapshot(memoryEnvironmentId, {
+      projectShellSnapshot(LOCAL_ENVIRONMENT_ID, {
         schemaVersion: 1,
         snapshotSequence: 1,
         projects: [],
@@ -297,7 +297,7 @@ describe("the tag filter, as apps/web (#29053)", () => {
   });
   const ids = (rows: ReadonlyArray<{ readonly id: string }>) =>
     rows.map((row) => row.id).toSorted();
-  const local = makeShellProjector(memoryEnvironmentId)(
+  const local = makeShellProjector(LOCAL_ENVIRONMENT_ID)(
     snapshot(
       [
         shell("open"),
@@ -327,7 +327,7 @@ describe("the tag filter, as apps/web (#29053)", () => {
   });
 
   it("computes nothing while the filter is off, so turning it off shows every thread again", () => {
-    const off = makeShellProjector(memoryEnvironmentId)(
+    const off = makeShellProjector(LOCAL_ENVIRONMENT_ID)(
       snapshot([shell("open"), shell("secret", { tags: ["private"] })]),
       null,
     );
@@ -338,7 +338,7 @@ describe("the tag filter, as apps/web (#29053)", () => {
   it("hides a task delegated from another environment's hidden or unloaded thread", () => {
     const delegated = (id: string, threadId: string) =>
       shell(id, {
-        delegatedFrom: { environmentId: memoryEnvironmentId, threadId, title: threadId },
+        delegatedFrom: { environmentId: LOCAL_ENVIRONMENT_ID, threadId, title: threadId },
       });
     const remote = makeShellProjector(other)(
       snapshot([delegated("from-secret", "secret"), delegated("from-open", "open")]),
@@ -352,19 +352,19 @@ describe("the tag filter, as apps/web (#29053)", () => {
       error: null,
       address: null,
     });
-    const environments = [environment(memoryEnvironmentId, true), environment(other, false)];
+    const environments = [environment(LOCAL_ENVIRONMENT_ID, true), environment(other, false)];
     const merged = (localShell: typeof local) =>
       ids(
         mergeShells(
           new Map([
-            [memoryEnvironmentId, localShell],
+            [LOCAL_ENVIRONMENT_ID, localShell],
             [other, remote],
           ]),
           environments,
         ).threads,
       );
     assert.deepStrictEqual(merged(local), ["from-open", "open"]);
-    const unfiltered = makeShellProjector(memoryEnvironmentId)(
+    const unfiltered = makeShellProjector(LOCAL_ENVIRONMENT_ID)(
       snapshot([shell("open"), shell("secret", { tags: ["private"] })]),
     );
     assert.deepStrictEqual(merged(unfiltered), ["from-open", "from-secret", "open", "secret"]);
@@ -373,7 +373,7 @@ describe("the tag filter, as apps/web (#29053)", () => {
   it("keeps a hidden thread's route closed, and an off-shell one unless its parent shows", () => {
     const environments = [
       {
-        environmentId: memoryEnvironmentId,
+        environmentId: LOCAL_ENVIRONMENT_ID,
         label: "local",
         primary: true,
         phase: "connected",
@@ -381,9 +381,9 @@ describe("the tag filter, as apps/web (#29053)", () => {
         address: null,
       },
     ];
-    const merged = mergeShells(new Map([[memoryEnvironmentId, local]]), environments);
+    const merged = mergeShells(new Map([[LOCAL_ENVIRONMENT_ID, local]]), environments);
     const ref = (threadId: string) => ({
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       threadId: ThreadId.make(threadId),
     });
     const unlisted = (threadId: string, status: "loading" | "ready", parent: string | null) => ({
@@ -414,7 +414,7 @@ describe("the tag filter, as apps/web (#29053)", () => {
     );
     assert.isTrue(tagFilterShowsLinked(null, ref("paged")));
     const off = mergeShells(
-      new Map([[memoryEnvironmentId, projectShellSnapshot(memoryEnvironmentId, snapshot([]))]]),
+      new Map([[LOCAL_ENVIRONMENT_ID, projectShellSnapshot(LOCAL_ENVIRONMENT_ID, snapshot([]))]]),
       environments,
     );
     assert.isNull(off.tagFilter);
@@ -442,7 +442,7 @@ describe("a branch pull request another thread linked, as apps/web (#57983)", ()
     stack: null,
   };
   const project = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-    makeShellProjector(memoryEnvironmentId)({
+    makeShellProjector(LOCAL_ENVIRONMENT_ID)({
       schemaVersion: 1 as const,
       snapshotSequence: 1,
       projects: [],

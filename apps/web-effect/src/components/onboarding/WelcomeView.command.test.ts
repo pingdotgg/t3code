@@ -8,7 +8,7 @@ import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fixtures.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { WelcomeMessage, RunImport } from "./WelcomeView.ts";
 import { EMPTY_IMPORT_PROGRESS } from "./welcomeLogic.ts";
 
@@ -62,7 +62,7 @@ layer(
       ];
       const first = yield* RunImport.make({
         environmentId: null,
-        listedIn: memoryEnvironmentId,
+        listedIn: LOCAL_ENVIRONMENT_ID,
         projects,
         progress: EMPTY_IMPORT_PROGRESS,
       }).effect;
@@ -73,7 +73,7 @@ layer(
 
       const second = yield* RunImport.make({
         environmentId: null,
-        listedIn: memoryEnvironmentId,
+        listedIn: LOCAL_ENVIRONMENT_ID,
         projects,
         progress: first.progress,
       }).effect;

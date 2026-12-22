@@ -11,7 +11,7 @@ import { vi } from "vite-plus/test";
 
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   FileBrowserEvents,
   FileBrowserMessage,
@@ -20,7 +20,7 @@ import {
 } from "./FileBrowser.ts";
 
 const props = {
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: "/workspace/codething-mvp",
   projectName: "codething-mvp",
   selectedPath: "",
@@ -28,7 +28,7 @@ const props = {
 } as const;
 
 const at = (directoryPath: string) => ({
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   cwd: props.cwd,
   directoryPath,
 });
@@ -102,7 +102,7 @@ it.effect("search asks only for a typed query, and the tree shows until it answe
     assert.isUndefined(searchArgs(s));
     s.type(HtmlLocator.label("Search codething-mvp files"), "  math ");
     assert.deepStrictEqual(searchArgs(s), {
-      environmentId: memoryEnvironmentId,
+      environmentId: LOCAL_ENVIRONMENT_ID,
       cwd: props.cwd,
       query: "math",
     });
@@ -215,7 +215,7 @@ it.effect(
         [
           "t3code.fileTreeExpandedDirectories",
           JSON.stringify([
-            { root: `${memoryEnvironmentId}:${props.cwd}`, paths: ["src/"] },
+            { root: `${LOCAL_ENVIRONMENT_ID}:${props.cwd}`, paths: ["src/"] },
             { root: "other:/elsewhere", paths: ["lib/"] },
           ]),
         ],
@@ -234,11 +234,11 @@ it.effect(
         .keepPending("dirs");
 
       yield* SaveExpanded.make({
-        root: `${memoryEnvironmentId}:${props.cwd}`,
+        root: `${LOCAL_ENVIRONMENT_ID}:${props.cwd}`,
         paths: ["src/", "src/app/"],
       }).effect;
       assert.deepStrictEqual(JSON.parse(values.get("t3code.fileTreeExpandedDirectories") ?? ""), [
-        { root: `${memoryEnvironmentId}:${props.cwd}`, paths: ["src/", "src/app/"] },
+        { root: `${LOCAL_ENVIRONMENT_ID}:${props.cwd}`, paths: ["src/", "src/app/"] },
         { root: "other:/elsewhere", paths: ["lib/"] },
       ]);
     }).pipe(Effect.scoped),

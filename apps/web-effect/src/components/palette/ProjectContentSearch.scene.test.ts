@@ -5,7 +5,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { ProjectId } from "@t3tools/contracts";
 
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import {
   CommandPaletteEvents,
   CommandPaletteMessage,
@@ -17,17 +17,17 @@ import { ReachedEnd } from "./ProjectContentSearch.ts";
 
 const project: SidebarProject = {
   id: ProjectId.make("bench"),
-  environmentId: memoryEnvironmentId,
+  environmentId: LOCAL_ENVIRONMENT_ID,
   title: "bench",
   workspaceRoot: "/work/bench",
   defaultProvider: null,
   defaultModel: null,
-  ref: { environmentId: memoryEnvironmentId, projectId: ProjectId.make("bench") },
+  ref: { environmentId: LOCAL_ENVIRONMENT_ID, projectId: ProjectId.make("bench") },
 };
 
 const props = {
   open: true,
-  primaryEnvironmentId: memoryEnvironmentId,
+  primaryEnvironmentId: LOCAL_ENVIRONMENT_ID,
   projects: [project],
   threads: [],
   theme: "dark",

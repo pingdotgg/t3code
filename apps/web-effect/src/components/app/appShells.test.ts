@@ -3,7 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 
-import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
 import { mostRecentProject, serverConfigsOf, shellsBootstrapped } from "./appShells.ts";
 
 describe("App shells", () => {
@@ -49,11 +49,11 @@ describe("App shells", () => {
 describe("App server configs", () => {
   it("names each environment's machine by its icon setting, else its platform", () => {
     const remote = EnvironmentId.make("remote");
-    const primary = ServerConfigFixtures.serverConfig({
+    const primary = serverConfig({
       environment: { platform: { machine: "laptop" } },
       settings: { environmentIcon: "mac-studio" },
     });
-    const other = ServerConfigFixtures.serverConfig({
+    const other = serverConfig({
       environment: { environmentId: remote, platform: { machine: "linux" } },
     });
     const configs = serverConfigsOf(

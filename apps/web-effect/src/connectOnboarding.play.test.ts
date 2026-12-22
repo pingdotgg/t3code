@@ -18,6 +18,7 @@ import * as CloudAuth from "./services/CloudAuth.ts";
 import * as T3Connect from "./services/T3Connect.ts";
 import { Toast } from "./ui/index.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../testkit/fixtures/ServerConfig.ts";
 import * as layersFixtures from "./services/layers.test-fixtures.ts";
 
 // The opt-out is read from `window.localStorage` directly, so this test gives it one, for its
@@ -84,7 +85,7 @@ const RelayManager = Layer.effect(
 );
 
 const approvalOff = ServerConfigFixtures.makeMemory(
-  ServerConfigFixtures.serverConfig({ settings: { requireConnectDeviceApproval: false } }),
+  serverConfig({ settings: { requireConnectDeviceApproval: false } }),
 );
 
 const Hosted = Html.component({

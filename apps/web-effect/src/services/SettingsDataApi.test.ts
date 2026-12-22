@@ -2,7 +2,7 @@ import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { assert, it } from "@effect/vitest";
 
 import { dataKeybindings, dataModelOptions } from "./SettingsDataApi.ts";
-import { serverConfig } from "./ServerConfig.test-fixtures.ts";
+import { serverConfig } from "../../testkit/fixtures/ServerConfig.ts";
 
 it("script editors ignore conditional shortcuts they cannot edit, as apps/web (#51646)", () => {
   const command = "script.test.run";
