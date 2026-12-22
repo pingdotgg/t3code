@@ -76,6 +76,7 @@ import {
   expandCollapsedComposerCursor,
   pastedPathQueryLength,
 } from "~/composer-logic";
+import { isTauri } from "~/env";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import {
@@ -1550,6 +1551,8 @@ function ComposerPromptEditorTiptapInner(
     // stacked above it, sit on whole pixels where icons and text render crisp and aligned.
     class: cn(
       "composer-tiptap -m-1 block max-h-52 min-h-[round(up,calc(2lh+--spacing(2)),1px)] overflow-y-auto p-1 whitespace-pre-wrap wrap-break-word bg-transparent leading-relaxed text-foreground focus:outline-none data-idle-caret:[caret-animation:manual]",
+      // Keep WebKit's blinking caret from repainting the rest of the workspace.
+      isTauri && "focus:will-change-transform",
       className,
     ),
     "data-testid": "composer-editor",
