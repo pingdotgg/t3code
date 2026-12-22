@@ -4358,7 +4358,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const kind = reply === null ? "narration" : classifyFinishedReply(reply);
             if (reply !== null && kind === "answer") {
               yield* finalizePreSteerReply(context, reply);
-            } else if (kind === "awaiting-work-note") {
+            } else if (kind === "note") {
               // Ends the note without calling it an answer, so later text starts a new reply.
               yield* closeTextStreams(context);
             }

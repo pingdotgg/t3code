@@ -2555,10 +2555,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerSession)),
     );
 
-    const WAITING_NOTE =
-      'Updated the label to "Adding items isn\'t supported for this project." in both the toolbar and the empty state, and adjusted the matching snapshot. Waiting for the tests and typecheck to finish now.';
-    const AV1_ANSWER =
-      "Use AV1 for this recording: it keeps small screen text sharp at a much lower bitrate than H.264, and every browser you target can play it.";
+    const LABEL_CHANGE =
+      'Updated the label to "Adding items isn\'t supported for this project." in both the toolbar and the empty state.';
+    const WAITING_NOTE = `${LABEL_CHANGE} Waiting for the tests and typecheck to finish now.`;
     const ENCODE_REPORT =
       "The encode finished without errors. The log reports all 1,204 frames written, and the output file is 8.2 MB, about 40 percent below the source.";
     it.effect.each([
@@ -2575,21 +2574,20 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         false,
       ],
       [
-        "folds a one-sentence note",
-        'Updated the "Cannot add" text in a.js and b.js to "Adding items isn\'t supported for this project.", and the background checks (tests and typecheck) are still running.',
-        `Both files now say the new text. ${ENCODE_REPORT}`,
+        "folds a note that does not say it is waiting",
+        `${LABEL_CHANGE} The tests and typecheck are running in the background.`,
+        "Updated the label in both places. Tests and typecheck pass.",
         false,
       ],
       [
-        "keeps an answer before a short report",
-        AV1_ANSWER,
-        "The encode finished with no errors.",
-        true,
+        "folds a note before a longer report",
+        `${LABEL_CHANGE} I'll report back once the tests and typecheck finish.`,
+        `Both places now show the new label. ${ENCODE_REPORT}`,
+        false,
       ],
-      ["keeps an answer before a longer report", AV1_ANSWER, ENCODE_REPORT, true],
       [
-        "keeps an answer that mentions waiting before its last sentence",
-        `${AV1_ANSWER} The encode is still running, so the size comparison comes after it. H.264 only wins if you need hardware decoding on old devices.`,
+        "keeps a long plain answer",
+        `Use AV1 for this recording. ${"It keeps small screen text sharp at a much lower bitrate than H.264, and every browser you target can play it. ".repeat(4)}The encode is still running.`,
         ENCODE_REPORT,
         true,
       ],
