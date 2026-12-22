@@ -25,7 +25,7 @@ type ClaudeSkillRoot = {
   readonly synced?: boolean;
 };
 
-const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+export const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 type SkillFrontmatter =
   | { readonly kind: "missing" }
@@ -63,7 +63,7 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
 
 type ParseYamlDocument = typeof import("yaml").parse;
 
-function parseSkillFrontmatter(
+export function parseSkillFrontmatter(
   frontmatter: string,
   parseYamlDocument: ParseYamlDocument,
 ): SkillFrontmatter {

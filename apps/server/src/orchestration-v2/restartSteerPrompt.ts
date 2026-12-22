@@ -71,6 +71,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
       promptText,
+      /** Only what was written, without the quoted context the prompt adds. */
+      writtenText: promptMessages.map((part) => part.text).join("\n"),
       promptAttachments,
       carriedSteerMessageIds: carriedSteers.map((steer) => steer.messageId),
     };

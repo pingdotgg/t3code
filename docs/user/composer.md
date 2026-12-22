@@ -167,6 +167,8 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
+The `$` menu lists the provider's own skills, the ones in `~/.agents/skills`, and those in the `.agents/skills` and `.claude/skills` folders of every project on the environment (up to two folders deep). When the provider can't load the one you pick, T3 Code sends it the skill's text. If two projects use the same name, the current project's skill comes first, then your personal one.
+
 Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).

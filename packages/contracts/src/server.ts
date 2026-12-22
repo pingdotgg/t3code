@@ -147,6 +147,11 @@ export const ServerProviderSkill = Schema.Struct({
   userInvocationOnly: Schema.optional(Schema.Boolean),
   /** Claude user-invocable:false: only agents can invoke; composers must hide the slash command. */
   userInvocable: Schema.optional(Schema.Boolean),
+  /**
+   * The provider does not load this skill; T3 Code sends its text when a message names it.
+   * `project` is the title of the other project it comes from.
+   */
+  shared: Schema.optional(Schema.Struct({ project: Schema.optional(TrimmedNonEmptyString) })),
 });
 export type ServerProviderSkill = typeof ServerProviderSkill.Type;
 

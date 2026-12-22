@@ -7,6 +7,7 @@ import {
   type ProviderRuntimeModeLimit,
   type SecretReference,
   type ServerProvider,
+  type ServerProviderSkill,
   type ServerProviderUpdateState,
 } from "@t3tools/contracts";
 import type { ProviderDriverError } from "./Errors.ts";
@@ -42,6 +43,7 @@ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import * as SharedSkills from "./SharedSkills.ts";
 import {
   hydrateCachedProvider,
   isCachedProviderCorrelated,
@@ -573,6 +575,7 @@ export const layer = Layer.effect(
     );
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
+    const sharedSkills = yield* Effect.serviceOption(SharedSkills.SharedSkills);
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -1452,11 +1455,24 @@ export const layer = Layer.effect(
             ),
           )
         : Effect.succeed(scannedFrom);
+      const listSharedSkills = Option.match(sharedSkills, {
+        onNone: () => Effect.succeed<ReadonlyArray<ServerProviderSkill>>([]),
+        onSome: (shared) =>
+          (input.fresh || input.rescan ? shared.invalidate : Effect.void).pipe(
+            Effect.andThen(shared.list(scanCwd)),
+          ),
+      });
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(scanCwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.zipWith(
+          Effect.zip(snapshotForCwd(scanCwd), listSharedSkills, { concurrent: true }),
+          (scanBase, [scopedSnapshot, shared]) => ({
+            scanBase,
+            scopedSnapshot: {
+              ...scopedSnapshot,
+              skills: SharedSkills.addSharedSkills(scopedSnapshot.skills, shared),
+            },
+          }),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(

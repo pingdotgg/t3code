@@ -423,6 +423,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}
+            project={props.item.type === "skill" ? props.item.skill.shared?.project : undefined}
             showSkillSuffix={props.triggerKind === "skill"}
           />
         ) : null}
@@ -482,14 +483,19 @@ const SKILL_SOURCE_LABEL_BY_KIND: Record<
   },
 };
 
-function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffix: boolean }) {
+function SkillSourceBadge(props: {
+  kind: ProviderSkillSourceKind;
+  /** The other project a shared skill comes from. */
+  project: string | undefined;
+  showSkillSuffix: boolean;
+}) {
   const m = useMessages();
   const Icon = SKILL_SOURCE_ICON_BY_KIND[props.kind];
   const labels = SKILL_SOURCE_LABEL_BY_KIND[props.kind];
   return (
     <Badge className="ms-auto" variant="secondary">
       <Icon aria-hidden="true" className="text-current" />
-      {m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
+      {props.project ?? m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
     </Badge>
   );
 }
