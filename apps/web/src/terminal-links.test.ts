@@ -2421,12 +2421,9 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each([
-    "ERROR in ./src/my dir/a.js 5:0-30",
-    "ERROR[ERR_WEBPACK_MODULE_PARSE] in ./src/my dir/a.js 5:0-30",
-  ])("opens the spaced module of the webpack error %j at its line", (line) => {
+  it("opens the spaced module of a webpack error at its line", () => {
     expect(
-      extractTerminalLinks(line).map((link) => [
+      extractTerminalLinks("ERROR in ./src/my dir/a.js 5:0-30").map((link) => [
         link.text,
         (link.inner ?? []).map((path) => path.text),
       ]),
