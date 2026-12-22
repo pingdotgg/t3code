@@ -207,8 +207,12 @@ export function SettingsSearchTarget({
       ref={ref}
       data-new-setting={isNew ? "true" : undefined}
       tabIndex={targetProps.id ? -1 : targetProps.tabIndex}
+      className={cn(isNew && "relative", targetProps.className)}
     >
       {children}
+      {isNew ? (
+        <NewSettingDot className="pointer-events-none absolute top-3.5 end-3 sm:end-4" />
+      ) : null}
     </div>
   );
 }
@@ -273,10 +277,15 @@ export function SettingsSection({
       ref={ref}
       data-new-setting={isNew ? "true" : undefined}
       tabIndex={sectionProps.id ? -1 : sectionProps.tabIndex}
-      className={cn(!hideTitle && "space-y-2.5", className)}
+      className={cn(hideTitle && isNew && "relative", !hideTitle && "space-y-2.5", className)}
     >
       {hideTitle ? (
-        <h2 className="sr-only">{title}</h2>
+        <>
+          <h2 className="sr-only">{title}</h2>
+          {isNew ? (
+            <NewSettingDot className="pointer-events-none absolute top-3.5 end-3 sm:end-4" />
+          ) : null}
+        </>
       ) : (
         <div
           data-settings-scroll-target

@@ -125,7 +125,7 @@ export function useNewSettingIndicator<T extends HTMLElement>(id: string | undef
           }
         }
       },
-      { root, threshold: 0 },
+      { root, threshold: [0, Number.EPSILON] },
     );
     observer.observe(element);
     return () => observer.disconnect();

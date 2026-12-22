@@ -51,7 +51,9 @@ export function ensureSeenSettingsBaseline(
   const existing = readSeenSettingIds(storageKey);
   if (existing !== null) return existing;
   const baseline = [...new Set(allTrackableIds)];
-  writeLocalStorageValue(storageKey, baseline, baseline, SeenSettingIdsSchema);
+  writeLocalStorageValue(storageKey, baseline, baseline, SeenSettingIdsSchema, {
+    keepRejected: true,
+  });
   return baseline;
 }
 
@@ -66,7 +68,7 @@ export function markSettingsSeen(
   const current = readSeenSettingIds(storageKey);
   if (current === null) {
     const next = [...new Set([...allTrackableIds, ...incoming])];
-    writeLocalStorageValue(storageKey, next, next, SeenSettingIdsSchema);
+    writeLocalStorageValue(storageKey, next, next, SeenSettingIdsSchema, { keepRejected: true });
     return true;
   }
 
@@ -75,7 +77,7 @@ export function markSettingsSeen(
   if (missing.length === 0) return false;
 
   const next = [...current, ...missing];
-  writeLocalStorageValue(storageKey, next, next, SeenSettingIdsSchema);
+  writeLocalStorageValue(storageKey, next, next, SeenSettingIdsSchema, { keepRejected: true });
   return true;
 }
 
