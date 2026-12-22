@@ -1409,12 +1409,16 @@ type TextLink = Pick<ReferenceAutolink, "index" | "text" | "label" | "url"> & {
 const absoluteFilePathLinks =
   (windowsDrivePaths: boolean | undefined) =>
   (text: string): ReadonlyArray<TextLink> =>
-    absoluteFilePathMatches(text, windowsDrivePaths).map(({ index, path }) => ({
-      index,
-      text: path,
-      label: path,
-      url: isWindowsDrivePath(path) ? `file:///${path.replaceAll("\\", "/")}` : path,
-    }));
+    absoluteFilePathMatches(text, windowsDrivePaths).map(({ index, path }) => {
+      // A path in prose holds no escapes: `%20` in it is part of the file's name.
+      const href = path.replaceAll("%", "%25");
+      return {
+        index,
+        text: path,
+        label: path,
+        url: isWindowsDrivePath(path) ? `file:///${href.replaceAll("\\", "/")}` : href,
+      };
+    });
 
 function autolink(node: HTMLElement, find: (text: string) => ReadonlyArray<TextLink>) {
   const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, {
