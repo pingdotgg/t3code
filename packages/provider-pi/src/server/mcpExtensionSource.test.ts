@@ -272,7 +272,7 @@ describe("Pi MCP tool exposure", () => {
         ["mcp__t3-code__orchestrator_capabilities", "direct"],
         ["mcp__t3-code__delegate_task", "direct"],
         ["mcp__t3-code__task_status", "direct"],
-        ["mcp__t3-code__preview_snapshot", "deferred"],
+        ["mcp__t3-code__preview_snapshot", "codemode"],
       ],
     );
     assert.deepEqual(
@@ -322,9 +322,92 @@ describe("Pi MCP tool exposure", () => {
     await bridge.handlers.get("model_select")!(event, discoveryContext);
     assert.equal(
       bridge.tools.find((tool) => tool.name === "mcp__t3-code__preview_snapshot")?.exposure,
-      "deferred",
+      "codemode",
     );
     assert.include(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
+  });
+
+  it("activates codemode on every transport instead of declaring every T3 schema", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      codemodeAvailable: true,
+      activatesOnRegistration: true,
+    });
+    const event = { systemPrompt: "" };
+    const gatewayContext = { model: { api: "openai-completions" }, ui: { notify: assert.fail } };
+    const direct = [
+      "mcp__t3-code__orchestrator_capabilities",
+      "mcp__t3-code__delegate_task",
+      "mcp__t3-code__task_status",
+    ];
+    for (const model of [discoveryContext, gatewayContext]) {
+      await bridge.handlers.get("model_select")!(event, model);
+      assert.include(bridge.getActiveTools(), "codemode");
+      assert.deepEqual(
+        bridge.declaredTools().filter((name) => name.startsWith("mcp__t3-code__")),
+        direct,
+      );
+    }
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
+    assert.include(bridge.callableTools(), "mcp__t3-code__preview_snapshot");
+    for (const tool of bridge.tools) {
+      if (tool.name.startsWith("mcp__t3_code__")) {
+        assert.isUndefined(tool.namespace);
+      } else {
+        assert.equal(tool.namespace?.name, "mcp__t3-code");
+        assert.include(tool.namespace?.aliases ?? [], "t3-code");
+      }
+    }
+    bridge.restoreActiveTools(["read", "mcp__t3-code__task_status"]);
+    await bridge.handlers.get("session_tree")!(event, gatewayContext);
+    assert.include(bridge.getActiveTools(), "codemode");
+    assert.notInclude(bridge.getActiveTools(), "mcp__t3-code__preview_snapshot");
+  });
+
+  it("keeps codemode exposure when only codemode can reach the tools", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      toolSearchDisabled: true,
+      codemodeAvailable: true,
+    });
+    await bridge.handlers.get("model_select")!({ systemPrompt: "" }, discoveryContext);
+    assert.equal(
+      bridge.tools.find((tool) => tool.name === "mcp__t3-code__preview_snapshot")?.exposure,
+      "codemode",
+    );
+  });
+
+  it("does not confirm the builtin codemode wrapper in approval-required", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      codemodeAvailable: true,
+      runtimeMode: "approval-required",
+    });
+    const hook = bridge.handlers.get("tool_call") as unknown as (
+      event: { toolName: string; input: unknown },
+      ctx: { ui: { confirm: () => Promise<boolean> } },
+    ) => Promise<{ block: true } | undefined>;
+    let confirmations = 0;
+    const ctx = { ui: { confirm: async () => (confirmations++, false) } };
+    assert.isUndefined(await hook({ toolName: "codemode", input: {} }, ctx));
+    assert.isTrue((await hook({ toolName: "mcp__t3-code__delegate_task", input: {} }, ctx))?.block);
+    assert.equal(confirmations, 1);
+  });
+
+  it("keeps the eager schemas when a codemode-named tool cannot reach tools", async () => {
+    const bridge = await loadMcpBridge({
+      modern: true,
+      toolSearchAvailable: true,
+      codemodeAvailable: "name-only",
+      activatesOnRegistration: true,
+    });
+    await bridge.handlers.get("model_select")!(
+      { systemPrompt: "" },
+      { model: { api: "openai-completions" }, ui: { notify: assert.fail } },
+    );
+    assert.include(bridge.declaredTools(), "mcp__t3-code__preview_snapshot");
   });
 
   it("keeps Pi's canonical MCP tool names callable by the model without declaring them twice", async () => {

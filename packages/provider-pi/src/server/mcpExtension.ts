@@ -581,6 +581,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // it keeps the name, and cannot discover deferred tools either.
   // OmO reports Pi's builtin search with angle brackets around the same path.
   const BUILTIN_TOOL_SEARCH_PATHS = new Set(["builtin:tool-search", "<builtin:tool-search>"]);
+  const BUILTIN_CODEMODE_PATHS = new Set(["builtin:codemode", "<builtin:codemode>"]);
+  const isBuiltinCodemode = () =>
+    typeof pi.getAllTools === "function" &&
+    pi
+      .getAllTools()
+      .some(
+        (tool) =>
+          tool.name === "codemode" && BUILTIN_CODEMODE_PATHS.has(tool.sourceInfo?.path ?? ""),
+      );
   const hasBuiltinToolSearch = () =>
     typeof pi.getAllTools === "function" &&
     pi
@@ -624,6 +633,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (mode === "full-access") return;
     const { toolName, input } = event;
     if (toolName === "tool_search" && hasBuiltinToolSearch()) return;
+    if (toolName === "codemode" && isBuiltinCodemode()) return;
     if (READ_ONLY_TOOLS.has(toolName) && isBuiltinTool(toolName)) return;
     if (isReadOnlyMcpTool(toolName)) return;
     if (
@@ -660,6 +670,11 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const supportsExposure = "registerMcpServer" in pi && typeof pi.registerMcpServer === "function";
   const directTools = new Set(["orchestrator_capabilities", "delegate_task", "task_status"]);
   const ALIAS_PREFIX = "mcp__t3_code__";
+  const T3_NAMESPACE = {
+    name: "mcp__t3-code",
+    aliases: ["t3-code"],
+    description: "T3 Code orchestration, threads, workspaces, browser preview, and PR tools",
+  };
   let deferOptionalTools = supportsExposure;
   const isDeferred = (name: string) => deferOptionalTools && !directTools.has(name);
   // An alias follows its public tool: gone when --exclude-tools removed it,
@@ -688,7 +703,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
         const toolName = `${prefix}${name}`;
         if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        const exposure = isAlias ? "model-only" : isDeferred(name) ? "codemode" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -704,6 +719,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           ...(supportsExposure
             ? { exposure, prepareLoadout: () => ({ hiddenDeclarations: [ALIAS_PREFIX + name] }) }
             : {}),
+          ...(supportsExposure && !isAlias ? { namespace: T3_NAMESPACE } : {}),
           async execute(_toolCallId, params, signal): Promise<AgentToolResult<unknown>> {
             // Another extension may switch the public tool off after reconciliation.
             if (
@@ -771,16 +787,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     if (!supportsExposure) return;
     // A disabled or replaced search builtin cannot discover deferred tools.
     const hasToolSearch = hasBuiltinToolSearch();
-    const exposureChanged = deferOptionalTools !== hasToolSearch;
-    deferOptionalTools = hasToolSearch;
+    const hasCodemode = pi
+      .getAllTools()
+      .some((tool) => tool.name === "codemode" && tool.reachesTools !== undefined);
+    const canDefer = hasToolSearch || hasCodemode;
+    const exposureChanged = deferOptionalTools !== canDefer;
+    deferOptionalTools = canDefer;
     if (exposureChanged) registerTools();
-    // Completion gateways can silently drop calls to undeclared tools named
-    // in history or guidance. Eagerly load T3 schemas, including after tree
-    // restores, while retaining deferred exposure for Pi's allowlist rules.
-    // Pi still applies --tools/--exclude-tools to this active loadout.
-    const eagerSchemas = ctx?.model?.api === "openai-completions";
+    const eagerSchemas = ctx?.model?.api === "openai-completions" && !hasCodemode;
     const required = [
       ...(hasToolSearch ? ["tool_search"] : []),
+      ...(hasCodemode ? ["codemode"] : []),
       ...(eagerSchemas ? catalog.map((tool) => "mcp__t3-code__" + tool.name) : []),
     ];
     const current = pi.getActiveTools();
