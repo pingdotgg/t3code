@@ -314,10 +314,14 @@ export interface HtmlRenderChase {
   settled?: { readonly frame: number; readonly page: number } | undefined;
 }
 
+// Quiet needed before each resize, then before settling. The last ones span the 1 s in which growth
+// counts as an answer, so a page that adds content at any steady pace cannot pass for a chasing one.
+const QUIET_MS = [200, 500, 1000, 1000];
+
 /**
  * A page that sizes itself from its frame can chase it forever. Repeated flips hold the frame for good.
- * Steady growth may be real (an accordion), so it pauses until the page is quiet, then `resize` applies
- * the last height. Only a page that answers three such resizes with more growth stays paused.
+ * Steady growth may be real, so the frame pauses. Growth that goes on for 1 s is real and followed; once
+ * the page is quiet, `resize` applies its height. A page that answers three of those has settled.
  */
 export function htmlRenderHeightFollower(
   resize?: (height: number) => void,
@@ -329,62 +333,77 @@ export function htmlRenderHeightFollower(
   let held: number | undefined;
   let growths = 0;
   let lastGrowth = 0;
-  let paused: { readonly frame: number; readonly page: number } | undefined;
+  let growthIsReal = false;
+  let paused: { readonly frame: number; readonly page: number; readonly since: number } | undefined;
   let probes = 0;
   let awaitingAnswer = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const probeWhenQuiet = (page: number) => {
-    // Growing waits, so content that arrives at a steady pace breaks the quiet and is followed.
+  const pause = (next: NonNullable<typeof paused>) => {
+    paused = next;
+    clearTimeout(timer);
     // oxlint-disable-next-line effecttsgo/global-timers -- runs in the client's message listener, outside Effect.
-    timer = setTimeout(
-      () => {
-        paused = undefined;
-        awaitingAnswer = true;
-        // oxlint-disable-next-line effecttsgo/global-timers -- runs in the client's message listener, outside Effect.
-        timer = setTimeout(() => (awaitingAnswer = false), 1000);
-        resize?.(page);
-      },
-      200 * 2 ** probes,
-    );
-    probes += 1;
+    timer = setTimeout(() => {
+      paused = undefined;
+      if (probes === 3) {
+        chase.settled = { frame: next.frame, page: next.page };
+        return;
+      }
+      probes += 1;
+      awaitingAnswer = true;
+      // oxlint-disable-next-line effecttsgo/global-timers -- runs in the client's message listener, outside Effect.
+      timer = setTimeout(() => (awaitingAnswer = false), 1000);
+      resize?.(next.page);
+    }, QUIET_MS[probes]);
+    return next.frame;
   };
 
   const follow = (reported: number, now: number): number => {
     if (held !== undefined) return held;
     // Flips count as the frame shows them, so a page past the fit cap is never held.
     const height = fitHtmlRenderHeight(reported);
-    const still = paused ?? chase.settled;
-    if (still?.page === height) return still.frame;
+    if (paused?.page === height) return paused.frame;
+    // A remounted page can reach its settled height in several steps.
+    if (chase.settled && height > chase.settled.frame && height <= chase.settled.page) {
+      return chase.settled.frame;
+    }
+    if (paused !== undefined && height > paused.page) {
+      // One resize can move a page in several steps, such as a CSS transition.
+      if (now - paused.since < 1000) {
+        lastGrowth = now;
+        previous = height;
+        return pause({ ...paused, page: height });
+      }
+      growthIsReal = true;
+    }
     clearTimeout(timer);
     paused = undefined;
     chase.settled = undefined;
-    const next = previous === undefined ? 0 : Math.sign(height - previous);
+    const last = previous ?? height;
+    const next = Math.sign(height - last);
     const answered = awaitingAnswer && next > 0;
     awaitingAnswer = false;
     if (!answered) probes = 0;
     if (next !== 0 && next === -direction) {
       flips = [...flips.filter((at) => now - at < 1000), now];
-      if (flips.length >= 4) held = Math.max(height, previous ?? height);
-    }
-    if (next < 0) growths = 0;
-    if (next > 0) {
-      growths = now - lastGrowth < 1000 ? growths + 1 : 1;
-      lastGrowth = now;
-    }
-    if (held === undefined && previous !== undefined && (answered || growths >= 20)) {
-      growths = 0;
-      const pause = { frame: previous, page: height };
-      if (probes === 3) {
-        chase.settled = pause;
-      } else {
-        paused = pause;
-        probeWhenQuiet(height);
-      }
+      if (flips.length >= 4) held = Math.max(height, last);
     }
     if (next !== 0) direction = next;
     previous = height;
-    return held ?? (paused ?? chase.settled)?.frame ?? height;
+    if (held !== undefined) return held;
+    if (next < 0 || now - lastGrowth >= 1000) {
+      growths = 0;
+      growthIsReal = false;
+    }
+    if (next > 0) {
+      growths += 1;
+      lastGrowth = now;
+      if (answered || (growths >= 20 && !growthIsReal)) {
+        growths = 0;
+        return pause({ frame: last, page: height, since: now });
+      }
+    }
+    return height;
   };
   return Object.assign(follow, { stop: () => clearTimeout(timer) });
 }

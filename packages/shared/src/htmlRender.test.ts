@@ -39,18 +39,30 @@ describe("htmlRenderHeightFollower", () => {
     expect(frame).toBeLessThan(HTML_RENDER_MAX_FIT_HEIGHT);
   });
 
-  it("settles a page that answers every resize, however slowly, and keeps it settled on remount", () => {
+  it.each([
+    ["in one step", [16]],
+    ["through a transition", [2, 6, 11, 14, 16]],
+  ])("settles a page that answers every resize %s, also when remounted", (_, steps) => {
     vi.useFakeTimers();
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
     const chase = {};
     let frame = 600;
     const mount = () => {
       const follow = htmlRenderHeightFollower((height) => (frame = height), chase);
-      let laidOut = 0;
+      let page = frame;
+      let from = frame;
+      let target = frame;
+      let step = 0;
       for (let now = 0; now < 60_000; now += 64) {
-        if (frame !== laidOut) {
-          laidOut = frame;
-          frame = follow(laidOut + 16, now);
+        if (frame !== target) {
+          from = page;
+          target = frame;
+          step = 0;
+        }
+        const progress = steps[step++];
+        if (progress !== undefined) {
+          page = Math.round(from + ((target + 16 - from) * progress) / 16);
+          frame = follow(page, now);
         }
         vi.advanceTimersByTime(64);
       }
@@ -64,7 +76,7 @@ describe("htmlRenderHeightFollower", () => {
   it("shows the whole page when its own growth ends at any step", () => {
     vi.useFakeTimers();
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
-    for (const spacing of [16, 40, 250, 300, 700]) {
+    for (const spacing of [16, 40, 250, 300, 700, 900]) {
       for (let rows = 1; rows <= 70; rows++) {
         let frame = 0;
         const follow = htmlRenderHeightFollower((height) => (frame = height));
