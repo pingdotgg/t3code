@@ -103,7 +103,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { isElectron } from "../env";
+import { isElectron, isTauri } from "../env";
 import { groupIconColor } from "../projectIconColors";
 import {
   resolveShortcutCommand,
@@ -2562,6 +2562,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Update the local list too; threadByKey already omits rows moved into collapsed shelves.
     sidebarListItems = sidebarListItemsFresh;
   }
+  const eagerCards =
+    isTauri && sidebarListItems.length > 64
+      ? new Set(sidebarListItems.slice(0, 24).map(sidebarListItemId))
+      : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
@@ -4102,6 +4106,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           }
                           thread={thread}
                           variant={rowVariant}
+                          deferCard={
+                            rowVariant === "card" &&
+                            eagerCards !== null &&
+                            !eagerCards.has(threadKey)
+                          }
                           lastInGroup={
                             outline?.collapsed === true || outline?.members.at(-1) === thread
                           }
