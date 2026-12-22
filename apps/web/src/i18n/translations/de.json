@@ -12533,6 +12533,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[Blob: ", ["count"], " Byte]"],
+        "other": ["[Blob: ", ["count"], " Byte]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Vorschau auf das erste 1 MB begrenzt.",
   "ebd8fcabd21bedb9": "Schreibgeschützt. Bis zu 50 Spalten und 1.024 Zeichen pro Zelle. Blob-Inhalte werden ausgelassen.",
   "8962eefd148dc310": "Name",

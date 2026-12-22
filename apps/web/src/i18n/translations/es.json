@@ -12402,6 +12402,16 @@
       }
     ]
   ],
+  "09f1f528b665c4e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["count"], " byte]"],
+        "other": ["[blob: ", ["count"], " bytes]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Vista previa limitada al primer MB.",
   "ebd8fcabd21bedb9": "Solo lectura. Hasta 50 columnas y 1024 caracteres por celda. Se omite el contenido de los blobs.",
   "8962eefd148dc310": "Nombre",
