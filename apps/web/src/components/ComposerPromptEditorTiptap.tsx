@@ -41,6 +41,7 @@ import {
   type NodeType,
   type ResolvedPos,
 } from "@tiptap/pm/model";
+import { ReplaceAroundStep, ReplaceStep } from "@tiptap/pm/transform";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
   type AssistantCitation,
@@ -1248,6 +1249,22 @@ declare module "@tiptap/core" {
   }
 }
 
+const isImageChip = (node: ProseMirrorNode) =>
+  node.type.name === "composer-context-reference" && node.attrs.kind === "image";
+
+/** Reads only what the undo puts back, so undoing text does not walk the draft. */
+function bringsImageChip({ steps }: Transaction): boolean {
+  let found = false;
+  for (const step of steps) {
+    if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) continue;
+    step.slice.content.descendants((node) => {
+      found ||= isImageChip(node);
+      return !found;
+    });
+  }
+  return found;
+}
+
 /** Decide grouping in dispatch middleware before the history plugin applies the transaction. */
 const ComposerUndoGroupingExtension = Extension.create<Record<string, never>, ComposerUndoStorage>({
   name: "composer-undo-grouping",
@@ -1259,10 +1276,10 @@ const ComposerUndoGroupingExtension = Extension.create<Record<string, never>, Co
     if (isHistory && !this.storage.replaySideEffects(transaction)) return;
     this.storage.previous = groupUndoByChangeKind(transaction, this.storage.previous);
     next(transaction);
-    if (!isHistory) return;
+    if (!isHistory || !bringsImageChip(transaction)) return;
     const { doc, tr } = this.editor.state;
     doc.descendants((node, pos) => {
-      if (node.type.name !== "composer-context-reference") return;
+      if (!isImageChip(node)) return;
       const image = this.storage.resolveImage(node.attrs.contextId);
       if (typeof image === "string") {
         const source = node.attrs.source.replace(node.attrs.contextId, image);
@@ -1476,10 +1493,11 @@ function ComposerPromptEditorTiptapInner(
   });
   const resolveImage = useStableCallback((contextId: string) => {
     if (contextRecords.has(contextId)) return true;
-    const undoableImages = draftHistoryByKey.get(props.draftKey ?? "")?.undoableImages;
-    const image = undoableImages?.get(contextId);
+    const entry = draftHistoryByKey.get(props.draftKey ?? "");
+    const image =
+      entry?.undoableImages.get(contextId) ?? (entry?.droppedImages ? false : undefined);
     // The held image a repeat points at can itself have left for good.
-    return typeof image === "string" && undoableImages?.get(image) === false ? false : image;
+    return typeof image === "string" && entry?.undoableImages.get(image) === false ? false : image;
   });
 
   const { environmentId } = use(ComposerContextActionsContext);

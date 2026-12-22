@@ -72,6 +72,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private val onComposerPasteContext by EventDispatcher()
   private val onComposerPasteText by EventDispatcher()
   private val onComposerContentSizeChange by EventDispatcher()
+  private val onComposerReplayImages by EventDispatcher()
   private var applyingNativeValue = false
   private var desiredLineHeightPx = 0
   private var lastContentHeight = 0
@@ -185,6 +186,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
         ),
       )
     }
+    editor.undoHistory.onReplayImages = { stepId, undo ->
+      onComposerReplayImages(mapOf("stepId" to stepId, "undo" to undo))
+    }
     editor.submitListener = { alternate ->
       onComposerSubmit(mapOf("alternate" to alternate))
     }
@@ -257,7 +261,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     applyingNativeValue = true
     try {
       if (valueChanged) {
-        editor.setText(value)
+        editor.undoHistory.replaceText { editor.setText(value) }
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -272,6 +276,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       }
     } finally {
       applyingNativeValue = false
+    }
+    document.optJSONObject("imageUndo")?.let {
+      editor.undoHistory.applyImageSteps(it.optInt("historyId"), it.optInt("stepId"))
     }
     emitContentSizeIfNeeded()
   }
@@ -684,6 +691,7 @@ internal class SelectionAwareEditText(
   private var touchDownY = 0f
   private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  val undoHistory = ComposerUndoHistory(this).also { addTextChangedListener(it) }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE
@@ -967,7 +975,7 @@ internal class SelectionAwareEditText(
 
   override fun onTextContextMenuItem(id: Int): Boolean {
     val pasting = id == android.R.id.paste || id == android.R.id.pasteAsPlainText
-    if (readOnly && (id == android.R.id.cut || pasting)) {
+    if (readOnly && (pasting || id in EDITING_MENU_ITEMS)) {
       return false
     }
     val handled = when {
@@ -977,6 +985,11 @@ internal class SelectionAwareEditText(
         pasteInterceptedText(clipboard?.primaryClip, foldLargeText = false)
       }
       pasting -> pasteContextOrImages()
+      // Handled even with nothing left, or EditText would replay its own, older history.
+      id == android.R.id.undo || id == android.R.id.redo -> {
+        if (id == android.R.id.undo) undoHistory.undo() else undoHistory.redo()
+        true
+      }
       else -> false
     }
     return handled || super.onTextContextMenuItem(id)
@@ -1083,7 +1096,12 @@ internal class SelectionAwareEditText(
     if (keyCode == KeyEvent.KEYCODE_V && event.isCtrlPressed && event.isShiftPressed) {
       return onTextContextMenuItem(android.R.id.pasteAsPlainText)
     }
-    return super.onKeyShortcut(keyCode, event)
+    val replayed = !readOnly && undoHistory.onKeyShortcut(keyCode, event)
+    return replayed || super.onKeyShortcut(keyCode, event)
+  }
+
+  private companion object {
+    val EDITING_MENU_ITEMS = setOf(android.R.id.cut, android.R.id.undo, android.R.id.redo)
   }
 }
 

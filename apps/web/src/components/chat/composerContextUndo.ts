@@ -5,11 +5,15 @@ import type {
   PreviewAnnotationPayload,
   ThreadContextRecord,
 } from "@t3tools/contracts";
-import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts";
 import {
   type ComposerReplayAttachments,
   ComposerSideEffectStep,
 } from "@t3tools/client-runtime/composer-editor/draft-history";
+import {
+  type ImageChange,
+  imageChangeBetween,
+  imageReplayFits,
+} from "@t3tools/client-runtime/composer-editor/image-undo";
 import { getMessages, msg } from "gt-react";
 import { type RefObject, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
@@ -34,6 +38,7 @@ import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import { toastManager } from "../ui/toast";
 import { composerImageDedupKey } from "./composerAttachmentFiles";
 import {
+  addComposerImageRelease,
   getOrCreateComposerDraftPayloads,
   getOrCreateEntry,
   markComposerDraftMounted,
@@ -188,12 +193,22 @@ export function reconcileAttachmentContextReferences(input: {
   };
 }
 
-export interface DraftImageChange {
-  readonly removed: ReadonlyArray<ComposerImageAttachment>;
+export interface DraftImageChange extends ImageChange<ComposerImageAttachment> {
+  removed: ReadonlyArray<ComposerImageAttachment>;
   /** A paste adds each image once its bytes arrive, even after its undo. */
-  readonly added: ComposerImageAttachment[];
-  readonly index: number;
+  added: ReadonlyArray<ComposerImageAttachment>;
   undone?: boolean;
+  /** The draft was cleared, so undo can take images out but has no bytes to put back. */
+  released?: boolean;
+}
+
+const RELEASED_FILE = new File([], "");
+const withoutBytes = (image: ComposerImageAttachment) => ({ ...image, file: RELEASED_FILE });
+
+function releaseImageBytes(change: DraftImageChange): void {
+  change.removed = change.removed.map(withoutBytes);
+  change.added = change.added.map(withoutBytes);
+  change.released = true;
 }
 
 /** Replays an image change for undo or redo, or refuses it when the attachments no longer fit. */
@@ -208,7 +223,10 @@ function replayImageChange(
   const { undoableImages } = getOrCreateEntry(composerTargetKey(target));
   const draft = store.getComposerDraft(target);
   const current = draft?.images ?? [];
-  const removed = out.filter(({ id }) => current.some((image) => image.id === id));
+  // An image a failed send put back has no earlier bytes to return to, so its drawing stays.
+  const lost = (id: string) =>
+    back.some((image) => image.id === id && image.file === RELEASED_FILE);
+  const removed = current.filter(({ id }) => out.some((image) => image.id === id) && !lost(id));
   // Undoing a discard can put back an image that had left for good.
   for (const image of removed) undoableImages.set(imageContextReference(image).contextId, true);
   const kept = current.filter(({ id }) => !removed.some((image) => image.id === id));
@@ -221,17 +239,18 @@ function replayImageChange(
     // Without a preview it arrived after its undo, so no repeat was looked for yet.
     const held = undoable && !image.previewUrl ? findRepeat(image, [...kept, ...added]) : undefined;
     undoableImages.set(contextId, held ? imageContextReference(held).contextId : undoable);
-    if (undoable && !held) added.push(image);
+    if (undoable && !held && image.file !== RELEASED_FILE) added.push(image);
   }
   // The draft drops these only after this replay, once the chips are gone.
   const freedSlots =
     (draft?.files ?? []).filter((file) => leaving.has(fileContextReference(file).contextId))
       .length + kept.filter(({ id }) => leaving.has(previewAnnotationContextId(id))).length;
-  const growth = added.length + restored - removed.length - freedSlots;
-  if (
-    (growth > 0 && reserved + growth > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) ||
-    added.some((image) => findRepeat(image, kept))
-  ) {
+  const fits = imageReplayFits({
+    reserved,
+    adding: added.length + restored,
+    freeing: removed.length + freedSlots,
+  });
+  if (!fits || added.some((image) => findRepeat(image, kept))) {
     void getMessages().then((m) =>
       toastManager.add({
         type: "error",
@@ -241,6 +260,14 @@ function replayImageChange(
       }),
     );
     return false;
+  }
+  if (change.released) {
+    const live = (image: ComposerImageAttachment) =>
+      removed.find(({ id }) => id === image.id) ?? image;
+    change.removed = change.removed.map(live);
+    change.added = change.added.map(live);
+    // The next clear has to let go of these bytes too.
+    addComposerImageRelease(composerTargetKey(target), () => releaseImageBytes(change));
   }
   for (const image of removed) {
     releaseAttachmentUpload(image.id);
@@ -265,6 +292,7 @@ export function recordImageChangeStep(
   change: DraftImageChange,
   joinLastStep: boolean,
 ): void {
+  addComposerImageRelease(composerTargetKey(target), () => releaseImageBytes(change));
   // Chips can reach the editor as a controlled rewrite; commit it so the images can join it.
   flushSync(() => {});
   editorRef.current?.recordSideEffect(
@@ -283,16 +311,15 @@ export function recordDraftImageChange(
   before: ComposerThreadDraftState | null,
 ): boolean {
   const after = useComposerDraftStore.getState().getComposerDraft(target);
-  const imagesBefore = before?.images ?? [];
-  const imagesAfter = after?.images ?? [];
-  const removed = imagesBefore.filter((image) => !imagesAfter.includes(image));
-  const added = imagesAfter.filter((image) => !imagesBefore.includes(image));
-  const first = removed[0] ?? added[0];
-  if (!first) return false;
-  const index = (removed.length > 0 ? imagesBefore : imagesAfter).indexOf(first);
+  const change = imageChangeBetween(before?.images ?? [], after?.images ?? []);
+  if (!change) return false;
   getOrCreateEntry(composerTargetKey(target));
-  setComposerDraftImagesUndoable(composerTargetKey(target), [...removed, ...added], true);
+  setComposerDraftImagesUndoable(
+    composerTargetKey(target),
+    [...change.removed, ...change.added],
+    true,
+  );
   const chipsMoved = (before?.prompt ?? "") !== (after?.prompt ?? "");
-  recordImageChangeStep(editorRef, target, { removed, added, index }, chipsMoved);
+  recordImageChangeStep(editorRef, target, change, chipsMoved);
   return true;
 }

@@ -4,6 +4,8 @@ import type { EditorState } from "@tiptap/pm/state";
 export type ComposerEditorMode = "rich" | "plain" | "literal";
 
 const MAX_CACHED_COMPOSER_DRAFTS = 20;
+/** The undo history's own depth; an older change is already out of reach. */
+const MAX_IMAGE_RELEASES = 100;
 
 interface CachedDraftPayloads {
   readonly value: unknown;
@@ -15,7 +17,11 @@ export interface CachedComposerDraftEntry {
   mode: ComposerEditorMode | null;
   retained: CachedDraftPayloads | null;
   /** By context id: false once it left for good, or the context id of the image it repeats. */
-  readonly undoableImages: Map<string, boolean | string>;
+  undoableImages: Map<string, boolean | string>;
+  /** Set once the draft was cleared of images: one that `undoableImages` lacks is gone for good. */
+  droppedImages: boolean;
+  /** Let go of the bytes that the image changes in the undo history hold. */
+  imageReleases: Array<() => void>;
 }
 
 export const draftHistoryByKey = new Map<string, CachedComposerDraftEntry>();
@@ -52,6 +58,8 @@ export function getOrCreateEntry(key: string): CachedComposerDraftEntry {
     mode: null,
     retained: null,
     undoableImages: new Map(),
+    droppedImages: false,
+    imageReleases: [],
   };
   touchEntry(key, entry);
   evictOverflowEntries();
@@ -89,6 +97,12 @@ export function setComposerDraftImagesUndoable(
   }
 }
 
+export function addComposerImageRelease(draftKey: string, release: () => void): void {
+  const { imageReleases } = getOrCreateEntry(draftKey);
+  imageReleases.push(release);
+  if (imageReleases.length > MAX_IMAGE_RELEASES) imageReleases.shift();
+}
+
 export function clearComposerDraftHistory(draftKey: string): void {
   deleteEntry(draftKey);
 }
@@ -97,16 +111,16 @@ export function clearComposerDraftHistory(draftKey: string): void {
  * Drops the saved history of a draft whose content was cleared. Its chip payloads stay, since a
  * mounted editor keeps its live history and can still undo the clear, but without the images.
  */
-export function forgetComposerDraftEditorState(
-  draftKey: string,
-  images: ReadonlyArray<{ readonly id: string }> = [],
-): void {
-  setComposerDraftImagesUndoable(draftKey, images, false);
+export function forgetComposerDraftEditorState(draftKey: string, hadImages = false): void {
   const entry = draftHistoryByKey.get(draftKey);
   if (!entry) return;
   entry.editorState = null;
   entry.mode = null;
-  for (const contextId of entry.undoableImages.keys()) entry.undoableImages.set(contextId, false);
+  if (!hadImages && entry.undoableImages.size === 0) return;
+  entry.droppedImages = true;
+  entry.undoableImages = new Map();
+  for (const release of entry.imageReleases) release();
+  entry.imageReleases = [];
 }
 
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {

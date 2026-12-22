@@ -1,3 +1,4 @@
+import type { NativeImageUndoState } from "@t3tools/client-runtime/composer-editor/image-undo";
 import {
   type ComposerChip,
   type ComposerEditorState,
@@ -96,6 +97,7 @@ export interface ComposerEditorHandle {
   ) => void;
   /** The chips for `text`, which the editor drops if its draft has moved on. */
   readonly setChips: (text: string, chips: ReadonlyArray<ComposerChip>) => void;
+  readonly setImageUndo: (state: NativeImageUndoState) => void;
   readonly setSelection: (start: number, end: number) => void;
   readonly focus: () => void;
   readonly blur: () => void;
@@ -137,6 +139,7 @@ export interface ComposerEditorProps extends Pick<SharedViewProps, "layout" | "s
     providerFailed: boolean,
   ) => void;
   readonly onPasteText?: (text: string, state: ComposerEditorState) => void;
+  readonly onReplayImages?: (stepId: number, undo: boolean) => void;
   readonly onChipPress?: (source: string, start: number, end: number) => void;
   readonly onContentSizeChange?: (width: number, height: number, viewWidth: number) => void;
   /** Called once the native view exists, with its handle; the cleanup runs when it goes away. */
@@ -170,6 +173,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       handlers.current.onPasteImages?.(urls, loading, providerFailed),
     );
     view.setOnPasteText((text, state) => handlers.current.onPasteText?.(text, state));
+    view.setOnReplayImages((stepId, undo) => handlers.current.onReplayImages?.(stepId, undo));
     view.setOnChipPress((source, start, end) => handlers.current.onChipPress?.(source, start, end));
     view.setOnContentSizeChange((width, height, viewWidth) =>
       handlers.current.onContentSizeChange?.(width, height, viewWidth),
@@ -181,6 +185,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
         view.setDocument({ ...state, documentId }, [...chips]);
       },
       setChips: (text, chips) => view.setChips(text, [...chips]),
+      setImageUndo: ({ historyId, stepId }) => view.setImageUndo(historyId, stepId),
       setSelection: (start, end) => view.setSelection(start, end),
       focus: () => view.focusEditor(),
       blur: () => view.blurEditor(),
@@ -196,6 +201,7 @@ export function ComposerEditor(props: ComposerEditorProps) {
       view.setOnSubmit(undefined);
       view.setOnPasteImages(undefined);
       view.setOnPasteText(undefined);
+      view.setOnReplayImages(undefined);
       view.setOnChipPress(undefined);
       view.setOnContentSizeChange(undefined);
     };

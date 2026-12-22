@@ -58,6 +58,14 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
     view.setChips(text: text, chips: chips)
   }
 
+  func setImageUndo(historyId: Double, stepId: Double) throws {
+    view.setImageUndo(historyId: Int(historyId), stepId: Int(stepId))
+  }
+
+  func setOnReplayImages(listener: (any Callback<(Double, Bool), Void>)?) throws {
+    view.onReplayImages = listener
+  }
+
   func setSelection(start: Double, end: Double) throws {
     view.setSourceSelection(start: Int(start), end: Int(end))
   }
@@ -489,6 +497,79 @@ final class ComposerTextView: UITextView {
   }
 }
 
+/// Orders image changes, which JS holds, with the text edits in the text view's undo.
+private final class ComposerImageUndo: NSObject {
+  weak var textView: UITextView?
+  var onReplay: ((_ stepId: Int, _ undo: Bool) -> Void)?
+  private var historyId: Int?
+  private var latest = 0
+  private var past: [Int] = []
+  /// The next redo is last.
+  private var future: [Int] = []
+  private var isRestoring = false
+  private var undoManager: UndoManager? { textView?.undoManager }
+
+  func apply(historyId: Int, stepId: Int) {
+    if historyId != self.historyId {
+      // Steps from before this view existed went with the text undo of the view it replaces.
+      if self.historyId != nil { undoManager?.removeAllActions(withTarget: self) }
+      self.historyId = historyId
+      latest = stepId
+      past = []
+      future = []
+    }
+    while latest < stepId {
+      latest += 1
+      register(latest)
+      future = []
+    }
+  }
+
+  /// A new edit ends what redo could reach.
+  func textChanged() {
+    guard let undoManager, !undoManager.isUndoing, !undoManager.isRedoing else { return }
+    future = []
+  }
+
+  /// UIKit drops the whole undo stack when the text is replaced.
+  func restoreAfterTextReplaced() {
+    guard let undoManager, !past.isEmpty || !future.isEmpty else { return }
+    undoManager.removeAllActions()
+    let steps = past + future.reversed()
+    let redoCount = future.count
+    let groupsByEvent = undoManager.groupsByEvent
+    past = []
+    future = []
+    undoManager.groupsByEvent = false
+    for step in steps {
+      undoManager.beginUndoGrouping()
+      register(step)
+      undoManager.endUndoGrouping()
+    }
+    isRestoring = true
+    for _ in 0..<redoCount { undoManager.undo() }
+    isRestoring = false
+    undoManager.groupsByEvent = groupsByEvent
+  }
+
+  private func register(_ step: Int) {
+    past.append(step)
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: true) }
+  }
+
+  private func replay(_ step: Int, undo: Bool) {
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: !undo) }
+    if undo {
+      past.removeAll { $0 == step }
+      future.append(step)
+    } else {
+      future.removeAll { $0 == step }
+      past.append(step)
+    }
+    if !isRestoring { onReplay?(step, undo) }
+  }
+}
+
 final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelegate,
   UIGestureRecognizerDelegate
 {
@@ -507,6 +588,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   private var fontSize: CGFloat = 17
   private var lineHeight: CGFloat = 22
   private var isApplyingDocument = false
+  private let imageUndo = ComposerImageUndo()
   private var lastContentSize = CGRect(x: -1, y: -1, width: -1, height: -1)
   private var needsSelectionReveal = false
   private var chipsNeedMeasuredWidth = false
@@ -521,6 +603,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
   var onPasteText: (any Callback<(String, ComposerEditorState), Void>)?
   var onChipPress: (any Callback<(String, Double, Double), Void>)?
   var onContentSizeChange: (any Callback<(Double, Double, Double), Void>)?
+  var onReplayImages: (any Callback<(Double, Bool), Void>)?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -552,6 +635,10 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     textView.onPasteText = { [weak self] text in
       guard let self else { return }
       self.onPasteText?.callAndForget(text, self.currentState())
+    }
+    imageUndo.textView = textView
+    imageUndo.onReplay = { [weak self] stepId, undo in
+      self?.onReplayImages?.callAndForget(Double(stepId), undo)
     }
     textView.onSubmit = { [weak self] alternate in self?.onSubmit?.callAndForget(alternate) }
     let chipTap = UITapGestureRecognizer(target: self, action: #selector(openChip(_:)))
@@ -677,6 +764,10 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     rebuild(selection: selection)
   }
 
+  func setImageUndo(historyId: Int, stepId: Int) {
+    imageUndo.apply(historyId: historyId, stepId: stepId)
+  }
+
   func setChips(text: String, chips: [ComposerChip]) {
     guard text == value else { return }
     if textView.markedTextRange != nil {
@@ -728,6 +819,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
     let offset = textView.contentOffset
     isApplyingDocument = true
     textView.attributedText = makeAttributedDocument()
+    imageUndo.restoreAfterTextReplaced()
     textView.selectedRange = displayRange(start: target.0, end: target.1)
     textView.typingAttributes = baseAttributes()
     isApplyingDocument = false
@@ -898,6 +990,7 @@ final class ComposerEditorHostView: UIView, UITextViewDelegate, UITextDropDelega
 
   func textViewDidChange(_ textView: UITextView) {
     guard !isApplyingDocument else { return }
+    imageUndo.textChanged()
     let state = currentState()
     value = state.text
     // Edits move the chips after them; until JS answers, keep their offsets in step.

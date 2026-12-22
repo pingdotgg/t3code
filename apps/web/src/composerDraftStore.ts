@@ -4801,8 +4801,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             (_, owner) => owner === threadKey || owner === composerTargetKey(threadRef),
           );
           const current = get().draftsByThreadKey[threadKey];
-          forgetComposerDraftEditorState(threadKey, current?.images);
-          forgetComposerDraftEditorState(composerTargetKey(threadRef), current?.images);
+          const hadImages = Boolean(current?.images.length);
+          forgetComposerDraftEditorState(threadKey, hadImages);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef), hadImages);
           if (!current) {
             return;
           }
@@ -4841,9 +4842,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           if (threadKey.length === 0) {
             return;
           }
-          const images = get().draftsByThreadKey[threadKey]?.images;
-          forgetComposerDraftEditorState(threadKey, images);
-          forgetComposerDraftEditorState(composerTargetKey(threadRef), images);
+          const hadImages = Boolean(get().draftsByThreadKey[threadKey]?.images.length);
+          forgetComposerDraftEditorState(threadKey, hadImages);
+          forgetComposerDraftEditorState(composerTargetKey(threadRef), hadImages);
           set((state) => {
             const current = state.draftsByThreadKey[threadKey];
             if (!current) {
@@ -4888,7 +4889,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (!source || composerDraftHasUserContent(destination)) {
               return state;
             }
-            forgetComposerDraftEditorState(composerTargetKey(from), source.images);
+            forgetComposerDraftEditorState(composerTargetKey(from), source.images.length > 0);
             const destinationEnvironmentId =
               typeof to === "string"
                 ? (state.draftThreadsByThreadKey[toKey]?.environmentId ??

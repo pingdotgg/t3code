@@ -81,6 +81,11 @@ export declare class ComposerEditorView extends View {
   setDocument(state: ComposerEditorState, chips: ComposerChip[]): void;
   /** The chips for `text`; ignored once the draft has moved on from it. */
   setChips(text: string, chips: ComposerChip[]): void;
+  /**
+   * Keeps image changes, numbered from 1 within a history, in undo order with the text: each new
+   * `stepId` joins the undo stack, and a new `historyId` drops the earlier steps.
+   */
+  setImageUndo(historyId: number, stepId: number): void;
   setSelection(start: number, end: number): void;
   focusEditor(): void;
   blurEditor(): void;
@@ -96,6 +101,8 @@ export declare class ComposerEditorView extends View {
   ): void;
   /** A long paste that was kept out of the draft, with the draft and selection it would replace. */
   setOnPasteText(listener: ((text: string, state: ComposerEditorState) => void) | undefined): void;
+  /** Undo (or redo) reached the image change `stepId`, which JS applies to the draft. */
+  setOnReplayImages(listener: ((stepId: number, undo: boolean) => void) | undefined): void;
   setOnChipPress(
     listener: ((source: string, start: number, end: number) => void) | undefined,
   ): void;

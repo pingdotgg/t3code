@@ -179,6 +179,7 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
+import { watchComposerImageUndo } from "./composerImageUndo";
 import { moveQuestionAttachmentsToThread } from "./question-attachment-preparation";
 import { threadOutboxManager } from "./thread-outbox";
 import {
@@ -221,6 +222,8 @@ import {
   stickyComposerModelSelectionAtom,
   undoComposerDraftMergeState,
   updateComposerDraftSettings,
+  removeComposerDraftAttachment,
+  replayComposerDraftImages,
 } from "./use-composer-drafts";
 
 const DRAFT: ComposerDraft = {
@@ -1577,6 +1580,55 @@ describe("mobile composer drafts", () => {
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
     },
   );
+
+  it("replays image changes with their chips, and keeps a removed file only while undo can need it", async () => {
+    const key = "environment-1:image-undo";
+    const image = {
+      id: "undo-image",
+      type: "image",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+      previewUri: "file:///documents/shot.png",
+      fileUri: "file:///documents/shot.png",
+      uploadedAttachmentId: "uploaded",
+      uploadEnvironmentId: EnvironmentId.make("environment-1"),
+    } satisfies DraftComposerAttachment;
+    const options = { appendReference: true, undoable: true };
+    const shown = () => {
+      const { text, attachments } = getComposerDraftSnapshot(key);
+      return { text, ids: attachments.map(({ id }) => id) };
+    };
+    composerAttachmentCleanupMocks.remove.mockClear();
+    onTestFinished(watchComposerImageUndo(key));
+    setComposerDraftText(key, "one");
+    const typed = shown();
+    appendComposerDraftAttachments(key, [image], options);
+    const attached = shown();
+    expect(attached).toEqual({ text: expect.stringContaining(image.id), ids: [image.id] });
+    removeComposerDraftAttachment(key, image.id);
+    const removed = shown();
+    expect(removed.ids).toEqual([]);
+
+    const replay = (step: number, undo: boolean) => {
+      expect(replayComposerDraftImages(key, step, undo, 0)).toBe(true);
+      return shown();
+    };
+    expect(replay(2, true)).toEqual(attached);
+    // The upload was released with the image, so it has to upload again.
+    expect(getComposerDraftSnapshot(key).attachments[0]?.uploadedAttachmentId).toBeUndefined();
+    expect(replay(1, true)).toEqual(typed);
+    expect(replay(1, false)).toEqual(attached);
+    expect(replay(2, false)).toEqual(removed);
+    await releaseUnusedComposerAttachmentFiles([image]);
+    expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
+
+    clearComposerDraftContent(key);
+    await vi.waitFor(() =>
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledWith(image.fileUri),
+    );
+    expect(replay(2, true)).toEqual({ text: "", ids: [] });
+  });
 
   it("clears sent content without clearing the selected model or workspace", () => {
     const draftKey = "environment-1:thread-1";

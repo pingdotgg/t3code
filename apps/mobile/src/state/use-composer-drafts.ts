@@ -1,3 +1,9 @@
+import { replayImageChange } from "@t3tools/client-runtime/composer-editor/image-undo";
+import {
+  getComposerImageHistory,
+  recordComposerImageChange,
+  resetComposerImageUndo,
+} from "./composerImageUndo";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { withoutVoiceReferences } from "@t3tools/client-runtime/user-message";
 import { useAtomValue } from "@effect/atom-react";
@@ -144,6 +150,7 @@ function nextComposerDraftReset(): number {
 }
 
 function markComposerDraftReset(draftKey: string): void {
+  resetComposerImageUndo(draftKey);
   appAtomRegistry.set(composerDraftResetAtom(draftKey), nextComposerDraftReset());
 }
 
@@ -439,6 +446,7 @@ export function insertComposerDraftContext(
 ): boolean {
   let inserted = false;
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
+  const before = getComposerDraftSnapshot(draftKey);
   updateComposerDrafts((current) => {
     const draft = normalizeDraft(current[draftKey]);
     const attachments = content.attachments ?? [];
@@ -459,6 +467,7 @@ export function insertComposerDraftContext(
     removed = draft.attachments.filter((attachment) => !nextDraft.attachments.includes(attachment));
     return { ...current, [draftKey]: nextDraft };
   });
+  recordDraftImages(draftKey, before);
   scheduleUnusedComposerAttachmentCleanup(inserted ? removed : (content.attachments ?? []));
   return inserted;
 }
@@ -1529,11 +1538,14 @@ export function appendComposerDraftAttachments(
     readonly maxAttachments?: number | ((retained: ComposerDraft) => number);
     /** Leaves the draft unchanged unless every attachment is accepted. */
     readonly allOrNothing?: boolean;
+    /** The user attached these in the composer, so its undo can take images back out. */
+    readonly undoable?: boolean;
   },
 ): number {
   if (incoming.length === 0) {
     return 0;
   }
+  const before = getComposerDraftSnapshot(draftKey);
   let rejected: ReadonlyArray<DraftComposerAttachment> = [];
   let removed: ReadonlyArray<DraftComposerAttachment> = [];
   let duplicates: ReadonlyArray<DraftComposerAttachment> = [];
@@ -1621,6 +1633,7 @@ export function appendComposerDraftAttachments(
       [draftKey]: draft,
     };
   });
+  if (options?.undoable) recordDraftImages(draftKey, before);
   scheduleUnusedComposerAttachmentCleanup([...rejected, ...removed, ...duplicates]);
   return rejected.length;
 }
@@ -1654,8 +1667,76 @@ export function replaceComposerDraftAttachments(
   );
 }
 
+function recordDraftImages(draftKey: string, before: ComposerDraft): void {
+  const after = getComposerDraftSnapshot(draftKey);
+  recordComposerImageChange(draftKey, before, after, isImageDraftAttachment);
+}
+
+/** Undoes or redoes a recorded image change; false when the images no longer fit the message. */
+export function replayComposerDraftImages(
+  draftKey: string,
+  stepId: number,
+  undo: boolean,
+  heldElsewhere: number,
+): boolean {
+  const history = getComposerImageHistory(draftKey);
+  const step = history?.get(stepId);
+  if (!history || !step) return true;
+  const { change } = step;
+  const [from, to] = undo ? [step.after, step.before] : [step.before, step.after];
+  const [out, back] = undo ? [change.added, change.removed] : [change.removed, change.added];
+  const existing = getComposerDraftSnapshot(draftKey);
+  // Text edits the editor could not keep in its history leave no place for the chips.
+  const sameText = existing.text === from.text;
+  // Their uploads went with them, and a file without its chip would be sent unseen.
+  const returning = (attachments: ReadonlyArray<DraftComposerAttachment>) =>
+    attachments
+      .filter((attachment) => sameText || isImageDraftAttachment(attachment))
+      .map((attachment) => ({
+        ...attachment,
+        uploadedAttachmentId: undefined,
+        uploadEnvironmentId: undefined,
+      }));
+  const attachments = replayImageChange(
+    existing.attachments,
+    {
+      ...change,
+      ...(undo ? { removed: returning(change.removed) } : { added: returning(change.added) }),
+    },
+    undo,
+    heldElsewhere,
+  );
+  if (!attachments) return false;
+  const outContextIds = new Set(
+    existing.context?.records
+      .filter(
+        (record) => "attachmentId" in record && out.some(({ id }) => id === record.attachmentId),
+      )
+      .map((record) => record.contextId),
+  );
+  const text = sameText
+    ? to.text
+    : replaceComposerContextReferences(existing.text, (ref) =>
+        outContextIds.has(ref.contextId) ? "" : ref.source,
+      );
+  const context = sameText ? to.context : referencedComposerContext(text, existing.context);
+  updateComposerDrafts((current) =>
+    withComposerDraft(current, draftKey, {
+      ...normalizeDraft(current[draftKey]),
+      text,
+      context,
+      attachments,
+    }),
+  );
+  history.moved(out, back);
+  scheduleUnusedComposerAttachmentCleanup(
+    existing.attachments.filter(({ id }) => out.some((attachment) => attachment.id === id)),
+  );
+  return true;
+}
+
 export function removeComposerDraftAttachment(draftKey: string, imageId: string): void {
-  const previousAttachments = getComposerDraftSnapshot(draftKey).attachments;
+  const before = getComposerDraftSnapshot(draftKey);
   updateComposerDrafts((current) => {
     const existing = normalizeDraft(current[draftKey]);
     const removedIds = new Set(
@@ -1674,8 +1755,9 @@ export function removeComposerDraftAttachment(draftKey: string, imageId: string)
     };
     return withComposerDraft(current, draftKey, draft);
   });
+  recordDraftImages(draftKey, before);
   scheduleUnusedComposerAttachmentCleanup(
-    previousAttachments.filter((attachment) => attachment.id === imageId),
+    before.attachments.filter((attachment) => attachment.id === imageId),
   );
 }
 

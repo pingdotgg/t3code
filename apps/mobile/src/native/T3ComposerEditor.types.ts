@@ -1,3 +1,4 @@
+import type { NativeImageUndoState } from "@t3tools/client-runtime/composer-editor/image-undo";
 import type { SelectableMarkdownModel } from "./SelectableMarkdownText.types";
 import type { OrchestrationMessageContext, ServerProviderSkill } from "@t3tools/contracts";
 import type { Ref } from "react";
@@ -69,6 +70,9 @@ export interface ComposerEditorProps {
    * (send, discard). Native edits the editor made before applying that reset are dropped.
    */
   readonly readResetGeneration?: () => number;
+  /** The newest image change, which native undo keeps in order with the text. */
+  readonly imageUndo?: NativeImageUndoState | null;
+  readonly onReplayImages?: (stepId: number, undo: boolean) => void;
   readonly dictationEdit?: {
     readonly idFor: (value: string) => number | undefined;
     readonly rebase: (event: {

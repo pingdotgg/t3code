@@ -16,7 +16,7 @@ extension T3ComposerEditorView {
   }
 }
 
-func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]", dictationId: Int? = nil) -> String {
+func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNativeEcho: Bool = false, tokensJson: String = "[]", dictationId: Int? = nil, imageStep: Int? = nil) -> String {
   var payload: [String: Any] = [
     "value": value,
     "selection": NSNull(),
@@ -26,6 +26,7 @@ func document(_ value: String, revision: Int, resetGeneration: Int = 0, isNative
     "resetGeneration": resetGeneration,
   ]
   payload["dictationId"] = dictationId
+  payload["imageUndo"] = imageStep.map { ["historyId": 1, "stepId": $0] }
   return String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!
 }
 
@@ -200,6 +201,45 @@ do {
   check(view.chip(at: 3) === restored, "The parent's echo of the restored chip rebuilt the text and dropped Redo")
   view.editor.undoManager?.redo()
   check(view.text == "hi ok", "Redo did not cut again: \(view.text)")
+}
+
+// Image changes undo in order with typing, and outlive a text replacement that drops UIKit's undo.
+do {
+  let view = makeEditor("")
+  // UIKit groups undo by run loop turn.
+  func turn() { RunLoop.current.run(until: Date().addingTimeInterval(0.01)) }
+  func revision() -> Int { view.onComposerChange.payloads.last?["eventCount"] as? Int ?? 0 }
+  func show(_ step: Int, text: String? = nil) {
+    view.setControlledDocumentJson(document(text ?? view.text, revision: revision(), isNativeEcho: text == nil, imageStep: step))
+    turn()
+  }
+  func type(_ text: String) {
+    text.forEach { view.editor.insertText(String($0)) }
+    turn()
+  }
+  func press(undo: Bool) -> String {
+    let count = view.onComposerReplayImages.payloads.count
+    let undoManager = view.editor.undoManager!
+    if undo { undoManager.undo() } else { undoManager.redo() }
+    turn()
+    let replayed = view.onComposerReplayImages.payloads.dropFirst(count).map { "\($0["undo"] as! Bool ? "-" : "+")\($0["stepId"]!)" }
+    return ([view.text] + replayed).joined(separator: " ")
+  }
+  show(0)
+  type("one")
+  show(1)
+  type("two")
+  show(2)
+  check([press(undo: true), press(undo: true), press(undo: true), press(undo: true)] == ["onetwo -2", "one", "one -1", ""], "Undo left the order of typing and images")
+  check([press(undo: false), press(undo: false), press(undo: false), press(undo: false)] == ["one", "one +1", "onetwo", "onetwo +2"], "Redo left the order of typing and images")
+  check(press(undo: true) == "onetwo -2", "Undo did not take the last image back out")
+  show(2, text: "onetwo chip")
+  check(press(undo: false) == "onetwo chip +2", "Replacing the text dropped an image redo")
+  check([press(undo: true), press(undo: true)] == ["onetwo chip -2", "onetwo chip -1"], "Replacing the text dropped an image undo")
+  type("!")
+  _ = press(undo: true)
+  show(2, text: "new")
+  check(view.editor.undoManager?.canRedo == false, "Typing after an undo must end the image redo")
 }
 
 print("composer editor tests passed")

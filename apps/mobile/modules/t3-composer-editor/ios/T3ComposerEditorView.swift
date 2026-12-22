@@ -35,6 +35,12 @@ private struct ComposerControlledDocumentPayload: Decodable {
   let isNativeEcho: Bool
   let dictationId: Int?
   let resetGeneration: Int
+  let imageUndo: ComposerImageUndoPayload?
+}
+
+private struct ComposerImageUndoPayload: Decodable {
+  let historyId: Int
+  let stepId: Int
 }
 
 private struct ComposerThemePayload: Decodable {
@@ -601,6 +607,79 @@ private final class ComposerTextView: UITextView {
   }
 }
 
+/// Orders image changes, which JS holds, with the text edits in the text view's undo.
+private final class ComposerImageUndo: NSObject {
+  weak var textView: UITextView?
+  var onReplay: ((_ stepId: Int, _ undo: Bool) -> Void)?
+  private var historyId: Int?
+  private var latest = 0
+  private var past: [Int] = []
+  /// The next redo is last.
+  private var future: [Int] = []
+  private var isRestoring = false
+  private var undoManager: UndoManager? { textView?.undoManager }
+
+  func apply(historyId: Int, stepId: Int) {
+    if historyId != self.historyId {
+      // Steps from before this view existed went with the text undo of the view it replaces.
+      if self.historyId != nil { undoManager?.removeAllActions(withTarget: self) }
+      self.historyId = historyId
+      latest = stepId
+      past = []
+      future = []
+    }
+    while latest < stepId {
+      latest += 1
+      register(latest)
+      future = []
+    }
+  }
+
+  /// A new edit ends what redo could reach.
+  func textChanged() {
+    guard let undoManager, !undoManager.isUndoing, !undoManager.isRedoing else { return }
+    future = []
+  }
+
+  /// UIKit drops the whole undo stack when the text is replaced.
+  func restoreAfterTextReplaced() {
+    guard let undoManager, !past.isEmpty || !future.isEmpty else { return }
+    undoManager.removeAllActions()
+    let steps = past + future.reversed()
+    let redoCount = future.count
+    let groupsByEvent = undoManager.groupsByEvent
+    past = []
+    future = []
+    undoManager.groupsByEvent = false
+    for step in steps {
+      undoManager.beginUndoGrouping()
+      register(step)
+      undoManager.endUndoGrouping()
+    }
+    isRestoring = true
+    for _ in 0..<redoCount { undoManager.undo() }
+    isRestoring = false
+    undoManager.groupsByEvent = groupsByEvent
+  }
+
+  private func register(_ step: Int) {
+    past.append(step)
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: true) }
+  }
+
+  private func replay(_ step: Int, undo: Bool) {
+    undoManager?.registerUndo(withTarget: self) { $0.replay(step, undo: !undo) }
+    if undo {
+      past.removeAll { $0 == step }
+      future.append(step)
+    } else {
+      future.removeAll { $0 == step }
+      past.append(step)
+    }
+    if !isRestoring { onReplay?(step, undo) }
+  }
+}
+
 public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDropDelegate, UIGestureRecognizerDelegate {
   // This view reads `layoutManager`, which otherwise swaps a live TextKit 2 view to
   // TextKit 1 mid-edit; that swap can leave typed text laid out but never drawn.
@@ -638,6 +717,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   private var hasDeferredForcedRebuild = false
   private var pendingContentOffset: CGPoint?
   private var needsSelectionReveal = false
+  private let imageUndo = ComposerImageUndo()
   private var selectionBeforeFocusingTap: (selection: ComposerSelectionPayload, value: String)?
 
   let onComposerChange = EventDispatcher()
@@ -651,6 +731,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
   let onComposerPasteContext = EventDispatcher()
   let onComposerPasteText = EventDispatcher()
   let onComposerContentSizeChange = EventDispatcher()
+  let onComposerReplayImages = EventDispatcher()
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -674,6 +755,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
       for edge in edges {
         edge.isHidden = true
       }
+    }
+    imageUndo.textView = textView
+    imageUndo.onReplay = { [weak self] stepId, undo in
+      self?.onComposerReplayImages(["stepId": stepId, "undo": undo])
     }
     textView.onPasteImages = { [weak self] urls in
       guard let self else { return }
@@ -898,6 +983,10 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     cancelFocusingTapRestoreIfSelectionMoved(from: previousSelection)
     if tokensMatchCurrentValue() {
       tokensNeedRebuild = false
+    }
+    // After the text it belongs to, since replacing the text drops UIKit's undo.
+    if let step = document.imageUndo {
+      imageUndo.apply(historyId: step.historyId, stepId: step.stepId)
     }
   }
 
@@ -1167,6 +1256,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     }
     isApplyingControlledValue = true
     textView.attributedText = makeAttributedDocument()
+    imageUndo.restoreAfterTextReplaced()
     let targetSelection = requestedSelection ?? previousSelection
     requestedSelection = nil
     textView.selectedRange = displayRange(for: targetSelection)
@@ -1395,6 +1485,7 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     guard !isApplyingControlledValue else {
       return
     }
+    imageUndo.textChanged()
     value = textView.serializedText()
     revealSelectionAfterLayout()
     let selection = sourceSelection()

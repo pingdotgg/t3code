@@ -69,6 +69,7 @@ export function useComposerAttachmentActions(props: {
     return appendComposerDraftAttachments(key, attachments, {
       appendReference: true,
       skipImageReferencesWithoutText: true,
+      undoable: true,
       insertion,
       maxAttachments:
         edit === null

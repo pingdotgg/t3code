@@ -21,9 +21,12 @@ import {
   clearDraftAttachments,
   draftImportsPending,
   readDraftAttachments,
+  removeDraftAttachment,
+  replayDraftImages,
   restoreDraftAttachments,
   takeDraftAttachments,
   uploadAttachmentsForSend,
+  watchDraftImageUndo,
 } from "./composerAttachments.ts";
 import {
   composerDraftContext,
@@ -32,15 +35,21 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  removeCacheFiles,
+} = vi.hoisted(() => ({
+  removeCacheFiles: vi.fn(async (_path: string) => {}),
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+}));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
@@ -53,7 +62,7 @@ vi.mock("../platform/native.ts", () => ({
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
-    removeCacheFiles: async () => {},
+    removeCacheFiles,
   }),
 }));
 vi.mock("../ui/uikit.ts", () => ({ showAlert: async () => {} }));
@@ -139,6 +148,39 @@ it("uploads a picked attachment once, after its environment has reconnected", ()
   atoms.set(phase, "connected");
   atoms.set(config, serverConfig);
   expect(runAttachmentUploadCycle).toHaveBeenCalledTimes(1);
+});
+
+it("brings a removed image back in its place, and deletes its file once the draft is sent", () => {
+  const { environmentId } = environment("image-undo", "reconnecting", null);
+  const key = "image-undo-draft";
+  const image = (id: string) => ({
+    id,
+    kind: "image" as const,
+    path: `composer-attachments/${id}.png`,
+    name: `${id}.png`,
+    mimeType: "image/png",
+    sizeBytes: 1,
+    width: 1,
+    height: 1,
+    thumbnailPath: "",
+  });
+  const ids = () => readDraftAttachments(key).map(({ id }) => id);
+  const replay = (undo: boolean) => {
+    replayDraftImages({ key, environmentId, stepId: 1, undo, existingCount: 0 });
+    return ids();
+  };
+  removeCacheFiles.mockClear();
+  const unwatch = watchDraftImageUndo(key);
+  restoreDraftAttachments(key, environmentId, [image("first"), image("second")]);
+  removeDraftAttachment(key, environmentId, "first");
+  expect(replay(true)).toEqual(["first", "second"]);
+  expect(replay(false)).toEqual(["second"]);
+  expect(removeCacheFiles).not.toHaveBeenCalled();
+
+  takeDraftAttachments(key, environmentId, readDraftAttachments(key));
+  expect(removeCacheFiles.mock.calls).toEqual([["composer-attachments/first.png"]]);
+  expect(replay(true)).toEqual([]);
+  unwatch();
 });
 
 it("sends a folded paste as pasted text, and a picked file without a source", async () => {

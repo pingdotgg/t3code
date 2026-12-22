@@ -282,7 +282,9 @@ export function useComposerContextImport(input: {
       );
     };
     // Undo can take the chip before the bytes arrive; redo then brings both back.
-    const leaveForRedo = () => void (stagedImage && step?.added.push(stagedImage));
+    const leaveForRedo = () => {
+      if (stagedImage && step && !step.released) step.added = [...step.added, stagedImage];
+    };
     // A cached copy resolves before the paste inserts its chip; only a download can outlive it.
     if (!copiedFile && !ownsAttachment()) return leaveForRedo();
     // Question cleanup can move an accepted image. Prepare its saved record before publishing it.
@@ -358,7 +360,7 @@ export function useComposerContextImport(input: {
         fail(m(msg("The draft rejected this attachment (duplicate or attachment limit reached).")));
         return;
       }
-      step?.added.push(image);
+      if (step) step.added = [...step.added, image];
       await useComposerDraftStore
         .getState()
         .appendPersistedAttachments(attachmentDraftTarget, [image], serialized);
