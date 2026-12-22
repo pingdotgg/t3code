@@ -4,6 +4,7 @@ All notable changes to **mncode** are documented in this file.
 
 ## [0.1.17-pr.16076.84] - 2026-12-22
 
+- **OpenConnect:** Apple sign-in accepts valid ES256 identity tokens whose signature begins with 0x30. The relay now checks the JWT signature format separately from passkey assertions.
 - **Worktree switches** now check pending automatic resumes in one database query instead of querying every past turn. A switch still stops pending resumes and waits for you to stop a turn that is starting.
 - **Restart guidance** now explains which turns can bypass the queue and how to check whether a resumed turn finished after a provider usage limit.
 - **CI** runs mobile tests in their dedicated job, isolates the local network fixture from cloud runner metadata, and removes an unused client API wrapper from the private contracts package.
