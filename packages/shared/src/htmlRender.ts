@@ -4,6 +4,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
@@ -348,7 +349,8 @@ export function readHtmlRenderLinkRequest(data: unknown):
   if (typeof id !== "string" && typeof id !== "number") return undefined;
   if (typeof params !== "object" || params === null) return undefined;
   const { url, metaKey, ctrlKey } = params as Record<string, unknown>;
-  return typeof url === "string" && /^https?:\/\//i.test(url)
+  // Thread links (`t3-thread://v1/` or `t3-thread://v2/`) open the thread in the app.
+  return typeof url === "string" && /^(?:https?:\/\/|t3-thread:\/\/v[12]\/)/i.test(url)
     ? { id, url, metaKey: metaKey === true, ctrlKey: ctrlKey === true }
     : undefined;
 }
@@ -492,6 +494,13 @@ function rootRule(theme: HtmlRenderTheme): string {
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
  */
 export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
+
+/**
+ * The top-page counterpart of the bootstrap's link bridge for thread links, custom-scheme and
+ * hosted, which a native WebView would refuse or hand to the OS. Read its messages with
+ * `readHtmlRenderLinkRequest`.
+ */
+export const HTML_RENDER_NATIVE_THREAD_LINK_SCRIPT = `(function(){document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,h=l&&l.getAttribute("href");if(!h||!/^t3-thread:\\/\\/v[12]\\//i.test(h)&&h.indexOf(${JSON.stringify(`${DEFAULT_HOSTED_APP_URL}/threads/`)})!==0)return;e.preventDefault();window.ReactNativeWebView.postMessage(JSON.stringify({jsonrpc:"2.0",id:"t3-thread-link",method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:h}}));},true);})();true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.

@@ -20,7 +20,6 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
-import { parseThreadLinkHref, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import { useNavigate } from "@tanstack/react-router";
 import { useMessages, msg, T, useGT, Var } from "gt-react";
 import { Minimize2Icon } from "lucide-react";
@@ -38,8 +37,7 @@ import { isElectron } from "~/env";
 
 import { cn, randomUUID } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { resolveThreadOpenRoute } from "~/lib/sideChatPane";
-import { readThreadShell } from "~/state/entities";
+import { openThreadLinkInApp } from "~/lib/openThreadLink";
 import { useEnvironmentQuery } from "~/state/query";
 import { useTurnItemDetail } from "~/state/queries";
 import { mcpAppEnvironment } from "~/state/mcpApps";
@@ -47,7 +45,6 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { observeResize } from "~/lib/observeResize";
 import { attachMcpAppDocumentLink } from "./mcpAppDocumentLink";
 import { useNativeTitlebarHeight } from "~/lib/windowControlsOverlay";
-import { buildThreadRouteParams } from "~/threadRoutes";
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -335,19 +332,8 @@ export function McpAppFrame(props: {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
         }
         const { environmentId } = readLive().props;
-        const link = parseThreadLinkHref(url);
-        if (link !== null && (link.environmentId ?? environmentId) === environmentId) {
-          const candidates = threadLinkCandidates(link, environmentId);
-          const ref = candidates.find((ref) => readThreadShell(ref) !== null) ?? candidates[0]!;
-          const { navigate, fromPopout } = readLive();
-          void navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              resolveThreadOpenRoute(ref, readThreadShell(ref), fromPopout),
-            ),
-          });
-          return;
-        }
+        const { navigate, fromPopout } = readLive();
+        if (openThreadLinkInApp(url, environmentId, navigate, fromPopout)) return;
         await readLive().openLink(url);
       },
       sendMessage: async (text) => {
