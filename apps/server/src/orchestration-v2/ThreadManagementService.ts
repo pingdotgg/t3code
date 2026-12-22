@@ -229,6 +229,8 @@ export interface ThreadManagementWaitResult {
 }
 
 export interface ThreadManagementInterruptInput {
+  /** Auto's move with this id stops the run: refused unless nothing would be lost by it. */
+  readonly forMove?: string;
   readonly projectId: ProjectId;
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
@@ -1780,6 +1782,7 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
+      ...(input.forMove === undefined ? {} : { forMove: input.forMove }),
     });
     return { type: "interrupt_requested", run: interruptibleRun, dispatch } as const;
   });

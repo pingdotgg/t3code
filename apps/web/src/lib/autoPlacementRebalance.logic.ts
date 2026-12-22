@@ -1,5 +1,4 @@
 import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   type EnvironmentId,
   type HostResourcesSnapshot,
@@ -15,6 +14,8 @@ const MACHINE_COOLDOWN_MS = 10 * 60_000;
 /** Each move costs the thread its prompt cache and its ignored files. */
 const THREAD_COOLDOWN_MS = 60 * 60_000;
 const SAMPLE_MAX_AGE_MS = 15_000;
+/** Longer than this between checks and nobody saw whether the overload lasted, as after sleep. */
+const CHECK_GAP_MAX_MS = 150_000;
 
 export interface RebalanceSample {
   readonly environmentId: EnvironmentId;
@@ -24,7 +25,11 @@ export interface RebalanceSample {
   readonly workingThreads: number;
 }
 
-export type RebalanceThread = MigrationThreadShell & { readonly createdAt: string };
+export type RebalanceThread = MigrationThreadShell & {
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly runningSubagentCount?: number;
+};
 
 const memoryFree = (resources: HostResourcesSnapshot) =>
   resources.availableMemoryBytes / resources.totalMemoryBytes;
@@ -36,7 +41,7 @@ function freshResources(sample: RebalanceSample, now: number): HostResourcesSnap
     : null;
 }
 
-export function machineIsOverloaded(sample: RebalanceSample, now: number): boolean {
+function machineIsOverloaded(sample: RebalanceSample, now: number): boolean {
   const resources = freshResources(sample, now);
   if (resources === null || resources.cpuUtilization === null) return false;
   return resources.cpuUtilization >= 0.9 || memoryFree(resources) <= 0.1;
@@ -53,17 +58,28 @@ function machineHasRoom(sample: RebalanceSample, now: number): boolean {
   );
 }
 
-/** When each machine's current overload began; a machine that recovered, or went silent, drops out. */
+export interface OverloadWatch {
+  readonly checkedAt: number;
+  /** When each machine's current overload began. */
+  readonly since: ReadonlyMap<EnvironmentId, number>;
+}
+
+/** A machine that recovered, or went silent, drops out. */
 export function trackOverload(
-  since: ReadonlyMap<EnvironmentId, number>,
+  watch: OverloadWatch | null,
   samples: ReadonlyArray<RebalanceSample>,
   now: number,
-): Map<EnvironmentId, number> {
-  return new Map(
-    samples
-      .filter((sample) => machineIsOverloaded(sample, now))
-      .map((sample) => [sample.environmentId, since.get(sample.environmentId) ?? now]),
-  );
+): OverloadWatch {
+  const since =
+    watch !== null && now - watch.checkedAt <= CHECK_GAP_MAX_MS ? watch.since : undefined;
+  return {
+    checkedAt: now,
+    since: new Map(
+      samples
+        .filter((sample) => machineIsOverloaded(sample, now))
+        .map((sample) => [sample.environmentId, since?.get(sample.environmentId) ?? now]),
+    ),
+  };
 }
 
 /**
@@ -75,9 +91,10 @@ export function threadIsWorthMoving(thread: RebalanceThread, now: number): boole
     thread.autoPlaced === true &&
     thread.archivedAt === null &&
     thread.deletedAt === null &&
-    threadCanStartHandoff(thread.handoff) &&
+    // A failed move would fail, and stop the agent, again.
+    thread.handoff == null &&
     thread.runtime?.status === "running" &&
-    !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent") &&
+    (thread.runningSubagentCount ?? 0) === 0 &&
     (!isMovedThreadId(thread.id) || now - Date.parse(thread.createdAt) >= THREAD_COOLDOWN_MS)
   );
 }
@@ -91,7 +108,8 @@ export function pickRebalanceMove<Thread extends RebalanceThread>(input: {
   readonly samples: ReadonlyArray<RebalanceSample>;
   readonly weights: Readonly<Record<string, number>>;
   readonly overloadedSince: ReadonlyMap<EnvironmentId, number>;
-  readonly lastMoveFrom: ReadonlyMap<EnvironmentId, number>;
+  /** When this client last looked for a move off each machine, whether or not it found one. */
+  readonly lastTryFrom: ReadonlyMap<EnvironmentId, number>;
   readonly now: number;
 }): {
   readonly threads: ReadonlyArray<Thread>;
@@ -107,12 +125,22 @@ export function pickRebalanceMove<Thread extends RebalanceThread>(input: {
     (sample) => isAvailableForAuto(weights, sample.environmentId) && machineHasRoom(sample, now),
   );
   if (roomy.length === 0) return null;
+  // The thread that stays behind records the move, so every client sees the same cooldown.
+  const lastLeft = (environmentId: EnvironmentId) =>
+    Math.max(
+      input.lastTryFrom.get(environmentId) ?? Number.NEGATIVE_INFINITY,
+      ...input.threads
+        .filter(
+          (thread) =>
+            thread.environmentId === environmentId && thread.handoff?.state === "departed",
+        )
+        .map((thread) => Date.parse(thread.updatedAt)),
+    );
   const sources = [...input.overloadedSince]
     .filter(
       ([environmentId, since]) =>
         now - since >= OVERLOAD_MUST_LAST_MS &&
-        now - (input.lastMoveFrom.get(environmentId) ?? Number.NEGATIVE_INFINITY) >=
-          MACHINE_COOLDOWN_MS,
+        now - lastLeft(environmentId) >= MACHINE_COOLDOWN_MS,
     )
     .toSorted(([, left], [, right]) => left - right);
   const targets: EnvironmentId[] = [];

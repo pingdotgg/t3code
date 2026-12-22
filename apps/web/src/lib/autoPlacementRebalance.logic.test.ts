@@ -41,6 +41,7 @@ const thread = (id: string, overrides: Partial<RebalanceThread> = {}): Rebalance
     runtime: { status: "running" },
     pendingBackgroundTasks: [],
     createdAt: new Date(NOW - 5 * MINUTE).toISOString(),
+    updatedAt: new Date(NOW - MINUTE).toISOString(),
     ...overrides,
   }) as RebalanceThread;
 
@@ -50,7 +51,7 @@ const pick = (overrides: Partial<Parameters<typeof pickRebalanceMove>[0]> = {}) 
     samples: [sample(mb, 1, 8), sample(tp, 0.02, 0)],
     weights: {},
     overloadedSince: new Map([[mb, NOW - 6 * MINUTE]]),
-    lastMoveFrom: new Map(),
+    lastTryFrom: new Map(),
     now: NOW,
     ...overrides,
   });
@@ -62,7 +63,15 @@ describe("pickRebalanceMove", () => {
 
   it.each([
     ["the overload is recent", { overloadedSince: new Map([[mb, NOW - MINUTE]]) }],
-    ["the machine just gave up a thread", { lastMoveFrom: new Map([[mb, NOW - MINUTE]]) }],
+    [
+      "the machine just gave up a thread",
+      { threads: [thread("t1"), thread("t2", { handoff: { state: "departed" } as never })] },
+    ],
+    ["its subagents still run", { threads: [thread("t1", { runningSubagentCount: 1 })] }],
+    [
+      "its last move failed",
+      { threads: [thread("t1", { handoff: { state: "failed" } as never })] },
+    ],
     ["the other machine is busy too", { samples: [sample(mb, 1, 8), sample(tp, 0.7, 1)] }],
     ["the other machine is Manual only", { weights: { [tp]: 0 } }],
     ["the user pinned the thread", { threads: [thread("t1", { autoPlaced: false })] }],
@@ -80,9 +89,14 @@ describe("pickRebalanceMove", () => {
   });
 });
 
-it("restarts the overload clock once a machine recovers", () => {
-  const since = trackOverload(new Map(), [sample(mb, 1, 8)], NOW - 4 * MINUTE);
-  expect(since.size).toBe(0);
-  const started = trackOverload(new Map(), [sample(mb, 1, 8)], NOW);
-  expect(trackOverload(started, [sample(mb, 0.4, 8)], NOW).size).toBe(0);
+it("counts an overload only while it is seen to last", () => {
+  const busy = (at: number) => [{ ...sample(mb, 1, 8), receivedAt: at }];
+  const started = trackOverload(null, busy(NOW), NOW);
+  const later = NOW + MINUTE;
+  expect(trackOverload(started, busy(later), later).since.get(mb)).toBe(NOW);
+  const calm = [{ ...sample(mb, 0.4, 8), receivedAt: later }];
+  expect(trackOverload(started, calm, later).since.size).toBe(0);
+  // The laptop slept in between.
+  const woke = NOW + 60 * MINUTE;
+  expect(trackOverload(started, busy(woke), woke).since.get(mb)).toBe(woke);
 });
