@@ -781,6 +781,7 @@ describe("evaluatePullRequestWatch", () => {
     { description: "1/2 projects applied.", held: true },
     { description: "Apply in progress...", held: false },
     { description: "CI triggered by /ci comment", held: false },
+    { description: "Running pnpm run @acme/web:build", held: false },
     { description: "Review in progress\n\nTip: comment @reviewer help", held: false },
   ])("tells a held status from a running build: $description", ({ description, held }) => {
     const status = { ...check("deploy", "pending"), description, url: null };
