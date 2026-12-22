@@ -76,12 +76,12 @@ export function browseInputEndPaddingClass(input: {
   readonly hasHighlightedBrowseItem: boolean;
 }): string {
   if (input.willCreateProjectPath) {
-    return "*:data-[slot=autocomplete-input]:pe-38!";
+    return "*:data-[slot=autocomplete-input]:pr-38!";
   }
   if (input.hasHighlightedBrowseItem) {
-    return "*:data-[slot=autocomplete-input]:pe-30!";
+    return "*:data-[slot=autocomplete-input]:pr-30!";
   }
-  return "*:data-[slot=autocomplete-input]:pe-24!";
+  return "*:data-[slot=autocomplete-input]:pr-24!";
 }
 
 export type SearchOverlayMode = "command" | "files" | "content";

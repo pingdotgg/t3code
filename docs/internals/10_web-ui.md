@@ -42,9 +42,8 @@ A `dir` on the element or an ancestor below `<body>` turns the default off; `Inp
 `TooltipPopup` only look at their own. A field's own side padding flips with its text, so space
 reserved for an icon beside it uses `pl`/`pr`, not `ps`/`pe`.
 
-Firefox and Safari follow the default
-too, but Firefox shows no ellipsis and Safari draws it over the first letters; with `dir` both are
-right.
+Firefox and Safari follow the default too, but on right-to-left text Firefox shows no ellipsis and
+Safari draws it over the first letters. With `dir` both are right.
 
 ## Composition
 
