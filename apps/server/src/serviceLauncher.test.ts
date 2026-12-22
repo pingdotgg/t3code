@@ -1543,7 +1543,7 @@ if (context.update?.status === "pending") {
           path.join(bin, "cp"),
           `#!${process.execPath}
 const [source, destination] = process.argv.slice(-2);
-if (${shrink} && !source.endsWith("-wal")) {
+if (${shrink} && destination.endsWith(".staging/database")) {
   const db = new (require("node:sqlite").DatabaseSync)(source);
   db.exec("PRAGMA wal_checkpoint(PASSIVE)");
   db.close();
