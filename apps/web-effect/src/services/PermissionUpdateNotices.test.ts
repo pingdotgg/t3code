@@ -7,7 +7,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Environments from "./Environments.ts";
-import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import * as PermissionUpdateNotices from "./PermissionUpdateNotices.ts";
 
 const studio = EnvironmentId.make("permission-test-studio");
@@ -32,10 +32,8 @@ const setUp = (initial: ReadonlyArray<Environments.EnvironmentEntry>) =>
     const reads: Array<EnvironmentId> = [];
     const failing = new Set<EnvironmentId>();
     const legacy = new Set([studio]);
-    const base = yield* Effect.provide(
-      Environments.Environments,
-      EnvironmentsFixtures.makeMemory([]),
-    );
+    // The page's own Environments, with what it reports of its connections replaced.
+    const base = yield* Environments.Environments;
     const environments = Layer.succeed(Environments.Environments, {
       ...base,
       entries: SubscriptionRef.changes(entries),
@@ -55,7 +53,7 @@ const setUp = (initial: ReadonlyArray<Environments.EnvironmentEntry>) =>
     });
     const service = yield* Effect.provide(
       PermissionUpdateNotices.PermissionUpdateNotices,
-      PermissionUpdateNotices.layer.pipe(Layer.provide(environments)),
+      Layer.fresh(PermissionUpdateNotices.layer).pipe(Layer.provide(environments)),
     );
     let latest: PermissionUpdateNotices.PermissionEnvironments | null = null;
     yield* service.environments.pipe(
@@ -96,7 +94,7 @@ describe("PermissionUpdateNotices", () => {
         legacy: [{ environmentId: studio, label: "Studio" }],
       });
       assert.deepStrictEqual(reads, [laptop, studio]);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(makePlayApp())),
   );
 
   it.effect(
@@ -115,7 +113,7 @@ describe("PermissionUpdateNotices", () => {
         yield* SubscriptionRef.set(entries, [entry(studio, "Studio", "connected")]);
         yield* settle;
         assert.deepStrictEqual(latest(), { present: [], legacy: [] });
-      }).pipe(Effect.scoped),
+      }).pipe(Effect.scoped, Effect.provide(makePlayApp())),
   );
 
   it.effect("retries a failed read on client-runtime's backoff while the connection stays up", () =>
@@ -151,6 +149,6 @@ describe("PermissionUpdateNotices", () => {
       yield* settle;
       assert.strictEqual(reads.length, 5);
       assert.deepStrictEqual(legacyIds(latest()), [studio]);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(makePlayApp())),
   );
 });

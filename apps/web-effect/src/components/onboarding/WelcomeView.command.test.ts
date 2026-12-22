@@ -5,9 +5,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
-import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fixtures.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { WelcomeMessage, RunImport } from "./WelcomeView.ts";
 import { EMPTY_IMPORT_PROGRESS } from "./welcomeLogic.ts";
@@ -41,9 +40,8 @@ layer(
   RunImport.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        makePlayApp(),
         onboarding,
-        SettingsCoreApiFixtures.makeMemory(),
-        EnvironmentsFixtures.makeMemory([]),
         Layer.mock(EnvironmentServices.EnvironmentServices, {
           get: () =>
             Layer.effectContext<EnvironmentServices.EnvironmentServiceSet, never, never>(

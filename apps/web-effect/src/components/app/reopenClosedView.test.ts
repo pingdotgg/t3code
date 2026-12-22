@@ -8,7 +8,7 @@ import { DEFAULT_RESOLVED_KEYBINDINGS } from "../../lib/keybindings.ts";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 
 import { AppRoute, DraftId } from "../../routes.ts";
-import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures.ts";
+import { makePlayApp } from "../../../testkit/PlayApp.ts";
 import { Toaster } from "../../ui/Toaster.ts";
 import {
   closedViewKey,
@@ -179,9 +179,7 @@ describe("Reopen Closed Tab on a draft's closed tab", () => {
       Effect.scoped,
       Effect.provide(
         ReopenClosedView.layer.pipe(
-          Layer.provideMerge(
-            Layer.mergeAll(AtomRegistry.layer, Toaster.layer, EnvironmentsFixtures.makeMemory([])),
-          ),
+          Layer.provideMerge(Layer.mergeAll(Toaster.layer, makePlayApp())),
         ),
       ),
     ),

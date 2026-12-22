@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import { Router } from "effect/ui";
 
 import { AppRoute } from "../routes.ts";
-import * as EnvironmentsFixtures from "../services/Environments.test-fixtures.ts";
+import { makePlayApp } from "../../testkit/PlayApp.ts";
 import { LinkedThreadsApi } from "../services/LinkedThreadsApi.ts";
 import { ConnectLinked, LinkedThreadViewMessage } from "./LinkedThreadView.ts";
 
@@ -23,13 +23,9 @@ const connect = (meanwhile: (router: Router.Router) => Effect.Effect<unknown>) =
       pairClient: () => meanwhile(router).pipe(Effect.as(null)),
     });
     return yield* ConnectLinked.make({ linkedEnvironmentId, label: "Build box" }).effect.pipe(
-      Effect.provide(
-        ConnectLinked.layer.pipe(
-          Layer.provide(Layer.mergeAll(linked, EnvironmentsFixtures.makeMemory([]))),
-        ),
-      ),
+      Effect.provide(Layer.fresh(ConnectLinked.layer).pipe(Layer.provide(linked))),
     );
-  }).pipe(Effect.provide(Router.memory({ routes: AppRoute, url: "/" })));
+  }).pipe(Effect.provide(makePlayApp()));
 
 describe("ConnectLinked", () => {
   it.effect("says whether the page is still the one pairing started on", () =>
