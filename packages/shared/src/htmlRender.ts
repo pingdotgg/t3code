@@ -309,52 +309,94 @@ export function readHtmlRenderContentHeight(data: unknown): number | undefined {
   return typeof height === "number" && Number.isFinite(height) && height > 0 ? height : undefined;
 }
 
+export const HTML_RENDER_PROBE_SETTLE_MS = 300;
+
+export interface HtmlRenderHeightFollower {
+  (reported: number, now: number, width?: number): number;
+  probing(): boolean;
+  settle(now: number): number | undefined;
+}
+
 /**
- * A page that sizes itself from its frame's height can chase the frame forever, shaking the
- * thread or growing up to the fit cap. Direction flips hold the taller of the last two heights;
- * repeated growth at a fixed width pauses once to see if the page stops when the frame stops,
- * while self-driven growth (like a CSS transition) continues past the pause up to one second.
+ * Holds a frame that chases its own height by flipping direction or growing at a fixed width.
+ * Repeated growth pauses once, settles if quiet, and holds on an echo or after 1 s; width
+ * changes and decreases release a growth hold.
  */
-export function htmlRenderHeightFollower() {
+export function htmlRenderHeightFollower(): HtmlRenderHeightFollower {
   let previous: number | undefined;
   let lastWidth: number | undefined;
   let direction = 0;
   let flips: number[] = [];
   let grows: number[] = [];
-  let held: number | undefined;
+  let flipHeld: number | undefined;
+  let growthHeld: number | undefined;
   let probed: { readonly height: number; readonly at: number } | undefined;
   let probePassedAt: number | undefined;
-  return (reported: number, now: number, width?: number): number => {
-    if (held !== undefined) return held;
+  let settledProbeAt: number | undefined;
+
+  const clearGrowth = () => {
+    grows = [];
+    probed = undefined;
+    probePassedAt = undefined;
+    settledProbeAt = undefined;
+    growthHeld = undefined;
+  };
+
+  const recordFlip = (next: number, height: number, now: number) => {
+    if (next !== 0 && next === -direction) {
+      flips = [...flips.filter((at) => now - at < 1000), now];
+      if (flips.length >= 4) flipHeld = Math.max(height, previous ?? height);
+    }
+  };
+
+  const follow = (reported: number, now: number, width?: number): number => {
+    if (flipHeld !== undefined) return flipHeld;
     // Flips and growth count as the frame shows them, so a page past the fit cap is never held.
     const height = fitHtmlRenderHeight(reported);
     if (width !== undefined && lastWidth !== undefined && width !== lastWidth) {
-      grows = [];
-      probed = undefined;
-      probePassedAt = undefined;
+      clearGrowth();
     }
-    lastWidth = width;
+    if (width !== undefined) lastWidth = width;
+    if (growthHeld !== undefined) {
+      if (height >= growthHeld) return growthHeld;
+      clearGrowth();
+    }
     if (probed !== undefined) {
       if (height === probed.height) return previous!;
       const selfDriven = height > previous! && now - probed.at <= 500;
       probed = undefined;
       probePassedAt = selfDriven ? now : undefined;
       grows = selfDriven ? [now] : [];
-      direction = Math.sign(height - previous!);
+      const next = Math.sign(height - previous!);
+      recordFlip(next, height, now);
+      if (flipHeld !== undefined) {
+        clearGrowth();
+        return flipHeld;
+      }
+      if (next !== 0) direction = next;
       previous = height;
       return height;
     }
     const next = previous === undefined ? 0 : Math.sign(height - previous);
-    if (next !== 0 && next === -direction) {
-      flips = [...flips.filter((at) => now - at < 1000), now];
-      if (flips.length >= 4) held = Math.max(height, previous ?? height);
+    recordFlip(next, height, now);
+    if (flipHeld !== undefined) {
+      clearGrowth();
+      return flipHeld;
     }
     if (next > 0) {
+      if (settledProbeAt !== undefined) {
+        const echo = now - settledProbeAt <= 500;
+        settledProbeAt = undefined;
+        if (echo) {
+          growthHeld = previous!;
+          return growthHeld;
+        }
+      }
       if (grows.length > 0 && now - grows.at(-1)! > 500) probePassedAt = undefined;
       grows = [...grows.filter((at) => now - at < 2000), now];
       if (probePassedAt !== undefined && now - probePassedAt >= 1000) {
-        held = previous!;
-        return held;
+        growthHeld = previous!;
+        return growthHeld;
       }
       if (probePassedAt === undefined && grows.length >= 8) {
         probed = { height, at: now };
@@ -363,11 +405,29 @@ export function htmlRenderHeightFollower() {
     } else if (next < 0) {
       grows = [];
       probePassedAt = undefined;
+      settledProbeAt = undefined;
     }
     if (next !== 0) direction = next;
     previous = height;
-    return held ?? height;
+    return height;
   };
+
+  return Object.assign(follow, {
+    probing: () => probed !== undefined,
+    settle(now: number): number | undefined {
+      if (probed === undefined || flipHeld !== undefined || growthHeld !== undefined) {
+        return undefined;
+      }
+      const height = probed.height;
+      probed = undefined;
+      grows = [];
+      probePassedAt = undefined;
+      settledProbeAt = now;
+      direction = 1;
+      previous = height;
+      return height;
+    },
+  });
 }
 
 export function readHtmlRenderLinkRequest(data: unknown):

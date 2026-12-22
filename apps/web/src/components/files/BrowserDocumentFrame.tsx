@@ -14,6 +14,7 @@ import {
   type HtmlRenderShortcut,
   htmlRenderShortcutsMessage,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_PROBE_SETTLE_MS,
   htmlRenderThemeFragment,
   htmlRenderThemeMessage,
   htmlRenderHeightFollower,
@@ -461,15 +462,13 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
+  const onContentHeight = useEffectEvent((height: number) => {
+    props.onContentHeight?.(height);
+  });
   // Links, keys and images require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
-    const height = readHtmlRenderContentHeight(event.data);
-    if (height !== undefined) {
-      props.onContentHeight?.(followHeight(height, event.timeStamp, frame.clientWidth));
-      return;
-    }
     if (frame.ownerDocument.activeElement !== frame) return;
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
@@ -503,14 +502,41 @@ export function HtmlRenderDocument(props: {
   useLayoutEffect(() => {
     const frame = frameRef.current;
     if (frame === null) return;
-    const onMessage = (event: MessageEvent) => {
-      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
-    };
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
+    let probeTimer: number | undefined;
+    const clearProbeTimer = () => {
+      if (probeTimer !== undefined) {
+        view.clearTimeout(probeTimer);
+        probeTimer = undefined;
+      }
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== frame.contentWindow) return;
+      const height = readHtmlRenderContentHeight(event.data);
+      if (height !== undefined) {
+        onContentHeight(followHeight(height, event.timeStamp, frame.clientWidth));
+        if (followHeight.probing()) {
+          if (probeTimer === undefined) {
+            probeTimer = view.setTimeout(() => {
+              probeTimer = undefined;
+              const settled = followHeight.settle(view.performance.now());
+              if (settled !== undefined) onContentHeight(settled);
+            }, HTML_RENDER_PROBE_SETTLE_MS);
+          }
+        } else {
+          clearProbeTimer();
+        }
+        return;
+      }
+      onFrameMessage(frame, event);
+    };
     view.addEventListener("message", onMessage);
-    return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+    return () => {
+      clearProbeTimer();
+      view.removeEventListener("message", onMessage);
+    };
+  }, [followHeight, frameRef]);
   return (
     <>
       <iframe

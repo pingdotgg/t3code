@@ -3,6 +3,7 @@ import {
   type HtmlRenderReference,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_CONTAIN_SCROLL_FRAGMENT,
+  HTML_RENDER_PROBE_SETTLE_MS,
   htmlRenderFrameHeight,
   htmlRenderHeightFollower,
   htmlRenderResult,
@@ -57,12 +58,30 @@ export function GuestHtmlRender({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window message listener for the iframe's height reports and link requests
   useEffect(() => {
     const followHeight = htmlRenderHeightFollower();
+    let probeTimer: number | undefined;
+    const clearProbeTimer = () => {
+      if (probeTimer !== undefined) {
+        window.clearTimeout(probeTimer);
+        probeTimer = undefined;
+      }
+    };
     const onMessage = (event: MessageEvent) => {
       const frame = frameRef.current;
       if (frame === null || event.source !== frame.contentWindow) return;
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined) {
         setContentHeight(followHeight(height, event.timeStamp, frame.clientWidth));
+        if (followHeight.probing()) {
+          if (probeTimer === undefined) {
+            probeTimer = window.setTimeout(() => {
+              probeTimer = undefined;
+              const settled = followHeight.settle(performance.now());
+              if (settled !== undefined) setContentHeight(settled);
+            }, HTML_RENDER_PROBE_SETTLE_MS);
+          }
+        } else {
+          clearProbeTimer();
+        }
         return;
       }
       // Only while the reader is using this frame, so a page cannot open links on its own.
@@ -78,7 +97,10 @@ export function GuestHtmlRender({
       frame.contentWindow?.postMessage(htmlRenderResult(link.id), "*");
     };
     window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
+    return () => {
+      clearProbeTimer();
+      window.removeEventListener("message", onMessage);
+    };
   }, []);
 
   return (
