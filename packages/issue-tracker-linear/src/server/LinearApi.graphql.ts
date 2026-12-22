@@ -119,6 +119,40 @@ export const LinearComment = Schema.Struct({
 })
 export interface LinearComment extends Schema.Struct.Type<typeof LinearComment.fields> {}
 
+/**
+ * `fragment LinkedIssue on Issue`
+ *
+ * An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes.
+ */
+export const LinkedIssue = Schema.Struct({
+  /** Issue's human readable identifier (e.g. ENG-123). */
+  identifier: Schema.String,
+  /** The issue's title. This is the primary human-readable summary of the work item. */
+  title: Schema.String,
+  /** Issue URL. */
+  url: Schema.String,
+  /** The time at which the entity was created. */
+  createdAt: Shared.DateTime,
+  /**
+   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
+   *     been updated after creation.
+   */
+  updatedAt: Shared.DateTime,
+  /** The time at which the issue was moved into completed state. */
+  completedAt: Schema.NullOr(Shared.DateTime),
+  /** The time at which the issue was moved into canceled state. */
+  canceledAt: Schema.NullOr(Shared.DateTime),
+  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
+  state: LinearWorkflowState,
+  /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
+  creator: Schema.NullOr(LinearUser),
+  /** The bot that created the issue, if applicable. */
+  botActor: Schema.NullOr(LinearBot),
+  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
+  assignee: Schema.NullOr(LinearUser)
+})
+export interface LinkedIssue extends Schema.Struct.Type<typeof LinkedIssue.fields> {}
+
 /** A team is the primary organizational unit in Linear. Issues belong to teams, and each team has its own workflow states, cycles, labels, and settings. Teams can be public (visible to all workspace members), private (visible only to team members), or restricted (visible only within an enclosing private-team boundary). Teams can also have sub-teams that inherit settings from their parent. */
 export const LinearIssueTeamTeam = Schema.Struct({
   /** The team's unique key, used as a prefix in issue identifiers (e.g., 'ENG' in 'ENG-123') and in URLs. */
@@ -137,37 +171,13 @@ export interface LinearIssueLabelsIssueLabelConnection extends Schema.Struct.Typ
  * An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes.
  */
 export const LinearIssue = Schema.Struct({
+  ...LinkedIssue.fields,
   /** The unique identifier of the entity. */
   id: Shared.ID,
-  /** Issue's human readable identifier (e.g. ENG-123). */
-  identifier: Schema.String,
   /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
   number: Shared.Float,
-  /** The issue's title. This is the primary human-readable summary of the work item. */
-  title: Schema.String,
-  /** Issue URL. */
-  url: Schema.String,
-  /** The time at which the entity was created. */
-  createdAt: Shared.DateTime,
-  /**
-   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
-   *     been updated after creation.
-   */
-  updatedAt: Shared.DateTime,
-  /** The time at which the issue was moved into completed state. */
-  completedAt: Schema.NullOr(Shared.DateTime),
-  /** The time at which the issue was moved into canceled state. */
-  canceledAt: Schema.NullOr(Shared.DateTime),
-  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
-  state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
   team: LinearIssueTeamTeam,
-  /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
-  creator: Schema.NullOr(LinearUser),
-  /** The bot that created the issue, if applicable. */
-  botActor: Schema.NullOr(LinearBot),
-  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
-  assignee: Schema.NullOr(LinearUser),
   /** Labels associated with this issue. */
   labels: LinearIssueLabelsIssueLabelConnection
 })
@@ -232,11 +242,11 @@ export declare namespace T3Viewer {
   export type Result = typeof T3Viewer.result.Type
 }
 
-export const IssueConnection = Schema.Struct({
+export const T3IssuesIssuesIssueConnection = Schema.Struct({
   nodes: Schema.Array(LinearIssue),
   pageInfo: LinearPageInfo
 })
-export interface IssueConnection extends Schema.Struct.Type<typeof IssueConnection.fields> {}
+export interface T3IssuesIssuesIssueConnection extends Schema.Struct.Type<typeof T3IssuesIssuesIssueConnection.fields> {}
 
 /** `query T3Issues` */
 export const T3Issues = GraphQL.query("T3Issues", {
@@ -251,12 +261,13 @@ export const T3Issues = GraphQL.query("T3Issues", {
       { name: "issues", body: ["(first:$", "first", " after:$", "after", " filter:$", "filter", " orderBy:$", "orderBy", "){nodes{...LinearIssue}pageInfo{...LinearPageInfo}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{...LinkedIssue id number team{key}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
+      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
-      { name: "LinearLabel", body: ["on IssueLabel{id name color}"] }
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
     ]
   },
   variables: {
@@ -267,12 +278,70 @@ export const T3Issues = GraphQL.query("T3Issues", {
   },
   result: Schema.Struct({
     /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
-    issues: IssueConnection
+    issues: T3IssuesIssuesIssueConnection
   })
 })
 export declare namespace T3Issues {
   export type Variables = typeof T3Issues.variables.Type
   export type Result = typeof T3Issues.result.Type
+}
+
+/** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
+export const NodesComment = Schema.Struct({
+  /** The unique identifier of the entity. */
+  id: Shared.ID
+})
+export interface NodesComment extends Schema.Struct.Type<typeof NodesComment.fields> {}
+
+export const NodesCommentsCommentConnection = Schema.Struct({
+  nodes: Schema.Array(NodesComment)
+})
+export interface NodesCommentsCommentConnection extends Schema.Struct.Type<typeof NodesCommentsCommentConnection.fields> {}
+
+/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
+export const NodesIssue = Schema.Struct({
+  ...LinkedIssue.fields,
+  /** Comments associated with the issue, including inline comments on the issue's description. */
+  comments: NodesCommentsCommentConnection
+})
+export interface NodesIssue extends Schema.Struct.Type<typeof NodesIssue.fields> {}
+
+export const T3LinkedIssuesIssuesIssueConnection = Schema.Struct({
+  nodes: Schema.Array(NodesIssue)
+})
+export interface T3LinkedIssuesIssuesIssueConnection extends Schema.Struct.Type<typeof T3LinkedIssuesIssuesIssueConnection.fields> {}
+
+/** `query T3LinkedIssues` */
+export const T3LinkedIssues = GraphQL.query("T3LinkedIssues", {
+  document: {
+    variables: [
+      { name: "first", body: "Int!" },
+      { name: "filter", body: "IssueFilter!" },
+      { name: "comments", body: "Int!" }
+    ],
+    selections: [
+      { name: "issues", body: ["(first:$", "first", " filter:$", "filter", " includeArchived:true){nodes{...LinkedIssue comments(first:$", "comments", "){nodes{id}}}}"] }
+    ],
+    fragments: [
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
+      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
+      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
+    ]
+  },
+  variables: {
+    first: Shared.Int,
+    filter: Shared.IssueFilter,
+    comments: Shared.Int
+  },
+  result: Schema.Struct({
+    /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
+    issues: T3LinkedIssuesIssuesIssueConnection
+  })
+})
+export declare namespace T3LinkedIssues {
+  export type Variables = typeof T3LinkedIssues.variables.Type
+  export type Result = typeof T3LinkedIssues.result.Type
 }
 
 export const TeamStatesWorkflowStateConnection = Schema.Struct({
@@ -289,11 +358,11 @@ export const IssueTeamTeam = Schema.Struct({
 })
 export interface IssueTeamTeam extends Schema.Struct.Type<typeof IssueTeamTeam.fields> {}
 
-export const CommentConnection = Schema.Struct({
+export const IssueCommentsCommentConnection = Schema.Struct({
   nodes: Schema.Array(LinearComment),
   pageInfo: LinearPageInfo
 })
-export interface CommentConnection extends Schema.Struct.Type<typeof CommentConnection.fields> {}
+export interface IssueCommentsCommentConnection extends Schema.Struct.Type<typeof IssueCommentsCommentConnection.fields> {}
 
 /** An attachment linking external content to an issue. Attachments represent connections to external resources such as GitHub pull requests, Slack messages, Zendesk tickets, Figma files, Sentry issues, Intercom conversations, and plain URLs. Each attachment has a title and subtitle displayed in the Linear UI, a URL serving as both the link destination and unique identifier per issue, and optional metadata specific to the source integration. */
 export const Attachment = Schema.Struct({
@@ -349,37 +418,13 @@ export interface IssueHistoryConnection extends Schema.Struct.Type<typeof IssueH
 
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3IssueIssueIssue = Schema.Struct({
+  ...LinkedIssue.fields,
   /** The unique identifier of the entity. */
   id: Shared.ID,
-  /** Issue's human readable identifier (e.g. ENG-123). */
-  identifier: Schema.String,
   /** The issue's unique number, scoped to the issue's team. Together with the team key, this forms the issue's human-readable identifier (e.g., ENG-123). */
   number: Shared.Float,
-  /** The issue's title. This is the primary human-readable summary of the work item. */
-  title: Schema.String,
-  /** Issue URL. */
-  url: Schema.String,
-  /** The time at which the entity was created. */
-  createdAt: Shared.DateTime,
-  /**
-   * The last time at which the entity was meaningfully updated. This is the same as the creation time if the entity hasn't
-   *     been updated after creation.
-   */
-  updatedAt: Shared.DateTime,
-  /** The time at which the issue was moved into completed state. */
-  completedAt: Schema.NullOr(Shared.DateTime),
-  /** The time at which the issue was moved into canceled state. */
-  canceledAt: Schema.NullOr(Shared.DateTime),
-  /** The workflow state (issue status) that the issue is currently in. Workflow states represent the issue's progress through the team's workflow, such as Triage, Todo, In Progress, Done, or Canceled. */
-  state: LinearWorkflowState,
   /** The team that the issue belongs to. Every issue must belong to exactly one team, which determines the available workflow states, labels, and other team-specific configuration. */
   team: IssueTeamTeam,
-  /** The user who created the issue. Null if the creator's account has been deleted or if the issue was created by an integration or system process. */
-  creator: Schema.NullOr(LinearUser),
-  /** The bot that created the issue, if applicable. */
-  botActor: Schema.NullOr(LinearBot),
-  /** The user to whom the issue is assigned. Null if the issue is unassigned. */
-  assignee: Schema.NullOr(LinearUser),
   /** Labels associated with this issue. */
   labels: LinearIssueLabelsIssueLabelConnection,
   /** Labels associated with this issue. */
@@ -387,7 +432,7 @@ export const T3IssueIssueIssue = Schema.Struct({
   /** The issue's description in markdown format. */
   description: Schema.NullOr(Schema.String),
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: CommentConnection,
+  comments: IssueCommentsCommentConnection,
   /** Reactions associated with the issue. */
   reactions: Schema.Array(LinearReaction),
   /** Attachments associated with the issue. */
@@ -408,14 +453,15 @@ export const T3Issue = GraphQL.query("T3Issue", {
       { name: "issue", body: ["(id:$", "id", "){...LinearIssue allLabels:labels(first:250){nodes{...LinearLabel}}description team{states(first:100){nodes{...LinearWorkflowState}}}comments(first:$", "comments", " orderBy:createdAt){nodes{...LinearComment}pageInfo{...LinearPageInfo}}reactions{...LinearReaction}attachments(first:50){nodes{url title sourceType metadata}}history(first:100 orderBy:createdAt){nodes{id createdAt actor{...LinearUser}botActor{...LinearBot}fromState{...LinearWorkflowState}toState{...LinearWorkflowState}fromAssignee{...LinearUser}toAssignee{...LinearUser}addedLabels{...LinearLabel}removedLabels{...LinearLabel}fromTitle toTitle}}}"] }
     ],
     fragments: [
-      { name: "LinearIssue", body: ["on Issue{id identifier number title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}team{key}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}labels{nodes{...LinearLabel}}}"] },
+      { name: "LinearIssue", body: ["on Issue{...LinkedIssue id number team{key}labels{nodes{...LinearLabel}}}"] },
       { name: "LinearLabel", body: ["on IssueLabel{id name color}"] },
       { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
       { name: "LinearComment", body: ["on Comment{id body createdAt url user{...LinearUser}botActor{...LinearBot}reactions{...LinearReaction}}"] },
       { name: "LinearPageInfo", body: ["on PageInfo{hasNextPage endCursor}"] },
       { name: "LinearReaction", body: ["on Reaction{id emoji user{...LinearUser}}"] },
       { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
+      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] },
+      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] }
     ]
   },
   variables: {
@@ -435,7 +481,7 @@ export declare namespace T3Issue {
 /** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
 export const T3CommentsIssueIssue = Schema.Struct({
   /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: CommentConnection
+  comments: IssueCommentsCommentConnection
 })
 export interface T3CommentsIssueIssue extends Schema.Struct.Type<typeof T3CommentsIssueIssue.fields> {}
 
@@ -782,13 +828,13 @@ export const CommentIssueIssue = Schema.Struct({
 export interface CommentIssueIssue extends Schema.Struct.Type<typeof CommentIssueIssue.fields> {}
 
 /** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
-export const Comment = Schema.Struct({
+export const CommentComment = Schema.Struct({
   /** The issue that the comment is associated with. Null if the comment belongs to a different parent entity type. */
   issue: Schema.NullOr(CommentIssueIssue),
   /** Reactions associated with the comment. */
   reactions: Schema.Array(LinearReaction)
 })
-export interface Comment extends Schema.Struct.Type<typeof Comment.fields> {}
+export interface CommentComment extends Schema.Struct.Type<typeof CommentComment.fields> {}
 
 /** `query T3CommentReactions` */
 export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
@@ -809,7 +855,7 @@ export const T3CommentReactions = GraphQL.query("T3CommentReactions", {
   },
   result: Schema.Struct({
     /** A specific comment. */
-    comment: Comment
+    comment: CommentComment
   })
 })
 export declare namespace T3CommentReactions {
@@ -818,4 +864,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3LinkedIssues, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

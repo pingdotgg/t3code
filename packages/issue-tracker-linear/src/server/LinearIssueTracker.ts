@@ -162,8 +162,7 @@ function userName(user: LinearApi.LinearUser): string {
   return user.displayName ?? user.name ?? user.email ?? user.id;
 }
 
-/** Linear's connections report no totals, so a listing shows no comment count. */
-function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssueSummary {
+function toLinkedSummary(issue: LinearApi.LinkedIssue, commentCount: number): TrackerIssueSummary {
   return {
     key: issue.identifier,
     displayKey: issue.identifier,
@@ -175,8 +174,16 @@ function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssue
     updatedAt: issue.updatedAt,
     closedAt: issue.completedAt ?? issue.canceledAt ?? null,
     assignees: issue.assignee === null ? [] : [toActor(issue.assignee)],
-    labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
+    labels: [],
     commentCount,
+  };
+}
+
+/** Linear's connections report no totals, so a listing shows no comment count. */
+function toSummary(issue: LinearApi.LinearIssue, commentCount = 0): TrackerIssueSummary {
+  return {
+    ...toLinkedSummary(issue, commentCount),
+    labels: issue.labels.nodes.map((label) => ({ name: label.name, color: label.color })),
   };
 }
 
@@ -482,6 +489,39 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
               nextCursor: page.nextCursor,
             })),
           );
+      }),
+
+      getIssueSummaries: Effect.fn("LinearIssueTracker.getIssueSummaries")(function* (input) {
+        // A link keeps its own team's key, which need not be the team the project is bound to.
+        const numbers = new Map<string, number[]>();
+        const requested = new Map<string, string>();
+        for (const key of input.keys) {
+          const identifier = parseIdentifier(key);
+          if (identifier === null) continue;
+          const dash = identifier.lastIndexOf("-");
+          const number = Number(identifier.slice(dash + 1));
+          if (!Number.isSafeInteger(number)) continue;
+          const team = identifier.slice(0, dash);
+          numbers.set(team, [...(numbers.get(team) ?? []), number]);
+          requested.set(identifier, key);
+        }
+        if (requested.size === 0) return [];
+        const teams = Array.from(numbers, ([team, inTeam]) => ({
+          team: { key: { eq: team } },
+          number: { in: inTeam },
+        }));
+        const issues = yield* linear.linkedIssues({
+          filter: teams.length === 1 ? teams[0]! : { or: teams },
+          first: requested.size,
+          comments: COMMENTS_PAGE,
+        });
+        // An issue that moved to another team has a new identifier and stays out, as unknown.
+        return issues.flatMap((issue) => {
+          const key = requested.get(issue.identifier.toUpperCase());
+          return key === undefined
+            ? []
+            : [{ ...toLinkedSummary(issue, issue.comments.nodes.length), key }];
+        });
       }),
 
       getIssue: Effect.fn("LinearIssueTracker.getIssue")(function* (input) {

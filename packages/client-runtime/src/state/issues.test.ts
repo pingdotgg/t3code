@@ -1,7 +1,11 @@
 import {
   EnvironmentId,
+  IssueDetail,
+  IssueSummariesInput,
+  IssueSummary,
   IssueTrackerKind,
   ProjectId,
+  WS_METHODS,
   type IssueComment,
   type IssueCommentsPage,
   type IssueListEntry,
@@ -10,10 +14,13 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
+import * as Story from "../../testkit/story/Story.ts";
 import {
   createIssueCommentPager,
+  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
   issueListPersistence,
   mergeIssueListPage,
@@ -42,6 +49,120 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     ...overrides,
   };
 }
+
+describe("linked Linear issues", () => {
+  it.effect("reads badges and rows in batches, and keeps an open panel current", () => {
+    const linear = IssueTrackerKind.make("linear");
+    const capabilities = { repositoryIdentity: true, issues: true, linearIssueSummaries: true };
+    const host = Story.Host.define("linear", {
+      label: "Linear",
+      httpBaseUrl: "https://linear.example.test",
+      capabilities,
+    });
+    const decodeSummaries = Schema.decodeUnknownSync(IssueSummariesInput);
+    const decodeKey = Schema.decodeUnknownSync(Schema.Struct({ key: Schema.String }));
+    const batches: number[] = [];
+    const details: string[] = [];
+    let newestComment = "comment-50";
+    const row = (key: string) =>
+      entry({ key, tracker: linear, host: "linear.app", scope: "ENG", commentCount: 50 });
+    const permissions = { edit: true, comment: true, labels: true, assignees: true };
+    let now = 0;
+    return Story.make({ name: "linked-linear-issues", hosts: [host] })(
+      Story.Server.replyRpc(host, WS_METHODS.issuesDetail, IssueDetail, ({ input }) => {
+        const { key } = decodeKey(input);
+        details.push(key);
+        return {
+          ...row(key),
+          writable: true,
+          body: "",
+          states: [],
+          viewer: null,
+          comments: [
+            { id: newestComment, author: null, body: "", createdAt: row(key).createdAt, url: "" },
+          ],
+          commentsCursor: null,
+          events: [],
+          linkedPullRequests: [],
+          viewerPermissions: { ...permissions, setState: true },
+          capabilities: {
+            ...permissions,
+            create: true,
+            reactions: true,
+            templates: true,
+            linkedPullRequests: true,
+            events: true,
+            search: true,
+          },
+        };
+      }),
+      Story.Server.replyRpc(
+        host,
+        WS_METHODS.issuesSummaries,
+        Schema.Array(IssueSummary),
+        ({ input }) => {
+          const { keys } = decodeSummaries(input);
+          batches.push(keys.length);
+          // ENG-5 moved to another team: only a read by its saved identifier finds it.
+          return keys.filter((key) => key !== "ENG-5").map(row);
+        },
+      ),
+      Story.Client.registerBearer(host),
+      Story.Client.awaitConnected(host),
+      Story.do("mount badges, a row and a panel", (story) =>
+        Effect.gen(function* () {
+          using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+          const issues = createIssueEnvironmentAtoms(Atom.runtime(story.runtimeLayer()));
+          const registry = story.atomRegistry;
+          const read = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+            AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+          const link = (key: string) => ({
+            projectId: ProjectId.make("p"),
+            tracker: linear,
+            host: "linear.app",
+            scope: "ENG",
+            key,
+          });
+          const badges = Array.from({ length: 70 }, (_, index) =>
+            issues.linked(host.environmentId, link(`ENG-${index + 1}`), capabilities, "sidebar"),
+          );
+          for (const badge of badges) yield* AtomRegistry.mount(registry, badge);
+          for (const badge of badges) expect((yield* read(badge))?.state.category).toBe("open");
+          expect(batches.toSorted((a, b) => a - b)).toEqual([6, 64]);
+          expect(details).toEqual(["ENG-5"]);
+
+          // A row of the same issue shows the badge's read, comment count included.
+          const linkedRow = issues.linked(
+            host.environmentId,
+            link("ENG-1"),
+            capabilities,
+            "thread-details",
+          );
+          yield* AtomRegistry.mount(registry, linkedRow);
+          expect((yield* read(linkedRow))?.commentCount).toBe(50);
+          expect(batches).toHaveLength(2);
+
+          // A new comment changes nothing a summary carries, and the panel still gets it.
+          const panel = issues.detail({
+            environmentId: host.environmentId,
+            input: link("ENG-1"),
+          });
+          yield* AtomRegistry.mount(registry, panel);
+          expect((yield* read(panel))?.comments[0]?.id).toBe("comment-50");
+          newestComment = "comment-51";
+          registry.refresh(linkedRow);
+          yield* read(linkedRow);
+          expect((yield* read(panel))?.comments[0]?.id).toBe("comment-50");
+          now = 30_000;
+          registry.refresh(linkedRow);
+          yield* read(linkedRow);
+          expect((yield* read(panel))?.comments[0]?.id).toBe("comment-51");
+          expect(details).toEqual(["ENG-5", "ENG-1", "ENG-1"]);
+        }),
+      ),
+    );
+  });
+});
 
 describe("mergeIssueListPage", () => {
   it("keeps rows from scopes the page did not continue and orders by update", () => {

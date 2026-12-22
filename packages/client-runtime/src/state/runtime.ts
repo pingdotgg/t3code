@@ -649,7 +649,7 @@ const refreshEveryUntilFinal =
       { initialValueTarget: self },
     );
 
-const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+export const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
   if (result.waiting) return false;
   const success =
     result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;

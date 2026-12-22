@@ -268,6 +268,48 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
+  it.effect("reads linked issues of several teams in one query, without their discussions", () =>
+    Effect.gen(function* () {
+      const filters: unknown[] = [];
+      const linked = (identifier: string, comments: number) =>
+        issue(identifier, {
+          comments: {
+            nodes: Array.from({ length: comments }, (_, index) => ({ id: `c${index}` })),
+          },
+        });
+      const { tracker, requests } = fakeLinear({
+        T3LinkedIssues: (variables) => {
+          filters.push(variables);
+          // ENG-9 moved to another team and answers to a new identifier.
+          return { issues: { nodes: [linked("ENG-7", 2), linked("OPS-3", 50)] } };
+        },
+      });
+      const api = yield* tracker;
+      const summaries = yield* api.getIssueSummaries({
+        ...target,
+        keys: ["eng-7", "ENG-9", "OPS-3", "not a key"],
+      });
+      expect(summaries).toMatchObject([
+        { key: "eng-7", displayKey: "ENG-7", commentCount: 2, labels: [] },
+        { key: "OPS-3", displayKey: "OPS-3", commentCount: 50, state: { category: "open" } },
+      ]);
+      expect(filters).toEqual([
+        {
+          first: 3,
+          comments: 50,
+          filter: {
+            or: [
+              { team: { key: { eq: "ENG" } }, number: { in: [7, 9] } },
+              { team: { key: { eq: "OPS" } }, number: { in: [3] } },
+            ],
+          },
+        },
+      ]);
+      expect(requests.map((request) => request.operation)).toEqual(["T3LinkedIssues"]);
+      expect(requests[0]?.query).not.toMatch(/body|labels|history|reactions|viewer/);
+    }),
+  );
+
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>
     Effect.gen(function* () {
       const { tracker } = fakeLinear({

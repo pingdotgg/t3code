@@ -442,6 +442,7 @@ describe("IssueService", () => {
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;
+      const linkedReads: string[][] = [];
       const service = yield* makeService({
         projects: [
           project({ id: "web", repository: "acme/web" }),
@@ -450,6 +451,11 @@ describe("IssueService", () => {
         trackers: [
           fakeTracker({
             getIssue: (input) => Effect.sync(() => (reads++, issue(input.key))),
+            getIssueSummaries: ({ keys }) =>
+              Effect.sync(() => {
+                linkedReads.push([...keys]);
+                return keys.map((key) => issue(key));
+              }),
           }),
         ],
       });
@@ -476,6 +482,21 @@ describe("IssueService", () => {
       yield* service.detail({ ...ref, refresh: true });
       yield* service.detail(ref);
       expect(reads).toBe(4);
+
+      // Linked badges share their batched reads the same way, one issue at a time.
+      const linked = (keys: string[], projectId = "web") =>
+        service.summaries({ ...ref, projectId: projectId as ProjectId, keys });
+      expect((yield* linked(["42", "43"])).map((item) => item.key)).toEqual(["42", "43"]);
+      expect((yield* linked(["43", "44"], "worktree")).map((item) => item.key)).toEqual([
+        "43",
+        "44",
+      ]);
+      yield* service.comment({ ...ref, body: "Fixed." });
+      yield* linked(["42", "43"]);
+      // A panel's own read of the tracker is newer than what the badges share.
+      yield* service.detail({ ...ref, key: "43", refresh: true });
+      yield* linked(["43"]);
+      expect(linkedReads).toEqual([["42", "43"], ["44"], ["42"], ["43"]]);
     }).pipe(Effect.scoped),
   );
 
@@ -627,6 +648,10 @@ describe("IssueService with a standalone tracker", () => {
         });
       const calls: string[] = [];
       const service = yield* twoAccounts({
+        getIssueSummaries: ({ keys }) =>
+          Effect.map(asWhom, (account) =>
+            keys.map((key) => ({ ...issue(key), title: `${account} ${key}` })),
+          ),
         getViewer: () => Effect.map(asWhom, (account) => `viewer-${account}`),
         listIssues: (input) =>
           Effect.map(asWhom, (account) => {
@@ -653,6 +678,14 @@ describe("IssueService with a standalone tracker", () => {
       expect(calls).toEqual(["second second-next"]);
       const ref = { tracker: LINEAR, scope: "ENG", key: "ENG-1", projectId: "home" as ProjectId };
       expect(yield* service.detail(ref)).toMatchObject({ title: "second" });
+      // Two accounts never share what one of them read of a linked issue.
+      const linked = { tracker: LINEAR, scope: "ENG", keys: ["ENG-1"] };
+      expect(yield* service.summaries({ ...linked, projectId: "home" as ProjectId })).toMatchObject(
+        [{ title: "second ENG-1" }],
+      );
+      expect(yield* service.summaries({ ...linked, projectId: "work" as ProjectId })).toMatchObject(
+        [{ title: "first ENG-1" }],
+      );
 
       // A link resolves through the account whose workspace it names, whichever is preferred.
       expect(

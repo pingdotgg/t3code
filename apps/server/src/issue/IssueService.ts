@@ -53,6 +53,7 @@ import {
   type StandaloneIssueTrackerApi,
   type TrackerIssueDetail,
   type TrackerIssueLink,
+  type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 import { asIssueTrackerAccount } from "@t3tools/source-control-core/server/IssueTrackerHost";
 import { parseUrl } from "@t3tools/shared/url";
@@ -256,9 +257,19 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
+  // Filled by batched reads and never looked up alone: clients share a linked issue for as long
+  // as they share its detail.
+  const linked = yield* Cache.make({
+    capacity: DETAIL_CACHE_CAPACITY,
+    timeToLive: DETAIL_CACHE_TTL,
+    lookup: (_key: string): Effect.Effect<TrackerIssueSummary> => Effect.never,
+  });
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
-    Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never));
+    Effect.andThen(
+      Cache.invalidate(details, new DetailRead(detailCacheKey(project, key), Effect.never)),
+      Cache.invalidate(linked, detailCacheKey(project, key)),
+    );
 
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
@@ -658,13 +669,25 @@ const make = Effect.gen(function* () {
     const read = project.api.getIssueSummaries;
     if (!read) return yield* unsupported("summaries", "reading linked issues together");
     const { tracker, host, scope } = project;
-    const items = yield* read({
-      cwd: project.project.workspaceRoot,
-      host,
-      scope,
-      keys: input.keys,
-    }).pipe(Effect.mapError(toIssueError("summaries")));
-    return items.map((item) => ({ ...item, tracker, host, scope }));
+    const held: TrackerIssueSummary[] = [];
+    const keys: string[] = [];
+    for (const key of input.keys) {
+      const item = yield* Cache.getSuccess(linked, detailCacheKey(project, key));
+      if (Option.isSome(item)) held.push({ ...item.value, key });
+      else keys.push(key);
+    }
+    const items =
+      keys.length === 0
+        ? []
+        : yield* read({ cwd: project.project.workspaceRoot, host, scope, keys }).pipe(
+            Effect.mapError(toIssueError("summaries")),
+          );
+    yield* Effect.forEach(
+      items,
+      (item) => Cache.set(linked, detailCacheKey(project, item.key), item),
+      { discard: true },
+    );
+    return [...held, ...items].map((item) => ({ ...item, tracker, host, scope }));
   });
 
   const detail: IssueService["Service"]["detail"] = (input) =>
@@ -684,7 +707,11 @@ const make = Effect.gen(function* () {
                 scope: project.scope,
                 key: input.key,
               })
-              .pipe(Effect.mapError(toIssueError("detail"))),
+              .pipe(
+                Effect.mapError(toIssueError("detail")),
+                // A linked row must not answer with less than a panel has just read.
+                Effect.tap(() => Cache.invalidate(linked, detailCacheKey(project, input.key))),
+              ),
           ),
         ).pipe(Effect.map((issue) => toDetail(project, issue))),
       ),

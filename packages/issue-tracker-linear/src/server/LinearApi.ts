@@ -38,6 +38,7 @@ import {
   type LinearTeamLabel,
   type LinearUser,
   type T3Issue,
+  type T3LinkedIssues,
   type T3Team,
   type Template,
 } from "./LinearApi.graphql.ts";
@@ -48,6 +49,7 @@ export type {
   LinearIssue,
   LinearReaction,
   LinearUser,
+  LinkedIssue,
 } from "./LinearApi.graphql.ts";
 export type { LinearWorkflowState } from "./LinearApi.graphql.ts";
 export type LinearAttachment = Attachment;
@@ -116,6 +118,12 @@ export class LinearApi extends Context.Service<
       { readonly nodes: ReadonlyArray<LinearIssue>; readonly nextCursor: string | null },
       IssueTrackerError
     >;
+    /** The issues a filter matches, each with the ids of its first `comments` comments. */
+    readonly linkedIssues: (input: {
+      readonly filter: IssueFilter;
+      readonly first: number;
+      readonly comments: number;
+    }) => Effect.Effect<T3LinkedIssues.Result["issues"]["nodes"], IssueTrackerError>;
     /** Null when Linear has no issue by that identifier, or the credential cannot see it. */
     readonly getIssue: (
       identifier: string,
@@ -318,6 +326,11 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+  const linkedIssues: LinearApi["Service"]["linkedIssues"] = (input) =>
+    call("linkedIssues", (linear) => linear.T3LinkedIssues(input)).pipe(
+      Effect.map((data) => data.issues.nodes),
+    );
+
   const getIssue: LinearApi["Service"]["getIssue"] = (identifier, comments) =>
     call("getIssue", (linear) => linear.T3Issue({ id: identifier, comments })).pipe(
       // Label edits replace the whole set, so the detail carries every label, not the first 50.
@@ -427,6 +440,7 @@ export const make = Effect.gen(function* () {
   return LinearApi.of({
     viewer,
     listIssues,
+    linkedIssues,
     getIssue,
     getComments,
     getTeam,
