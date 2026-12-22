@@ -432,6 +432,9 @@ function selectSubscriberThreads(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
   );
   const beforeMs = facts.olderSettledBeforeMs;
+  // Steps settled before the cut are left out like listed threads, but not counted as them.
+  const isOlderSettled = ({ lineage, ...entry }: ActiveShellIndexEntry, cutMs: number) =>
+    isOlderSettledThreadShell({ ...entry, lineage: { ...lineage, workflowStep: false } }, cutMs);
   const ids = index.flatMap((entry) =>
     entry.lineage.relationshipToParent === "subagent"
       ? keptSubagentIds.has(entry.id)
@@ -439,7 +442,7 @@ function selectSubscriberThreads(
         : []
       : !options.omitOlderSettled ||
           beforeMs === undefined ||
-          !isOlderSettledThreadShell(entry, beforeMs) ||
+          !isOlderSettled(entry, beforeMs) ||
           entry.pinnedAt != null ||
           isMovedThreadId(entry.id) ||
           entry.snoozedUntil != null ||
