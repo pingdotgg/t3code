@@ -40,9 +40,7 @@ export const sv: Messages = {
     harnessTitle: ["Ta med eget", "abonnemang."],
     googleSignIn: "Inloggning med Google",
     phoneAlt: "T3 Code på en mobil med agenttrådar från tre datorer",
-    phonesTitle: ["Lämna skrivbordet.", "Dina agenter jobbar vidare."],
-    phonesBody:
-      "Samma trådar, samma datorer, mindre skärm. Godkänn ett kommando på gymmet. Öppna PR:en från soffan.",
+    phonesTitle: ["Vår app vinner priser,", "deras laddar fortfarande"],
     phoneCaptions: {
       threads: "Alla agenter och datorer i en inkorg.",
       thread: "Prata med agenten, inte med datorn.",
@@ -50,7 +48,7 @@ export const sv: Messages = {
       terminal: "En riktig terminal i fickan.",
     },
     liveActivityAlt: "Liveaktivitet på låsskärmen: 3 aktiva agenter, 2 behöver dig",
-    relayTitle: ["En prompt.", "Alla dina datorer."],
+    relayTitle: ["Använd alla dina agenter och", "alla dina datorer tillsammans"],
     relayPrompt: "Jag gillar ditt förslag. Låt {astra} granska det och {neon} bygga det på {mac}",
     relayMachines: { phone: "Din mobil", linux: "Linux-datorn" },
     relaySteps: {

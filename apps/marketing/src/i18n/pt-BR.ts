@@ -41,9 +41,7 @@ export const ptBR: Messages = {
     harnessTitle: ["Traga sua própria", "assinatura."],
     googleSignIn: "Login com Google",
     phoneAlt: "T3 Code em um celular com threads de agentes de três máquinas",
-    phonesTitle: ["Saia da mesa.", "Seus agentes seguem trabalhando."],
-    phonesBody:
-      "As mesmas threads, as mesmas máquinas, uma tela menor. Aprove um comando na academia. Abra o PR do sofá.",
+    phonesTitle: ["Nosso app ganha prêmios,", "os deles ainda carregam"],
     phoneCaptions: {
       threads: "Todos os agentes e máquinas em uma só caixa de entrada.",
       thread: "Fale com o agente, não com o notebook.",
@@ -51,7 +49,7 @@ export const ptBR: Messages = {
       terminal: "Um terminal de verdade no seu bolso.",
     },
     liveActivityAlt: "Atividade ao Vivo na Tela Bloqueada: 3 agentes ativos, 2 precisam de atenção",
-    relayTitle: ["Um prompt.", "Todos os seus computadores."],
+    relayTitle: ["Use todos os seus agentes e", "todos os seus computadores juntos"],
     relayPrompt: "Gostei da sua proposta. Peça para {astra} revisar e {neon} construir no {mac}",
     relayMachines: { phone: "Seu celular", linux: "PC Linux" },
     relaySteps: {

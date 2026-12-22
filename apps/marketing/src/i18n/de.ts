@@ -41,9 +41,7 @@ export const de: Messages = {
     harnessTitle: ["Eigenes Abo", "mitbringen."],
     googleSignIn: "Google-Anmeldung",
     phoneAlt: "T3 Code auf einem Handy mit Agenten-Threads von drei Rechnern",
-    phonesTitle: ["Steh vom Schreibtisch auf.", "Deine Agenten arbeiten weiter."],
-    phonesBody:
-      "Dieselben Threads, dieselben Rechner, kleinerer Bildschirm. Gib einen Befehl im Fitnessstudio frei. Öffne den PR vom Sofa aus.",
+    phonesTitle: ["Unsere App gewinnt Preise,", "ihre laden noch"],
     phoneCaptions: {
       threads: "Alle Agenten, alle Rechner, ein Posteingang.",
       thread: "Sprich mit dem Agenten, nicht mit dem Laptop.",
@@ -51,7 +49,7 @@ export const de: Messages = {
       terminal: "Ein echtes Terminal für die Hosentasche.",
     },
     liveActivityAlt: "Live-Aktivität auf dem Sperrbildschirm: 3 aktive Agenten, 2 brauchen dich",
-    relayTitle: ["Ein Prompt.", "Alle deine Rechner."],
+    relayTitle: ["Nutze alle deine Agenten und", "alle deine Rechner zusammen"],
     relayPrompt:
       "Dein Vorschlag gefällt mir. Lass {astra} ihn prüfen und {neon} ihn auf {mac} bauen",
     relayMachines: { phone: "Dein Handy", linux: "Linux-Rechner" },

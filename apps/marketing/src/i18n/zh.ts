@@ -40,8 +40,7 @@ export const zh: Messages = {
     harnessTitle: ["自带", "订阅。"],
     googleSignIn: "Google 登录",
     phoneAlt: "手机上的 T3 Code，列出三台机器上的智能体线程",
-    phonesTitle: ["离开工位，", "智能体继续干活。"],
-    phonesBody: "同样的线程，同样的机器，更小的屏幕。在健身房批准命令，在沙发上创建 PR。",
+    phonesTitle: ["我们的手机应用在拿奖，", "他们的还在加载"],
     phoneCaptions: {
       threads: "所有智能体和机器，一个收件箱。",
       thread: "直接跟智能体对话，不用守着电脑。",
@@ -49,7 +48,7 @@ export const zh: Messages = {
       terminal: "口袋里的真终端。",
     },
     liveActivityAlt: "锁屏实时活动：3 个智能体运行中，2 个需要处理",
-    relayTitle: ["一条提示词。", "你所有的电脑。"],
+    relayTitle: ["让你所有的智能体", "和所有的电脑一起工作"],
     relayPrompt: "你的方案不错。让 {astra} 审一下，再让 {neon} 在 {mac} 上做出来",
     relayMachines: { phone: "你的手机", linux: "Linux 主机" },
     relaySteps: {

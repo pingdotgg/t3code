@@ -41,9 +41,7 @@ export const ja: Messages = {
     harnessTitle: ["サブスクは", "持ち込みで"],
     googleSignIn: "Google でサインイン",
     phoneAlt: "3 台のマシンのエージェントスレッドを一覧表示するスマホ版 T3 Code",
-    phonesTitle: ["デスクを離れても、", "エージェントは働き続ける。"],
-    phonesBody:
-      "同じスレッド、同じマシン、小さな画面。ジムからコマンドを承認し、ソファから PR を作成。",
+    phonesTitle: ["うちのアプリは賞を獲得。", "よそのはまだ読み込み中"],
     phoneCaptions: {
       threads: "すべてのエージェントとマシンを、ひとつの受信箱に。",
       thread: "話す相手はノート PC ではなくエージェント。",
@@ -51,7 +49,7 @@ export const ja: Messages = {
       terminal: "本物のターミナルをポケットに。",
     },
     liveActivityAlt: "ロック画面のライブアクティビティ：稼働中のエージェント 3 件、要対応 2 件",
-    relayTitle: ["プロンプトは一つ。", "動くのは全マシン。"],
+    relayTitle: ["すべてのエージェントと", "すべてのマシンを一緒に"],
     relayPrompt: "その案でいこう。{astra} にレビューさせて、{neon} に {mac} で作らせて",
     relayMachines: { phone: "スマホ", linux: "Linux マシン" },
     relaySteps: {

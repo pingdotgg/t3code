@@ -40,9 +40,7 @@ export const en = {
     harnessTitle: ["Bring your", "own sub."],
     googleSignIn: "Google sign-in",
     phoneAlt: "T3 Code on a phone, listing agent threads from three machines",
-    phonesTitle: ["Leave your desk.", "Your agents keep working."],
-    phonesBody:
-      "Same threads, same machines, smaller screen. Approve a command from the gym. Open the PR from the couch.",
+    phonesTitle: ["Our mobile app wins awards,", "theirs are still loading"],
     phoneCaptions: {
       threads: "Every agent, every machine, one inbox.",
       thread: "Talk to the agent, not the laptop.",
@@ -50,7 +48,7 @@ export const en = {
       terminal: "A real terminal, in your pocket.",
     },
     liveActivityAlt: "Lock Screen Live Activity: 3 active agents, 2 need attention",
-    relayTitle: ["One prompt.", "Every computer you own."],
+    relayTitle: ["Use all your agents and", "all your computers together"],
     relayPrompt: "I like your proposal. Have {astra} review it and {neon} build it on {mac}",
     relayMachines: { phone: "Your phone", linux: "Linux box" },
     relaySteps: {

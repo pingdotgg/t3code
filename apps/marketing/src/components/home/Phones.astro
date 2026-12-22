@@ -27,7 +27,6 @@ const quotes = [
     <h2 id="phones-title" style={`--fit: ${fitLines(t.phonesTitle, messagesFor("en").home.phonesTitle)}`}>
       {t.phonesTitle.map((line) => <Fragment><span>{line}</span>{" "}</Fragment>)}
     </h2>
-    <p>{t.phonesBody}</p>
   </div>
   <div class="phones-row" role="region" aria-labelledby="phones-title" tabindex="0">
     {screens.map((screen) => (
@@ -54,25 +53,17 @@ const quotes = [
 <style>
   .phones { padding-top: 130px; }
 
-  .phones-head { margin-left: 21%; }
+  .phones-head { margin-left: 13%; }
 
   .phones-head h2 { font-size: calc(clamp(38px, 5.4vw, 78px) * var(--fit)); }
   .phones-head h2 span { display: block; text-wrap: balance; }
-
-  .phones-head p {
-    width: min(400px, 100%);
-    margin: 22px 0 0 46%;
-    color: var(--fg-muted);
-    font-size: 17px;
-    line-height: 1.5;
-  }
 
   .phones-row {
     position: relative;
     display: flex;
     align-items: start;
     justify-content: center;
-    margin: 36px calc(var(--gutter) * -1) 0;
+    margin: 76px calc(var(--gutter) * -1) 0;
   }
 
   .phones-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -136,7 +127,6 @@ const quotes = [
   }
 
   @media (max-width: 1000px) {
-    .phones-head p { margin-left: 18%; width: auto; }
     figure { width: min(66vw, 290px); }
     figure:nth-child(n) { margin-left: 0; }
     figure:nth-child(n) figcaption { padding-left: 14px; }

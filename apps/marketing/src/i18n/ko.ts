@@ -41,9 +41,7 @@ export const ko: Messages = {
     harnessTitle: ["쓰던 구독", "그대로."],
     googleSignIn: "Google 로그인",
     phoneAlt: "컴퓨터 세 대의 에이전트 스레드를 보여주는 휴대폰의 T3 Code",
-    phonesTitle: ["자리를 비워도,", "에이전트는 계속 일합니다."],
-    phonesBody:
-      "같은 스레드, 같은 컴퓨터, 더 작은 화면. 헬스장에서 명령을 승인하고 소파에서 PR을 여세요.",
+    phonesTitle: ["우리 앱은 상을 받고,", "남의 앱은 아직 로딩 중"],
     phoneCaptions: {
       threads: "모든 에이전트와 컴퓨터를 하나의 받은편지함에서.",
       thread: "노트북 말고 에이전트와 대화하세요.",
@@ -51,7 +49,7 @@ export const ko: Messages = {
       terminal: "주머니 속 진짜 터미널.",
     },
     liveActivityAlt: "잠금 화면 실시간 현황: 활성 에이전트 3개, 확인 필요 2개",
-    relayTitle: ["프롬프트 하나.", "내 모든 컴퓨터."],
+    relayTitle: ["모든 에이전트와", "모든 컴퓨터를 함께 쓰세요"],
     relayPrompt: "제안 좋네요. {astra}에게 검토를 맡기고 {neon}에게 {mac}에서 만들게 해주세요",
     relayMachines: { phone: "내 휴대폰", linux: "Linux PC" },
     relaySteps: {

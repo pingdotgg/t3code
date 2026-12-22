@@ -324,4 +324,12 @@ const wires = [
       scale: 1 var(--p);
     }
   }
+
+  /* Two lines do not fit on a phone, so the headline wraps where it reads best. */
+  @media (max-width: 560px) {
+    .relay { --title: 8.6vw; }
+    h2 { text-wrap: balance; }
+    h2 span { display: inline; }
+    h2 span + span { margin-left: 0; }
+  }
 </style>

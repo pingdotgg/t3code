@@ -41,9 +41,7 @@ export const es: Messages = {
     harnessTitle: ["Trae tu propia", "suscripción."],
     googleSignIn: "Inicio de sesión con Google",
     phoneAlt: "T3 Code en un teléfono con hilos de agentes de tres máquinas",
-    phonesTitle: ["Levántate del escritorio.", "Tus agentes siguen trabajando."],
-    phonesBody:
-      "Los mismos hilos, las mismas máquinas, una pantalla más pequeña. Aprueba un comando desde el gimnasio. Abre el PR desde el sofá.",
+    phonesTitle: ["Nuestra app gana premios,", "las suyas siguen cargando"],
     phoneCaptions: {
       threads: "Todos los agentes y máquinas en una sola bandeja.",
       thread: "Habla con el agente, no con el portátil.",
@@ -52,7 +50,7 @@ export const es: Messages = {
     },
     liveActivityAlt:
       "Actividad en vivo en la pantalla de bloqueo: 3 agentes activos, 2 necesitan atención",
-    relayTitle: ["Un prompt.", "Todos tus equipos."],
+    relayTitle: ["Usa todos tus agentes y", "todos tus equipos juntos"],
     relayPrompt: "Me gusta tu propuesta. Que {astra} la revise y {neon} la construya en {mac}",
     relayMachines: { phone: "Tu teléfono", linux: "Equipo Linux" },
     relaySteps: {
