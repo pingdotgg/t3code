@@ -76,6 +76,7 @@ type CitationSheetTarget =
       readonly threadId: ThreadId;
       readonly messageId: MessageId;
       readonly markdown: string;
+      readonly questions?: boolean | undefined;
       readonly onCite: (citation: AssistantCitation) => void;
     };
 
@@ -136,6 +137,8 @@ export function openQuoteAssistantMessageSheet(input: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly markdown: string;
+  /** The message is a reply, so the picker leaves out its Codex question delimiters. */
+  readonly questions?: boolean | undefined;
   readonly onCite: (citation: AssistantCitation) => void;
 }): void {
   const session = ++sessions;
@@ -281,6 +284,7 @@ function CitationSheetHost() {
       threadId={target.threadId}
       messageId={target.messageId}
       markdown={target.markdown}
+      questions={target.questions ?? false}
       onCite={(citation) => {
         dismissCitationSheet(target.session);
         target.onCite(citation);
@@ -501,13 +505,14 @@ function QuoteAssistantMessageContent(props: {
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
   readonly markdown: string;
+  readonly questions: boolean;
   readonly onCite: (citation: AssistantCitation) => void;
   readonly onClose: () => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const normalized = props.markdown.replace(/\r\n/g, "\n");
-  const passages = extractQuotablePassages(normalized);
+  const passages = extractQuotablePassages(normalized, { questions: props.questions });
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [comment, setComment] = useState("");
   const chosen = passages[selectedIndex] ?? passages[0] ?? null;

@@ -37,10 +37,13 @@ describe("AssistantCitationSheet helpers", () => {
     expect(passages[2]?.text).toBe("Third.");
   });
 
-  it("does not offer the delimiters of a Codex question block", () => {
+  it("offers the delimiters of a Codex question block only outside a reply", () => {
     const markdown = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
-    const passages = extractQuotablePassages(markdown);
+    const passages = extractQuotablePassages(markdown, { questions: true });
     expect(passages.map((passage) => passage.text)).toEqual(["How often?"]);
+    expect(extractQuotablePassages(markdown).map((passage) => passage.text)).toEqual(
+      markdown.split("\n\n"),
+    );
     expect(markdown.slice(passages[0]!.start, passages[0]!.end)).toBe("How often?");
   });
 

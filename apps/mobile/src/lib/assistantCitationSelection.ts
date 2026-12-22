@@ -67,10 +67,11 @@ function citationSegments(
   path = "",
   definitions = markdownReferenceDefinitions(markdown),
   m: M,
+  questions: boolean,
 ): Array<{ path: string; text: string }> {
   return splitMarkdownDetails(markdown, m).flatMap((block, index) => {
     if (block.kind === "details")
-      return citationSegments(block.body, `${path}${index}/`, definitions, m);
+      return citationSegments(block.body, `${path}${index}/`, definitions, m, questions);
     return splitCodexArtifactTemplateMarkdown(block.markdown).flatMap((segment, segmentIndex) =>
       segment.kind === "markdown"
         ? [
@@ -79,7 +80,7 @@ function citationSegments(
               text: citationText(
                 renderCodexInlineDirectivesAsMarkdown(
                   withReferenceDefinitions(segment.markdown, definitions),
-                  { questions: true },
+                  { questions },
                 ),
               ),
             },
@@ -101,11 +102,13 @@ export function collectMobileAssistantTextSelectors(
   path: string,
   text: string,
   m: M = mSource,
+  /** The text is a reply, shown without the delimiters of its Codex question blocks. */
+  questions = false,
 ) {
   if (!text.trim()) return [];
   const normalize = (value: string) => value.replace(/\s+/g, " ");
   const quote = normalize(text);
-  const segments = citationSegments(markdown, undefined, undefined, m).filter(
+  const segments = citationSegments(markdown, undefined, undefined, m, questions).filter(
     (segment) => segment.text.trim().length > 0,
   );
   const segmentIndex = segments.findIndex((segment) => segment.path === path);

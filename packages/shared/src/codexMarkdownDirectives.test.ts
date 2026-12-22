@@ -215,10 +215,6 @@ describe("Codex question blocks", () => {
     expect(renderReply(nested)).toBe(`${blank(opener)}\n\`\`\`\n:::\n\`\`\`\n   \n\n:::`);
   });
 
-  it("copies the question without them", () => {
-    expect(renderCodexDirectivesForCopy(`${opener}\n${question}\n:::`)).toBe(`\n${question}\n`);
-  });
-
   it("keeps the delimiters someone wrote outside a reply", () => {
     expect(renderCodexInlineDirectivesAsMarkdown(opener)).toBe(opener);
   });

@@ -8,14 +8,13 @@ const DELIMITER_LINE =
   /^(\uFEFF? {0,3})(:{3,})(question_for_user(?:\[[^\]\r\n]*\])?(?:\{[^}\r\n]*\})?)?[ \t]*$/gm;
 
 /**
- * Blanks the lines that open and close a `:::question_for_user{…}` block; the default `fill`
- * keeps source offsets. `probeIds` returns the `probe` ids the caller's renderer reads as leaf
+ * Blanks the lines that open and close a `:::question_for_user{…}` block with
+ * spaces, which keeps source offsets. `probeIds` returns the `probe` ids the caller's renderer reads as leaf
  * directives in a rewritten copy, since only the renderer knows which lines are code.
  */
 export function blankCodexQuestionDelimiters(
   markdown: string,
   probeIds: (probe: string) => ReadonlyArray<string | null | undefined>,
-  fill: " " | "" = " ",
 ): string {
   // Text that spells out a probe itself would have to know the length of the whole reply.
   const key = markdown.length;
@@ -36,7 +35,7 @@ export function blankCodexQuestionDelimiters(
       const closes = openColons > 0 && name === undefined && colons.length >= openColons;
       if (!opens && !closes) return line;
       openColons = opens ? colons.length : 0;
-      return indent + fill.repeat(line.length - indent.length);
+      return indent + " ".repeat(line.length - indent.length);
     },
   );
 }

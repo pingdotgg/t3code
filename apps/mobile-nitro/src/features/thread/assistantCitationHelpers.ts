@@ -21,13 +21,20 @@ export function selectedCitationPassage(text: string, anchor: number, focus: num
   return { text: text.slice(start, end), start, end };
 }
 
-/** Splits assistant markdown into clean plain-text passages that can be quoted accurately. */
-export function extractQuotablePassages(markdown: string): ReadonlyArray<{
+/**
+ * Splits assistant markdown into clean plain-text passages that can be quoted accurately.
+ * `questions` leaves out the delimiters of Codex question blocks, as a reply shows them.
+ */
+export function extractQuotablePassages(
+  markdown: string,
+  { questions = false }: { questions?: boolean } = {},
+): ReadonlyArray<{
   readonly text: string;
   readonly start: number;
   readonly end: number;
 }> {
-  const normalized = blankCodexQuestions(markdown.replace(/\r\n/g, "\n"));
+  const written = markdown.replace(/\r\n/g, "\n");
+  const normalized = questions ? blankCodexQuestions(written) : written;
   const blocks: Array<{ readonly text: string; readonly start: number; readonly end: number }> = [];
   let cursor = 0;
   for (const chunk of normalized.split(/\n{2,}/)) {

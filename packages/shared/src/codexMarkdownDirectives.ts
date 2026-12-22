@@ -29,7 +29,7 @@ const UNDERSCORE = 95;
 const CODEX_FILE_CITATION_NAME = "codex-file-citation";
 const CODEX_FOLLOW_UP_NAME = "codex-followup";
 const CODEX_ARTIFACT_TEMPLATE_NAME = "artifact-template";
-// Starts both inline names, so replies are searched once for them.
+// Starts both inline names, so most replies are searched once for them.
 const INLINE_DIRECTIVE_PREFIX = ":codex-f";
 
 interface MarkdownPosition {
@@ -328,9 +328,9 @@ function questionProbeIds(probe: string) {
 }
 
 /** An assistant reply with the delimiters of its Codex question blocks blanked. */
-export function blankCodexQuestions(markdown: string, fill?: " " | ""): string {
+export function blankCodexQuestions(markdown: string): string {
   return markdown.includes(CODEX_QUESTION_MARKER)
-    ? blankCodexQuestionDelimiters(markdown, questionProbeIds, fill)
+    ? blankCodexQuestionDelimiters(markdown, questionProbeIds)
     : markdown;
 }
 
@@ -405,7 +405,13 @@ export function renderCodexInlineDirectivesAsMarkdown(
   { gfm = false, questions = false }: { gfm?: boolean; questions?: boolean } = {},
 ): string {
   if (questions) markdown = blankCodexQuestions(markdown);
-  if (!markdown.includes(INLINE_DIRECTIVE_PREFIX)) return markdown;
+  if (
+    !markdown.includes(INLINE_DIRECTIVE_PREFIX) ||
+    (!markdown.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
+      !markdown.includes(`:${CODEX_FOLLOW_UP_NAME}`))
+  ) {
+    return markdown;
+  }
 
   return renderDirectiveMatches(
     markdown,
@@ -419,7 +425,6 @@ export function renderCodexInlineDirectivesAsMarkdown(
 }
 
 export function renderCodexDirectivesForCopy(markdown: string): string {
-  markdown = blankCodexQuestions(markdown, "");
   if (!hasCodexDirectiveMarker(markdown)) return markdown;
 
   return renderDirectiveMatches(markdown, (match) => {

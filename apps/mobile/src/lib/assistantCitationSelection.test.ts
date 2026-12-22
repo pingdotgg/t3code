@@ -82,3 +82,11 @@ it("offers distinct source choices within a block and maps recursive folds witho
     }
   }
 });
+
+it("counts the delimiters of a Codex question block only outside a reply", () => {
+  const markdown = ":::question_for_user{recommend=1}\n\nHow often?\n\n:::";
+  const start = (questions: boolean) =>
+    collectMobileAssistantTextSelectors(markdown, "0:0", "often", undefined, questions)[0]?.selector
+      .start;
+  expect(start(false)! - start(true)!).toBe(":::question_for_user{recommend=1} ".length);
+});

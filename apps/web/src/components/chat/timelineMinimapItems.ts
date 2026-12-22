@@ -13,7 +13,13 @@ import {
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
+import {
+  blankCodexQuestions,
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownTree,
+} from "~/markdown/wordsHast";
+import { CODEX_QUESTION_MARKER } from "@t3tools/shared/codexQuestionBlocks";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -211,17 +217,19 @@ interface MarkdownPlainTextOptions {
   escapeHtml?: boolean;
   singleTilde?: boolean;
   /** False for a sent prompt, where a Codex question block's delimiters are text. */
-  questions?: boolean | undefined;
+  questions?: boolean;
 }
 
 /** Markdown as one line of the text it renders, without markup or link targets. */
 export function markdownPlainText(
   markdown: string,
-  { questions, ...options }: MarkdownPlainTextOptions = {},
+  { questions = true, ...options }: MarkdownPlainTextOptions = {},
 ): string {
-  return markdownNodeText(
-    markdownTree(renderCodexDirectivesForCopy(markdown, { questions }), options),
-  )
+  const source =
+    questions && markdown.includes(CODEX_QUESTION_MARKER)
+      ? blankCodexQuestions(markdown)
+      : markdown;
+  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(source), options))
     .replace(/\s+/g, " ")
     .trim();
 }

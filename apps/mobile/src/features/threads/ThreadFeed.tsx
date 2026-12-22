@@ -1484,6 +1484,8 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly readAloudId?: string | undefined;
   /** The reply is finished, so a selection in it can be read from. */
   readonly readAloudReadable?: boolean;
+  /** Set for a reply, whose Codex question blocks show without their delimiters. */
+  readonly questions?: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -1532,6 +1534,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     <>
       <AssistantMarkdownBlocks
         markdown={liveMarkdown}
+        questions={props.questions ?? false}
         onCopyThought={props.onCopyThought}
         onCiteText={
           props.onCiteAssistantText && props.citationSource
@@ -1544,7 +1547,13 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
                   );
                   return;
                 }
-                const selectors = collectMobileAssistantTextSelectors(liveMarkdown, path, text, m);
+                const selectors = collectMobileAssistantTextSelectors(
+                  liveMarkdown,
+                  path,
+                  text,
+                  m,
+                  props.questions,
+                );
                 if (selectors.length === 0) {
                   Dialog.alert(
                     gt`Unable to locate quote`,
@@ -1601,6 +1610,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
 // Folds split first, so an artifact card inside a fold stays inside it.
 function AssistantMarkdownBlocks(props: {
   readonly markdown: string;
+  readonly questions: boolean;
   readonly citationPath?: string;
   readonly onCiteText?: (text: string, path: string) => void;
   readonly onCopyThought?: () => void;
@@ -1663,7 +1673,7 @@ function AssistantMarkdownBlocks(props: {
       const markdownProps = {
         markdown: renderCodexInlineDirectivesAsMarkdown(
           withReferenceDefinitions(segment.markdown, definitions),
-          { questions: true },
+          { questions: props.questions },
         ),
         skills: props.skills,
         models: props.models,
@@ -2239,6 +2249,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             markdownStyles={props.markdownStyles}
             linkHandlers={props.markdownLinkHandlers}
             reply={message.projectedItem}
+            questions
             onUseArtifactTemplate={props.onUseArtifactTemplate}
             renderImage={props.renderMarkdownImage}
             skills={props.skills}
