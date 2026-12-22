@@ -608,6 +608,11 @@ describe("wordsHast", () => {
     expect(mathDirs).toEqual(["ltr"]);
   });
 
+  it("keeps a table whose header has two dollar units with math on", () => {
+    const table = "| Region | Q3 ($M) | Q4 ($M) |\n|---|--:|--:|\n| EMEA | 18 | 21 |";
+    expect(wordsHtml(table, { math: true })).toBe(wordsHtml(table));
+  });
+
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {
     const options = { ...ASSISTANT, math: true };
     expect(toHtml(wordsHast("Pasted: $a\u001bb + c$", options))).toContain("<svg ");
