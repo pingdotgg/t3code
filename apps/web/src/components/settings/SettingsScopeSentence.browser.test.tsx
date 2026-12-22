@@ -119,6 +119,7 @@ it("shows environment and project controls on scoped pages, environment-only on 
     "/settings/chat",
     "/settings/maintenance",
     "/settings/keybindings",
+    "/settings/connections",
     "/settings/access",
     "/settings/skills",
     "/settings/agents",
@@ -143,7 +144,6 @@ it("shows environment and project controls on scoped pages, environment-only on 
     "/settings/general",
     "/settings/appearance",
     "/settings/diffs",
-    "/settings/connections",
     "/settings/about",
     "/settings/open-source-licenses",
   ]) {
