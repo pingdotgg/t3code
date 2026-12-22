@@ -546,6 +546,7 @@ function ProjectScriptEditorForm({
                 <T>Command</T>
               </Label>
               <Textarea
+                dir="ltr"
                 id="script-command"
                 data-script-command-input
                 // oxlint-disable-next-line t3code/no-untranslated-copy -- example shell command

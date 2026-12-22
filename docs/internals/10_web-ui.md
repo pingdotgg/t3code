@@ -30,8 +30,9 @@ Names, titles and comments can be right to left in any interface language. `trun
 `line-clamp-*`, tooltips, `Input` and `Textarea` already follow the first letter of their text, so a
 call site is readable without a `dir`. Code and monospace text stay left to right.
 
-- Set `dir="ltr"` on a path, file name, command or branch that is not monospace, in a field or cut
-  off on screen. Otherwise a right-to-left folder name moves the file name in front of it.
+- Set `dir="ltr"` on a path, file name, command or branch that is not monospace, in a field (a
+  search over them too) or cut off on screen. Otherwise a right-to-left folder name moves the file
+  name in front of it.
 - Set `dir="auto"` on cut-off text that people or agents write. The default is only a fallback
   there: on right-to-left text Safari draws its ellipsis over the first letters and Firefox shows
   none. A wrapped tooltip has no ellipsis and needs nothing, nor do `Input` and `Textarea`.
