@@ -1096,6 +1096,25 @@ export function createServerEnvironmentAtoms<R, E>(
       ),
     ).pipe(Atom.withLabel(`environment-data:server:fetched-workspace-snapshots:${environmentId}`)),
   );
+  const EMPTY_SKILL_MENTIONS: ReadonlyArray<EnvironmentServers.RetainedSkillMentions> = [];
+  const skillMentionsResultAtom = Atom.family((environmentId: EnvironmentId) =>
+    runtime.atom(
+      Stream.unwrap(
+        Effect.map(EnvironmentServers.EnvironmentServers, (servers) =>
+          servers.skillMentions(environmentId),
+        ),
+      ),
+      { initialValue: EMPTY_SKILL_MENTIONS },
+    ),
+  );
+  const skillMentionsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      AsyncResult.getOrElse(
+        get(skillMentionsResultAtom(environmentId)),
+        () => EMPTY_SKILL_MENTIONS,
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:skill-mentions:${environmentId}`)),
+  );
   const emptyConfigAtom = Atom.make<ServerConfig | null>(null).pipe(
     Atom.withLabel("environment-data:server:config:empty"),
   );
@@ -1475,6 +1494,7 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,
@@ -2147,6 +2167,10 @@ export function createServerEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.turnItemId]),
       },
     }),
+    storePastedSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:secrets:store-pasted",
+      tag: WS_METHODS.secretsStorePasted,
+    }),
     answerFeedbackRequest: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:agent-feedback:answer-request",
       tag: WS_METHODS.agentFeedbackAnswerRequest,
@@ -2202,6 +2226,14 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    setTelemetryTier: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-telemetry-tier",
+      tag: WS_METHODS.serverSetTelemetryTier,
+    }),
+    reportClientError: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:report-client-error",
+      tag: WS_METHODS.serverReportClientError,
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

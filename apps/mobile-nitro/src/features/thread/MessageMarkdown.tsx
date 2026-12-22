@@ -10,11 +10,18 @@ import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
+import {
+  findLatestTurnChangingFile,
+  type ThreadCheckpointSummary,
+} from "@t3tools/client-runtime/state/thread-checkpoints";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentReplyFile,
+  needsWorkspaceBasenameLookup,
+  pickCaseInsensitiveLinkMatch,
+  pickWorkspaceLinkMatch,
   WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
@@ -24,6 +31,7 @@ import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
+  isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
@@ -49,6 +57,7 @@ import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { readEnvironmentPreviewTunnelOff } from "../../state/preview.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, serverEnvironment } from "../../state/server.ts";
 import {
@@ -60,6 +69,7 @@ import {
 } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useAssetImageLoader } from "../../ui/assetImages.ts";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
@@ -155,7 +165,8 @@ type MessageReply = Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "s
 
 /**
  * apps/mobile's fallback for a relative path a reply cites that its workspace lacks: the folders
- * the agent worked in, then its delegates' worktrees. `null` when the workspace has it or none do.
+ * the agent worked in, then its delegates' worktrees, then in a Windows workspace the one file the
+ * path shortens. `null` when the workspace has the path as written or none do.
  */
 async function findReplyFile(
   threadRef: ScopedThreadRef,
@@ -213,7 +224,25 @@ async function findReplyFile(
       }),
       options,
     ).then((result) => ({ root, entries: result._tag === "Success" ? result.value.entries : [] }));
-  return findAgentReplyFile(relativePath, [() => visited, delegates], literalFile, searchRoot);
+  const found = await findAgentReplyFile(
+    relativePath,
+    [() => visited, delegates],
+    literalFile,
+    searchRoot,
+  );
+  if (
+    found !== null ||
+    !isWindowsAbsolutePath(workspaceRoot) ||
+    needsWorkspaceBasenameLookup(relativePath) ||
+    workspaceLinkLookupQuery(relativePath, workspaceRoot) === null
+  ) {
+    return found;
+  }
+  const own = await searchRoot(workspaceRoot);
+  const match =
+    pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries) ??
+    pickCaseInsensitiveLinkMatch(relativePath, own, []);
+  return match === null ? null : resolveWorkspaceFilePath(match, workspaceRoot);
 }
 
 function threadWorkspaceRoot(threadRef: ScopedThreadRef): string | null {
@@ -487,6 +516,7 @@ const MENU_ICONS: Record<MessageLinkMenuItemId, string> = {
   "copy-link": "doc.on.doc",
   "copy-full-path": "doc.on.doc",
   "copy-relative-path": "doc.on.doc",
+  "open-in-diff": "plusminus",
   "open-file": "doc.text",
   save: "square.and.arrow.up",
 };
@@ -504,6 +534,8 @@ function menuItemLabel(id: MessageLinkMenuItemId, resolve: MessageResolver): str
       return resolve(msg("Copy full path"));
     case "copy-relative-path":
       return resolve(msg("Copy relative path"));
+    case "open-in-diff":
+      return resolve(msg("Open diff"));
     case "open-file":
       return resolve(msg("Open in file viewer"));
     case "save":
@@ -527,6 +559,19 @@ function fileLinkPaths(
 }
 
 /**
+ * The latest turn that changed a file link's file, for Open diff. The review screen reads the
+ * thread's own folder, so a link outside it offers none.
+ */
+function latestTurnChangingLinkedFile(
+  paths: ReturnType<typeof fileLinkPaths>,
+  checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
+) {
+  return paths?.relativePath == null
+    ? null
+    : findLatestTurnChangingFile(checkpoints, paths.relativePath);
+}
+
+/**
  * apps/mobile's long-press menus for a thread's links: a thread link opens or copies its hosted
  * link, a localhost page opens on this device, a file copies its paths. `markdown` is what the
  * renderer is given, so each URL matches the link it draws.
@@ -536,6 +581,7 @@ function threadLinkMenusJson(
   threadRef: ScopedThreadRef,
   directory: string | null,
   workspaceRoot: string | null,
+  checkpoints: ReadonlyArray<ThreadCheckpointSummary>,
   resolve: MessageResolver,
 ): string {
   // Bare URLs are links too: the renderer autolinks them, minus the sentence's punctuation.
@@ -558,9 +604,13 @@ function threadLinkMenusJson(
   const menus = [];
   for (const [url, kindUrl] of urls) {
     const target = messageLinkTarget(kindUrl, tunnelOff, appOrigins);
+    const paths = fileLinkPaths(target, directory, workspaceRoot, homeDirectory);
     const ids = messageLinkMenuItems(
       target,
-      fileLinkPaths(target, directory, workspaceRoot, homeDirectory),
+      paths && {
+        ...paths,
+        changed: latestTurnChangingLinkedFile(paths, checkpoints) !== null,
+      },
     );
     if (ids.length === 0) continue;
     menus.push({
@@ -577,6 +627,8 @@ function runLinkMenuAction(
   threadRef: ScopedThreadRef,
   directory: string | null,
   open: (url: string) => void,
+  diffRef: ScopedThreadRef,
+  openDiff: (turnCount: number, path: string) => void,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -597,6 +649,19 @@ function runLinkMenuAction(
     case "open-file":
       open(url);
       return;
+    case "open-in-diff": {
+      const found = latestTurnChangingLinkedFile(
+        fileLinkPaths(
+          target,
+          directory,
+          threadWorkspaceRoot(threadRef),
+          environmentHomeDirectory(threadRef.environmentId),
+        ),
+        appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(diffRef)),
+      );
+      if (found !== null) openDiff(found.summary.checkpointTurnCount, found.path);
+      return;
+    }
     case "copy-link":
       copyText(url);
       return;
@@ -733,6 +798,7 @@ function InlineResolvedMarkdown(props: {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
   readonly onLinkPress: (url: string) => void;
+  readonly onCite?: MessageMarkdownProps["onCite"];
   readonly linkMenusJson: string;
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
@@ -779,6 +845,7 @@ function InlineResolvedMarkdown(props: {
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
         linkMenusJson={props.linkMenusJson}
+        onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -791,6 +858,7 @@ function InlineResolvedMarkdown(props: {
 }
 
 interface MessageMarkdownProps {
+  readonly onCite?: ((text: string, start: number, end: number) => void) | undefined;
   readonly threadRef: ScopedThreadRef;
   readonly text: string;
   readonly streaming?: boolean;
@@ -967,11 +1035,23 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [navigation, onLinkPress, videoLinks],
   );
 
+  // Inline code spans that name files are links too.
+  const hasLinkMenus =
+    !props.streaming && (text.includes("](") || text.includes("://") || text.includes("`"));
+  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
+  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
+  const diffRef = useMemo(
+    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    [threadRef.environmentId, diffThreadId],
+  );
+  // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
+  const checkpoints = useOptionalAtomValue(
+    hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
+  );
   const linkMenusJson = useMemo(() => {
-    const links =
-      props.streaming || (!text.includes("](") && !text.includes("://"))
-        ? ""
-        : threadLinkMenusJson(text, threadRef, directory, workspaceRoot, m);
+    const links = hasLinkMenus
+      ? threadLinkMenusJson(text, threadRef, directory, workspaceRoot, checkpoints ?? [], m)
+      : "";
     if (!videoLinks?.aliases.length) return links;
     // Default menus copy the rendered destination, even during streaming.
     const items = [
@@ -982,16 +1062,18 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       items.push({ id: "share-video", label: m(msg("Share link")), icon: "square.and.arrow.up" });
     }
     return joinLinksJson(JSON.stringify(videoLinks.aliases.map((url) => ({ url, items }))), links);
-  }, [props.streaming, text, videoLinks, threadRef, directory, workspaceRoot, m]);
+  }, [hasLinkMenus, text, videoLinks, threadRef, directory, workspaceRoot, checkpoints, m]);
   const onLinkMenuAction = useCallback(
     (url: string, id: string) => {
       const target = videoLinks?.targets.get(url);
       if (id === "open-video") return openInlineLink(url);
       if (id === "copy-video" && target) return copyText(target.href);
       if (id === "share-video" && target) return shareUrl(target.href);
-      runLinkMenuAction(id, url, threadRef, directory, onLinkPress);
+      runLinkMenuAction(id, url, threadRef, directory, onLinkPress, diffRef, (turnCount, path) =>
+        navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
+      );
     },
-    [videoLinks, openInlineLink, threadRef, directory, onLinkPress],
+    [videoLinks, openInlineLink, threadRef, directory, onLinkPress, diffRef, navigation],
   );
 
   const onImagePress = useCallback(
@@ -1053,6 +1135,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         inlineAssets={inlineAssets}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
+        onCite={props.onCite}
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
         variant={props.variant}
@@ -1069,6 +1152,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       streaming={props.streaming}
       onLinkPress={openInlineLink}
       linkMenusJson={linkMenusJson}
+      onCite={props.onCite}
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
       variant={props.variant}
@@ -1259,6 +1343,8 @@ function EnvironmentMessageImage(props: {
   }
 
   const url = state._tag === "Success" ? state.url + props.srcFragment : null;
+  const bitmap = useAssetImageLoader(props.environmentId, props.resource, props.svg ? null : state);
+  const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
   const [measured, setMeasured] = useState<{
     readonly key: string;
@@ -1273,9 +1359,8 @@ function EnvironmentMessageImage(props: {
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
   useEffect(() => {
-    if (url === null || knownDimensions !== undefined) return;
+    if (loader === null || knownDimensions !== undefined) return;
     let live = true;
-    const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
     loader.loadImage().then(
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
@@ -1289,7 +1374,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, knownDimensions, props.svg, url]);
+  }, [cacheKey, knownDimensions, loader, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1304,7 +1389,7 @@ function EnvironmentMessageImage(props: {
   }
 
   const size = displaySize(props.width, knownDimensions);
-  if (url === null) {
+  if (loader === null) {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
         <View
@@ -1318,7 +1403,6 @@ function EnvironmentMessageImage(props: {
     );
   }
 
-  const loader = props.svg ? svgImageLoaderFor(url) : imageLoaderFor(url);
   return (
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable

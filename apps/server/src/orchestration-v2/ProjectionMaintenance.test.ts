@@ -42,7 +42,6 @@ import {
   makeDynamicToolItem,
   makeMessage,
   makeNode,
-  makePersistenceLayers,
   makeProviderThread,
   makeRun,
   makeThread as makeFixtureThread,
@@ -56,6 +55,7 @@ import {
   threadCreatedEvent,
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 
 const database = SqlitePersistence.layerMemory;
@@ -527,6 +527,43 @@ it.effect("a deleted run-fork source stays until its last live fork is deleted",
     yield* maintenance.purgeDeletedThread(fork.id);
     assert.equal(yield* contentRowCount(source.id), 0);
     assert.equal(yield* contentRowCount(fork.id), 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a purge finds pending merge-backs without scanning every context transfer", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const deleted = makeThread(ThreadId.make("thread:purge-merge-back-plan"), now);
+    yield* writeThread(deleted, now);
+    yield* deleteThread(deleted, now);
+
+    const queries: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const capture: Statement.Transformer = (statement) => {
+      const [query, params] = statement.compile();
+      if (query.includes("WITH RECURSIVE shown")) queries.push([query, params]);
+      return Effect.succeed(statement);
+    };
+    yield* maintenance
+      .purgeDeletedThread(deleted.id)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, capture));
+
+    const [purgeable] = queries;
+    assert.isDefined(purgeable);
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${purgeable![0]}`,
+      purgeable![1],
+    )).map((row) => row.detail);
+    // Walking a full index still visits every transfer ever made; only a partial index stays small.
+    for (const step of plan.filter((detail) => detail.startsWith("SCAN transfer"))) {
+      const index = /USING (?:COVERING )?INDEX (\S+)/.exec(step)?.[1];
+      const [info] = yield* sql<{ readonly partial: number }>`
+        SELECT partial FROM pragma_index_list('orchestration_v2_projection_context_transfers')
+        WHERE name = ${index ?? ""}
+      `;
+      assert.equal(info?.partial, 1, step);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
