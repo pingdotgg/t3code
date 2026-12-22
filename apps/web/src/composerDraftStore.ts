@@ -591,8 +591,11 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
 export interface ComposerThreadDraftState {
-  /** Slots another client keeps beside the draft, carried through as they were saved. */
-  retained?: PersistedComposerDraftSlotsState;
+  /**
+   * Slots another client keeps beside the draft, carried through as they were saved. They belong
+   * to the draft's content, so clearing or moving the content clears or moves them too.
+   */
+  retained?: PersistedComposerDraftSlotsState | undefined;
   prompt: string;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
@@ -1105,7 +1108,7 @@ function composerDraftContent({
   interactionMode: _interactionMode,
   ...content
 }: ComposerThreadDraftState) {
-  return content;
+  return { ...content, retained: content.retained };
 }
 
 export function composerFileDedupKey(

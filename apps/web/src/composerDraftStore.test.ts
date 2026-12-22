@@ -603,6 +603,14 @@ describe("composerDraftStore drafts web-effect saved", () => {
       runtimeMode: "full-access",
     });
     expect(written.draftThreadsByThreadKey[draftId]?.extraModels).toEqual(extraModels);
+
+    // The slots are the draft's content: a send that clears it clears them too.
+    useComposerDraftStore.getState().clearComposerContent(threadRef);
+    expect(
+      partializeComposerDraftStoreState(useComposerDraftStore.getState()).draftsByThreadKey[
+        scopedThreadKey(threadRef)
+      ],
+    ).toEqual({ prompt: "", attachments: [], runtimeMode: "full-access" });
   });
 });
 
