@@ -72,6 +72,7 @@
     "providerHealthRefreshInterval": { "value": 300000, "locked": true },
     "providerInstances": { "value": {}, "locked": true },
     "providerModelPreferences": { "value": null, "locked": true },
+    "providerOrder": { "value": [], "locked": true },
     "pullRequestMergeMethod": { "value": "squash", "locked": true },
     "removeAgentCreditsOnMerge": { "value": false, "locked": true },
     "requireConnectDeviceApproval": { "value": true, "locked": true },

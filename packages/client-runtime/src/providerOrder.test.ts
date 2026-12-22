@@ -1,48 +1,17 @@
-import { ProviderInstanceId } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
-import {
-  moveProviderOrder,
-  pendingProviderOrderSaves,
-  providerOrderKey,
-  settleProviderOrderSave,
-  type ProviderOrderSave,
-} from "./providerOrder.ts";
+import { expect, it } from "vite-plus/test";
 
-const id = (value: string) => ProviderInstanceId.make(value);
+import { moveProviderOrder } from "./providerOrder.ts";
 
-describe("moveProviderOrder", () => {
-  it("moves visible providers while keeping hidden slots in place across consecutive moves", () => {
-    const all = [id("codex"), id("claudeAgent"), id("opencode"), id("antigravity")];
-    const visible = [id("claudeAgent"), id("opencode"), id("antigravity")];
+it("moves a listed provider while unlisted providers keep their slots", () => {
+  const order = ["codex", "claudeAgent", "opencode", "antigravity"];
 
-    const first = moveProviderOrder(all, visible, 2, 1);
-    expect(first).toEqual([id("codex"), id("claudeAgent"), id("antigravity"), id("opencode")]);
-
-    const second = moveProviderOrder(
-      first,
-      [id("claudeAgent"), id("antigravity"), id("opencode")],
-      1,
-      0,
-    );
-    expect(second).toEqual([id("codex"), id("antigravity"), id("claudeAgent"), id("opencode")]);
-  });
-
-  it("keeps a newer optimistic save when an earlier save echoes and drops raced saves", () => {
-    const firstOrder = [id("claudeAgent"), id("antigravity"), id("opencode")];
-    const secondOrder = [id("antigravity"), id("claudeAgent"), id("opencode")];
-    const first: ProviderOrderSave = { order: firstOrder, key: providerOrderKey(firstOrder) };
-    const second: ProviderOrderSave = { order: secondOrder, key: providerOrderKey(secondOrder) };
-
-    let queue: ReadonlyArray<ProviderOrderSave> = [first, second];
-    queue = settleProviderOrderSave(queue, first, true);
-    // First echo arrives while second save is still in flight -> keep second save active.
-    queue = pendingProviderOrderSaves(queue, first.key);
-    expect(queue).toEqual([second]);
-
-    // Unrelated remote write arrives while second save is in flight -> mark raced, drop on settle.
-    queue = pendingProviderOrderSaves(queue, providerOrderKey(["opencode", "claudeAgent"]));
-    expect(queue[0]?.raced).toBe(true);
-    queue = settleProviderOrderSave(queue, second, true);
-    expect(queue).toEqual([]);
-  });
+  const first = moveProviderOrder(order, ["claudeAgent", "opencode", "antigravity"], 2, 1);
+  expect(first).toEqual(["codex", "claudeAgent", "antigravity", "opencode"]);
+  expect(moveProviderOrder(first, ["claudeAgent", "antigravity", "opencode"], 1, 0)).toEqual([
+    "codex",
+    "antigravity",
+    "claudeAgent",
+    "opencode",
+  ]);
+  expect(moveProviderOrder(order, ["claudeAgent", "opencode"], 0, -1)).toEqual(order);
 });

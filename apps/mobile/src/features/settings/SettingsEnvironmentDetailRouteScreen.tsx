@@ -1,4 +1,6 @@
+import { pendingRouteOrder } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { moveProviderOrder } from "@t3tools/client-runtime/provider-order";
 import { serverUpdateFailureText } from "@t3tools/client-runtime/state/server";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -11,17 +13,10 @@ import {
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import {
-  moveProviderOrder,
-  pendingProviderOrderSaves,
-  providerOrderKey,
-  settleProviderOrderSave,
-  type ProviderOrderSave,
-} from "@t3tools/client-runtime/provider-order";
-import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
+import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { AsyncResult } from "effect/reactivity";
@@ -89,17 +84,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const [connectionExpanded, setConnectionExpanded] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [providerOrderSaves, setProviderOrderSaves] = useState<ReadonlyArray<ProviderOrderSave>>(
-    [],
+  const [pendingProviderOrder, setPendingProviderOrder] = useState<ReadonlyArray<string> | null>(
+    null,
   );
-  const storedProviderOrder = config?.settings.providerOrder ?? [];
-  const storedProviderOrderKey = providerOrderKey(storedProviderOrder);
-  const [previousStoredOrderKey, setPreviousStoredOrderKey] = useState(storedProviderOrderKey);
-  if (previousStoredOrderKey !== storedProviderOrderKey) {
-    setPreviousStoredOrderKey(storedProviderOrderKey);
-    setProviderOrderSaves((saves) => pendingProviderOrderSaves(saves, storedProviderOrderKey));
-  }
-  const effectiveProviderOrder = providerOrderSaves.at(-1)?.order ?? storedProviderOrder;
   const pendingRef = useRef(false);
   const [updatingProviders, setUpdatingProviders] = useState<
     ReadonlySet<ServerProvider["instanceId"]>
@@ -135,6 +122,18 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   const supportUrl = managedPolicy?.supportUrl;
   // The server refuses checks and installs; say so instead of offering them.
   const updatesDenial = managedUpdatesDenial(managedPolicy, messages);
+  // The server sends providers in saved order; a move shows at once and holds until they catch up.
+  const savedProviderIds = config?.providers.map((provider) => provider.instanceId) ?? [];
+  const shownPendingOrder = pendingRouteOrder(pendingProviderOrder, savedProviderIds);
+  // Dropped during render so a stale order never outlives the save it was for.
+  if (pendingProviderOrder !== null && shownPendingOrder === null) setPendingProviderOrder(null);
+  const providerOrder = shownPendingOrder ?? savedProviderIds;
+  const orderedProviders = sortByProviderOrder(
+    config?.providers ?? [],
+    providerOrder,
+    (provider) => provider.instanceId,
+  );
+  const canReorderProviders = connected && canWriteSettings && capabilities?.providerOrder === true;
 
   async function run(label: string, action: () => Promise<void>) {
     if (pendingRef.current) return;
@@ -148,7 +147,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
     reportFailure(result);
   }
 
-  function reportFailure(result: AsyncResult.AsyncResult<unknown, unknown>) {
+  function reportFailure(result: Awaited<ReturnType<typeof settlePromise>>) {
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(
@@ -196,6 +195,26 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
         },
       ],
     );
+  }
+
+  function saveProviderOrder(next: ReadonlyArray<string>) {
+    setPendingProviderOrder(next);
+    setError(null);
+    void settlePromise(async () => {
+      const result = await updateSettings({
+        environmentId,
+        input: { patch: { providerOrder: next } },
+      });
+      if (AsyncResult.isFailure(result)) throw squashAtomCommandFailure(result);
+    }).then((result) => {
+      if (AsyncResult.isFailure(result)) setPendingProviderOrder(null);
+      reportFailure(result);
+    });
+  }
+
+  function moveProvider(listed: ReadonlyArray<ServerProvider>, from: number, to: number) {
+    const listedIds = listed.map((provider) => provider.instanceId);
+    saveProviderOrder(moveProviderOrder(providerOrder, listedIds, from, to));
   }
 
   function requestProviderUpdate(provider: ServerProvider) {
@@ -404,157 +423,106 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                       });
                     }}
                   />
-                  {(() => {
-                    const orderedProviders = sortByProviderOrder(
-                      config.providers,
-                      effectiveProviderOrder,
-                      (provider) => provider.instanceId,
-                    );
-                    const enabledProviders = orderedProviders.filter(
-                      (provider) => provider.enabled,
-                    );
-                    const enabledIds = enabledProviders.map((provider) => provider.instanceId);
-                    const canReorderProviders =
-                      connected &&
-                      canWriteSettings &&
-                      capabilities?.providerOrder === true &&
-                      !busy;
-                    const persistProviderOrder = (
-                      nextOrder: ReadonlyArray<ServerProvider["instanceId"]>,
-                    ) => {
-                      const sent: ProviderOrderSave = {
-                        order: nextOrder,
-                        key: providerOrderKey(nextOrder),
-                      };
-                      setProviderOrderSaves((saves) => [...saves, sent]);
-                      setError(null);
-                      void updateSettings({
-                        environmentId,
-                        input: { patch: { providerOrder: nextOrder } },
-                      }).then((result) => {
-                        const failed = AsyncResult.isFailure(result);
-                        setProviderOrderSaves((saves) =>
-                          settleProviderOrderSave(saves, sent, !failed),
-                        );
-                        if (failed) reportFailure(result);
-                      });
-                    };
-                    const reorderProvider = (from: number, to: number) => {
-                      if (!canReorderProviders) return;
-                      const allIds = orderedProviders.map((provider) => provider.instanceId);
-                      persistProviderOrder(moveProviderOrder(allIds, enabledIds, from, to));
-                    };
-                    const resetProviderOrder = () => {
-                      if (!canReorderProviders) return;
-                      persistProviderOrder([]);
-                    };
-                    return (
-                      <>
-                        {canReorderProviders && effectiveProviderOrder.length > 0 ? (
+                  {canReorderProviders && config.settings.providerOrder.length > 0 ? (
+                    <SettingsActionRow
+                      icon="arrow.uturn.backward"
+                      label={gt`Reset provider order`}
+                      onPress={() => saveProviderOrder([])}
+                    />
+                  ) : null}
+                  {orderedProviders
+                    .filter((provider) => provider.enabled)
+                    .map((provider, index, enabledProviders) => (
+                      <View key={provider.instanceId}>
+                        <View className="gap-1 p-4">
+                          <View className="flex-row items-center gap-2">
+                            <ProviderIcon
+                              provider={provider.driver}
+                              iconUrl={provider.iconUrl}
+                              size={18}
+                            />
+                            <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
+                              {provider.displayName ?? provider.driver}
+                            </Text>
+                            {canReorderProviders && enabledProviders.length > 1 ? (
+                              <View className="flex-row items-center gap-1">
+                                <IconButton
+                                  icon="arrow.up"
+                                  accessibilityLabel={gt`Move ${{ provider: provider.displayName ?? provider.driver }} up`}
+                                  disabled={index === 0}
+                                  onPress={() => moveProvider(enabledProviders, index, index - 1)}
+                                />
+                                <IconButton
+                                  icon="arrow.down"
+                                  accessibilityLabel={gt`Move ${{ provider: provider.displayName ?? provider.driver }} down`}
+                                  disabled={index === enabledProviders.length - 1}
+                                  onPress={() => moveProvider(enabledProviders, index, index + 1)}
+                                />
+                              </View>
+                            ) : null}
+                          </View>
+                          <Text className="text-sm text-foreground-muted">
+                            {provider.versionAdvisory?.latestVersion
+                              ? gt`${{
+                                  version: provider.installed
+                                    ? (provider.version ?? gt`Version unknown`)
+                                    : gt`Not installed`,
+                                }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
+                              : provider.installed
+                                ? (provider.version ?? gt`Version unknown`)
+                                : gt`Not installed`}
+                          </Text>
+                          {provider.updateState && provider.updateState.status !== "idle" ? (
+                            <Text
+                              selectable
+                              className={
+                                provider.updateState.status === "failed"
+                                  ? "text-sm text-danger-foreground"
+                                  : "text-sm text-foreground-muted"
+                              }
+                            >
+                              {provider.updateState.message ??
+                                {
+                                  queued: gt`Update queued`,
+                                  running: gt`Update running`,
+                                  succeeded: gt`Update succeeded`,
+                                  failed: gt`Update failed`,
+                                  unchanged: gt`Update unchanged`,
+                                }[provider.updateState.status]}
+                            </Text>
+                          ) : null}
+                          {provider.compatibilityAdvisory?.message ? (
+                            <Text selectable className="text-sm text-foreground-muted">
+                              {provider.compatibilityAdvisory.message}
+                            </Text>
+                          ) : null}
+                          {provider.unavailableReason || provider.message ? (
+                            <Text selectable className="text-sm text-foreground-muted">
+                              {provider.unavailableReason ?? provider.message}
+                            </Text>
+                          ) : null}
+                          {provider.versionAdvisory?.status === "behind_latest" &&
+                          !provider.versionAdvisory.canUpdate ? (
+                            <Text className="text-sm text-foreground-muted">
+                              <T>Update this provider on the environment's machine.</T>
+                            </Text>
+                          ) : null}
+                        </View>
+                        {canUpdateEnvironmentProvider(provider) ? (
                           <SettingsActionRow
-                            icon="arrow.uturn.backward"
-                            label={gt`Reset provider order`}
-                            disabled={!canReorderProviders}
-                            onPress={resetProviderOrder}
+                            icon="arrow.up.circle"
+                            label={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
+                            disabled={
+                              providerUpdateBlocked ||
+                              updatingProviders.has(provider.instanceId) ||
+                              !canManageProviders
+                            }
+                            loading={updatingProviders.has(provider.instanceId)}
+                            onPress={() => requestProviderUpdate(provider)}
                           />
                         ) : null}
-                        {enabledProviders.map((provider, index) => {
-                          const providerName = provider.displayName ?? provider.driver;
-                          return (
-                            <View key={provider.instanceId}>
-                              <View className="gap-1 p-4">
-                                <View className="flex-row items-center gap-2">
-                                  <ProviderIcon
-                                    provider={provider.driver}
-                                    iconUrl={provider.iconUrl}
-                                    size={18}
-                                  />
-                                  <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
-                                    {providerName}
-                                  </Text>
-                                  {canReorderProviders && enabledProviders.length > 1 ? (
-                                    <View className="flex-row items-center gap-1">
-                                      <IconButton
-                                        icon="arrow.up"
-                                        accessibilityLabel={gt`Move ${{ provider: providerName }} up`}
-                                        disabled={index === 0}
-                                        onPress={() => reorderProvider(index, index - 1)}
-                                      />
-                                      <IconButton
-                                        icon="arrow.down"
-                                        accessibilityLabel={gt`Move ${{ provider: providerName }} down`}
-                                        disabled={index === enabledProviders.length - 1}
-                                        onPress={() => reorderProvider(index, index + 1)}
-                                      />
-                                    </View>
-                                  ) : null}
-                                </View>
-                                <Text className="text-sm text-foreground-muted">
-                                  {provider.versionAdvisory?.latestVersion
-                                    ? gt`${{
-                                        version: provider.installed
-                                          ? (provider.version ?? gt`Version unknown`)
-                                          : gt`Not installed`,
-                                      }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
-                                    : provider.installed
-                                      ? (provider.version ?? gt`Version unknown`)
-                                      : gt`Not installed`}
-                                </Text>
-                                {provider.updateState && provider.updateState.status !== "idle" ? (
-                                  <Text
-                                    selectable
-                                    className={
-                                      provider.updateState.status === "failed"
-                                        ? "text-sm text-danger-foreground"
-                                        : "text-sm text-foreground-muted"
-                                    }
-                                  >
-                                    {provider.updateState.message ??
-                                      {
-                                        queued: gt`Update queued`,
-                                        running: gt`Update running`,
-                                        succeeded: gt`Update succeeded`,
-                                        failed: gt`Update failed`,
-                                        unchanged: gt`Update unchanged`,
-                                      }[provider.updateState.status]}
-                                  </Text>
-                                ) : null}
-                                {provider.compatibilityAdvisory?.message ? (
-                                  <Text selectable className="text-sm text-foreground-muted">
-                                    {provider.compatibilityAdvisory.message}
-                                  </Text>
-                                ) : null}
-                                {provider.unavailableReason || provider.message ? (
-                                  <Text selectable className="text-sm text-foreground-muted">
-                                    {provider.unavailableReason ?? provider.message}
-                                  </Text>
-                                ) : null}
-                                {provider.versionAdvisory?.status === "behind_latest" &&
-                                !provider.versionAdvisory.canUpdate ? (
-                                  <Text className="text-sm text-foreground-muted">
-                                    <T>Update this provider on the environment's machine.</T>
-                                  </Text>
-                                ) : null}
-                              </View>
-                              {canUpdateEnvironmentProvider(provider) ? (
-                                <SettingsActionRow
-                                  icon="arrow.up.circle"
-                                  label={gt`Update ${{ provider: providerName }}`}
-                                  disabled={
-                                    providerUpdateBlocked ||
-                                    updatingProviders.has(provider.instanceId) ||
-                                    !canManageProviders
-                                  }
-                                  loading={updatingProviders.has(provider.instanceId)}
-                                  onPress={() => requestProviderUpdate(provider)}
-                                />
-                              ) : null}
-                            </View>
-                          );
-                        })}
-                      </>
-                    );
-                  })()}
+                      </View>
+                    ))}
                 </SettingsSection>
               </>
             ) : null}

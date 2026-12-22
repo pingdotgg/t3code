@@ -576,9 +576,9 @@ export const layer = Layer.effect(
       Effect.map((settings) => settings.providerOrder),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
+    // Subscribed before the first read so an order saved during startup is not missed.
     const settingsChanges = yield* serverSettings.subscribeChanges;
     const initialProviderOrder = yield* readProviderOrder;
-    const lastProviderOrderRef = yield* Ref.make<ReadonlyArray<string>>(initialProviderOrder);
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
@@ -1382,19 +1382,9 @@ export const layer = Layer.effect(
         Effect.map(([, nextProviders]) => nextProviders),
       );
 
+    // Publishes only when the order moved a provider; other settings changes sort to the same list.
     yield* Stream.runForEach(settingsChanges, (settings) =>
-      Ref.modify(lastProviderOrderRef, (previous) => [
-        !Equal.equals(previous, settings.providerOrder),
-        settings.providerOrder,
-      ]).pipe(
-        Effect.flatMap((changed) =>
-          changed
-            ? updateProviders((providers) =>
-                orderProviderSnapshots(providers, settings.providerOrder),
-              ).pipe(Effect.asVoid)
-            : Effect.void,
-        ),
-      ),
+      updateProviders((providers) => orderProviderSnapshots(providers, settings.providerOrder)),
     ).pipe(Effect.forkScoped);
 
     interface WorkspaceSnapshotRefresh {
