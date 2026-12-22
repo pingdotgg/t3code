@@ -1,4 +1,4 @@
-import { VOICE_RECORDING_LIMIT_SECONDS } from "@t3tools/client-runtime/voice-input";
+import type { SpeechUpload } from "@t3tools/shared/speech";
 import { expect, it, vi } from "vite-plus/test";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 
@@ -26,9 +26,9 @@ it("never uploads a recording whose grant changed while the phone decoded it", a
   expect(upload).not.toHaveBeenCalled();
 });
 
-it("uploads normalized mono samples only after the recording is finished", async () => {
-  const upload = vi.fn(async (bytes: Uint8Array) => {
-    expect(Array.from(new Float32Array(Uint8Array.from(bytes).buffer))).toEqual([-1, 0.5]);
+it("uploads the decoded 16-bit samples only after the recording is finished", async () => {
+  const upload = vi.fn(async (pcm: SpeechUpload) => {
+    expect(pcm).toEqual({ s16le: new Uint8Array([0, 128, 0, 64]) });
     return "hello";
   });
   const ready = Promise.withResolvers<string>();
@@ -49,32 +49,30 @@ it("uploads normalized mono samples only after the recording is finished", async
   await expect(recording.transcribe("file:///draft.m4a", options)).resolves.toBe("hello");
 });
 
-it("trims at most one second of recorder padding and rejects longer recordings", async () => {
-  const limit = 16_000 * VOICE_RECORDING_LIMIT_SECONDS;
-  const padded = new Uint8Array((limit + 16_000 + 1) * 2);
-  padded[(limit - 1) * 2 + 1] = 64;
-  let bytes = padded.subarray(0, -2);
-  const upload = vi.fn(async (body: Uint8Array) => {
-    expect(body.byteLength).toBe(limit * 4);
-    expect(
-      new DataView(body.buffer, body.byteOffset, body.byteLength).getFloat32(
-        body.byteLength - 4,
-        true,
-      ),
-    ).toBe(0.5);
-    return "hello";
+it("uploads an odd-length M4A intact and rechecks the grant after reading it", async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  let granted = true;
+  const upload = vi.fn(async () => "hello");
+  const decode = vi.fn();
+  const readM4a = vi.fn(async () => bytes);
+  const transcriber = createEnvironmentTranscriber({
+    canSend: () => granted,
+    prepare: async () => "en",
+    readM4a,
+    decode,
+    upload,
   });
   const options = { signal: new AbortController().signal };
-  const recording = await createEnvironmentTranscriber({
-    canSend: () => true,
-    prepare: async () => "en",
-    decode: async () => bytes,
-    upload,
-  }).prepare(options);
-  await expect(recording.transcribe("file:///padded.m4a", options)).resolves.toBe("hello");
-  bytes = padded;
-  await expect(recording.transcribe("file:///too-long.m4a", options)).rejects.toThrow(
-    "This recording couldn’t be read. Try recording again.",
-  );
-  expect(upload).toHaveBeenCalledOnce();
+  const recording = await transcriber.prepare(options);
+  await recording.transcribe("file:///voice.m4a", options);
+  expect(upload).toHaveBeenCalledWith({ m4a: bytes }, options.signal);
+  readM4a.mockImplementationOnce(async () => {
+    granted = false;
+    return bytes;
+  });
+  await expect(recording.transcribe("file:///voice.m4a", options)).rejects.toMatchObject({
+    code: "cancelled",
+  });
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(decode).not.toHaveBeenCalled();
 });

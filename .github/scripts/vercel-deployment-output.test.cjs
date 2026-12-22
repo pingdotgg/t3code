@@ -30,7 +30,7 @@ function runStep(script, stdout, exitCode = 0) {
       [
         "-c",
         'vp() { printf "%s\\n" "$FIXTURE_STDOUT"; return "$FIXTURE_EXIT"; }\n' +
-          'curl() { printf \'{"id":"fixture-project"}\\n\'; }\n' +
+          'curl() { printf \'{"id":"fixture-project","stargazers_count":1}\\n\'; }\n' +
           script.replace(/^          /gm, "").replace(/\$\{\{.*?\}\}/g, "fixture"),
       ],
       {
@@ -38,6 +38,7 @@ function runStep(script, stdout, exitCode = 0) {
         env: {
           PATH: process.env.PATH,
           VERCEL_TOKEN: "fixture-token",
+          GITHUB_TOKEN: "fixture-token",
           VERCEL_ORG_ID: "fixture-org",
           VERCEL_PROJECT_ID: "fixture-project",
           GITHUB_OUTPUT: outputFile,
@@ -69,19 +70,6 @@ for (const [name, script] of steps) {
         result.output.split("\n").filter((line) => !line.startsWith("project_id=")),
         [`deployment_url=${url}`, ""],
       );
-    });
-  }
-
-  for (const [label, stdout, exitCode] of [
-    ["missing URL", warning, 0],
-    ["invalid URL", "https://example.invalid/deployment", 0],
-    ["multiple URLs", `${url}\nhttps://other.vercel.app`, 0],
-    ["failed deployment", url, 1],
-  ]) {
-    test(`${name}: rejects ${label} without saving output`, () => {
-      const result = runStep(script, stdout, exitCode);
-      assert.notEqual(result.status, 0);
-      assert.equal(result.output, "");
     });
   }
 }

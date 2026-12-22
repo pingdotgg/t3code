@@ -1,5 +1,6 @@
 import { type Canvas2D, createCanvas } from "~/lib/imageCanvas";
 import { encodeCanvas } from "~/lib/imageCompression";
+import { textDirection } from "~/textDirection";
 
 /*
  * Paints a rendered table onto a canvas from the layout the browser has already computed: one
@@ -18,6 +19,11 @@ const ELLIPSIS = "…";
 /** Stands in for "no clip" on the axis an `overflow-x`/`overflow-y` box leaves visible. */
 const UNBOUNDED = 1e6;
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
+const SVG_PAINT_PROPS =
+  "color color-scheme fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
+    " ",
+  );
+const SVG_CUSTOM_PROP_REF = /var\(\s*(--[\w-]+)/g;
 
 interface Box {
   readonly x: number;
@@ -29,6 +35,7 @@ interface Box {
 type DrawOp =
   | { kind: "fill"; box: Box; color: string; radius: number; alpha: number }
   | { kind: "stroke"; box: Box; color: string; width: number; radius: number; alpha: number }
+  | { kind: "mark"; box: Box; dash: boolean; alpha: number }
   | {
       kind: "text";
       text: string;
@@ -61,6 +68,11 @@ interface Scope {
 }
 
 const PRESERVED_SPACES = /^(?:pre|pre-wrap|break-spaces)$/;
+// Arabic letters (plus tatweel) that join across soft line breaks, excluding right-joining-only and non-joining letters.
+const ARABIC_JOINS_LEFT =
+  /(?:(?![\u0621-\u0625\u0627\u0629\u062F-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06C0\u06C3-\u06CB\u06CD\u06CF\u06D2\u06D3\u06D5\u06E5\u06E6\u06EE\u06EF])(?=\p{Script=Arabic})\p{L}|\u0640)\p{Mn}*$/u;
+const ARABIC_JOINS_RIGHT =
+  /^\p{Mn}*(?:(?![\u0621\u0674\u06E5\u06E6])(?=\p{Script=Arabic})\p{L}|\u0640)/u;
 
 function isTransparent(color: string): boolean {
   return color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color);
@@ -90,6 +102,26 @@ function transformText(text: string, transform: string): string {
 function cornerRadius(value: string, box: Box): number {
   const radius = Number.parseFloat(value) || 0;
   return value.endsWith("%") ? (Math.min(box.width, box.height) * radius) / 100 : radius;
+}
+
+function inlineSvgPaint(
+  source: SVGElement,
+  target: SVGElement,
+  style: CSSStyleDeclaration,
+  parent?: CSSStyleDeclaration,
+): void {
+  for (const prop of SVG_PAINT_PROPS) {
+    const value = style.getPropertyValue(prop);
+    if (!value || ((prop === "fill" || prop === "stroke") && /^url\(/i.test(value))) continue;
+    if (!parent || value !== parent.getPropertyValue(prop) || source.hasAttribute(prop))
+      target.style.setProperty(prop, value);
+  }
+  for (let i = 0; i < source.children.length; i++) {
+    const child = source.children[i];
+    const copy = target.children[i];
+    if (child instanceof SVGElement && copy instanceof SVGElement)
+      inlineSvgPaint(child, copy, getComputedStyle(child), style);
+  }
 }
 
 /** A cross-origin image would taint the canvas and fail the whole encode, so test it alone. */
@@ -151,6 +183,20 @@ function paintOps(
           Math.max(op.radius - inset, 0),
         );
         context.stroke();
+        break;
+      }
+      case "mark": {
+        const { x, y, width: w, height: h } = op.box;
+        // The fill's color can be any CSS color; reading it back is the simplest way to pick contrast.
+        const p = context.getImageData((x + w / 2) * scale, (y + h / 2) * scale, 1, 1).data;
+        context.save();
+        context.globalAlpha = op.alpha;
+        context.strokeStyle = p[0]! * 299 + p[1]! * 587 + p[2]! * 114 > 165_000 ? "#000" : "#fff";
+        context.transform(w, 0, 0, h, x, y);
+        context.lineWidth = Math.max(1.5 / Math.min(w, h), 0.14);
+        context.lineCap = context.lineJoin = "round";
+        context.stroke(new Path2D(op.dash ? "M.25 .5H.75" : "M.24 .52L.43 .71L.76 .31"));
+        context.restore();
         break;
       }
       case "text": {
@@ -290,7 +336,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     }
   };
 
-  const pushText = (text: string, rect: DOMRect, scope: Scope) => {
+  const pushText = (text: string, rect: DOMRect, scope: Scope, direction?: CanvasDirection) => {
     const { style } = scope;
     const font = canvasFont(style);
     contentOps.push({
@@ -300,30 +346,46 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       y: baselineIn(rect, font),
       font,
       color: style.color,
-      direction: style.direction === "rtl" ? "rtl" : "ltr",
+      direction: direction ?? (style.direction === "rtl" ? "rtl" : "ltr"),
       letterSpacing: style.letterSpacing === "normal" ? "0px" : style.letterSpacing,
       alpha: scope.alpha,
     });
   };
 
-  /** A word broken across lines is drawn one line at a time. */
+  /** A word broken across lines or bidi runs is drawn one contiguous run at a time. */
   const pushBrokenWord = (node: Text, offset: number, word: string, scope: Scope) => {
     graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
     let run = "";
+    let runStart = offset;
     let runRect: DOMRect | null = null;
+    let runDir: CanvasDirection | undefined;
     for (const { segment, index } of graphemes.segment(word)) {
       range.setStart(node, offset + index);
       range.setEnd(node, offset + index + segment.length);
       const rect = range.getBoundingClientRect();
-      if (runRect && Math.abs(rect.top - runRect.top) < 1) {
-        run += segment;
-        continue;
+      let joined = false;
+      if (runRect) {
+        range.setStart(node, runStart);
+        const rects = range.getClientRects();
+        if (rects.length === 1 && rects[0]) {
+          if (rects[0].left < runRect.left - 0.1) runDir ??= "rtl";
+          else if (rects[0].right > runRect.right + 0.1) runDir ??= "ltr";
+          run += segment;
+          runRect = rects[0];
+          continue;
+        }
+        joined =
+          Math.abs(rect.top - runRect.top) >= 1 &&
+          ARABIC_JOINS_LEFT.test(run) &&
+          ARABIC_JOINS_RIGHT.test(segment);
+        pushText(joined ? `${run}\u200D` : run, runRect, scope, joined ? "rtl" : runDir);
       }
-      if (runRect && run) pushText(run, runRect, scope);
-      run = segment;
+      run = joined ? `\u200D${segment}` : segment;
+      runStart = offset + index;
       runRect = rect;
+      runDir = joined ? "rtl" : undefined;
     }
-    if (runRect && run) pushText(run, runRect, scope);
+    if (runRect && run) pushText(run, runRect, scope, runDir);
   };
 
   /** Draws the longest prefix that fits before the ellipsis, as `text-overflow` does. */
@@ -425,7 +487,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       ellipsis.done = true;
       pushTruncated(node, start, end, scope, ellipsis.right);
     } else if (rects.length === 1 && !/[\t\n\r\f]/.test(text)) {
-      pushText(text, firstRect, scope);
+      // One rect is one bidi level, so its letters give the direction layout used for it.
+      pushText(text, firstRect, scope, textDirection(text));
     } else {
       // Wrapped lines, bidi runs, and tabs: place each word where layout put it.
       for (const match of slice.matchAll(/\S+/g)) {
@@ -435,7 +498,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
         const wordRects = range.getClientRects();
         const [wordRect] = wordRects;
         if (!wordRect) continue;
-        if (wordRects.length === 1) pushText(match[0], wordRect, scope);
+        if (wordRects.length === 1) pushText(match[0], wordRect, scope, textDirection(match[0]));
         else pushBrokenWord(node, wordStart, match[0], scope);
       }
     }
@@ -446,10 +509,12 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     const rect = svg.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const clone = svg.cloneNode(true) as SVGSVGElement;
+    inlineSvgPaint(svg, clone, style);
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
-    const pending = [...clone.querySelectorAll("use")];
+    const clonedUses = [...clone.querySelectorAll("use")];
+    const pending = [...clonedUses];
     for (let use = pending.pop(); use; use = pending.pop()) {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
@@ -461,14 +526,31 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       defs.append(copy);
       pending.push(...copy.querySelectorAll("use"));
     }
-    if (copied.size) clone.prepend(defs);
+    if (copied.size) {
+      // The copied symbols lose the page's cascade, so give each <use> the custom properties they read.
+      const customProps = new Set(
+        [...new XMLSerializer().serializeToString(defs).matchAll(SVG_CUSTOM_PROP_REF)].flatMap(
+          (match) => match[1] ?? [],
+        ),
+      );
+      const sourceUses = svg.querySelectorAll("use");
+      clonedUses.forEach((clonedUse, i) => {
+        const sourceUse = sourceUses[i];
+        if (!sourceUse || !customProps.size) return;
+        const computed = getComputedStyle(sourceUse);
+        for (const prop of customProps) {
+          const value = computed.getPropertyValue(prop).trim();
+          if (value) clonedUse.style.setProperty(prop, value);
+        }
+      });
+      clone.prepend(defs);
+    }
     if (!clone.hasAttribute("viewBox")) {
       clone.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
     // Rasterize at the output scale so icons stay sharp.
     clone.setAttribute("width", String(rect.width * scale));
     clone.setAttribute("height", String(rect.height * scale));
-    clone.style.color = style.color;
     const url = URL.createObjectURL(
       new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }),
     );
@@ -540,6 +622,22 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     if (element instanceof SVGElement) return;
     if (element instanceof HTMLImageElement) {
       if (visible) visitImage(element, style, alpha);
+      return;
+    }
+    const isCheckbox = element instanceof HTMLInputElement && element.type === "checkbox";
+    if (isCheckbox && style.appearance !== "none") {
+      const box = toBox(element.getBoundingClientRect());
+      const size = Math.min(box.width, box.height);
+      if (!visible || size <= 0) return;
+      const radius = Math.max(2, size * 0.18);
+      const dim = element.matches(":disabled") ? alpha * 0.5 : alpha;
+      if (element.checked || element.indeterminate) {
+        const color = style.accentColor !== "auto" ? style.accentColor : style.color;
+        contentOps.push({ kind: "fill", box, color, radius, alpha: dim });
+        contentOps.push({ kind: "mark", box, dash: element.indeterminate, alpha });
+      } else {
+        contentOps.push({ kind: "stroke", box, color: style.color, width: 1, radius, alpha: dim });
+      }
       return;
     }
 

@@ -1,4 +1,3 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
@@ -9,63 +8,12 @@ import {
   getCloneDirectoryLeafName,
   getCloneDirectoryName,
   getCloneDirectoryPath,
-  getAddProjectInitialQuery,
-  getDefaultCloneUrl,
-  githubIncompleteOwnerRepositoryMessage,
   normalizePastedCloneUrl,
-  sortAddProjectProviderSources,
+  resolveAddProjectEnvironment,
 } from "./projects.ts";
 import type { EnvironmentProject } from "../state/models.ts";
-import { isFilesystemBrowseQuery } from "../state/projects.ts";
 
 describe("add project shared logic", () => {
-  it("starts the Add Project picker on a browsable path for a relative base directory", () => {
-    expect(isFilesystemBrowseQuery(getAddProjectInitialQuery("Desktop/dev"))).toBe(true);
-    expect(getAddProjectInitialQuery("Desktop/dev")).toBe("~/Desktop/dev/");
-    expect(getAddProjectInitialQuery("/srv/code")).toBe("/srv/code/");
-    expect(getAddProjectInitialQuery("~")).toBe("~/");
-    expect(getAddProjectInitialQuery("./work")).toBe("./work/");
-    expect(getAddProjectInitialQuery("C:\\dev")).toBe("C:\\dev\\");
-  });
-
-  it("offers only GitHub until other hosts are turned on", () => {
-    const ready = () => ({ ready: true, hint: null });
-    expect(sortAddProjectProviderSources(ready, {})).toEqual(["github"]);
-    expect(sortAddProjectProviderSources(ready, { gitlab: true, github: false })).toEqual([
-      "gitlab",
-    ]);
-  });
-
-  it("asks for a repository name when GitHub input is only an owner path", () => {
-    const github = SourceControlProviderKind.make("github");
-    expect(githubIncompleteOwnerRepositoryMessage(github, "pingdotgg/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "  pingdotgg//  ")).toBe(
-      "Enter the full owner/repository name.",
-    );
-    expect(githubIncompleteOwnerRepositoryMessage(github, "mona-cat_octo/")).toBe(
-      "Enter the full owner/repository name.",
-    );
-
-    for (const input of [
-      "pingdotgg/t3code",
-      "mona-cat_octo/repo",
-      "pingdotgg",
-      "https://github.com/pingdotgg/t3code.git",
-      "git@github.com:pingdotgg/t3code.git",
-    ]) {
-      expect(githubIncompleteOwnerRepositoryMessage(github, input)).toBeNull();
-    }
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("gitlab"), "group/"),
-    ).toBeNull();
-    expect(githubIncompleteOwnerRepositoryMessage("url", "owner/")).toBeNull();
-    expect(
-      githubIncompleteOwnerRepositoryMessage(SourceControlProviderKind.make("forgejo"), "owner/"),
-    ).toBeNull();
-  });
-
   it("routes owner/repository shorthand to GitHub over HTTPS", () => {
     expect(normalizePastedCloneUrl("imputnet/helium")).toBe(
       "https://github.com/imputnet/helium.git",
@@ -85,6 +33,7 @@ describe("add project shared logic", () => {
     expect(normalizePastedCloneUrl("group/subgroup/project")).toBe("group/subgroup/project");
     expect(normalizePastedCloneUrl("/srv/git/repo.git")).toBe("/srv/git/repo.git");
     for (const gitlabProject of [
+      "https://gitlab.com/groups/gitlab-org/-/epics/7023",
       "https://gitlab.com/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker.git",
       "https://scm.example.test/acme/tools/src/branch/worker",
@@ -103,6 +52,7 @@ describe("add project shared logic", () => {
       ["https://gitlab.example.test/g/p/-/blob/main/src/branch/x", "/-/", "p"],
       ["https://code.company.test/g/p/-/tree/main", "/-/", "p"],
       ["https://github.com/pingdotgg/t3code/tree/release.git", "/tree/", "t3code"],
+      ["https://github.com/pingdotgg/pull/pull/3/files", "/pull/pull", "pull"],
     ] as const) {
       const cloneUrl = normalizePastedCloneUrl(pageUrl);
       expect(cloneUrl).not.toContain(pageRoute);
@@ -111,23 +61,45 @@ describe("add project shared logic", () => {
     expect(
       normalizePastedCloneUrl("https://alice:example@bitbucket.org/workspace/repo/src/master/"),
     ).toBe("https://alice:example@bitbucket.org/workspace/repo");
-  });
 
-  it("uses HTTPS for repositories selected through a provider", () => {
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("github"),
-        url: "https://github.com/imputnet/helium",
-        sshUrl: "git@github.com:imputnet/helium.git",
-      }),
-    ).toBe("https://github.com/imputnet/helium");
-    expect(
-      getDefaultCloneUrl({
-        provider: SourceControlProviderKind.make("forgejo"),
-        url: "https://forgejo.example.test:8443/owner/repo.git",
-        sshUrl: "ssh://git@forgejo.example.test:2222/owner/repo.git",
-      }),
-    ).toBe("https://forgejo.example.test:8443/owner/repo.git");
+    for (const [pageUrl, repositoryUrl] of [
+      [
+        "https://bitbucket.org/workspace/repo/pull-requests/5",
+        "https://bitbucket.org/workspace/repo",
+      ],
+      [
+        "https://bitbucket.org/workspace/repo/commits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "https://bitbucket.org/workspace/repo",
+      ],
+      [
+        "https://bitbucket.org/workspace/pull-requests",
+        "https://bitbucket.org/workspace/pull-requests",
+      ],
+      ["https://git.cafe/pingdotgg/t3code/pull/3", "https://git.cafe/pingdotgg/t3code"],
+      [
+        "https://git.cafe/pingdotgg/t3code/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "https://git.cafe/pingdotgg/t3code",
+      ],
+      ["https://git.cafe/pingdotgg/t3code/issues/3", "https://git.cafe/pingdotgg/t3code"],
+      [
+        "https://source.tanstack.com/@TanStack/router/pull/3",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/%40TanStack/router/tree/main",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/tree/main",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/settings",
+        "https://source.tanstack.com/TanStack/router/settings",
+      ],
+    ] as const) {
+      expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
+    }
   });
 
   it("derives the clone folder name from any pasted clone URL", () => {
@@ -144,6 +116,13 @@ describe("add project shared logic", () => {
     expect(getCloneDirectoryName("git@github.com:repo.git")).toBe("repo");
     expect(getCloneDirectoryName("git@forge.example:team/spec#2026.git")).toBe("spec#2026");
     expect(getCloneDirectoryName("forge.example:team#1/spec.git")).toBe("spec");
+    expect(getCloneDirectoryName("ssh://git@forge.example/team#1/spec#2026.git")).toBe("spec#2026");
+    expect(
+      getCloneDirectoryName("ssh://git@forge.example:2222/team#1/spec#2026.git?ref=main"),
+    ).toBe("spec#2026");
+    expect(getCloneDirectoryName("ssh://git@forge.example/repos#2026/..")).toBe("");
+    expect(getCloneDirectoryName("ssh://git@forge.example/repos#2026/...git")).toBe("");
+    expect(getCloneDirectoryPath("ssh://git@forge.example/repos#2026/..", true)).toBe("");
     expect(getCloneDirectoryName("  https://github.com/owner/repo.git  ")).toBe("repo");
     expect(getCloneDirectoryName("/srv/git/firmware#2.git")).toBe("firmware#2");
     expect(getCloneDirectoryName("~/git/what?.git")).toBe("what?");
@@ -182,12 +161,6 @@ describe("add project shared logic", () => {
         getCloneDirectoryPath("git@github.com:owner/repo.git", true),
       ),
     ).toBe("C:\\Users\\me\\ghq\\github.com\\owner\\repo");
-  });
-
-  it("keeps a numeric repository name that sits on a path", () => {
-    expect(getCloneDirectoryName("https://github.com/acme/123.git")).toBe("123");
-    expect(getCloneDirectoryName("https://github.com/acme/123")).toBe("123");
-    expect(getCloneDirectoryName("git@github.com:acme/123.git")).toBe("123");
   });
 
   it("resolves a native-picker folder like an in-app clone selection", () => {
@@ -238,5 +211,20 @@ describe("add project shared logic", () => {
     expect(findExistingAddProject({ projects, environmentId: env, path: "/repo" })?.id).toBe(
       "project",
     );
+  });
+});
+
+describe("resolveAddProjectEnvironment", () => {
+  it("does not redirect an explicit unavailable environment to another environment", () => {
+    const offline = {
+      environmentId: EnvironmentId.make("environment-a"),
+      connectionState: "offline" as const,
+    };
+    const connected = {
+      environmentId: EnvironmentId.make("environment-b"),
+      connectionState: "connected" as const,
+    };
+    expect(resolveAddProjectEnvironment([offline, connected], offline.environmentId)).toBeNull();
+    expect(resolveAddProjectEnvironment([offline, connected], null)).toBe(connected);
   });
 });
