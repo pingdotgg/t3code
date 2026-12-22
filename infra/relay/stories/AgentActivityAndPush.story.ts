@@ -366,6 +366,15 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           expect(cards[0]?.alerts).toBe(false);
           expect(cards[0]?.threads.toSorted()).toEqual(["a", "b", "c", "d", "fourth"]);
         }),
+        Story.External.clearRecorded("apns"),
+
+        // Four finishes and a new start share one full card.
+        ...["a", "b", "c", "d"].flatMap((id) => publish(id, "completed")),
+        ...publish("fifth", "running"),
+        Story.drainApns(),
+        Story.expect("finishes that fill the card alert once", ({ ctx }) => {
+          expect(sentCards(ctx.http.apnsRequests).filter((card) => card.alerts)).toHaveLength(1);
+        }),
       );
     },
   );

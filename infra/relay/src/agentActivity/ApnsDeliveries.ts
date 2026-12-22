@@ -276,6 +276,13 @@ function currentAggregateForJob(input: {
   // The sent card becomes the alert baseline, so it keeps the rows this job alerts for;
   // otherwise another queued job for the same transition would alert again.
   const alertRows = job.activities.filter((row) => canAlert(row) && liveKeys.has(rowKey(row)));
+  const alertKeys = new Set(alertRows.map(rowKey));
+  const otherKeys = new Set(
+    currentCard?.activities
+      .map(rowKey)
+      .filter((key) => !alertKeys.has(key))
+      .slice(0, MAX_ACTIVITY_ROWS - alertRows.length),
+  );
   const missingAlertRows = alertRows.filter(
     (row) => !currentCard?.activities.some((shown) => rowKey(shown) === rowKey(row)),
   );
@@ -285,7 +292,9 @@ function currentAggregateForJob(input: {
       : sanitizeAgentActivityAggregateState({
           ...currentCard,
           activities: [
-            ...currentCard.activities.slice(0, MAX_ACTIVITY_ROWS - missingAlertRows.length),
+            ...currentCard.activities.filter(
+              (row) => alertKeys.has(rowKey(row)) || otherKeys.has(rowKey(row)),
+            ),
             ...missingAlertRows,
           ],
         });
