@@ -6255,6 +6255,7 @@ describe("OrchestratorMcpService thread list", () => {
   ) => ({
     ...liveThreadShell(ThreadId.make(id)),
     projectId: ProjectId.make(projectId),
+    title: `Café ${id}`,
     status: "completed" as const,
     snoozedUntil: snoozed ? DateTime.makeUnsafe("2099-01-01T00:00:00Z") : null,
     pinnedAt: pinned ? DateTime.makeUnsafe("2026-01-01T00:00:00Z") : null,
@@ -6384,6 +6385,21 @@ describe("OrchestratorMcpService thread list", () => {
             ],
           ],
         ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("finds a title whatever accents and case the filter uses", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, {
+        allProjects: true,
+        snoozed: true,
+        titleContains: "CAFE thread:b",
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.threadId),
+        ["thread:b-snoozed"],
       );
     }).pipe(Effect.provide(service)),
   );
