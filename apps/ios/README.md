@@ -1,6 +1,6 @@
 # T3 Code for iOS (UIKit prototype)
 
-A native Swift and UIKit client. It installs as **T3 Native** beside the released app, runs on iOS 18 or later, and needs no Metro. SwiftUI is only used where Apple requires it, in the widgets.
+A native Swift and UIKit client. It installs as **T3 Slim** beside the released app, runs on iOS 18 or later, and needs no Metro. SwiftUI is only used where Apple requires it, in the widgets.
 
 ## Scope
 

@@ -11,7 +11,7 @@ extension WorkspaceController {
         })
         let device = UIDevice.current
         var client: JSON = [
-            "label": "T3 Native", "surface": "mobile", "os": "iOS",
+            "label": "T3 Slim", "surface": "mobile", "os": "iOS",
             "deviceType": device.userInterfaceIdiom == .pad ? "tablet" : "mobile",
             "deviceModel": .string(device.model),
             "osMajorVersion": .number(Double(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)),

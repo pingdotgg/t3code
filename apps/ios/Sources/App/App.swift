@@ -167,7 +167,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         if sessions.widgets?.open(url) == true { return }
-        if url.scheme == "t3code-native", url.host == "pair" {
+        if url.scheme == "t3code-slim", url.host == "pair" {
             presentPairing(url)
             return
         }
@@ -177,7 +177,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func presentPairing(_ url: URL) {
-        guard url.scheme == "t3code-native", url.host == "pair" else { return }
+        guard url.scheme == "t3code-slim", url.host == "pair" else { return }
         let form = PairViewController(onConnected: { [weak self] in self?.openSaved($0) })
         form.incomingLink = url.absoluteString
         form.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak form] _ in

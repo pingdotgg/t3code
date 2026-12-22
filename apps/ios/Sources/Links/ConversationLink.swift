@@ -30,7 +30,7 @@ struct ConversationLink: Equatable {
               let scheme = components.scheme?.lowercased(), let host = components.host?.lowercased(),
               components.user == nil, components.password == nil else { return nil }
         let hosted = scheme == "https" && host == "app.t3.codes" && (components.port == nil || components.port == 443)
-        let native = ["t3code", "t3code-native", "t3code-dev", "t3code-preview"].contains(scheme)
+        let native = ["t3code", "t3code-slim", "t3code-dev", "t3code-preview"].contains(scheme)
         guard hosted || (components.port == nil && (native || scheme == "t3-thread")) else { return nil }
         guard url.absoluteString.utf8.count <= 128_000 else { throw Problem.tooLong }
         let path = components.percentEncodedPath

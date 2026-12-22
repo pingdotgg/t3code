@@ -43,9 +43,9 @@ struct SubscriptionStatus: Codable, Equatable, Sendable {
 struct WidgetSnapshot: Codable, Equatable, Sendable {
     static let agentKind = "T3AgentActivity"
     static let usageKind = "T3SubscriptionUsage"
-    static let settingsURL = URL(string: "t3code-native://widgets")!
-    static let agentsURL = URL(string: "t3code-native://activity")!
-    static let limitsURL = URL(string: "t3code-native://limits")!
+    static let settingsURL = URL(string: "t3code-slim://widgets")!
+    static let agentsURL = URL(string: "t3code-slim://activity")!
+    static let limitsURL = URL(string: "t3code-slim://limits")!
     static let lifetime: TimeInterval = 10 * 60
 
     let date: Date

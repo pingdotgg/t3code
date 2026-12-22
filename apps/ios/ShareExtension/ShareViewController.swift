@@ -6,7 +6,7 @@ final class ShareViewController: UIViewController {
         case attachment(NSItemProvider)
     }
 
-    private let navigation = UINavigationItem(title: "T3 Native")
+    private let navigation = UINavigationItem(title: "T3 Slim")
     private let preview = UITextView()
     private let photo = UIImageView()
     private var inputs: ArraySlice<Input> = []
@@ -91,7 +91,7 @@ final class ShareViewController: UIViewController {
             }
             let content = draft.preview
             guard !content.isEmpty else { throw SharedInbox.Problem.empty }
-            preview.text = String(localized: "Open T3 Native to review before sending.") + "\n\n" + content
+            preview.text = String(localized: "Open T3 Slim to review before sending.") + "\n\n" + content
             Task { [weak self] in
                 let image = await Task.detached { draft.firstThumbnail() }.value
                 guard let self, self.draft === draft, let image else { return }

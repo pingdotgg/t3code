@@ -8,7 +8,7 @@ final class LinksTests: XCTestCase {
     }
 
     func testHostedAndNativeRoutesDecodeExactlyOnce() throws {
-        for prefix in ["https://app.t3.codes/threads/", "t3code-native://threads/", "t3code-dev://threads/"] {
+        for prefix in ["https://app.t3.codes/threads/", "t3code-slim://threads/", "t3code-dev://threads/"] {
             let link = try parse(prefix + "machine%2F1/thread%3A%252B%2Fchild/?prompt=C%2B%2B+%26+Swift")
             XCTAssertEqual(link.environmentID, "machine/1")
             XCTAssertEqual(link.threadID, "thread:%2B/child")
@@ -26,14 +26,14 @@ final class LinksTests: XCTestCase {
     func testUnrelatedLinksDoNotOpenConversations() throws {
         for raw in ["https://example.org/new?prompt=go", "https://app.t3.codes.example.org/new?prompt=go",
                     "https://user@app.t3.codes/new?prompt=go", "http://app.t3.codes/new?prompt=go",
-                    "https://app.t3.codes/settings/general", "t3code-native://pair?pairingUrl=x",
-                    "t3code-native://threads/m/t/extra"] {
+                    "https://app.t3.codes/settings/general", "t3code-slim://pair?pairingUrl=x",
+                    "t3code-slim://threads/m/t/extra"] {
             XCTAssertNil(try ConversationLink(XCTUnwrap(URL(string: raw))))
         }
     }
 
     func testSanitizesBeforeReviewWithoutBreakingEmoji() throws {
-        var components = try XCTUnwrap(URLComponents(string: "t3code-native://new"))
+        var components = try XCTUnwrap(URLComponents(string: "t3code-slim://new"))
         components.queryItems = [.init(name: "prompt", value: " a\u{200B}b\u{202E}c\u{E0041}\u{200D}d\r\n👩‍💻\u{2028}❤️ ")]
         let link = try XCTUnwrap(ConversationLink(XCTUnwrap(components.url)))
         XCTAssertTrue(link.removedHiddenCharacters)
@@ -57,7 +57,7 @@ final class LinksTests: XCTestCase {
     }
 
     func testPullRequestUsesVisibleLinkedThreadAndShowsFallbackURL() throws {
-        let link = try parse("t3code-native://new?pr=org/repo%2342")
+        let link = try parse("t3code-slim://new?pr=org/repo%2342")
         XCTAssertEqual(link.newDraft, "https://github.com/org/repo/pull/42")
         XCTAssertEqual(try parse("t3code://new?pr=https://github.com/org/repo/pull/42/files"), link)
         XCTAssertThrowsError(try parse("t3code://new?pr=org%23repo/42"))

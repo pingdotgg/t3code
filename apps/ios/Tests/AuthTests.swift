@@ -278,7 +278,7 @@ final class AuthTests: XCTestCase {
 
     func testHostedPairingInsideAppLinkUsesTheBackendAndDecodesTheCodeOnce() throws {
         let inner = "https://app.t3.codes/pair?host=https%3A%2F%2FMac.example%3A443%2F#token=ABC%2B123"
-        for scheme in ["t3code", "t3code-native"] {
+        for scheme in ["t3code", "t3code-slim"] {
             var link = URLComponents(string: "\(scheme)://pair")!
             link.queryItems = [.init(name: "pairingUrl", value: inner)]
             let parsed = try PairingLink(XCTUnwrap(link.string))

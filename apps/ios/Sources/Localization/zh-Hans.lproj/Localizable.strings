@@ -1159,7 +1159,7 @@
 "Open sign-in page" = "打开登录页面";
 "Open source licenses" = "开源许可证";
 "Open T3 Code link" = "打开 T3 Code 链接";
-"Open T3 Native to review before sending." = "请打开 T3 Native，在发送前检查草稿。";
+"Open T3 Slim to review before sending." = "请打开 T3 Slim，在发送前检查草稿。";
 "Open this link outside T3 Code?" = "在 T3 Code 外打开此链接？";
 "Open this nested ZIP in another app." = "请使用其他应用打开此嵌套的 ZIP 文件。";
 "Open thread" = "打开会话";
@@ -1534,7 +1534,7 @@
 "Setup script failed" = "设置脚本失败";
 "Share" = "分享";
 "Share guest link" = "分享访客链接";
-"Share text, links or files to T3 Native from another app." = "从其他 App 将文本、链接或文件共享到 T3 Native。";
+"Share text, links or files to T3 Slim from another app." = "从其他 App 将文本、链接或文件共享到 T3 Slim。";
 "Share thread" = "分享会话";
 "Share thread link" = "分享会话链接";
 "Shared items" = "共享项目";

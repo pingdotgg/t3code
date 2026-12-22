@@ -179,7 +179,7 @@ final class SharedItemsController: SettingsList {
         displayedProjects = projects
         displayedChat = chat
         guard let entry else {
-            let message = selected == nil ? String(localized: "Share text, links or files to T3 Native from another app.")
+            let message = selected == nil ? String(localized: "Share text, links or files to T3 Slim from another app.")
                 : String(localized: "This shared item could not be read.")
             sections = [Section(nil, [Row(message)])]
             return

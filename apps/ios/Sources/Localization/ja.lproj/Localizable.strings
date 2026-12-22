@@ -1159,7 +1159,7 @@
 "Open sign-in page" = "サインインページを開く";
 "Open source licenses" = "オープンソースライセンス";
 "Open T3 Code link" = "T3 Code リンクを開く";
-"Open T3 Native to review before sending." = "T3 Native を開いて、送信前に下書きを確認してください。";
+"Open T3 Slim to review before sending." = "T3 Slim を開いて、送信前に下書きを確認してください。";
 "Open this link outside T3 Code?" = "このリンクを T3 Code の外で開きますか？";
 "Open this nested ZIP in another app." = "この ZIP 内の ZIP ファイルは別のアプリで開いてください。";
 "Open thread" = "スレッドを開く";
@@ -1534,7 +1534,7 @@
 "Setup script failed" = "セットアップスクリプトの実行に失敗";
 "Share" = "共有";
 "Share guest link" = "ゲストリンクを共有";
-"Share text, links or files to T3 Native from another app." = "ほかのアプリから T3 Native にテキスト、リンク、ファイルを共有できます。";
+"Share text, links or files to T3 Slim from another app." = "ほかのアプリから T3 Slim にテキスト、リンク、ファイルを共有できます。";
 "Share thread" = "スレッドを共有";
 "Share thread link" = "スレッドのリンクを共有";
 "Shared items" = "共有項目";

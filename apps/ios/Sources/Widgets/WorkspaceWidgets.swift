@@ -163,7 +163,7 @@ final class WorkspaceWidgets {
     }
 
     func open(_ url: URL) -> Bool {
-        guard let sessions, let active = sessions.active, url.scheme == "t3code-native" else { return false }
+        guard let sessions, let active = sessions.active, url.scheme == "t3code-slim" else { return false }
         if url == WidgetSnapshot.limitsURL {
             sessions.select(active.environment.id) { workspace in
                 workspace.cancelOpening()

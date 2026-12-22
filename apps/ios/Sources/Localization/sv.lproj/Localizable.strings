@@ -1159,7 +1159,7 @@
 "Open sign-in page" = "Öppna inloggningssidan";
 "Open source licenses" = "Licenser för öppen källkod";
 "Open T3 Code link" = "Öppna T3 Code-länk";
-"Open T3 Native to review before sending." = "Öppna T3 Native och granska utkastet innan du skickar det.";
+"Open T3 Slim to review before sending." = "Öppna T3 Slim och granska utkastet innan du skickar det.";
 "Open this link outside T3 Code?" = "Öppna länken utanför T3 Code?";
 "Open this nested ZIP in another app." = "Öppna den inbäddade ZIP-filen i en annan app.";
 "Open thread" = "Öppna tråd";
@@ -1534,7 +1534,7 @@
 "Setup script failed" = "Konfigurationsskriptet misslyckades";
 "Share" = "Dela";
 "Share guest link" = "Dela gästlänk";
-"Share text, links or files to T3 Native from another app." = "Dela text, länkar eller filer från en annan app till T3 Native.";
+"Share text, links or files to T3 Slim from another app." = "Dela text, länkar eller filer från en annan app till T3 Slim.";
 "Share thread" = "Dela tråd";
 "Share thread link" = "Dela trådlänk";
 "Shared items" = "Delade objekt";

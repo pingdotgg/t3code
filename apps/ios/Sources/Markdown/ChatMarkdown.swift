@@ -353,7 +353,7 @@ private final class MarkdownRenderer {
     private static func destination(_ url: URL) -> URL? {
         switch url.scheme?.lowercased() {
         case "http", "https", "mailto", "tel", "t3-thread", "t3-file": return url
-        case "t3code-native", "t3code", "t3code-dev", "t3code-preview":
+        case "t3code-slim", "t3code", "t3code-dev", "t3code-preview":
             return url.host == "threads" || url.host == "new" ? url : nil
         case nil, "file", "sandbox":
             guard url.host?.isEmpty != false, !url.path.isEmpty else { return nil }

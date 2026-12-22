@@ -12,7 +12,7 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-    CURRENT_PROJECT_VERSION: 144
+    CURRENT_PROJECT_VERSION: 145
     MARKETING_VERSION: 0.1
 targetTemplates:
   NativeApp:
@@ -42,7 +42,7 @@ targetTemplates:
       - ../mobile/modules/t3-terminal/ios/TerminalTextSelectionViewController.swift
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.slim
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_FILE: Resources/Info.plist
         CODE_SIGN_STYLE: Automatic
@@ -58,7 +58,7 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
-        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        T3_SHARE_GROUP: group.com.t3tools.t3code.slim
         CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
     dependencies:
       - target: ShareExtension
@@ -79,9 +79,9 @@ targets:
         type: syncedFolder
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.slim.widgets
         INFOPLIST_FILE: WidgetExtension/Info.plist
-        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        T3_SHARE_GROUP: group.com.t3tools.t3code.slim
         CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
@@ -97,9 +97,9 @@ targets:
         type: syncedFolder
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.share
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.slim.share
         INFOPLIST_FILE: ShareExtension/Info.plist
-        T3_SHARE_GROUP: group.com.t3tools.t3code.native
+        T3_SHARE_GROUP: group.com.t3tools.t3code.slim
         CODE_SIGN_ENTITLEMENTS: Resources/Sharing.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
@@ -111,7 +111,7 @@ targets:
         type: syncedFolder
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.native.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.t3tools.t3code.slim.tests
         GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: T3Code

@@ -1159,7 +1159,7 @@
 "Open sign-in page" = "Ouvrir la page de connexion";
 "Open source licenses" = "Licences open source";
 "Open T3 Code link" = "Ouvrir un lien T3 Code";
-"Open T3 Native to review before sending." = "Ouvrez T3 Native pour vérifier le brouillon avant l’envoi.";
+"Open T3 Slim to review before sending." = "Ouvrez T3 Slim pour vérifier le brouillon avant l’envoi.";
 "Open this link outside T3 Code?" = "Ouvrir ce lien en dehors de T3 Code ?";
 "Open this nested ZIP in another app." = "Ouvrez cette archive ZIP imbriquée dans une autre app.";
 "Open thread" = "Ouvrir le fil";
@@ -1534,7 +1534,7 @@
 "Setup script failed" = "Le script de configuration a échoué";
 "Share" = "Partager";
 "Share guest link" = "Partager le lien invité";
-"Share text, links or files to T3 Native from another app." = "Partagez du texte, des liens ou des fichiers avec T3 Native depuis une autre app.";
+"Share text, links or files to T3 Slim from another app." = "Partagez du texte, des liens ou des fichiers avec T3 Slim depuis une autre app.";
 "Share thread" = "Partager le fil";
 "Share thread link" = "Partager le lien du fil";
 "Shared items" = "Éléments partagés";
