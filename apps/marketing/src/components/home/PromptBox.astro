@@ -1,0 +1,88 @@
+---
+import { templateParts } from "../../i18n/locales";
+import { HARNESSES } from "./harnesses";
+
+interface Props {
+  /** `{astra}`, `{neon}` and `{mac}` become the chips that the app shows for mentions. */
+  prompt: string;
+}
+
+const { prompt } = Astro.props;
+const icon = (id: string) => HARNESSES.find((harness) => harness.id === id)?.icon;
+const chips: Record<string, { label: string; icon?: string | undefined }> = {
+  astra: { label: "Astra", icon: icon("codex") },
+  neon: { label: "Neon", icon: icon("antigravity") },
+  mac: { label: "Mac mini" },
+};
+---
+
+<div class="prompt-box">
+  <p>
+    {templateParts(prompt).map((part) => {
+      if (typeof part === "string") return part;
+      const chip = chips[part.key];
+      return (
+        <span class="chip">
+          {chip?.icon ? (
+            <img src={chip.icon} alt="" />
+          ) : (
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
+          )}
+          {chip?.label}
+        </span>
+      );
+    })}
+  </p>
+  <div class="bar" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+    <span class="model"><img src={icon("claude")} alt="" />Opus 5.6</span>
+    <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /></svg>
+    <span class="send"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></svg></span>
+  </div>
+</div>
+
+<style>
+  .prompt-box {
+    padding: 24px 28px 18px;
+    border: 1px solid var(--border-strong);
+    border-radius: 26px;
+    background: #0e0e0f;
+  }
+
+  p {
+    font-size: clamp(20px, 2vw, 28px);
+    font-weight: 500;
+    letter-spacing: -0.035em;
+    line-height: 1.22;
+    text-wrap: balance;
+  }
+
+  svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.24em;
+    padding: 0 0.32em 0 0.24em;
+    border-radius: 0.26em;
+    background: #232326;
+    white-space: nowrap;
+  }
+
+  .chip :is(img, svg) { width: 0.68em; height: 0.68em; }
+
+  .bar { display: flex; align-items: center; gap: 20px; margin-top: 24px; color: var(--fg-muted); font-size: 16px; }
+  .bar svg { width: 22px; height: 22px; }
+  .model { display: flex; align-items: center; gap: 9px; margin-left: auto; color: var(--fg); }
+  .model img { width: 20px; height: 20px; }
+  .send { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: oklch(0.571 0.21 264); color: #fff; }
+
+  @media (max-width: 1080px) {
+    p { font-size: 24px; }
+  }
+
+  @media (max-width: 560px) {
+    .prompt-box { padding: 22px 22px 16px; }
+    .send { width: 38px; height: 38px; }
+  }
+</style>

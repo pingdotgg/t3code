@@ -510,7 +510,8 @@ const migrationEntries = [
     "ProviderAutoUpdateReleases",
     () => import("./Migrations/177_ProviderAutoUpdateReleases.ts"),
   ],
-  [178, "CommandDispatchAttempts", () => import("./Migrations/178_CommandDispatchAttempts.ts")],
+  [178, "ScheduledTaskCreatedFrom", () => import("./Migrations/178_ScheduledTaskCreatedFrom.ts")],
+  [179, "CommandDispatchAttempts", () => import("./Migrations/179_CommandDispatchAttempts.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
