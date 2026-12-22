@@ -27,8 +27,8 @@ import type {
   PullRequestLabelCandidateList,
   PullRequestListFilters,
   PullRequestListState,
-  PullRequestMergeCapabilities,
   PullRequestMergeMethod,
+  PullRequestMergeQueueEntry,
   PullRequestOmittedFileStat,
   PullRequestReaction,
   PullRequestReactionContent,
@@ -67,6 +67,7 @@ import {
   decodeNotesJson,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
+  decodeMergeTrainEntryJson,
   decodeProjectMergeCapabilitiesJson,
   decodeProjectLabelsJson,
   decodeProjectUsersJson,
@@ -92,6 +93,7 @@ import {
   type GitLabMergeRequestDetail,
   type GitLabMergeRequestListItem,
   type GitLabMergeRequestListState,
+  type GitLabProjectMergeCapabilities,
   type GitLabProjectUsers,
 } from "./gitLabMergeRequestJson.ts";
 import {
@@ -533,7 +535,15 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly cwd: string;
       readonly host?: string | undefined;
       readonly repository: string;
-    }) => Effect.Effect<PullRequestMergeCapabilities, GitLabPullRequestCliError>;
+    }) => Effect.Effect<GitLabProjectMergeCapabilities, GitLabPullRequestCliError>;
+
+    readonly getMergeTrainEntry: (input: {
+      readonly cwd: string;
+      readonly host?: string | undefined;
+      readonly repository: string;
+      readonly number: number;
+      readonly targetBranch: string;
+    }) => Effect.Effect<PullRequestMergeQueueEntry | undefined, GitLabPullRequestCliError>;
 
     readonly getFileRevisions: (input: {
       readonly cwd: string;
@@ -617,6 +627,7 @@ export class GitLabPullRequestCli extends Context.Service<
       readonly number: number;
       readonly action: PullRequestAction;
       readonly mergeMethod?: PullRequestMergeMethod;
+      readonly mergeTrainsEnabled?: boolean;
       readonly removeAgentCreditsOnMerge?: boolean;
       /** The head the caller reviewed; a merge refuses any other. */
       readonly expectedHeadSha?: string;
@@ -1045,13 +1056,14 @@ function colourLabels(
 function actionArgs(
   action: PullRequestAction,
   mergeMethod: PullRequestMergeMethod | undefined,
+  mergeTrainsEnabled = false,
 ): ReadonlyArray<string> {
   switch (action) {
     case "merge":
       return [
         "merge",
-        // glab defaults to auto-merge during a running pipeline.
-        "--auto-merge=false",
+        // Merge trains only enqueue through auto-merge; an immediate merge is refused or skips the train.
+        mergeTrainsEnabled ? "--auto-merge=true" : "--auto-merge=false",
         "--yes",
         ...(mergeMethod === "squash" ? ["--squash"] : []),
       ];
@@ -2738,6 +2750,34 @@ export const make = Effect.gen(function* () {
       },
     ),
 
+    getMergeTrainEntry: Effect.fn("GitLabPullRequestCli.getMergeTrainEntry")(function (input) {
+      return api({
+        cwd: input.cwd,
+        host: input.host,
+        path: `projects/${projectPath(input.repository)}/merge_trains/${encodeURIComponent(input.targetBranch)}?${query(
+          [
+            ["scope", "active"],
+            ["sort", "asc"],
+            ["per_page", String(MAX_PAGE_SIZE)],
+          ],
+        )}`,
+      }).pipe(
+        Effect.flatMap((result) => {
+          const decoded = decodeMergeTrainEntryJson(result.stdout.trim(), input.number);
+          return Result.isSuccess(decoded)
+            ? Effect.succeed(decoded.success)
+            : Effect.fail(
+                new GitLabMergeRequestReadError({
+                  command: "glab",
+                  cwd: input.cwd,
+                  operation: "getMergeTrainEntry",
+                  cause: decoded.failure,
+                }),
+              );
+        }),
+      );
+    }),
+
     listProjectLabels: Effect.fn("GitLabPullRequestCli.listProjectLabels")(function (input) {
       return projectLabels(input).pipe(
         Effect.map(({ labels, truncated }) => ({
@@ -2956,7 +2996,11 @@ export const make = Effect.gen(function* () {
             host: input.host,
             args: ["mr", subcommand, String(input.number), "--repo", input.repository, ...flags],
           });
-        const [subcommand, ...flags] = actionArgs(input.action, input.mergeMethod);
+        const [subcommand, ...flags] = actionArgs(
+          input.action,
+          input.mergeMethod,
+          input.mergeTrainsEnabled,
+        );
         if (input.action === "merge" || input.action === "enable-auto-merge") {
           if (input.mergeMethod === "rebase") {
             // GitLab's rebase takes no SHA, so the reviewed head is checked just before it.
