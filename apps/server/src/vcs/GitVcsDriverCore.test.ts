@@ -7285,12 +7285,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notEqual(fresh.inputStamp, observed.inputStamp);
         assert.equal(yield* observed.inputStampAfterLookup, fresh.inputStamp);
         assert.notEqual(fresh.refsGeneration, observed.refsGeneration);
-
-        // A fetch that brings nothing is no change, or the status poll would never back off.
-        yield* TestClock.adjust("1 minute");
-        yield* driver.statusDetailsRemote(cwd);
-        const idle = yield* driver.readStatusPoll(linked, "feature", false);
-        assert.equal(idle?.refsGeneration, fresh.refsGeneration);
       }),
     );
 

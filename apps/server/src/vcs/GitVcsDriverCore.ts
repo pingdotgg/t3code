@@ -2856,9 +2856,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             [
               "#!/bin/sh",
               'test "$1" = prepared || exit 0',
+              "cat >/dev/null",
               `cd ${quoted(privateObjects)} || exit 1`,
-              // Git lists the refs it is about to move, and none when the remote has nothing new.
-              "cat >>moved-refs",
               // A pack's index goes last: Git reads a pack as soon as it sees the index. A link or
               // copy, not a rename: Git for Windows may still hold the file open.
               "for f in pack/pack-*.pack pack/pack-*.rev pack/pack-*.promisor [0-9a-f][0-9a-f]/* pack/pack-*.idx; do",
@@ -2915,15 +2914,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ),
               ),
             ),
-            // A fetch may have moved some refs before returning an error. One that moved none must not
-            // look like a change: the status poll would never back off.
-            Effect.ensuring(
-              fileSystem.stat(path.join(privateObjects, "moved-refs")).pipe(
-                Effect.map(({ size }) => size > 0),
-                Effect.orElseSucceed(() => false),
-                Effect.flatMap((moved) => (moved ? invalidateRefs : Effect.void)),
-              ),
-            ),
+            // A fetch may have moved some refs before returning an error.
+            Effect.ensuring(invalidateRefs),
           );
           return sshEnv;
         }

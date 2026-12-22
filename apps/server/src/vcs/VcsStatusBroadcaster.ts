@@ -389,14 +389,17 @@ export const make = Effect.gen(function* () {
   );
   let statusRevision = 0;
   // Per polled cwd, bumped on every published change so an idle poller can tell nothing moved.
-  const pollerActivity = new Map<string, { changes: number }>();
-  const noteActivity = (cwd: string) => {
+  // `news` leaves out those with nothing but a new refs revision, which every fetch brings.
+  const pollerActivity = new Map<string, { changes: number; news: number }>();
+  const noteActivity = (cwd: string, isNews = true) => {
     const activity = pollerActivity.get(cwd);
-    if (activity) activity.changes += 1;
+    if (!activity) return;
+    activity.changes += 1;
+    if (isNews) activity.news += 1;
   };
-  const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
+  const publishChange = (cwd: string, event: VcsStatusStreamEvent, isNews?: boolean) =>
     Effect.suspend(() => {
-      noteActivity(cwd);
+      noteActivity(cwd, isNews);
       return PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
     });
   const branchChangesPubSub = yield* Effect.acquireRelease(
@@ -581,16 +584,23 @@ export const make = Effect.gen(function* () {
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
     function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
       upstreamReads.delete(cwd);
-      const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
+      const [changed, isNews, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const next = remote?.branch === previous.local?.value.refName ? remote : null;
+        const before = previous.remote?.value;
+        const refsRevision = next?.value?.refsRevision;
         return [
-          [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
+          [
+            previous.remote?.fingerprint !== next?.fingerprint,
+            before?.refsRevision === undefined ||
+              fingerprintStatusPart({ ...before, refsRevision }) !== next?.fingerprint,
+            next?.value ?? null,
+          ],
           retainCachedStatus(cache, cwd, { ...previous, remote: next }),
         ] as const;
       });
       if (options?.publish && changed) {
-        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value });
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value }, isNews);
       }
       return value;
     },
@@ -998,8 +1008,9 @@ export const make = Effect.gen(function* () {
     const needsInitialRefreshRef = yield* Ref.make(refreshImmediately);
     const inputsAtLocalReadRef = yield* Ref.make<string | null>(null);
     // `ticks` counts intervals since the last poll; `activity` is pollerActivity when it ended.
-    const idleRef = yield* Ref.make({ streak: 0, ticks: 0, activity: 0 });
-    const activity = { changes: 0 };
+    // `unused` is the streak of polls without news that nobody was there to see.
+    const idleRef = yield* Ref.make({ streak: 0, unused: 0, ticks: 0, activity: 0, news: 0 });
+    const activity = { changes: 0, news: 0 };
     const refreshRemoteStatusIfEnabled = Effect.gen(function* () {
       const configuredInterval = yield* automaticFetchInterval;
       const activeInterval = Duration.isZero(configuredInterval)
@@ -1020,15 +1031,23 @@ export const make = Effect.gen(function* () {
           Duration.toMillis(VCS_STATUS_IDLE_POLL_MAX_DELAY) / Duration.toMillis(activeInterval),
         ),
       );
+      const demandCwds = yield* Ref.get(demandCwdsRef);
+      const { leases } = yield* backgroundPolicy.snapshot;
+      const inUse = leases.some(
+        (lease) =>
+          lease.visible &&
+          lease.recentlyInteracted &&
+          lease.scopes.some((scope) => scope.type === "vcs-status" && demandCwds.has(scope.cwd)),
+      );
       if (
         !needsInitialRefresh &&
         activity.changes === idle.activity &&
-        idle.ticks < Math.min(2 ** idle.streak, maxIdleTicks)
+        idle.ticks <
+          Math.min(2 ** (inUse ? idle.streak : Math.max(idle.streak, idle.unused)), maxIdleTicks)
       ) {
         return activeInterval;
       }
 
-      const demandCwds = yield* Ref.get(demandCwdsRef);
       const shouldRun =
         needsInitialRefresh ||
         (yield* Effect.forEach(
@@ -1049,18 +1068,20 @@ export const make = Effect.gen(function* () {
         policyCwds: [...demandCwds.keys()],
         inputsAtLocalRead: inputsAtLocalReadRef,
       }).pipe(Effect.exit);
-      const changes = activity.changes;
+      const { changes, news } = activity;
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);
         yield* Ref.set(consecutiveFailuresRef, 0);
         yield* Ref.set(idleRef, {
           streak: changes === idle.activity ? Math.min(idle.streak + 1, 30) : 0,
+          unused: !inUse && news === idle.news ? Math.min(idle.unused + 1, 30) : 0,
           ticks: 0,
           activity: changes,
+          news,
         });
         return activeInterval;
       }
-      yield* Ref.set(idleRef, { streak: 0, ticks: 0, activity: changes });
+      yield* Ref.set(idleRef, { streak: 0, unused: 0, ticks: 0, activity: changes, news });
 
       const interruptionReasons = exit.cause.reasons.filter(Cause.isInterruptReason);
       if (interruptionReasons.length > 0) {

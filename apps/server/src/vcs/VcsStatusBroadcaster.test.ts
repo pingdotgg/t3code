@@ -22,12 +22,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
   BackgroundScope,
+  ClientActivityLease,
   VcsStatusLocalResult,
   VcsStatusRemoteResult,
   VcsStatusResult,
   VcsStatusStreamEvent,
 } from "@t3tools/contracts";
-import { GitCommandError, GitManagerError } from "@t3tools/contracts";
+import { AuthSessionId, GitCommandError, GitManagerError, RpcClientId } from "@t3tools/contracts";
 import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
 
 import * as VcsAutomaticFetchInterval from "./VcsAutomaticFetchInterval.ts";
@@ -167,6 +168,8 @@ function layerTestFor(state: {
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
+  leases?: ReadonlyArray<ClientActivityLease>;
+  refsGeneration?: () => number;
   automaticFetchInterval?: Effect.Effect<Duration.Duration>;
   beforeRemoteStatus?: Effect.Effect<void, GitManagerError>;
   beforeLocalStatus?: Effect.Effect<void>;
@@ -184,7 +187,12 @@ function layerTestFor(state: {
         ? Layer.merge(Layer.succeed(FileSystem.FileSystem, state.fileSystem), Path.layer)
         : NodeServices.layer,
     ),
-    Layer.provide(layerBackgroundPolicy(() => state.backgroundWorkEnabled !== false)),
+    Layer.provide(
+      layerBackgroundPolicy(
+        () => state.backgroundWorkEnabled !== false,
+        () => state.leases ?? [],
+      ),
+    ),
     Layer.provide(
       Layer.succeed(
         VcsAutomaticFetchInterval.VcsAutomaticFetchInterval,
@@ -235,7 +243,7 @@ function layerTestFor(state: {
                     inputStamp: state.refSnapshot ?? "refs",
                     inputStampAfterLookup:
                       state.recheckPollStamp ?? Effect.succeed(state.refSnapshot ?? "refs"),
-                    refsGeneration: 1,
+                    refsGeneration: state.refsGeneration?.() ?? 1,
                     details: {
                       isRepo: state.currentLocalStatus.isRepo,
                       branch,
@@ -325,13 +333,16 @@ function layerTestFor(state: {
   );
 }
 
-function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => boolean) {
+function layerBackgroundPolicy(
+  shouldRunScopeWork: (scope: BackgroundScope) => boolean,
+  leases: () => ReadonlyArray<ClientActivityLease> = () => [],
+) {
   return Layer.succeed(
     BackgroundPolicy.BackgroundPolicy,
     BackgroundPolicy.BackgroundPolicy.of({
       reportClientActivity: () => Effect.void,
       removeRpcClient: () => Effect.void,
-      snapshot: Effect.succeed({
+      snapshot: Effect.sync(() => ({
         hostPower: {
           source: "unknown",
           idle: "unknown",
@@ -344,12 +355,12 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
           stale: true,
           updatedAt: TEST_EPOCH,
         },
-        leases: [],
+        leases: leases(),
         activeForegroundLeaseCount: 0,
         activeScopeKeys: [],
         shouldRunOpportunisticWork: false,
         updatedAt: TEST_EPOCH,
-      }),
+      })),
       shouldRunScopeWork: (scope) => Effect.sync(() => shouldRunScopeWork(scope)),
       shouldRunOpportunisticWork: Effect.succeed(true),
       shouldRunHostWork: Effect.succeed(true),
@@ -1224,6 +1235,37 @@ describe("VcsStatusBroadcaster", () => {
       state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
       yield* broadcaster.refreshLocalStatus("/repo");
       assert.deepStrictEqual(yield* pollsOverTicks(3), [true, true, false]);
+
+      // Every fetch brings a new refs revision. That keeps the interval for somebody who uses a
+      // window with the project, and only for them.
+      let refsRevision = 1;
+      state.refsGeneration = () => ++refsRevision;
+      const used: ClientActivityLease = {
+        sessionId: AuthSessionId.make("session"),
+        rpcClientId: RpcClientId.make(1),
+        clientId: "client",
+        clientKind: "web",
+        visible: true,
+        focused: true,
+        recentlyInteracted: true,
+        scopes: [{ type: "vcs-status", cwd: "/repo" }],
+        updatedAt: TEST_EPOCH,
+        expiresAt: TEST_EPOCH,
+      };
+      state.leases = [used];
+      assert.deepStrictEqual(yield* pollsOverTicks(4), [true, true, true, true]);
+      state.leases = [
+        { ...used, recentlyInteracted: false },
+        { ...used, visible: false },
+        { ...used, scopes: [{ type: "vcs-status", cwd: "/other" }] },
+      ];
+      assert.deepStrictEqual(yield* pollsOverTicks(9), [...idle.slice(1), false, false]);
+      state.leases = [used];
+      assert.deepStrictEqual(yield* pollsOverTicks(2), [true, true]);
+
+      // Without a fetch, as on a branch that has no upstream, being used changes nothing.
+      state.refsGeneration = () => refsRevision;
+      assert.deepStrictEqual(yield* pollsOverTicks(7), idle.slice(1));
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
