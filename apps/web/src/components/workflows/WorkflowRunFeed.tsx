@@ -825,6 +825,7 @@ function TimelineRow({
   draw,
   lead,
   name,
+  joinedName = false,
   note,
   verb,
   verbTone = "working",
@@ -844,6 +845,8 @@ function TimelineRow({
   /** A small mark before the name, such as the agent's provider. */
   readonly lead?: ReactNode;
   readonly name: string;
+  /** The name joins several steps, so it keeps their order instead of following its first letter. */
+  readonly joinedName?: boolean;
   /** A quieter word after the name, such as the agent's model. */
   readonly note?: string | null;
   readonly verb?: string | null;
@@ -904,7 +907,7 @@ function TimelineRow({
         <span className="flex max-w-[60%] min-w-0 shrink-0 items-baseline gap-1.5">
           {lead === undefined ? null : <span className="self-center">{lead}</span>}
           <span
-            dir="auto"
+            dir={joinedName ? undefined : "auto"}
             className={cn(
               "min-w-0 truncate text-sm",
               live || selected || current ? "font-medium text-foreground" : "text-foreground/75",
@@ -1081,6 +1084,7 @@ function WorkflowTimeline({
                 ? names.join(" · ")
                 : gt`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`
             }
+            joinedName={names.length > 1}
             duration={workflowStepTime(Math.max(0, row.endMs - row.startMs), m, locale)}
             selected={focus === key}
             current={current === key}

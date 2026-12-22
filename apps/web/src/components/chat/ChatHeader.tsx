@@ -357,11 +357,14 @@ export const ChatHeader = memo(function ChatHeader({
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   />
                 }
-                label={parentThreadLink.title}
+                label={
+                  <div dir={textDirection(parentThreadLink.title)}>{parentThreadLink.title}</div>
+                }
               >
                 <WorkspaceBreadcrumbText
                   aria-hidden
                   className={collapseParentTitle ? "w-0" : undefined}
+                  dir={textDirection(parentThreadLink.title)}
                 >
                   {parentThreadLink.title}
                 </WorkspaceBreadcrumbText>

@@ -339,14 +339,24 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     return observeResize(description, measure);
   }, [props.isActive]);
 
-  // Command and skill descriptions are sentences. A path, project folder or pull request line is
-  // not, and would reorder around a right-to-left folder name.
+  // Command and skill descriptions are sentences, and a pull request's is its title unless a
+  // repository is put before it. A path, project folder or joined line is not one value, and would
+  // reorder around a right-to-left name.
   const descriptionDirection =
     props.item.type === "slash-command" ||
     props.item.type === "provider-slash-command" ||
     props.item.type === "skill"
       ? "auto"
-      : undefined;
+      : props.item.type === "pull-request" &&
+          props.item.description === props.item.pullRequest.title
+        ? textDirection(props.item.description)
+        : undefined;
+  const labelDirection =
+    props.item.type === "thread"
+      ? textDirection(props.item.label)
+      : props.item.type === "environment"
+        ? "auto"
+        : undefined;
 
   return (
     <CommandItem
@@ -408,7 +418,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       <span className="flex min-w-0 flex-1 items-center gap-2">
         <span
           className="min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium"
-          dir={props.item.type === "thread" ? textDirection(props.item.label) : undefined}
+          dir={labelDirection}
         >
           {isSlashSkill ? (
             <>

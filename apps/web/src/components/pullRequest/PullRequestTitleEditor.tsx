@@ -85,7 +85,7 @@ export function PullRequestTitleEditor({
               {detail.title}
             </h1>
           }
-          label={detail.title}
+          label={<div dir={textDirection(detail.title)}>{detail.title}</div>}
         />
         {canEditPullRequestChangeRequest(detail) ? (
           <PullRequestEditButton

@@ -1118,6 +1118,7 @@ function ScheduledTaskThreadLink({
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
       className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      dir={title ? textDirection(title) : undefined}
     >
       {title || gt`Open thread`}
     </Link>
