@@ -21,8 +21,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
+import { lock } from "proper-lockfile";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerConfig from "../config.ts";
 import {
@@ -241,33 +243,99 @@ export const readSettingsObject = Effect.fn(function* (settingsPath: string) {
 /** The server's in-process semaphore cannot serialize writes from this process. */
 const CONCURRENT_WRITE_ATTEMPTS = 5;
 
-/** Rewrites only the keys `update` changes; a running server picks the file up as it is saved. */
+const SETTINGS_LOCK_RETRIES = 20;
+const SETTINGS_LOCK_STALE_MS = 30_000;
+
+const isLockedError = (cause: unknown) =>
+  (cause as { readonly code?: unknown } | null)?.code === "ELOCKED";
+
+/**
+ * Rewrites only the keys `update` changes; a running server picks the file up as it is saved.
+ * The lock serializes separate CLI processes, whose read-check-rename would otherwise each
+ * write back the keys they read and silently drop the other process's update.
+ */
 export const updateSettingsFile = Effect.fn(function* (
   settingsPath: string,
   update: (settings: Readonly<Record<string, unknown>>) => Record<string, unknown>,
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const targetPath = yield* resolveSymlinkTarget(settingsPath).pipe(
+    Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })),
+  );
+  const targetDirectory = path.dirname(targetPath);
+  yield* fs
+    .makeDirectory(targetDirectory, { recursive: true })
+    .pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
+  const canonicalDirectory = yield* fs
+    .realPath(targetDirectory)
+    .pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
+  const lockTargetPath = path.join(canonicalDirectory, path.basename(targetPath));
+  const lockfilePath = path.join(canonicalDirectory, `.${path.basename(targetPath)}.lock`);
 
-  for (let attempt = 1; ; attempt++) {
-    const { raw, settings } = yield* readSettingsObject(settingsPath);
-    const contents = yield* encodeSettingsJson(update(settings));
-    const current = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
-    if (current !== raw) {
-      if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
-        return yield* new ThemeSettingsBusyError({
-          settingsPath,
-          attempts: CONCURRENT_WRITE_ATTEMPTS,
-        });
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      let compromised = false;
+      yield* Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () =>
+            lock(lockTargetPath, {
+              realpath: false,
+              lockfilePath,
+              stale: SETTINGS_LOCK_STALE_MS,
+              retries: {
+                retries: SETTINGS_LOCK_RETRIES,
+                factor: 1.5,
+                minTimeout: 20,
+                maxTimeout: 200,
+              },
+              onCompromised: () => {
+                compromised = true;
+              },
+            }),
+          catch: (cause) =>
+            isLockedError(cause)
+              ? new ThemeSettingsBusyError({
+                  settingsPath,
+                  attempts: SETTINGS_LOCK_RETRIES,
+                })
+              : new ThemeSettingsWriteError({ settingsPath, cause }),
+        }),
+        // A compromised lease rejects on release; the write has already finished by then.
+        (release) => Effect.promise(() => release().catch(() => undefined)),
+      );
+
+      for (let attempt = 1; ; attempt++) {
+        const { raw, settings } = yield* readSettingsObject(settingsPath);
+        const contents = yield* encodeSettingsJson(update(settings));
+        const current = yield* fs
+          .readFileString(lockTargetPath)
+          .pipe(Effect.orElseSucceed(() => ""));
+        if (current !== raw) {
+          if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
+            return yield* new ThemeSettingsBusyError({
+              settingsPath,
+              attempts: CONCURRENT_WRITE_ATTEMPTS,
+            });
+          }
+          continue;
+        }
+        // Another writer may have taken the lock over after this one stalled past its lease.
+        if (compromised) {
+          return yield* new ThemeSettingsBusyError({
+            settingsPath,
+            attempts: SETTINGS_LOCK_RETRIES,
+          });
+        }
+
+        yield* writeFileStringAtomically({
+          filePath: lockTargetPath,
+          contents: `${contents}\n`,
+        }).pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
+        return;
       }
-      continue;
-    }
-
-    yield* writeFileStringAtomically({
-      filePath: settingsPath,
-      contents: `${contents}\n`,
-    }).pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
-    return;
-  }
+    }),
+  );
 });
 
 const writeDefaultTheme = Effect.fn(function* (input: {
