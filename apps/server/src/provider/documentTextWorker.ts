@@ -2289,11 +2289,11 @@ function xml(
   const appendText = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
+    if (node.odfSymbol) value = symbolText(value);
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
     const script = node.odfScript || node.epubScript;
     if (script) value = scriptText(value, script);
-    if (node.odfSymbol) value = symbolText(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
