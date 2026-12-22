@@ -903,6 +903,7 @@ export interface ProjectionStoreV2Shape {
     event: OrchestrationV2DomainEvent,
     payloadJson: string,
     ordinal?: Statement.Fragment,
+    touchThread?: boolean,
   ) => Effect.Effect<ReadonlyArray<Statement.Statement<unknown>>, ProjectionStoreV2Error>;
   readonly applyStoredEvents: (
     events: ReadonlyArray<OrchestrationV2StoredEvent>,
@@ -3198,10 +3199,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       pending?: Array<Statement.Statement<unknown>>,
       ordinal?: Statement.Fragment,
       encoded?: string,
+      touchThread?: boolean,
     ) => Effect.Effect<void, ProjectionStoreV2Error> =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
-        function* (event, pending, ordinal, encoded) {
+        function* (event, pending, ordinal, encoded, touchThread = true) {
           const writes = pending ?? [];
           for (const [key, cached] of timelineIndexes) {
             if (cached.index.threadIds.includes(event.threadId)) timelineIndexes.delete(key);
@@ -4246,6 +4248,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
 
           if (
+            touchThread &&
             event.cleanup !== true &&
             event.type !== "thread.created" &&
             event.type !== "thread.archived" &&
@@ -14308,9 +14311,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     return {
       apply: (event) => apply(event),
-      prepareProgress: Effect.fnUntraced(function* (event, payloadJson, ordinal) {
+      prepareProgress: Effect.fnUntraced(function* (event, payloadJson, ordinal, touchThread) {
         const writes: Array<Statement.Statement<unknown>> = [];
-        yield* apply(event, writes, ordinal, payloadJson);
+        yield* apply(event, writes, ordinal, payloadJson, touchThread);
         return writes;
       }),
       applyStoredEvents,

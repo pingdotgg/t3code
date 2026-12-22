@@ -5314,12 +5314,12 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         .eventsOf("turn_item.updated")
         .flatMap((event) =>
           event.turnItem.type === "command_execution"
-            ? [[event.turnItem.status, event.turnItem.completionWake]]
+            ? [[event.turnItem.status, event.turnItem.completionWake, event.toolNode?.status]]
             : [],
         );
       assert.deepEqual(commands, [
-        ["running", "always"],
-        ["completed", "always"],
+        ["running", "always", "running"],
+        ["completed", "always", "completed"],
       ]);
       assert.lengthOf(continuationRequests, 1);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),

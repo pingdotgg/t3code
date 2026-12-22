@@ -3471,16 +3471,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // must stay alive through delivery. Late results can reuse a settled item's id.
         const undeliveredResults = new Set<OrchestrationV2TurnItem>();
         const queueToolCompletion = ({ node, turnItem, sessionScoped }: ToolCompletion) => {
-          const rejected = Queue.offerAllUnsafe(events, [
-            { type: "node.updated", driver: CODEX_PROVIDER, node },
-            {
-              type: "turn_item.updated",
-              driver: CODEX_PROVIDER,
-              turnItem,
-              ...(sessionScoped ? { sessionScoped: true } : {}),
-            },
-          ]);
-          if (rejected.length === 0) undeliveredResults.add(turnItem);
+          // Recovered items go to the session, while their nodes still go to run subscribers.
+          if (sessionScoped)
+            Queue.offerUnsafe(events, { type: "node.updated", driver: CODEX_PROVIDER, node });
+          const queued = Queue.offerUnsafe(events, {
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem,
+            ...(sessionScoped ? { sessionScoped: true } : { toolNode: node }),
+          });
+          if (queued) undeliveredResults.add(turnItem);
         };
 
         const clearRunningCommandItem = (
@@ -3699,13 +3699,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 : { output: tracked.aggregatedOutput }),
             };
             yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node,
-            });
-            yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
+              toolNode: node,
               turnItem,
             });
           }
@@ -5345,13 +5341,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const artifacts = yield* buildFileChangeArtifacts(context, item, override);
           if (artifacts === null) return;
           yield* emitProviderEvent({
-            type: "node.updated",
-            driver: CODEX_PROVIDER,
-            node: artifacts.node,
-          });
-          yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
+            toolNode: artifacts.node,
             turnItem: artifacts.turnItem,
           });
         });
@@ -5495,13 +5487,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               },
             });
             yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: { ...artifacts.node, ...(cancelled ? { status: "cancelled" } : {}) },
-            });
-            yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
+              toolNode: { ...artifacts.node, ...(cancelled ? { status: "cancelled" } : {}) },
               turnItem: {
                 ...artifacts.turnItem,
                 title: "Generate image",
@@ -6772,13 +6760,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               const artifacts = yield* buildCommandExecutionArtifacts(context, payload.item);
               yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                toolNode: artifacts.node,
                 turnItem: artifacts.turnItem,
               });
               yield* reportSubagentProgress(context, payload.item.command);
@@ -6791,13 +6775,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               const artifacts = yield* buildDynamicToolArtifacts(context, payload.item);
               yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                toolNode: artifacts.node,
                 turnItem: artifacts.turnItem,
               });
               if (artifacts.turnItem.type === "dynamic_tool") {
@@ -6820,13 +6800,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               status: "running",
             });
             yield* emitProviderEvent({
-              type: "node.updated",
-              driver: CODEX_PROVIDER,
-              node: artifacts.node,
-            });
-            yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CODEX_PROVIDER,
+              toolNode: artifacts.node,
               turnItem: artifacts.turnItem,
             });
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
@@ -7025,13 +7001,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 status: "completed",
               });
               yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                toolNode: artifacts.node,
                 turnItem: artifacts.turnItem,
               });
               return;
@@ -7096,13 +7068,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 status: "completed",
               });
               yield* emitProviderEvent({
-                type: "node.updated",
-                driver: CODEX_PROVIDER,
-                node: artifacts.node,
-              });
-              yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
+                toolNode: artifacts.node,
                 turnItem: { ...artifacts.turnItem, viewedImagePath: payload.item.path },
               });
               return;
@@ -8532,13 +8500,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   updatedAt: input.completedAt,
                 });
                 yield* emitProviderEvent({
-                  type: "node.updated",
-                  driver: CODEX_PROVIDER,
-                  node: artifacts.node,
-                });
-                yield* emitProviderEvent({
                   type: "turn_item.updated",
                   driver: CODEX_PROVIDER,
+                  toolNode: artifacts.node,
                   turnItem: artifacts.turnItem,
                 });
               }

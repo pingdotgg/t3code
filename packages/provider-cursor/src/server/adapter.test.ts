@@ -229,9 +229,12 @@ describe("CursorAdapter", () => {
       assert.deepEqual(
         Object.fromEntries(
           harness
-            .eventsOf("node.updated")
-            .filter((event) => event.node.kind === "tool_call")
-            .map((event) => [String(event.node.nativeItemRef?.nativeId), event.node.status]),
+            .eventsOf("turn_item.updated")
+            .flatMap(({ toolNode }) =>
+              toolNode?.kind === "tool_call"
+                ? [[String(toolNode.nativeItemRef?.nativeId), toolNode.status]]
+                : [],
+            ),
         ),
         { "read-secret": unfinished, "read-open": "completed", "shell-exit-1": "failed" },
       );
@@ -1368,7 +1371,9 @@ describe("CursorAdapter", () => {
               ? [`${event.message.text}:${event.message.streaming ? "live" : "done"}`]
               : event.type === "node.updated"
                 ? [`${event.node.kind}:${event.node.status}`]
-                : [],
+                : event.type === "turn_item.updated" && event.toolNode
+                  ? [`${event.toolNode.kind}:${event.toolNode.status}`]
+                  : [],
           ),
         [
           "assistant_message:running",

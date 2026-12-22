@@ -487,27 +487,41 @@ export const ProviderEvents = {
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(input.id);
         const status = input.status ?? "running";
+        const nodeId = NodeId.make(`node:${itemId}`);
+        const shared = {
+          threadId: turn.threadId,
+          runId: turn.runId,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.providerTurnId,
+          nativeItemRef: null,
+          status,
+          startedAt: now,
+          completedAt: status === "running" ? null : now,
+        };
         return {
           events: [
             {
               type: "turn_item.updated",
               driver: turn.driver,
+              toolNode: {
+                ...shared,
+                id: nodeId,
+                parentNodeId: turn.rootNodeId,
+                rootNodeId: turn.rootNodeId,
+                kind: "tool_call",
+                countsForRun: false,
+                runtimeRequestId: null,
+                checkpointScopeId: null,
+              },
               turnItem: {
+                ...shared,
                 id: itemId,
-                threadId: turn.threadId,
-                runId: turn.runId,
-                nodeId: turn.rootNodeId,
-                providerThreadId: turn.providerThreadId,
-                providerTurnId: turn.providerTurnId,
-                nativeItemRef: null,
+                nodeId,
                 parentItemId: null,
                 ordinal: 1,
                 type: "command_execution",
-                status,
                 title: null,
                 input: input.command,
-                startedAt: now,
-                completedAt: status === "running" ? null : now,
                 updatedAt: now,
               },
             },
