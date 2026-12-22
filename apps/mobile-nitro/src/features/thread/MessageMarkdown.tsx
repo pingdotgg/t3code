@@ -1274,6 +1274,8 @@ function MessageImage(props: {
   if (resolved.kind === "direct-image") {
     return (
       <DirectMessageImage
+        // A list cell is reused for other messages, and a tap counts for one image only.
+        key={directImageKey({ ...threadRef, uri: resolved.uri }, resolved.tapResource)}
         environmentId={threadRef.environmentId}
         sourceUrl={image.url}
         uri={resolved.uri}
@@ -1461,8 +1463,8 @@ function DirectMessageImage(props: {
   const thumbnail = useRef<NativeView | null>(null);
   // In full after a tap, and once that has loaded, also when it is drawn again.
   const loadedInFull = cachedImageDimensions(directImageKey(props, props.tapResource));
-  const [tapped, setTapped] = useState(loadedInFull && props.uri);
-  const waits = props.tapResource !== undefined && tapped !== props.uri;
+  const [tapped, setTapped] = useState(loadedInFull !== undefined);
+  const waits = props.tapResource !== undefined && !tapped;
   const forgeResource = waits ? props.forgeResource : (props.tapResource ?? props.forgeResource);
   const forgeAsset = useAssetUrlState(props.environmentId, forgeResource ?? null);
   const resolved = forgeMediaUri(props.uri, forgeResource !== undefined, forgeAsset);
@@ -1504,7 +1506,7 @@ function DirectMessageImage(props: {
   if (resolved.unavailable || (effectiveUrl !== null && failedUrl === effectiveUrl)) {
     if (!waits) return <ImageUnavailableBox width={props.width} alt={props.alt} />;
     return (
-      <Pressable onPress={() => setTapped(props.uri)}>
+      <Pressable onPress={() => setTapped(true)}>
         <ImageUnavailableBox width={props.width} alt={props.alt} detail={m(msg("Tap to load."))} />
       </Pressable>
     );
@@ -1530,7 +1532,7 @@ function DirectMessageImage(props: {
     <View layout={IMAGE_BLOCK_LAYOUT}>
       <Pressable
         onPress={() => {
-          if (waits && knownDimensions === undefined) return setTapped(props.uri);
+          if (waits && knownDimensions === undefined) return setTapped(true);
           openImageInPreview(
             props.navigation,
             props.environmentId,
