@@ -735,7 +735,7 @@ export function resolveThreadStatusPresentation(
   gt: ReturnType<typeof useGT>,
   input: {
     readonly status: ThreadListStatus;
-    /** The thread works on an active goal. */
+    /** The thread has an active goal, worked on now or waiting on background work. */
     readonly goal: boolean;
     readonly woke: boolean;
     readonly unread: boolean;
@@ -754,7 +754,9 @@ export function resolveThreadStatusPresentation(
       }
     : input.status === "waiting"
       ? {
-          label: gt({ context: "thread status" })`Waiting`,
+          label: input.goal
+            ? gt({ context: "thread status: working on a goal" })`Goal`
+            : gt({ context: "thread status" })`Waiting`,
           icon: "waiting" as const,
           className: "text-muted-foreground",
         }

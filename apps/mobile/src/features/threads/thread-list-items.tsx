@@ -308,7 +308,7 @@ export function threadRowStatusLabel(
   options: { readonly goalActive: boolean; readonly unread: boolean },
 ): StatusLabel | undefined {
   const label = STATUS_LABEL_BY_STATUS[status];
-  if (label && status === "working" && options.goalActive) {
+  if (label && (status === "working" || status === "waiting") && options.goalActive) {
     return { ...label, label: msg({ context: "thread status, working toward a goal" })`Goal` };
   }
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);

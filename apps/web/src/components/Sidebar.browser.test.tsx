@@ -1429,7 +1429,7 @@ describe("sidebar thread card layout", () => {
     }
   });
 
-  it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
+  it("shows running subagents, and the goal of a thread waiting on its background command", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
@@ -1483,11 +1483,26 @@ describe("sidebar thread card layout", () => {
       },
       pendingBackgroundTasks: [],
     });
+    // regression: #62751 the row dropped its goal while the agent waited on a command
+    const waitingOnGoal = makeThreadFixture({
+      ...workingWithoutSubagents,
+      id: ThreadId.make("thread-waiting-goal"),
+      title: "Goal waiting on a command",
+      goal: { objective: "Pass the suite", status: "active" },
+      runtime: { ...workingWithoutSubagents.runtime!, status: "idle", activeRunId: null },
+      latestRun: {
+        ...workingWithoutSubagents.latestRun!,
+        status: "completed",
+        completedAt: "2026-06-20T00:05:00.000Z",
+      },
+      pendingBackgroundTasks: [{ taskId: "suite", kind: "command", awaited: true }],
+    });
 
     vi.mocked(useProjects).mockReturnValue([proj]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
       workingWithSubagents,
       workingWithoutSubagents,
+      waitingOnGoal,
     ]);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -1508,7 +1523,7 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
 
-    const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
+    const workingToggle = screen.getByRole("button", { name: /^Working\s*3$/ });
     if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
       await userEvent.click(workingToggle);
     }
@@ -1527,6 +1542,12 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+
+    const goalRow = screen.container.querySelector<HTMLElement>(
+      '[data-thread-item$="thread-waiting-goal"]',
+    )!;
+    expect(goalRow.textContent).toMatch(/Goal(?! waiting)/);
+    expect(goalRow.textContent).not.toContain("Waiting");
   });
 });
 

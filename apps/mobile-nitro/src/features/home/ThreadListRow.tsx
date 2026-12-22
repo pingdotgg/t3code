@@ -521,10 +521,10 @@ const STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
     color: (theme) => theme.warningForeground,
   },
 };
-const GOAL_STATUS: StatusEntry = {
-  label: msg({ context: "thread status, working toward a goal" })`Goal`,
-  icon: "circle.dashed",
-  color: (theme) => theme.working,
+const GOAL_LABEL = msg({ context: "thread status, working toward a goal" })`Goal`;
+const GOAL_STATUS_BY_STATUS: Partial<Record<ThreadListStatus, StatusEntry>> = {
+  working: { ...STATUS_BY_STATUS.working!, label: GOAL_LABEL },
+  waiting: { ...STATUS_BY_STATUS.waiting!, label: GOAL_LABEL },
 };
 const DONE_STATUS: StatusEntry = {
   label: msg({ context: "thread status, turn finished" })`Done`,
@@ -540,7 +540,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   preloadedTones.add(tone);
   const attention = tone.status ?? theme.warningForeground;
   preloadIcons([
-    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
+    ...[...Object.values(STATUS_BY_STATUS), DONE_STATUS].map((entry) => ({
       name: entry.icon,
       size: 13,
       color: tone.status ?? entry.color(theme),
@@ -587,10 +587,10 @@ function threadCardStatus(
     status,
     showsWoke,
     entry:
-      status === "working" && thread.goal?.status === "active"
-        ? GOAL_STATUS
-        : // A completion read from rows that are still checking in can be old news.
-          (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
+      (thread.goal?.status === "active" ? GOAL_STATUS_BY_STATUS[status] : undefined) ??
+      STATUS_BY_STATUS[status] ??
+      // A completion read from rows that are still checking in can be old news.
+      (isUnread && !syncing ? DONE_STATUS : undefined),
     /** When the timer after the label started, or null for no timer. */
     timerStartedAt: !busy
       ? null
