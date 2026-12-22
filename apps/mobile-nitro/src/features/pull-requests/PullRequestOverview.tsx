@@ -433,7 +433,7 @@ function ReviewersRow(props: {
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
               </Text>
-              {"showLabel" in review && review.showLabel ? (
+              {"label" in review ? (
                 <Text fontSize={14} color={theme.secondary}>
                   {review.label}
                 </Text>

@@ -4,7 +4,7 @@ import { msg, type M } from "gt-i18n";
 const labels = {
   approved: msg("Approved"),
   "changes-requested": msg("Changes requested"),
-  pending: msg("Review requested"),
+  pending: msg({ context: "Status of an individual reviewer on a pull request" })`Review requested`,
   reviewed: msg("Reviewed"),
   "in-progress": msg("Review in progress"),
   failed: msg("Review failed"),

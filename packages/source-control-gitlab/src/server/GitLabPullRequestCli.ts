@@ -69,6 +69,8 @@ import {
   decodeMutationErrorsJson,
   decodeNotesJson,
   decodeReviewStatus,
+  decodeReviewersJson,
+  type RawReviewer,
   decodeOwnAwardIdJson,
   decodePipelineStageChecksJson,
   decodeMergeTrainEntryJson,
@@ -2553,7 +2555,18 @@ export const make = Effect.gen(function* () {
           Effect.map((result) => result.stdout),
           Effect.orElseSucceed(() => undefined),
         );
-      const [approvals, reviewers] = yield* Effect.all([read("approvals"), read("reviewers")], {
+      const readReviewers = Effect.gen(function* () {
+        const collected: RawReviewer[] = [];
+        for (let page = 1; ; page++) {
+          const raw = yield* read(`reviewers?per_page=${MAX_PAGE_SIZE}&page=${page}`);
+          const rows =
+            raw === undefined ? undefined : Result.getOrUndefined(decodeReviewersJson(raw));
+          if (!rows) return collected.length ? collected : undefined;
+          collected.push(...rows);
+          if (rows.length < MAX_PAGE_SIZE) return collected;
+        }
+      });
+      const [approvals, reviewers] = yield* Effect.all([read("approvals"), readReviewers], {
         concurrency: 2,
       });
       return decodeReviewStatus(approvals, reviewers);

@@ -1087,6 +1087,13 @@ layer("GitLabPullRequestCli.layer", (it) => {
         { user: { username: "Ada" }, state: "approved" },
         { user: { username: "sam" }, state: "requested_changes" },
       ];
+      const firstPage = [
+        reviewers[0],
+        ...Array.from({ length: 99 }, (_, i) => ({
+          user: { username: `user-${i}` },
+          state: "unreviewed",
+        })),
+      ];
       mockedExecute
         .mockReturnValueOnce(
           Effect.succeed(
@@ -1097,16 +1104,18 @@ layer("GitLabPullRequestCli.layer", (it) => {
             ),
           ),
         )
-        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers))));
-      expect(yield* cli.getReviewStatus(ref)).toMatchObject({
-        reviewers: [
-          { actor: { login: "ada" }, state: "approved" },
-          { actor: { login: "sam" }, state: "changes-requested" },
-          { actor: { login: "bot" }, state: "approved" },
-        ],
-      });
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(firstPage))))
+        .mockReturnValueOnce(Effect.succeed(output(JSON.stringify(reviewers.slice(1)))));
+      const status = yield* cli.getReviewStatus(ref);
+      expect(status?.reviewers).toHaveLength(102);
+      expect(status?.reviewers.filter((review) => review.state !== "pending")).toMatchObject([
+        { actor: { login: "ada" }, state: "approved" },
+        { actor: { login: "sam" }, state: "changes-requested" },
+        { actor: { login: "bot" }, state: "approved" },
+      ]);
       expect(argsOfCall(0).join(" ")).toContain("/merge_requests/7/approvals");
-      expect(argsOfCall(1).join(" ")).toContain("/merge_requests/7/reviewers");
+      expect(argsOfCall(1).join(" ")).toContain("/merge_requests/7/reviewers?per_page=100&page=1");
+      expect(argsOfCall(2).join(" ")).toContain("/merge_requests/7/reviewers?per_page=100&page=2");
 
       mockedExecute
         .mockReturnValueOnce(Effect.succeed(output('{"approved_by":[]}')))

@@ -286,14 +286,12 @@ const decodeApprovals = decodeJsonResult(
     approved_by: Schema.Array(Schema.Struct({ user: RawUserSchema })),
   }),
 );
-const decodeReviewers = decodeJsonResult(
-  Schema.Array(
-    Schema.Struct({
-      user: RawUserSchema,
-      state: Schema.String,
-    }),
-  ),
-);
+const RawReviewerSchema = Schema.Struct({
+  user: RawUserSchema,
+  state: Schema.String,
+});
+export type RawReviewer = typeof RawReviewerSchema.Type;
+export const decodeReviewersJson = decodeJsonResult(Schema.Array(RawReviewerSchema));
 
 function reviewerState(state: string, hasApprovals: boolean) {
   switch (state) {
@@ -317,12 +315,10 @@ function reviewerState(state: string, hasApprovals: boolean) {
 
 export function decodeReviewStatus(
   approvalsJson: string | undefined,
-  reviewersJson: string | undefined,
+  reviewers: readonly RawReviewer[] | undefined,
 ): PullRequestReviewStatus | undefined {
   const approvals =
     approvalsJson === undefined ? undefined : Result.getOrUndefined(decodeApprovals(approvalsJson));
-  const reviewers =
-    reviewersJson === undefined ? undefined : Result.getOrUndefined(decodeReviewers(reviewersJson));
   if (!approvals && !reviewers) return undefined;
   const entries = new Map<string, PullRequestReviewStatus["reviewers"][number]>();
   for (const { user, state } of reviewers ?? []) {
