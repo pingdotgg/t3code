@@ -1192,6 +1192,7 @@ export function useThreadActions() {
         ),
       );
     }
+    const undoPlan = ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
@@ -1201,15 +1202,12 @@ export function useThreadActions() {
       action.finish();
       return result;
     }
-    // `resolved` is the thread before this snooze. Planned when Undo is pressed, because an earlier
-    // wake time that has passed by then should wake the thread.
-    const planUndo = () => ThreadUndo.planThreadUndo("snooze", resolved?.thread);
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, planUndo()),
+      undo: () => runUndoPlan(target, undoPlan),
       failureTitle:
-        planUndo()[0].action === "snooze"
+        undoPlan[0].action === "snooze"
           ? msg("Failed to snooze thread")
           : msg("Failed to wake thread"),
     });
@@ -1240,11 +1238,21 @@ export function useThreadActions() {
             return sendPin(target, step.orderKey === undefined ? {} : { orderKey: step.orderKey });
           case "reorderActive":
             return reorderActiveThread(target, step.orderKey);
-          case "snooze":
-            return snoozeThreadMutation({
+          case "snooze": {
+            const result = await snoozeThreadMutation({
               environmentId: target.environmentId,
               input: { threadId: target.threadId, snoozedUntil: step.snoozedUntil },
             });
+            // The server refuses a wake time that has passed, so the thread wakes instead. Undoing a
+            // settle or unpin has already woken it, and then this changes nothing.
+            const expired =
+              result._tag === "Failure" &&
+              ThreadUndo.isExpiredSnoozeRestoreFailure(
+                squashAtomCommandFailure(result),
+                step.snoozedUntil,
+              );
+            return expired ? unsnoozeThread(target) : result;
+          }
         }
       },
       (result) => result._tag === "Success",
