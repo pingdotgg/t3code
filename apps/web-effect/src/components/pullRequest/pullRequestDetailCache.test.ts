@@ -6,7 +6,7 @@ import { Query } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 
 import { memoryStorage } from "../../../testkit/fixtures/AppsWebDrafts.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { sourceControlPlayApp } from "../../../testkit/PlayApp.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { GetCachedPullRequestDetail } from "./pullRequestDetailCache.ts";
@@ -33,7 +33,7 @@ const appsWebKey = `t3.pullRequests.detail:${JSON.stringify([
 
 layer(
   Layer.mergeAll(GetPullRequestDetail.layer, GetCachedPullRequestDetail.layer).pipe(
-    Layer.provideMerge(Layer.mergeAll(SourceControlApiFixtures.layerMemory, Query.layer())),
+    Layer.provideMerge(Layer.mergeAll(sourceControlPlayApp(), Query.layer())),
   ),
 )("pull request detail snapshots", (it) => {
   it.effect("a host's read is saved as apps/web's snapshot, and the next open shows it", () =>

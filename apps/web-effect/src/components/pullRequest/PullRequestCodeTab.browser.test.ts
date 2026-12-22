@@ -8,10 +8,8 @@ import * as Schema from "effect/Schema";
 import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "../../services/SettingsCoreApi.test-fixtures.ts";
+import { sourceControlBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { shouldTypeToFocusComposer } from "../composer/promptEditor/typeToFocus.ts";
@@ -53,10 +51,10 @@ const pagedDiff = Layer.effect(
       },
     });
   }),
-).pipe(Layer.provide(SourceControlApiFixtures.layerMemory));
+);
 
 const REFERENCE = {
-  environmentId: EnvironmentId.make("memory"),
+  environmentId: EnvironmentId.make("local"),
   projectId: ProjectId.make("proj-1"),
   host: "github.com",
   repository: "pingdotgg/t3code",
@@ -183,9 +181,9 @@ it.live(
       expect(belowHeader(container, "src/f4.ts", 37)).toBe(0);
     }).pipe(
       Effect.provide(
-        SettingsCoreApiFixtures.makeMemory({ client: { diffFilesCollapsed: false } }).pipe(
-          Layer.provideMerge(LayersFixtures.makeBrowser()),
-        ),
+        sourceControlBrowserApp({
+          storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+        }),
       ),
     ),
 );
@@ -214,9 +212,7 @@ it.live("Space scrolls the Code tab instead of typing into chat, as apps/web (#5
     }),
   ).pipe(
     Effect.provide(
-      SettingsCoreApiFixtures.makeMemory({ client: {} }).pipe(
-        Layer.provideMerge(LayersFixtures.makeBrowser()),
-      ),
+      sourceControlBrowserApp({ storage: { local: { "t3code:client-settings:v1": `{}` } } }),
     ),
   ),
 );
@@ -236,9 +232,9 @@ it.live(
       }),
     ).pipe(
       Effect.provide(
-        SettingsCoreApiFixtures.makeMemory({ client: { diffFilesCollapsed: false } }).pipe(
-          Layer.provideMerge(LayersFixtures.makeBrowser()),
-        ),
+        sourceControlBrowserApp({
+          storage: { local: { "t3code:client-settings:v1": `{"diffFilesCollapsed":false}` } },
+        }),
       ),
     ),
 );

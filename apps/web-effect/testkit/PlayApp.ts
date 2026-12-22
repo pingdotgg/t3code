@@ -415,15 +415,17 @@ const layerPageStorage = (entries: Readonly<Record<string, string>>) =>
  * it; the hosted pull requests and issues are `fixtures/SourceControl.ts`'s.
  */
 export const sourceControlPlayApp = (options: PlayAppOptions = {}) =>
-  SourceControlApi.layer.pipe(
-    Layer.provideMerge(
-      makePlayApp({
-        ...options,
-        primary: {
-          pullRequests: { hosted: initialMemoryPullRequests() },
-          issues: { hosted: initialMemoryIssues() },
-          ...options.primary,
-        },
-      }),
-    ),
-  );
+  SourceControlApi.layer.pipe(Layer.provideMerge(makePlayApp(withHostedRepository(options))));
+
+/** `sourceControlPlayApp` for a browser test, over `makeBrowserApp`. */
+export const sourceControlBrowserApp = (options: PlayAppOptions = {}) =>
+  SourceControlApi.layer.pipe(Layer.provideMerge(makeBrowserApp(withHostedRepository(options))));
+
+const withHostedRepository = (options: PlayAppOptions): PlayAppOptions => ({
+  ...options,
+  primary: {
+    pullRequests: { hosted: initialMemoryPullRequests() },
+    issues: { hosted: initialMemoryIssues() },
+    ...options.primary,
+  },
+});

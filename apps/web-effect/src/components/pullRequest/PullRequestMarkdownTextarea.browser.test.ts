@@ -7,7 +7,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { initialMemoryPullRequests } from "../../../testkit/fixtures/SourceControl.ts";
+import { makeBrowserApp } from "../../../testkit/PlayApp.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
 import { PullRequestMarkdownTextarea } from "./PullRequestMarkdownTextarea.ts";
@@ -74,7 +76,13 @@ const mount = Effect.gen(function* () {
   );
   yield* Layer.build(
     BrowserHost.mount(CommentBox, {}, container).pipe(
-      Layer.provide(SourceControlApiFixtures.layerMemory),
+      Layer.provide(
+        SourceControlApi.layer.pipe(
+          Layer.provideMerge(
+            makeBrowserApp({ primary: { pullRequests: { hosted: initialMemoryPullRequests() } } }),
+          ),
+        ),
+      ),
     ),
   );
 });

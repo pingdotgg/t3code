@@ -11,7 +11,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import { PlayServers, sourceControlPlayApp } from "../../../testkit/PlayApp.ts";
 
 import { issueLinkKey, linkedIssueState, readLinkedIssueStates } from "./sidebarIssueStates.ts";
 import { runningTerminalsOf } from "./sidebarTerminals.ts";
@@ -128,6 +128,11 @@ describe("sidebar link state", () => {
         reads.length = 0;
         yield* readLinkedIssueStates(api, environmentId, links, false);
         assert.sameMembers(reads, ["detail 7", "detail 8", "detail 1"]);
-      }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+        // The tracker holds none of these issues, so every detail read fails.
+        assert.sameMembers(
+          (yield* PlayServers).primary.misses.splice(0),
+          ["1", "7", "8", "1"].map((key) => `local: issue ${key}, which the tracker does not hold`),
+        );
+      }).pipe(Effect.provide(sourceControlPlayApp())),
   );
 });

@@ -8,9 +8,8 @@ import * as Schema from "effect/Schema";
 import { expect as expectElement } from "vite-plus/test";
 
 import { I18n } from "../../i18n/I18n.ts";
-import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import { sourceControlBrowserApp } from "../../../testkit/PlayApp.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Toast } from "../../ui/index.ts";
 import { PullRequestDetailPanel } from "./PullRequestDetailPanel.ts";
@@ -43,7 +42,7 @@ const longActivity = Layer.effect(
         })),
     });
   }),
-).pipe(Layer.provide(SourceControlApiFixtures.layerMemory));
+);
 
 const Host = Html.component({
   name: "PullRequestDetailPanelHost",
@@ -64,7 +63,7 @@ const Host = Html.component({
                 PullRequestDetailPanel(h, {
                   props: {
                     reference: {
-                      environmentId: EnvironmentId.make("memory"),
+                      environmentId: EnvironmentId.make("local"),
                       projectId: ProjectId.make("proj-1"),
                       host: "github.com",
                       repository: "pingdotgg/t3code",
@@ -115,5 +114,5 @@ it.live(
         );
         expect(scroller?.scrollTop ?? 0).toBeGreaterThan(0);
       }),
-    ).pipe(Effect.provide(LayersFixtures.makeBrowser())),
+    ).pipe(Effect.provide(sourceControlBrowserApp())),
 );
