@@ -58,13 +58,18 @@ describe("resolveIssueLinkTarget", () => {
           displayName: "group/project",
         },
       }) as never;
-    const resolve = (port: number) =>
+    const resolve = (authority: string) =>
       resolveIssueLinkTarget({
-        url: `http://gitlab.example.com:${port}/group/project/-/issues/1`,
+        url: `http://${authority}/group/project/-/issues/1`,
         projects: [onPort(8080), onPort(9090)],
       });
-    expect(resolve(9090)?.ref).toMatchObject({ projectId: "on-9090", host: "gitlab.example.com" });
-    expect(resolve(7070)).toBeNull();
+    expect(resolve("gitlab.example.com:9090")?.ref).toMatchObject({
+      projectId: "on-9090",
+      host: "gitlab.example.com",
+    });
+    expect(resolve("gitlab.example.com:7070")).toBeNull();
+    // The default port is another server too.
+    expect(resolve("gitlab.example.com")).toBeNull();
   });
 
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {

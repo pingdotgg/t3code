@@ -112,17 +112,16 @@ export interface IssueBinding {
 
 /**
  * Whether an issue link on `host` can be read through the binding. `authority` is the link's
- * `host:port`: a link and a binding that name different ports are on different servers.
+ * `host:port`: a binding that names a port serves only links to that port, since the bare host is
+ * another server. One that names none, such as an SSH checkout's, may be on any port.
  */
 export function isIssueLinkOnBinding(
   binding: Pick<IssueBinding, "host" | "address">,
   host: string,
   authority: string | null,
 ): boolean {
-  if (binding.host === authority) return true;
   return (
-    binding.host === host &&
-    (binding.address === host || authority === host || binding.address === authority)
+    binding.address === authority || (binding.address === binding.host && binding.host === host)
   );
 }
 
