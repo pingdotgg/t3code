@@ -11046,6 +11046,8 @@
   "bd4222786f070821": "Gespeicherte Browser-Aufnahmen nach so vielen Tagen löschen. Ältere Aufnahme-Links öffnen sich dann nicht mehr.",
   "2c7c50c2fa083703": "Alte rotierte Logs löschen",
   "9b4cb2120752a649": "Inaktive rotierte Log-Dateien nach so vielen Tagen löschen. Aktuelle Logs bleiben erhalten.",
+  "5d4bc25be26e6736": "Alte Tool-Aufrufe löschen",
+  "c41fa925fd79ffd3": "Hält große Datenbanken klein. Tool-Aufrufe und Denkschritte werden gelöscht, wenn ein Subagent 2 Tage oder ein anderer Thread 30 Tage inaktiv war. Nachrichten und Antworten bleiben.",
   "80d58a3fd4e4212a": "Projekt",
   "de770505be25f1ff": "Ordner",
   "ada7b9a4d96959d2": "Thread",

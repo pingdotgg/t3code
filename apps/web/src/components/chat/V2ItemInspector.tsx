@@ -140,7 +140,6 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
-  const gt = useGT();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -163,12 +162,8 @@ function useFetchedTurnItem(
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
-      error:
-        item !== wireItem
-          ? null
-          : detail.data?.item === null
-            ? gt`Output is no longer available.`
-            : detail.error,
+      unavailable: item === wireItem && detail.data?.item === null,
+      error: item === wireItem ? detail.error : null,
       empty: fetches && item !== wireItem,
     },
   };
@@ -179,6 +174,7 @@ interface ToolOutputState {
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
   readonly pending: boolean;
+  readonly unavailable: boolean;
   readonly error: string | null;
   readonly empty: boolean;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
@@ -231,12 +227,15 @@ export function TurnItemDetailStatus(props: {
 }
 
 function ToolOutput(props: ToolOutputState) {
+  const gt = useGT();
   return props.output ? (
     <StructuredValue value={props.output} highlightJson />
   ) : props.pending ? (
     <div className="text-muted-foreground italic">
       <T>Loading output…</T>
     </div>
+  ) : props.unavailable ? (
+    <div className="text-muted-foreground italic">{gt`Output is no longer available.`}</div>
   ) : props.error ? (
     <div className="text-destructive">
       <T>

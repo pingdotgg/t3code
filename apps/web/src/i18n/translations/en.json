@@ -10276,6 +10276,8 @@
   "bd4222786f070821": "Delete saved browser captures after this many days. Older capture links will no longer open.",
   "2c7c50c2fa083703": "Delete old rotated logs",
   "9b4cb2120752a649": "Delete inactive rotated log files after this many days. Current logs are kept.",
+  "5d4bc25be26e6736": "Delete old tool calls",
+  "c41fa925fd79ffd3": "Keep large databases small. Tool calls and reasoning go after a subagent is idle for 2 days or another thread for 30 days. Messages and answers stay.",
   "80d58a3fd4e4212a": "Project",
   "de770505be25f1ff": "Folder",
   "ada7b9a4d96959d2": "Thread",

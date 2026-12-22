@@ -1,0 +1,267 @@
+import { OrchestrationV2TurnItemJson } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
+
+import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./ProjectionStore.ts";
+import { DEFERRED_WORK_ITEM_TYPES, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
+import { expireToolItemOutput } from "./toolItemStorage.ts";
+
+// A subagent's answer is stored in its parent, so its own steps age out first.
+const SUBAGENT_IDLE_DAYS = 2;
+const THREAD_IDLE_DAYS = 30;
+// Agents still look up output from just before a compaction for some hours after it.
+const COMPACTED_OUTPUT_DAYS = 2;
+
+const THREAD_PAGE_SIZE = 500;
+// Bounds how long one statement holds the writer; see PURGE_BATCH_SIZE in ProjectionMaintenance.
+const STEP_BATCH_SIZE = 50;
+const NODE_PAGE_SIZE = 200;
+// Each of these rows can hold megabytes, and a page is parsed in one go.
+const OUTPUT_PAGE_SIZE = 10;
+// Smaller rows save less than the write costs.
+const MIN_EXPIRED_ITEM_BYTES = 4 * 1024;
+
+const decodeItem = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+const encodeItem = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
+
+/** Names the row that holds the newest compaction whose earlier output is already gone. */
+export const expiredOutputMark = (threadId: string) => `expired-output:${threadId}`;
+
+/**
+ * Deletes tool calls, their output and reasoning that nobody reads anymore. Messages, answers,
+ * failed steps, checkpoints and anything the timeline shows inline stay.
+ */
+export const makeStepRetention = (sql: SqlClient.SqlClient) => {
+  const stepTypes = sql.in(DEFERRED_WORK_ITEM_TYPES);
+  const unfinishedRun = sql`
+    SELECT 1 FROM orchestration_v2_projection_runs AS run
+    WHERE run.thread_id = thread.thread_id
+      AND run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+  `;
+
+  const deleteIdleSteps = Effect.fnUntraced(function* (
+    now: DateTime.Utc,
+    betweenPages: Effect.Effect<void>,
+  ) {
+    const idleSince = (days: number) => DateTime.formatIso(DateTime.subtract(now, { days }));
+    let deleted = 0;
+    for (let cursor = 0; ;) {
+      const threads = yield* sql<{
+        readonly row_id: number;
+        readonly thread_id: string;
+        readonly updated_at: string;
+        readonly idle: number;
+      }>`
+        SELECT thread.rowid AS row_id, thread.thread_id, thread.updated_at,
+          thread.deleted_at IS NULL
+            -- Restoring files checks a side chat's steps to learn whether it touched them.
+            AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND thread.updated_at <= CASE
+              WHEN json_extract(thread.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                OR json_type(thread.payload_json, '$.delegatedFrom') = 'object'
+              THEN ${idleSince(SUBAGENT_IDLE_DAYS)} ELSE ${idleSince(THREAD_IDLE_DAYS)}
+            END
+            AND NOT EXISTS (${unfinishedRun}) AS idle
+        FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.rowid > ${cursor}
+        ORDER BY thread.rowid LIMIT ${THREAD_PAGE_SIZE}
+      `.pipe(NodeSqliteClient.readOnly);
+      yield* betweenPages;
+      for (const thread of threads) {
+        if (thread.idle !== 1) continue;
+        for (;;) {
+          const removed = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql<{ readonly id: string; readonly node_id: string | null }>`
+                DELETE FROM orchestration_v2_projection_turn_items
+                WHERE rowid IN (
+                  SELECT rowid FROM orchestration_v2_projection_turn_items
+                    INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+                  WHERE thread_id = ${thread.thread_id} AND type IN ${stepTypes}
+                    AND status IN ('completed', 'interrupted', 'cancelled')
+                    AND inline_work_output = 0
+                    -- Deleting the thread frees the recording this row names.
+                    AND NOT (type = 'dynamic_tool'
+                      AND json_extract(payload_json, '$.toolName') LIKE '%preview_recording_stop')
+                  LIMIT ${STEP_BATCH_SIZE}
+                )
+                  -- The thread may have woken since it was read.
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                    WHERE thread.thread_id = ${thread.thread_id}
+                      AND thread.updated_at = ${thread.updated_at}
+                      AND NOT EXISTS (${unfinishedRun})
+                  )
+                RETURNING turn_item_id AS id, node_id
+              `;
+              if (rows.length === 0) return 0;
+              yield* sql`
+                DELETE FROM orchestration_v2_turn_item_positions
+                WHERE thread_id = ${thread.thread_id}
+                  AND turn_item_id IN ${sql.in(rows.map((row) => row.id))}
+              `;
+              yield* sql`
+                DELETE FROM orchestration_v2_projection_nodes
+                WHERE node_id IN ${sql.in(rows.flatMap((row) => row.node_id ?? []))}
+                  AND kind IN ('tool_call', 'reasoning')
+              `;
+              return rows.length;
+            }),
+          );
+          deleted += removed;
+          yield* Effect.yieldNow;
+          yield* betweenPages;
+          if (removed < STEP_BATCH_SIZE) break;
+        }
+      }
+      const last = threads.at(-1);
+      if (last === undefined || threads.length < THREAD_PAGE_SIZE) return deleted;
+      cursor = last.row_id;
+    }
+  });
+
+  const expireCompactedOutput = Effect.fnUntraced(function* (
+    now: DateTime.Utc,
+    betweenPages: Effect.Effect<void>,
+  ) {
+    const cutoff = DateTime.formatIso(DateTime.subtract(now, { days: COMPACTED_OUTPUT_DAYS }));
+    const threads = yield* sql<{
+      readonly thread_id: string;
+      readonly after: number;
+      readonly before: number;
+    }>`
+      SELECT * FROM (
+        SELECT thread.thread_id,
+          COALESCE((
+            SELECT last_sequence FROM orchestration_v2_projection_metadata
+            WHERE projection_name = ${expiredOutputMark("")} || thread.thread_id
+          ), -1) AS after,
+          (
+            SELECT MAX(item.ordinal) FROM orchestration_v2_projection_turn_items AS item
+              INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+            WHERE item.thread_id = thread.thread_id AND item.type = 'compaction'
+              AND item.status = 'completed' AND item.updated_at <= ${cutoff}
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs AS run
+                WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+              )
+          ) AS before
+        FROM orchestration_v2_projection_threads AS thread
+        WHERE thread.deleted_at IS NULL
+      ) WHERE before > after
+    `.pipe(NodeSqliteClient.readOnly);
+    let expired = 0;
+    for (const { thread_id: threadId, after, before } of threads) {
+      yield* betweenPages;
+      const mark = (ordinal: number) => sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name, schema_version, last_sequence, updated_at
+        ) VALUES (
+          ${expiredOutputMark(threadId)}, ${ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+          ${ordinal}, ${DateTime.formatIso(now)}
+        )
+        ON CONFLICT (projection_name) DO UPDATE SET
+          last_sequence = excluded.last_sequence, updated_at = excluded.updated_at
+      `;
+      for (let cursor = after; ;) {
+        const rows = yield* sql<{
+          readonly row_id: number;
+          readonly ordinal: number;
+          readonly payload_json: string;
+        }>`
+          SELECT rowid AS row_id, ordinal, payload_json
+          FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+          WHERE thread_id = ${threadId} AND ordinal > ${cursor} AND ordinal < ${before}
+            AND inline_work_output >= 0
+            AND type IN ('command_execution', 'dynamic_tool')
+            AND status IN ('completed', 'interrupted', 'cancelled') AND inline_work_output = 0
+            AND octet_length(payload_json) > ${MIN_EXPIRED_ITEM_BYTES}
+          ORDER BY ordinal LIMIT ${OUTPUT_PAGE_SIZE}
+        `.pipe(NodeSqliteClient.readOnly);
+        const updates = rows.flatMap((row) => {
+          const item = decodeItem(row.payload_json);
+          if (item._tag === "None") return [];
+          if (item.value.type !== "command_execution" && item.value.type !== "dynamic_tool")
+            return [];
+          const payload = encodeItem(expireToolItemOutput(item.value));
+          return [
+            sql`
+            UPDATE orchestration_v2_projection_turn_items SET payload_json = ${payload}
+            WHERE rowid = ${row.row_id} AND thread_id = ${threadId}
+              AND payload_json = ${row.payload_json}
+          `,
+          ];
+        });
+        const done = rows.length < OUTPUT_PAGE_SIZE;
+        cursor = rows.at(-1)?.ordinal ?? cursor;
+        yield* sql.batch([...updates, mark(done ? before : cursor)]).pipe(sql.withTransaction);
+        expired += updates.length;
+        yield* Effect.yieldNow;
+        yield* betweenPages;
+        if (done) break;
+      }
+    }
+    return expired;
+  });
+
+  /**
+   * A finished step's node repeats its item, so `withStepNodes` in ProjectionStore rebuilds it for
+   * clients. A run's node goes only under its last attempt, where the rebuild puts it, and only
+   * once the run is over: a steer can still start another attempt of a running one.
+   */
+  const deleteStepNodes = Effect.fnUntraced(function* (betweenPages: Effect.Effect<void>) {
+    let deleted = 0;
+    for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
+      const nodes = yield* sql<{ readonly row_id: number; readonly rebuilt: number }>`
+        SELECT node.rowid AS row_id,
+          node.kind IN ('tool_call', 'assistant_message', 'reasoning')
+          AND node.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+              INDEXED BY orchestration_v2_projection_turn_items_node_ordinal_idx
+            WHERE item.node_id = node.node_id AND item.run_id IS node.run_id
+              AND item.status = node.status
+              AND item.type IN ${sql.in(STEP_NODE_ITEM_TYPES)}
+          )
+          AND (node.run_id IS NULL OR (
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+              WHERE run.run_id = node.run_id
+                AND run.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+            )
+            AND node.root_node_id = (
+              SELECT root_node_id FROM orchestration_v2_projection_run_attempts AS attempt
+              WHERE attempt.run_id = node.run_id
+              ORDER BY attempt.attempt_ordinal DESC LIMIT 1
+            )
+          )) AS rebuilt
+        FROM orchestration_v2_projection_nodes AS node
+        WHERE node.rowid < ${cursor}
+        ORDER BY node.rowid DESC LIMIT ${NODE_PAGE_SIZE}
+      `.pipe(NodeSqliteClient.readOnly);
+      const rebuilt = nodes.filter((node) => node.rebuilt === 1).map((node) => node.row_id);
+      yield* Effect.yieldNow;
+      if (rebuilt.length > 0) {
+        // A late update can reopen a node, and its item is written with it.
+        const rows = yield* sql`
+          DELETE FROM orchestration_v2_projection_nodes
+          WHERE rowid IN ${sql.in(rebuilt)}
+            AND status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+          RETURNING 1
+        `;
+        deleted += rows.length;
+        yield* Effect.yieldNow;
+      }
+      yield* betweenPages;
+      const last = nodes.at(-1);
+      if (last === undefined || nodes.length < NODE_PAGE_SIZE) return deleted;
+      cursor = last.row_id;
+    }
+  });
+
+  return { deleteIdleSteps, expireCompactedOutput, deleteStepNodes };
+};

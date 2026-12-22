@@ -10765,6 +10765,8 @@
   "bd4222786f070821": "Exclui as capturas do navegador salvas após esta quantidade de dias. Links de capturas mais antigas deixarão de abrir.",
   "2c7c50c2fa083703": "Excluir logs rotacionados antigos",
   "9b4cb2120752a649": "Exclui os arquivos de log rotacionados inativos após esta quantidade de dias. Os logs atuais são mantidos.",
+  "5d4bc25be26e6736": "Excluir chamadas de ferramenta antigas",
+  "c41fa925fd79ffd3": "Mantém bancos de dados grandes enxutos. Chamadas de ferramenta e raciocínio são excluídos quando um subagente fica 2 dias inativo ou outra thread fica 30 dias. Mensagens e respostas permanecem.",
   "80d58a3fd4e4212a": "Projeto",
   "de770505be25f1ff": "Pasta",
   "ada7b9a4d96959d2": "Thread",
