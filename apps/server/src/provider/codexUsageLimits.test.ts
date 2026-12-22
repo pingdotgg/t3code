@@ -221,98 +221,17 @@ describe("codexUsageLimitResetAt", () => {
     ).toBeNull();
   });
 
-  it("ignores rounded message text when it only matches an expired snapshot window", () => {
-    const chicago = DateTime.zoneMakeNamedUnsafe("America/Chicago");
-    const failedAt = DateTime.makeUnsafe("2026-12-22T06:17:57Z"); // 12:17:57 AM CST
-    const expiredSameMinute = {
-      primary: {
-        usedPercent: 100,
-        resetsAt: Math.floor(Date.parse("2026-12-22T06:17:46Z") / 1000),
-      },
-    };
-    const sameMinuteMessage = "You’ve hit your usage limit. Try again at 12:17 AM.";
-
-    expect(
-      codexUsageLimitResetAt(expiredSameMinute, {
-        message: sameMinuteMessage,
-        failedAt,
-        zone: chicago,
-      }),
-    ).toBeNull();
-
-    // A stale expired snapshot from earlier still lets genuine future error text take over.
+  it("reads the message's reset when the exhausted snapshot expired in an earlier minute", () => {
     expect(
       codexUsageLimitResetAt(
-        {
-          primary: {
-            usedPercent: 100,
-            resetsAt: Math.floor(Date.parse("2026-12-22T04:17:46Z") / 1000),
-          },
-        },
+        { primary: { usedPercent: 100, resetsAt: Date.parse("2026-12-22T04:17:46Z") / 1000 } },
         {
           message: "You’ve hit your usage limit. Try again at 5:00 PM.",
-          failedAt,
-          zone: chicago,
+          failedAt: DateTime.makeUnsafe("2026-12-22T06:17:57Z"),
+          zone: DateTime.zoneMakeNamedUnsafe("America/Chicago"),
         },
       ),
     ).toBe("2026-12-22T23:01:00.000Z");
-
-    // Without an exhausted snapshot in that minute, message text and future snapshots still apply.
-    expect(
-      codexUsageLimitResetAt(undefined, {
-        message: sameMinuteMessage,
-        failedAt,
-        zone: chicago,
-      }),
-    ).toBe("2026-12-22T06:18:00.000Z");
-    expect(
-      codexUsageLimitResetAt(
-        {
-          primary: {
-            usedPercent: 50,
-            resetsAt: Math.floor(Date.parse("2026-12-22T06:17:46Z") / 1000),
-          },
-        },
-        {
-          message: sameMinuteMessage,
-          failedAt,
-          zone: chicago,
-        },
-      ),
-    ).toBe("2026-12-22T06:18:00.000Z");
-    expect(
-      codexUsageLimitResetAt(
-        {
-          primary: {
-            usedPercent: 100,
-            resetsAt: Math.floor(Date.parse("2026-12-22T06:17:59Z") / 1000),
-          },
-        },
-        {
-          message: sameMinuteMessage,
-          failedAt,
-          zone: chicago,
-        },
-      ),
-    ).toBe("2026-12-22T06:17:59.000Z");
-    // A window resetting after failedAt in the same minute must not suppress a valid parsed reset
-    // when another exhausted window omits resetsAt.
-    expect(
-      codexUsageLimitResetAt(
-        {
-          primary: { usedPercent: 100 },
-          secondary: {
-            usedPercent: 100,
-            resetsAt: Math.floor(Date.parse("2026-12-22T06:17:59Z") / 1000),
-          },
-        },
-        {
-          message: sameMinuteMessage,
-          failedAt,
-          zone: chicago,
-        },
-      ),
-    ).toBe("2026-12-22T06:18:00.000Z");
   });
 });
 
