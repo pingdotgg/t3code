@@ -38,9 +38,7 @@ export function useLinkedIssueDetail(
   const capabilities = useLinkedIssueCapabilities(environmentId, link !== undefined);
   return useEnvironmentQueryData(
     link && capabilities
-      ? issueEnvironment.linked({ environmentId, input: link }, capabilities, mountScope, {
-          includeCommentCount: true,
-        })
+      ? issueEnvironment.linked({ environmentId, input: link }, capabilities, mountScope)
       : null,
   );
 }

@@ -138,10 +138,7 @@ export interface IssueTrackerApi {
 
   /** Summaries for the requested keys only. Omit issues the viewer cannot read. */
   readonly getIssueSummaries?: (
-    input: IssueScopeTarget & {
-      readonly keys: ReadonlyArray<string>;
-      readonly includeCommentCount?: boolean | undefined;
-    },
+    input: IssueScopeTarget & { readonly keys: ReadonlyArray<string> },
   ) => Effect.Effect<ReadonlyArray<TrackerIssueSummary>, IssueTrackerError>;
 
   /** The issue with its first page of conversation, in one read where the tracker allows. */

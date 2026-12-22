@@ -54,7 +54,7 @@ fragment LinearComment on Comment {
   }
 }
 
-# Linked rows never render labels or discussions. Only expanded rows need comment counts.
+# Linked issues never render labels or discussions.
 fragment LinkedIssue on Issue {
   identifier
   title
@@ -123,15 +123,7 @@ query T3Issues($first: Int!, $after: String, $filter: IssueFilter!, $orderBy: Pa
   }
 }
 
-query T3LinkedIssues($first: Int!, $filter: IssueFilter!) {
-  issues(first: $first, filter: $filter, includeArchived: true) {
-    nodes {
-      ...LinkedIssue
-    }
-  }
-}
-
-query T3LinkedRows($first: Int!, $filter: IssueFilter!, $comments: Int!) {
+query T3LinkedIssues($first: Int!, $filter: IssueFilter!, $comments: Int!) {
   issues(first: $first, filter: $filter, includeArchived: true) {
     nodes {
       ...LinkedIssue
@@ -145,10 +137,10 @@ query T3LinkedRows($first: Int!, $filter: IssueFilter!, $comments: Int!) {
 }
 
 # A saved identifier can still resolve after an issue moves to another team.
-query T3LinkedIssue($id: String!, $count: Boolean!, $comments: Int!) {
+query T3LinkedIssue($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...LinkedIssue
-    comments(first: $comments) @include(if: $count) {
+    comments(first: $comments) {
       nodes {
         id
       }

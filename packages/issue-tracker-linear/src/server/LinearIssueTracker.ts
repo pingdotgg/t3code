@@ -513,12 +513,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           team: { key: { eq: team } },
           number: { in: [...numbers] },
         }));
-        const limit = input.includeCommentCount ? COMMENTS_PAGE : undefined;
         const identifiers = [...new Set(requested.values())];
         const rows = yield* linear.linkedIssues(
           or.length === 1 ? or[0]! : { or },
           identifiers.length,
-          limit,
+          COMMENTS_PAGE,
         );
         const byKey = new Map(rows.map((issue) => [issue.identifier.toUpperCase(), issue]));
         // Filtering by current team and number misses old identifiers after a move.
@@ -528,7 +527,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           identifiers.filter((id) => !byKey.has(id)),
           Effect.fnUntraced(function* (id) {
             if (stopped !== undefined) return;
-            const result = yield* Effect.result(linear.linkedIssue(id, limit));
+            const result = yield* Effect.result(linear.linkedIssue(id, COMMENTS_PAGE));
             if (Result.isSuccess(result)) {
               byKey.set(id, result.success);
             } else if (
@@ -545,7 +544,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, LinearApi.Lin
           const issue = byKey.get(identifier);
           return issue === undefined
             ? []
-            : [{ ...toSummary(issue, issue.comments?.nodes.length), key }];
+            : [{ ...toSummary(issue, issue.comments.nodes.length), key }];
         });
       }),
 

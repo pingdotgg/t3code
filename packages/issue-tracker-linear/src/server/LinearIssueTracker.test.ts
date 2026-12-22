@@ -65,6 +65,17 @@ const issue = (
   ...overrides,
 });
 
+/** An issue as the linked reads answer it. */
+const linkedIssue = (
+  identifier: string,
+  comments: number,
+  overrides: Partial<Record<string, unknown>> = {},
+) =>
+  issue(identifier, {
+    comments: { nodes: Array.from({ length: comments }, (_, n) => ({ id: `cmt_${n}` })) },
+    ...overrides,
+  });
+
 /** An issue as the detail query answers it, with nothing hanging off it. */
 const bareDetail = (identifier: string) =>
   issue(identifier, {
@@ -271,21 +282,20 @@ describe("LinearIssueTracker", () => {
   it.effect("batches keys by their own team and resolves moved issues under the saved key", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeLinear({
-        T3LinkedIssues: ({ first, filter }) => {
-          expect(first).toBe(4);
+        T3LinkedIssues: ({ first, filter, comments }) => {
+          expect([first, comments]).toEqual([4, 50]);
           expect(filter).toEqual({
             or: [
               { team: { key: { eq: "ENG" } }, number: { in: [1, 2, 3] } },
               { team: { key: { eq: "OPS" } }, number: { in: [1] } },
             ],
           });
-          return { issues: { nodes: [issue("OPS-1"), issue("ENG-1")] } };
+          return { issues: { nodes: [linkedIssue("OPS-1", 50), linkedIssue("ENG-1", 0)] } };
         },
-        T3LinkedIssue: ({ id, count, comments }) => {
-          expect(count).toBe(false);
-          expect(comments).toBe(1);
+        T3LinkedIssue: ({ id, comments }) => {
+          expect(comments).toBe(50);
           return id === "ENG-2"
-            ? { issue: issue("NEW-7", { state: state("Done", "completed") }) }
+            ? { issue: linkedIssue("NEW-7", 2, { state: state("Done", "completed") }) }
             : new Response(JSON.stringify({ errors: [{ message: "Entity not found" }] }), {
                 status: 400,
                 headers: { "content-type": "application/json" },
@@ -296,10 +306,12 @@ describe("LinearIssueTracker", () => {
       const read = (keys: string[]) => api.getIssueSummaries({ ...target, keys });
       expect(yield* read(["invalid", "ENG-999999999999999999999"])).toEqual([]);
       const rows = yield* read(["ENG-1", "eng-2", "ENG-1", "ENG-3", "OPS-1"]);
-      expect(rows.map((row) => [row.key, row.displayKey, row.state.category])).toEqual([
-        ["ENG-1", "ENG-1", "open"],
-        ["eng-2", "NEW-7", "closed"],
-        ["OPS-1", "OPS-1", "open"],
+      expect(
+        rows.map((row) => [row.key, row.displayKey, row.state.category, row.commentCount]),
+      ).toEqual([
+        ["ENG-1", "ENG-1", "open", 0],
+        ["eng-2", "NEW-7", "closed", 2],
+        ["OPS-1", "OPS-1", "open", 50],
       ]);
       expect(requests.map((request) => request.operation)).toEqual([
         "T3LinkedIssues",
@@ -307,7 +319,7 @@ describe("LinearIssueTracker", () => {
         "T3LinkedIssue",
       ]);
       expect(requests[0]?.query).not.toMatch(
-        /\b(description|comments|labels|history|attachments|reactions|viewer)\b/,
+        /\b(description|body|labels|history|attachments|reactions|viewer)\b/,
       );
     }),
   );
@@ -318,7 +330,7 @@ describe("LinearIssueTracker", () => {
       Effect.gen(function* () {
         const tried: unknown[] = [];
         const { tracker } = fakeLinear({
-          T3LinkedIssues: () => ({ issues: { nodes: [issue("ENG-1")] } }),
+          T3LinkedIssues: () => ({ issues: { nodes: [linkedIssue("ENG-1", 0)] } }),
           T3LinkedIssue: ({ id }) => {
             tried.push(id);
             return new Response(null, { status: id === "ENG-2" ? 500 : 429 });
@@ -332,41 +344,6 @@ describe("LinearIssueTracker", () => {
         expect(tried).toContain("ENG-3");
         expect(tried).not.toContain("ENG-30");
       }),
-  );
-
-  it.effect("counts comment IDs for linked rows, including moved issues", () =>
-    Effect.gen(function* () {
-      const counted = (id: string, count: number) =>
-        issue(id, {
-          comments: { nodes: Array.from({ length: count }, (_, n) => ({ id: String(n) })) },
-        });
-      const { tracker, requests } = fakeLinear({
-        T3LinkedRows: (variables) => {
-          expect(variables).toMatchObject({
-            comments: 50,
-            first: 3,
-            filter: { team: { key: { eq: "ENG" } }, number: { in: [1, 2, 3] } },
-          });
-          return { issues: { nodes: [counted("eng-1", 0), counted("ENG-2", 50)] } };
-        },
-        T3LinkedIssue: (variables) => {
-          expect(variables).toMatchObject({ id: "ENG-3", count: true, comments: 50 });
-          return { issue: counted("OPS-7", 2) };
-        },
-      });
-      const api = yield* tracker;
-      const rows = yield* api.getIssueSummaries({
-        ...target,
-        keys: ["ENG-1", "ENG-2", "ENG-3"],
-        includeCommentCount: true,
-      });
-      expect(rows.map((row) => row.commentCount)).toEqual([0, 50, 2]);
-      expect(requests.map((request) => request.operation)).toEqual([
-        "T3LinkedRows",
-        "T3LinkedIssue",
-      ]);
-      expect(requests[0]?.query).not.toMatch(/\b(body|labels|reactions|viewer)\b/);
-    }),
   );
 
   it.effect("reads an issue with its comments, reactions, history and linked pull requests", () =>

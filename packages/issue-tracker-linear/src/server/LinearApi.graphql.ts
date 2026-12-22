@@ -286,42 +286,6 @@ export declare namespace T3Issues {
   export type Result = typeof T3Issues.result.Type
 }
 
-export const T3LinkedIssuesIssuesIssueConnection = Schema.Struct({
-  nodes: Schema.Array(LinkedIssue)
-})
-export interface T3LinkedIssuesIssuesIssueConnection extends Schema.Struct.Type<typeof T3LinkedIssuesIssuesIssueConnection.fields> {}
-
-/** `query T3LinkedIssues` */
-export const T3LinkedIssues = GraphQL.query("T3LinkedIssues", {
-  document: {
-    variables: [
-      { name: "first", body: "Int!" },
-      { name: "filter", body: "IssueFilter!" }
-    ],
-    selections: [
-      { name: "issues", body: ["(first:$", "first", " filter:$", "filter", " includeArchived:true){nodes{...LinkedIssue}}"] }
-    ],
-    fragments: [
-      { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
-      { name: "LinearWorkflowState", body: ["on WorkflowState{id name type position}"] },
-      { name: "LinearUser", body: ["on User{id name displayName email avatarUrl}"] },
-      { name: "LinearBot", body: ["on ActorBot{name userDisplayName avatarUrl}"] }
-    ]
-  },
-  variables: {
-    first: Shared.Int,
-    filter: Shared.IssueFilter
-  },
-  result: Schema.Struct({
-    /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
-    issues: T3LinkedIssuesIssuesIssueConnection
-  })
-})
-export declare namespace T3LinkedIssues {
-  export type Variables = typeof T3LinkedIssues.variables.Type
-  export type Result = typeof T3LinkedIssues.result.Type
-}
-
 /** A comment associated with an issue, project update, initiative update, document content, post, project, or initiative. Comments support rich text (ProseMirror), emoji reactions, and threaded replies via parentId. Comments can be created by workspace users or by external users through integrations (e.g., Slack, Intercom). Each comment belongs to exactly one parent entity. */
 export const NodesComment = Schema.Struct({
   /** The unique identifier of the entity. */
@@ -342,13 +306,13 @@ export const NodesIssue = Schema.Struct({
 })
 export interface NodesIssue extends Schema.Struct.Type<typeof NodesIssue.fields> {}
 
-export const T3LinkedRowsIssuesIssueConnection = Schema.Struct({
+export const T3LinkedIssuesIssuesIssueConnection = Schema.Struct({
   nodes: Schema.Array(NodesIssue)
 })
-export interface T3LinkedRowsIssuesIssueConnection extends Schema.Struct.Type<typeof T3LinkedRowsIssuesIssueConnection.fields> {}
+export interface T3LinkedIssuesIssuesIssueConnection extends Schema.Struct.Type<typeof T3LinkedIssuesIssuesIssueConnection.fields> {}
 
-/** `query T3LinkedRows` */
-export const T3LinkedRows = GraphQL.query("T3LinkedRows", {
+/** `query T3LinkedIssues` */
+export const T3LinkedIssues = GraphQL.query("T3LinkedIssues", {
   document: {
     variables: [
       { name: "first", body: "Int!" },
@@ -372,32 +336,23 @@ export const T3LinkedRows = GraphQL.query("T3LinkedRows", {
   },
   result: Schema.Struct({
     /** All issues. Returns a paginated list of issues visible to the authenticated user. Can be filtered by various criteria including team, assignee, state, labels, project, and cycle. */
-    issues: T3LinkedRowsIssuesIssueConnection
+    issues: T3LinkedIssuesIssuesIssueConnection
   })
 })
-export declare namespace T3LinkedRows {
-  export type Variables = typeof T3LinkedRows.variables.Type
-  export type Result = typeof T3LinkedRows.result.Type
+export declare namespace T3LinkedIssues {
+  export type Variables = typeof T3LinkedIssues.variables.Type
+  export type Result = typeof T3LinkedIssues.result.Type
 }
-
-/** An issue is the core work item in Linear. Issues belong to a team, have a workflow status, can be assigned to users, carry a priority level, and can be organized into projects and cycles. Issues support sub-issues (parent-child hierarchy up to 10 levels deep), labels, due dates, estimates, and SLA tracking. They can also be linked to other issues via relations, attached to releases, and tracked through their full history of changes. */
-export const T3LinkedIssueIssueIssue = Schema.Struct({
-  ...LinkedIssue.fields,
-  /** Comments associated with the issue, including inline comments on the issue's description. */
-  comments: Schema.optionalKey(NodesCommentsCommentConnection)
-})
-export interface T3LinkedIssueIssueIssue extends Schema.Struct.Type<typeof T3LinkedIssueIssueIssue.fields> {}
 
 /** `query T3LinkedIssue` */
 export const T3LinkedIssue = GraphQL.query("T3LinkedIssue", {
   document: {
     variables: [
       { name: "id", body: "String!" },
-      { name: "count", body: "Boolean!" },
       { name: "comments", body: "Int!" }
     ],
     selections: [
-      { name: "issue", body: ["(id:$", "id", "){...LinkedIssue comments(first:$", "comments", ")@include(if:$", "count", "){nodes{id}}}"] }
+      { name: "issue", body: ["(id:$", "id", "){...LinkedIssue comments(first:$", "comments", "){nodes{id}}}"] }
     ],
     fragments: [
       { name: "LinkedIssue", body: ["on Issue{identifier title url createdAt updatedAt completedAt canceledAt state{...LinearWorkflowState}creator{...LinearUser}botActor{...LinearBot}assignee{...LinearUser}}"] },
@@ -408,12 +363,11 @@ export const T3LinkedIssue = GraphQL.query("T3LinkedIssue", {
   },
   variables: {
     id: Schema.String,
-    count: Schema.Boolean,
     comments: Shared.Int
   },
   result: Schema.Struct({
     /** One specific issue, looked up by its unique identifier. */
-    issue: T3LinkedIssueIssueIssue
+    issue: NodesIssue
   })
 })
 export declare namespace T3LinkedIssue {
@@ -941,4 +895,4 @@ export declare namespace T3CommentReactions {
 }
 
 /** Every operation in LinearApi.graphql. */
-export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3LinkedIssues, T3LinkedRows, T3LinkedIssue, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)
+export const LinearApiGraphQLGroup = GraphQLGroup.make(T3Viewer, T3Issues, T3LinkedIssues, T3LinkedIssue, T3Issue, T3Comments, T3Team, T3IssueCreate, T3IssueUpdate, T3CommentCreate, T3ReactionCreate, T3ReactionDelete, T3IssueReactions, T3CommentReactions)

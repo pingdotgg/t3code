@@ -112,11 +112,11 @@ export class LinearApi extends Context.Service<
     readonly linkedIssues: (
       filter: IssueFilter,
       first: number,
-      commentLimit?: number,
+      comments: number,
     ) => Effect.Effect<ReadonlyArray<LinkedIssue>, IssueTrackerError>;
     readonly linkedIssue: (
       id: string,
-      commentLimit?: number,
+      comments: number,
     ) => Effect.Effect<LinkedIssue, IssueTrackerError>;
     readonly listIssues: (input: {
       readonly filter: IssueFilter;
@@ -437,23 +437,15 @@ export const make = Effect.gen(function* () {
 
   return LinearApi.of({
     viewer,
-    linkedIssues: Effect.fn("LinearApi.linkedIssues")((filter, first, commentLimit) =>
-      commentLimit === undefined
-        ? call("linkedIssues", (linear) => linear.T3LinkedIssues({ first, filter })).pipe(
-            Effect.map((data) => data.issues.nodes),
-          )
-        : call("linkedIssues", (linear) =>
-            linear.T3LinkedRows({ first, filter, comments: commentLimit }),
-          ).pipe(Effect.map((data) => data.issues.nodes)),
+    linkedIssues: Effect.fn("LinearApi.linkedIssues")((filter, first, comments) =>
+      call("linkedIssues", (linear) => linear.T3LinkedIssues({ first, filter, comments })).pipe(
+        Effect.map((data) => data.issues.nodes),
+      ),
     ),
-    linkedIssue: Effect.fn("LinearApi.linkedIssue")((id, commentLimit) =>
-      call("linkedIssue", (linear) =>
-        linear.T3LinkedIssue({
-          id,
-          count: commentLimit !== undefined,
-          comments: commentLimit ?? 1,
-        }),
-      ).pipe(Effect.map((data) => data.issue)),
+    linkedIssue: Effect.fn("LinearApi.linkedIssue")((id, comments) =>
+      call("linkedIssue", (linear) => linear.T3LinkedIssue({ id, comments })).pipe(
+        Effect.map((data) => data.issue),
+      ),
     ),
     listIssues,
     getIssue,
