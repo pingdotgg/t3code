@@ -216,6 +216,25 @@ describe("announcing resolved thread requests", () => {
       { environmentId, threadId, pendingRequestIds: [], unansweredRequestIds: [first] },
     ]);
   });
+
+  it("counts a question that settles without answers as unanswered", () => {
+    using recorder = record();
+    const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
+    const answered = { id: second, status: "resolved" as const, answers: { color: "Red" } };
+
+    announce([
+      { id: first, status: "pending" },
+      { id: second, status: "pending" },
+    ]);
+    announce([{ id: first, status: "resolved" }, answered]);
+
+    expect(recorder.events.at(-1)).toEqual({
+      environmentId,
+      threadId,
+      pendingRequestIds: [],
+      unansweredRequestIds: [first],
+    });
+  });
 });
 
 describe("initial user input drafts", () => {
