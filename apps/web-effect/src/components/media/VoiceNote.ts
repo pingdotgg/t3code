@@ -73,10 +73,12 @@ export const DriveVoiceNote = Mount.makeStream(
       ];
       const cached = cachedVoicePeaks(initial.name);
       const local = audio.src.startsWith("blob:") || audio.src.startsWith("data:");
+      // Peaks are read from WAV samples; a compressed M4A recording just plays.
+      const compressed = initial.name.endsWith(".m4a");
       const peaks =
         cached !== undefined
           ? Effect.sync(() => report({ _tag: "peaks", peaks: cached }))
-          : !local && initial.seconds > PEAKS_MAX_SECONDS
+          : compressed || (!local && initial.seconds > PEAKS_MAX_SECONDS)
             ? Effect.void
             : readPreviewBytes(audio.src, local ? Number.MAX_SAFE_INTEGER : PEAKS_MAX_BYTES).pipe(
                 Effect.map((bytes) => voicePeaks(new Uint8Array(bytes))),
