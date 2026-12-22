@@ -4725,6 +4725,51 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #63514 a renewed GitHub token must not fail as a model/setting change
+  it.effect("keeps background shell work when the chosen GitHub account's token is renewed", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const as = (account: string, token: string) => ({
+        runtimePolicy: {
+          environment: { GH_TOKEN: Redacted.make(token) },
+          environmentAccount: account,
+        },
+      });
+      yield* h.startTurn("Request 1", as("github.com/work", "work-1"));
+      yield* h.claude.emitAndWait(wakeTaskStarted);
+      yield* h.finishTurn();
+
+      yield* h.startTurn("Request 2", as("github.com/work", "work-2"));
+      yield* h.finishTurn("Understood.");
+      assert.equal(h.claude.processCount(), 1);
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+
+      // The running process would go on acting as the old account.
+      const switched = yield* h
+        .startTurn("Request 3", as("github.com/personal", "personal-1"))
+        .pipe(Effect.result);
+      assert.equal(switched._tag, "Failure");
+      if (switched._tag === "Failure") {
+        assert.instanceOf(
+          switched.failure.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+
+      // Once the command is done, the next turn starts a process with the new token.
+      yield* h.claude.emitAndWait(wakeNotification);
+      yield* h.claude.emitAndWait(wakeTurnInit);
+      yield* h.claude.emitAndWait(wakeAssistant);
+      yield* h.awaitContinuation(1);
+      yield* h.startWakeTurn(undefined, as("github.com/work", "work-2"));
+      yield* h.claude.emitAndWait(wakeResult);
+      yield* h.awaitTerminal(3);
+      yield* h.startTurn("Request 4", as("github.com/work", "work-2"));
+      assert.equal(h.claude.processCount(), 2);
+      assert.equal(h.claude.latestOptions()?.env?.GH_TOKEN, "work-2");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #34549 #45785 model changes sent with a steer or during a turn before a wake
   it.effect("applies a model change on a steer and before a following wake turn", () =>
     Effect.gen(function* () {

@@ -79,9 +79,13 @@ export interface SourceControlDriverInstance {
    * Variables an agent working in the checkout at `cwd` gets, so the host's CLI acts as the
    * account Settings chose for the repository there. Empty when nothing was chosen.
    */
-  readonly agentEnvironment?: (
-    cwd: string,
-  ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
+  readonly agentEnvironment?: (cwd: string) => Effect.Effect<SourceControlAgentEnvironment>;
+}
+
+export interface SourceControlAgentEnvironment {
+  readonly variables: Readonly<Record<string, Redacted.Redacted<string>>>;
+  /** Who the variables sign in as. It stays the same when a token is renewed. */
+  readonly account?: string;
 }
 
 /** What the server gives every driver. A driver builds anything else it needs itself. */

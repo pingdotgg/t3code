@@ -8,6 +8,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import type { SourceControlAgentEnvironment } from "@t3tools/source-control-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -212,7 +213,9 @@ export const layerFromProjectStore: Layer.Layer<
           ),
           Effect.orElseSucceed(() => false),
           Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
+            instanceSetsToken
+              ? Effect.succeed<SourceControlAgentEnvironment>({ variables: {} })
+              : agentEnvironment.forCheckout(cwd),
           ),
         );
         const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {
@@ -221,7 +224,9 @@ export const layerFromProjectStore: Layer.Layer<
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...(Object.keys(environment).length === 0 ? {} : { environment }),
+          ...(Object.keys(environment.variables).length === 0
+            ? {}
+            : { environment: environment.variables, environmentAccount: environment.account }),
         });
       }),
     });

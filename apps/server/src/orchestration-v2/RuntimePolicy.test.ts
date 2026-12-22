@@ -233,7 +233,10 @@ it.effect(
         forCheckout: (cwd) =>
           Effect.sync(() => {
             checkouts.push(cwd);
-            return { GH_TOKEN: Redacted.make("work-token") };
+            return {
+              variables: { GH_TOKEN: Redacted.make("work-token") },
+              account: "github.com/work",
+            };
           }),
       }),
     );
@@ -246,6 +249,7 @@ it.effect(
       assert.deepEqual(checkouts, ["/project-root"]);
       assert.notInclude(JSON.stringify(turn), "work-token");
       assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { GH_TOKEN: "work-token" });
+      assert.equal(turn.environmentAccount, "github.com/work");
     }).pipe(Effect.provide(layerWithPolicy(undefined, { agentEnvironment })));
   },
 );
@@ -263,7 +267,9 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
           AgentSourceControlEnvironment.AgentSourceControlEnvironment,
           AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
             forCheckout: Effect.fn("test.forCheckout")(function* () {
-              return yield* Effect.succeed({ GH_TOKEN: Redacted.make("work-token") });
+              return yield* Effect.succeed({
+                variables: { GH_TOKEN: Redacted.make("work-token") },
+              });
             }),
           }),
         ),

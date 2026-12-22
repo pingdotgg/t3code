@@ -1,8 +1,8 @@
+import type { SourceControlAgentEnvironment } from "@t3tools/source-control-core/server/driver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
 
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { SourceControlDrivers } from "./builtInDrivers.ts";
@@ -11,13 +11,11 @@ import { SourceControlDrivers } from "./builtInDrivers.ts";
 export class AgentSourceControlEnvironment extends Context.Service<
   AgentSourceControlEnvironment,
   {
-    readonly forCheckout: (
-      cwd: string,
-    ) => Effect.Effect<Readonly<Record<string, Redacted.Redacted<string>>>>;
+    readonly forCheckout: (cwd: string) => Effect.Effect<SourceControlAgentEnvironment>;
   }
 >()("t3/sourceControl/AgentSourceControlEnvironment") {}
 
-const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
+const NONE: SourceControlAgentEnvironment = { variables: {} };
 const none = AgentSourceControlEnvironment.of({
   forCheckout: Effect.fn("AgentSourceControlEnvironment.none")(function* () {
     return yield* Effect.succeed(NONE);

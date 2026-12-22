@@ -5,9 +5,9 @@ import {
   hostAccountsFor,
   readSourceControlHostSettings,
 } from "@t3tools/source-control-core/shared/definition";
+import type { SourceControlAgentEnvironment } from "@t3tools/source-control-core/server/driver";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type * as Redacted from "effect/Redacted";
 
 import * as GitHubClient from "../shared/definition.ts";
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -16,7 +16,7 @@ import {
   resolveGitHubRepository,
 } from "./gitHubRepositoryResolution.ts";
 
-const NONE: Readonly<Record<string, Redacted.Redacted<string>>> = {};
+const NONE: SourceControlAgentEnvironment = { variables: {} };
 
 const choosesLogin = ({ account, owners = {}, repositories = {} }: HostAccountChoice) =>
   account !== undefined || Object.keys(owners).length > 0 || Object.keys(repositories).length > 0;
@@ -85,7 +85,10 @@ export const make = Effect.gen(function* () {
       credential.value.source === "gh" &&
       credential.value.account !== undefined &&
       chosen.includes(credential.value.account)
-      ? { GH_TOKEN: credential.value.token }
+      ? {
+          variables: { GH_TOKEN: credential.value.token },
+          account: `${locator.host}/${credential.value.account}`,
+        }
       : NONE;
   });
 });

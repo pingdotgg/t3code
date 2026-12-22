@@ -84,6 +84,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
+  /** The account those variables sign in as, so a renewed token is not taken for another account. */
+  environmentAccount: Schema.optional(Schema.String),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 
@@ -108,6 +110,15 @@ export function runtimePolicyEnvironmentKey(
         NodeCrypto.createHash("sha256").update(Redacted.value(value)).digest("hex"),
       ]),
   );
+}
+
+/** Like `runtimePolicyEnvironmentKey`, but the same for every token of a known account. */
+export function runtimePolicyAccountKey(
+  policy: Pick<ProviderAdapterRuntimePolicy, "environment" | "environmentAccount">,
+): string {
+  return policy.environmentAccount === undefined
+    ? runtimePolicyEnvironmentKey(policy)
+    : JSON.stringify([policy.environmentAccount, Object.keys(policy.environment ?? {}).toSorted()]);
 }
 
 export const ProviderAdapterTurnMessage = Schema.Struct({

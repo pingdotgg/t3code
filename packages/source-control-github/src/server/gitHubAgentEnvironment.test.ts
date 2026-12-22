@@ -23,7 +23,7 @@ const forCheckout = (input: {
     const make = yield* GitHubAgentEnvironment.make;
     const environment = yield* make("/repo");
     return Object.fromEntries(
-      Object.entries(environment).map(([name, value]) => [name, Redacted.value(value)]),
+      Object.entries(environment.variables).map(([name, value]) => [name, Redacted.value(value)]),
     );
   }).pipe(
     Effect.provide(
