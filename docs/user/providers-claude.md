@@ -29,7 +29,7 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
 
 ## Steering, usage limits, and tasks
 
-- **Steering**: If Claude hasn't read your message and a shell command or subagent has been running for three seconds, AgentVela asks Claude to move that work to the background. Claude can then read your message while the work continues. Other tools may need to finish first. If Claude exits or drops the message, AgentVela queues it for the next turn.
+- **Steering**: When you steer, AgentVela immediately asks Claude to move eligible shell commands and subagents to the background. Claude can then read your message while the work continues. Other tools may need to finish first. If Claude exits or drops the message, AgentVela queues it for the next turn.
 - **Usage limits**: Mid-turn limit hits display the window and reset time; Claude holds the turn until reset, or you can stop and resume later. To check current 5h/weekly limits manually without sending a prompt or polling in the background, use **Check usage** in **Settings → Providers** or the **Subscription usage** section in a thread's details panel (available on first-party Claude logins; not supported for third-party API keys, custom `ANTHROPIC_BASE_URL` endpoints, Bedrock, Vertex, or Foundry).
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment → Variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).

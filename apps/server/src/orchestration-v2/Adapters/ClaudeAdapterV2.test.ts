@@ -54,6 +54,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
@@ -4959,20 +4960,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         query: { onBackgroundTasks: (id) => Effect.sync(() => (moves.push(id), true)) },
       });
       const turn = yield* h.startTurn("Write result.txt, then read it.");
+      const messageId = "msg-write-read";
+      yield* h.claude.emitAndWait(
+        F.streamDelta({ type: "message_start", message: { id: messageId } }),
+      );
       yield* h.claude.emitAndWait(
         F.assistantToolUse(
-          [
-            {
-              id: "toolu-batch-write",
-              name: "Bash",
-              input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
-            },
-            { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
-          ],
-          { userMessageUuids: [h.claude.promptUuid(0)] },
+          {
+            id: "toolu-batch-write",
+            name: "Bash",
+            input: { command: "sh slow-writer.sh result.txt 'NEW: blue bird'" },
+          },
+          { messageId, userMessageUuids: [h.claude.promptUuid(0)] },
         ),
       );
       yield* h.steerTurn(turn, "hi");
+      yield* TestClock.adjust(0);
+      assert.deepEqual(moves, []);
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse(
+          { id: "toolu-batch-read", name: "Read", input: { file_path: "result.txt" } },
+          { messageId },
+        ),
+      );
+      yield* h.claude.emitAndWait(F.streamDelta({ type: "message_stop" }));
       yield* TestClock.adjust("10 seconds");
       assert.deepEqual(moves, []);
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -6899,12 +6910,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     },
     {
       readBy: "none",
+      scheduledTaskId: ScheduledTaskId.make("scheduled-task:web"),
+      title: "keeps the grace period for a scheduled steer created on the web",
+    },
+    {
+      readBy: "none",
       requeuedIfUnread: true,
       title: "asks nobody to resend an unread steer the orchestrator requeues",
     },
     {
       readBy: "started",
-      title: "leaves a command alone once Claude has read the steer",
+      title: "stops retrying a background move once Claude has read the steer",
     },
     {
       readBy: "assistant",
@@ -6938,6 +6954,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
         nativeTurnId: `turn:${firstInput.attemptId}`,
       });
+      if (readBy === "assistant") {
+        yield* harness.offerAndWait(
+          F.streamDelta(
+            { type: "message_start", message: { id: "msg_unread_steer_bash" } },
+            { sessionId: WAKE_NATIVE_SESSION },
+          ),
+        );
+      }
       yield* harness.offerAndWait(
         claudeSdkFrame({
           type: "assistant",
@@ -6961,26 +6985,47 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         }),
       );
-      yield* TestClock.adjust("2 seconds");
-      const steerText = "Codeword: PELICAN. Remember it, I will ask for it later.";
-      yield* harness.runtime.steerTurn({
-        threadId: harness.threadId,
-        runId: firstInput.runId,
-        providerThread: harness.providerThread,
-        providerTurnId,
-        ...(requeued ? { requeuedIfUnread: true } : {}),
-        message: {
-          createdBy: "user",
-          creationSource: "creationSource" in row ? row.creationSource : "web",
-          messageId: MessageId.make("unread-steer"),
-          text: steerText,
-          attachments: [],
-        },
+      const steer = (
+        id: string,
+        text: string,
+        message: Partial<ProviderAdapter.ProviderAdapterV2TurnMessage>,
+      ) =>
+        harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: firstInput.runId,
+          providerThread: harness.providerThread,
+          providerTurnId,
+          ...(requeued ? { requeuedIfUnread: true } : {}),
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text,
+            attachments: [],
+            ...message,
+          },
+        });
+      yield* steer("unread-steer", "Codeword: PELICAN. Remember it, I will ask for it later.", {
+        ...("creationSource" in row ? { creationSource: row.creationSource } : {}),
+        ...("scheduledTaskId" in row ? { scheduledTaskId: row.scheduledTaskId } : {}),
+        ...(requeued ? { creationSource: "server" } : {}),
       });
       const steerUuid = harness.promptUuid(1);
       assert.equal(harness.offeredMessages[1]?.priority, "next");
-      yield* TestClock.adjust(999);
-      assert.deepEqual(moves, []);
+      if ("creationSource" in row || "scheduledTaskId" in row) {
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(moves, []);
+        yield* steer("direct-steer", "Please answer now.", { creationSource: "mobile" });
+      }
+      if (readBy === "assistant") {
+        yield* TestClock.adjust(0);
+        assert.deepEqual(moves, []);
+        yield* harness.offerAndWait(
+          F.streamDelta({ type: "message_stop" }, { sessionId: WAKE_NATIVE_SESSION }),
+        );
+      }
+      yield* TestClock.adjust(requeued ? "3 seconds" : 0);
+      assert.deepEqual(moves, [toolUseId]);
       if (readBy === "started") {
         yield* harness.offerAndWait(
           claudeSdkFrame({
@@ -6992,9 +7037,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
       }
-      // The first move can race task registration three seconds after the tool call.
-      yield* TestClock.adjust(1);
-      assert.deepEqual(moves, readBy === "started" ? [] : [toolUseId]);
+      // The first move can race task registration.
       yield* harness.offerAndWait(
         claudeSdkFrame({
           type: "system",
@@ -7030,7 +7073,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       }
       if (readBy === "started") {
         yield* TestClock.adjust("2 seconds");
-        assert.deepEqual(moves, []);
+        assert.deepEqual(moves, [toolUseId]);
       }
       const noticesBefore = harness.events.length;
       yield* harness.runtime.interruptTurn({
