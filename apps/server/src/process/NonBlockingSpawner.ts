@@ -4,6 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 
 import { envTrampoline, supportsEnvChdir } from "@t3tools/shared/envTrampoline";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -16,19 +17,40 @@ import * as CommandLine from "effect/process/CommandLine";
 // libuv's _PATH_DEFPATH, searched when the child environment has no PATH.
 const DEFAULT_PATH = "/usr/bin:/bin";
 
+export const AccessProbe = Context.Reference<typeof NodeFSP.access>(
+  "t3/process/NonBlockingSpawner/AccessProbe",
+  {
+    defaultValue: () => NodeFSP.access,
+  },
+);
+
+type CheckState = "directory-wait" | "global-wait" | "running" | "cancelled" | "done";
+
+interface PendingCheck {
+  readonly directory: string;
+  readonly path: string;
+  readonly mode: number;
+  readonly cwd: string | undefined;
+  readonly probeAccess: typeof NodeFSP.access;
+  readonly resume: (error: NodeJS.ErrnoException | undefined) => void;
+  state: CheckState;
+}
+
 // A check on a hung mount holds a libuv threadpool thread until the mount answers, and the
 // pool's four threads also compress every WebSocket frame. Checks therefore run one at a time
-// per directory and two at a time overall; the rest wait without holding a thread.
+// per directory and two at a time overall; queued checks drop out on interruption without
+// touching the pool, while an in-flight check holds its slot until the underlying call settles.
 const CHECK_LIMIT = 2;
-const directoryTails = new Map<string, Promise<unknown>>();
-const waiting: Array<() => void> = [];
+const directoryWaiters = new Map<string, Array<PendingCheck>>();
+const globalWaiting: Array<PendingCheck> = [];
 let running = 0;
 
 // The `#!` interpreter of a script.
-const shebangInterpreter = async (path: string | Buffer) => {
+const shebangInterpreter = async (path: string | Buffer, isCancelled: () => boolean) => {
   const file = await NodeFSP.open(path, "r").catch(() => undefined);
   if (file === undefined) return undefined;
   try {
+    if (isCancelled()) return undefined;
     const buffer = Buffer.alloc(256);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     if (bytesRead < 2 || buffer[0] !== 0x23 || buffer[1] !== 0x21) return undefined;
@@ -49,15 +71,20 @@ const shebangInterpreter = async (path: string | Buffer) => {
   }
 };
 
-const access = async (path: string, mode: number, cwd: string | undefined) => {
-  if (running < CHECK_LIMIT) running++;
-  else await new Promise<void>((resume) => waiting.push(resume));
+const accessPath = async (
+  path: string,
+  mode: number,
+  cwd: string | undefined,
+  probeAccess: typeof NodeFSP.access,
+  isCancelled: () => boolean,
+) => {
   try {
     // Follows `#!` interpreters, each of which execve fails on as it would on the script itself.
     for (let depth = 0, target: string | Buffer = path; ; depth++) {
-      await NodeFSP.access(target, mode);
-      if (mode !== NodeFS.constants.X_OK) return undefined;
+      await probeAccess(target, mode);
+      if (isCancelled() || mode !== NodeFS.constants.X_OK) return undefined;
       const stats = await NodeFSP.stat(target);
+      if (isCancelled()) return undefined;
       // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
       if (stats.isDirectory()) {
         return Object.assign(new Error(`access '${target.toString()}'`), { code: "EACCES" });
@@ -68,8 +95,8 @@ const access = async (path: string, mode: number, cwd: string | undefined) => {
       if (depth > 5) {
         return Object.assign(new Error(`access '${target.toString()}'`), { code: "ELOOP" });
       }
-      const interpreter = await shebangInterpreter(target);
-      if (interpreter === undefined) return undefined;
+      const interpreter = await shebangInterpreter(target, isCancelled);
+      if (isCancelled() || interpreter === undefined) return undefined;
       target =
         cwd === undefined || interpreter[0] === 0x2f
           ? interpreter
@@ -77,25 +104,114 @@ const access = async (path: string, mode: number, cwd: string | undefined) => {
     }
   } catch (error) {
     return error as NodeJS.ErrnoException;
-  } finally {
-    // A waiter takes over the slot.
-    const next = waiting.shift();
-    if (next === undefined) running--;
-    else next();
+  }
+};
+
+const enqueueGlobal = (entry: PendingCheck) => {
+  if (running < CHECK_LIMIT) {
+    running++;
+    startCheck(entry);
+  } else {
+    entry.state = "global-wait";
+    globalWaiting.push(entry);
+  }
+};
+
+const releaseDirectory = (directory: string) => {
+  const waiters = directoryWaiters.get(directory);
+  if (waiters === undefined) return;
+  const next = waiters.shift();
+  if (next === undefined) {
+    directoryWaiters.delete(directory);
+    return;
+  }
+  enqueueGlobal(next);
+};
+
+const releaseGlobalSlot = () => {
+  const next = globalWaiting.shift();
+  if (next === undefined) {
+    running--;
+    return;
+  }
+  startCheck(next);
+};
+
+const startCheck = (entry: PendingCheck) => {
+  entry.state = "running";
+  void (async () => {
+    let error: NodeJS.ErrnoException | undefined;
+    let shouldResume = false;
+    try {
+      error = await accessPath(
+        entry.path,
+        entry.mode,
+        entry.cwd,
+        entry.probeAccess,
+        () => entry.state === "cancelled",
+      );
+      if (entry.state === "running") {
+        entry.state = "done";
+        shouldResume = true;
+      }
+    } finally {
+      // Promote any same-directory waiter to the back of globalWaiting before handing off the slot.
+      releaseDirectory(entry.directory);
+      releaseGlobalSlot();
+    }
+    if (shouldResume) {
+      entry.resume(error);
+    }
+  })();
+};
+
+const cancelCheck = (entry: PendingCheck) => {
+  const previous = entry.state;
+  if (previous === "done" || previous === "cancelled") return;
+  entry.state = "cancelled";
+  if (previous === "directory-wait") {
+    const waiters = directoryWaiters.get(entry.directory);
+    if (waiters !== undefined) {
+      const index = waiters.indexOf(entry);
+      if (index !== -1) waiters.splice(index, 1);
+    }
+    return;
+  }
+  if (previous === "global-wait") {
+    const index = globalWaiting.indexOf(entry);
+    if (index === -1) return;
+    globalWaiting.splice(index, 1);
+    releaseDirectory(entry.directory);
   }
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = (directory: string, path: string, mode: number, cwd?: string) => {
-  const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
-    access(path, mode, cwd),
-  );
-  directoryTails.set(directory, result);
-  void result.then(() => {
-    if (directoryTails.get(directory) === result) directoryTails.delete(directory);
+const check = (
+  directory: string,
+  path: string,
+  mode: number,
+  probeAccess: typeof NodeFSP.access,
+  cwd?: string,
+) =>
+  Effect.callback<NodeJS.ErrnoException | undefined>((resume) => {
+    const entry: PendingCheck = {
+      directory,
+      path,
+      mode,
+      cwd,
+      probeAccess,
+      resume: (error) => resume(Effect.succeed(error)),
+      state: "directory-wait",
+    };
+    const waiters = directoryWaiters.get(directory);
+    if (waiters !== undefined) {
+      waiters.push(entry);
+    } else {
+      directoryWaiters.set(directory, []);
+      enqueueGlobal(entry);
+    }
+    return Effect.sync(() => cancelCheck(entry));
   });
-  return Effect.promise(() => result);
-};
 
 // The PATH the child searches, from the environment Effect's Node spawner gives it.
 const childPath = ({ env, extendEnv }: ChildProcess.CommandOptions) => {
@@ -165,6 +281,7 @@ const cwdFailure = (cwd: string, cause: NodeJS.ErrnoException) =>
 const findExecutable = Effect.fnUntraced(function* (
   command: ChildProcess.StandardCommand,
   cwd: string | undefined,
+  probeAccess: typeof NodeFSP.access,
 ) {
   // Joined as text: the kernel resolves `..` after a symlink differently from a normalized path.
   const fromCwd = (path: string) =>
@@ -180,6 +297,7 @@ const findExecutable = Effect.fnUntraced(function* (
       candidate.slice(0, candidate.lastIndexOf("/")) || "/",
       candidate,
       NodeFS.constants.X_OK,
+      probeAccess,
       cwd,
     );
     const code = error?.code;
@@ -207,6 +325,7 @@ const make = Effect.gen(function* () {
   if ((yield* HostProcess.Platform) !== "linux") return native;
   if (!(yield* Effect.promise(supportsEnvChdir))) return native;
   const path = yield* Path.Path;
+  const probeAccess = yield* AccessProbe;
 
   // Runs inside the NonBlockingSpawner.spawn span.
   const prepareStandard = Effect.fnUntraced(function* (input: ChildProcess.StandardCommand) {
@@ -230,14 +349,18 @@ const make = Effect.gen(function* () {
     const trampoline = envTrampoline(command.command, command.args, cwd);
     if (trampoline === undefined) return input;
     if (givenCwd !== undefined && cwd !== undefined) {
-      const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
+      const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK, probeAccess);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
       // Resolving `.` fails as the child's chdir would: ENOTDIR on a file, EACCES unsearchable.
-      const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK);
+      const chdirError = yield* check(cwd, `${cwd}/.`, NodeFS.constants.F_OK, probeAccess);
       if (chdirError?.code === "ENOTDIR") return yield* thrownSpawnFailure(command, "ENOTDIR");
       if (chdirError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
-    yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
+    yield* findExecutable(
+      ChildProcess.make(command.command, command.args, options),
+      cwd,
+      probeAccess,
+    );
     return ChildProcess.make(trampoline.command, trampoline.args, options);
   });
 
