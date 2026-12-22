@@ -409,12 +409,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         body: string | undefined,
         required = false,
         asServer = true,
-        remoteUrl = url,
+        save = true,
       ) => {
         const pointer: ManagedPolicyDocument = {
           schemaVersion: 1,
           organization: "Example Corp",
-          remote: { url: remoteUrl, publicKeys: [admin.publicKey, next.publicKey], required },
+          remote: { url, publicKeys: [admin.publicKey, next.publicKey], required },
         };
         return resolveRemotePolicy(
           { source: "profile", document: pointer },
@@ -424,6 +424,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
                   ? Effect.void
                   : Effect.fail(new ManagedPolicyFileError({ path: url, reason: "unknown" }))
             : undefined,
+          save,
         ).pipe(
           Effect.map((found) => (found.document === pointer ? "unrestricted" : found.document)),
           Effect.catchTags({ ManagedPolicyFileError: () => Effect.succeed("refused") }),
@@ -462,13 +463,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("resolveRemotePol
         unenforceable,
       );
       assert.deepEqual(yield* resolve(undefined, true, false), unenforceable);
-      // Trying a draft that points elsewhere leaves the installed policy's copy alone.
-      const draftUrl = "https://it.example/draft.jwt";
+      // `t3 policy check` on a draft leaves the installed policy's copy alone.
       const draft: ManagedPolicyDocument = { ...strict, limits: { telemetry: true } };
-      assert.deepEqual(
-        yield* resolve(yield* sign(admin, draft, draftUrl), false, true, draftUrl),
-        draft,
-      );
+      assert.deepEqual(yield* resolve(yield* sign(admin, draft), false, true, false), draft);
       for (const body of unusable) {
         assert.deepEqual(yield* resolve(body), strict);
         assert.deepEqual(yield* resolve(body, true), strict);

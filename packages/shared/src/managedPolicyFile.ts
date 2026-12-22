@@ -7,9 +7,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
-import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -138,20 +136,17 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
   { url }: ManagedPolicyRemote,
   keys: ReadonlyArray<Jwk.PublicKey>,
   check: RemotePolicyCheck | undefined,
+  save: boolean,
 ) {
   const unusable = (reason: string) => (cause: unknown) =>
     new ManagedPolicyFileError({ path: redactConfiguredUrl(url), reason, cause });
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  // One per URL, so `t3 policy check` on a draft leaves the installed policy's copy alone. The
-  // desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
-  const urlDigest = yield* (yield* Digest.Digest)
-    .digest(Digest.sha256, new TextEncoder().encode(url))
-    .pipe(Effect.mapError(unusable("its URL cannot be hashed")));
-  const cachePath = path.join(
+  // The desktop app keeps its own: it cannot run the server's `check`, and may run without a server.
+  const savedPath = path.join(
     yield* HostProcess.HomeDirectory,
     ".t3",
-    `${check === undefined ? "desktop-" : ""}managed-policy-${Hex.encode(urlDigest).slice(0, 12)}.jwt`,
+    `${check === undefined ? "desktop-" : ""}managed-policy.jwt`,
   );
   const verify = Effect.fnUntraced(function* (token: string) {
     const { claims } = yield* Effect.firstSuccessOf(
@@ -192,15 +187,19 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
     Effect.flatMap((token) =>
       verify(token).pipe(
         Effect.tap(() =>
-          writeFileStringAtomically({ filePath: cachePath, contents: token }).pipe(
-            Effect.catch((cause) => Effect.logWarning("Could not save the managed policy.", cause)),
-          ),
+          save
+            ? writeFileStringAtomically({ filePath: savedPath, contents: token }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not save the managed policy.", cause),
+                ),
+              )
+            : Effect.void,
         ),
       ),
     ),
     Effect.catchTags({
       ManagedPolicyFileError: (error) =>
-        fs.readFileString(cachePath).pipe(
+        fs.readFileString(savedPath).pipe(
           Effect.flatMap(verify),
           Effect.tap(() =>
             Effect.logWarning("Using the saved managed policy; the current one is unusable.", {
@@ -219,10 +218,12 @@ const readRemotePolicy = Effect.fn("readRemotePolicy")(function* (
 /**
  * `found`, or the policy it points at. Without that policy the pointer itself applies, which
  * restricts nothing, unless it is `required`: a server outage must not stop everyone's work.
+ * Only the installed policy may `save`, so a draft cannot replace its copy.
  */
 export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
   found: { readonly source: string; readonly document: ManagedPolicyDocument },
-  check?: RemotePolicyCheck,
+  check: RemotePolicyCheck | undefined,
+  save: boolean,
 ) {
   const { remote } = found.document;
   if (remote === undefined) return found;
@@ -236,7 +237,7 @@ export const resolveRemotePolicy = Effect.fn("resolveRemotePolicy")(function* (
         }),
     ),
   );
-  const resolved = readRemotePolicy(remote, keys, check).pipe(
+  const resolved = readRemotePolicy(remote, keys, check, save).pipe(
     Effect.map((document) => ({ source: redactConfiguredUrl(remote.url), document })),
   );
   if (remote.required === true) return yield* resolved;
@@ -762,5 +763,5 @@ export const readManagedPolicy = Effect.fn("readManagedPolicy")(function* (
   }
   const found =
     platformPolicy ?? (file === undefined ? undefined : { source: filePath, document: file });
-  return found === undefined ? undefined : yield* resolveRemotePolicy(found, checkRemote);
+  return found === undefined ? undefined : yield* resolveRemotePolicy(found, checkRemote, true);
 });

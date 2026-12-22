@@ -196,7 +196,7 @@ const checkRemote = (document: ManagedPolicyDocument) => fromDocument("remote", 
 export const load = Effect.fn("ManagedPolicy.load")(function* (path: string) {
   const document = yield* readManagedPolicyFile(path);
   if (document === undefined) return yield* fromDocument(path, undefined);
-  const found = yield* resolveRemotePolicy({ source: path, document }, checkRemote);
+  const found = yield* resolveRemotePolicy({ source: path, document }, checkRemote, false);
   return yield* fromDocument(found.source, found.document);
 });
 
