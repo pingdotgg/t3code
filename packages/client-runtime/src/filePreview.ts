@@ -39,9 +39,8 @@ export async function readFilePreviewSize(
 const RETRY_DELAY_MS = 2_000;
 
 /**
- * Runs `download` once more when it fails. It waits first, as the connection is still down at once.
- * The second try gets a new address, or null when none comes in time: an app that is connecting
- * can take minutes to get one.
+ * Runs `download` once more when it fails, after a wait: at once, the connection is still down.
+ * The second try gets a new address, or null when an app that is connecting cannot get one in time.
  */
 export async function downloadWithRetry<T>(
   download: (newUrl: string | null, isRetry: boolean) => Promise<T>,

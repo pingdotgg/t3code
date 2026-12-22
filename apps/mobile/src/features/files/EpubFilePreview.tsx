@@ -11,6 +11,7 @@ import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 export function EpubFilePreview(props: {
   readonly uri: string | null;
   readonly name: string;
+  readonly onLoad?: () => void;
   readonly onLoadError?: () => void;
 }) {
   const gt = useGT();
@@ -64,6 +65,7 @@ export function EpubFilePreview(props: {
         }}
         onLoadStart={cutLoad.handleLoadStart}
         onLoadProgress={cutLoad.handleLoadProgress}
+        onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
         onLoadEnd={cutLoad.handleLoadEnd}
         onError={handleLoadError}
         onHttpError={(event) => {

@@ -17,15 +17,17 @@ import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 
-export function WorkspaceFileWebPreview(props: {
-  readonly uri: string | null;
-  readonly onLoadError?: () => void;
-}) {
+interface LoadHandlers {
+  readonly onLoad?: (() => void) | undefined;
+  readonly onLoadError?: (() => void) | undefined;
+}
+
+export function WorkspaceFileWebPreview(props: LoadHandlers & { readonly uri: string | null }) {
   const gt = useGT();
   if (props.uri === null) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
-  return <DocumentWebPreview key={props.uri} uri={props.uri} onLoadError={props.onLoadError} />;
+  return <DocumentWebPreview key={props.uri} {...props} uri={props.uri} />;
 }
 
 function isOtherSiteWebLink(url: string, documentUri: string): boolean {
@@ -37,10 +39,7 @@ function isOtherSiteWebLink(url: string, documentUri: string): boolean {
   }
 }
 
-function DocumentWebPreview(props: {
-  readonly uri: string;
-  readonly onLoadError: (() => void) | undefined;
-}) {
+function DocumentWebPreview(props: LoadHandlers & { readonly uri: string }) {
   const headerInset = useContentTopInset();
   const gt = useGT();
   const [loadProgress, setLoadProgress] = useState(0);
@@ -113,6 +112,7 @@ function DocumentWebPreview(props: {
             setLoadProgress(0.05);
             setLoadError(null);
           }}
+          onLoad={(event) => void (event.nativeEvent.loading || props.onLoad?.())}
           onLoadEnd={() => {
             cutLoad.handleLoadEnd();
             setLoadProgress(0);

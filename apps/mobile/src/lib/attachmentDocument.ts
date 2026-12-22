@@ -203,22 +203,25 @@ export function useAttachmentDocument(input: {
       : null;
   const [loadFailed, setLoadFailed] = useState(false);
   const retriedLoad = useRef(false);
+  const loadedRevision = useRef(-1);
   const reload = () => {
     setLoadFailed(false);
     setRevision((value) => value + 1);
     if (attachment) refreshLocalPreview();
   };
+  const handleLoad = () => void (loadedRevision.current = revision);
   const handleLoadError = () => {
-    if (retriedLoad.current) {
-      setLoadFailed(true);
-      return;
-    }
+    if (retriedLoad.current) return setLoadFailed(true);
     retriedLoad.current = true;
     reload();
   };
   useNewSession(environmentId, () => {
     retriedLoad.current = false;
-    if (loadFailed || contentError) reload();
+    // Android sets no time limit, so a load over a connection that went silent never fails.
+    const loading = needsText
+      ? content === null && !openNative
+      : (kind === "html" || kind === "epub") && loadedRevision.current !== revision;
+    if (loadFailed || loading) reload();
   });
   const share = async () => {
     if (!uri || sharing) return;
@@ -261,8 +264,8 @@ export function useAttachmentDocument(input: {
       retriedLoad.current = false;
       reload();
     },
-    /** For a viewer that could not load `uri`: tries once more, then shows the error. */
-    handleLoadError,
+    /** For a web view that loads `uri`. A load that fails is tried once more, then the error shows. */
+    loadEvents: { onLoad: handleLoad, onLoadError: handleLoadError },
     share,
     sharing,
   };

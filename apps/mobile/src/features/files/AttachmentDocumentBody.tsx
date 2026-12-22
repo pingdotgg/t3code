@@ -34,7 +34,7 @@ export function AttachmentDocumentBody(props: {
     | "retry"
     | "revision"
   > &
-    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "handleLoadError">>;
+    Partial<Pick<ReturnType<typeof useAttachmentDocument>, "loadEvents">>;
   readonly name: string;
   readonly environmentId: EnvironmentId | null;
   readonly htmlRender: boolean;
@@ -97,7 +97,7 @@ export function AttachmentDocumentBody(props: {
         key={document.uri}
         uri={document.uri}
         name={props.name}
-        onLoadError={document.handleLoadError}
+        {...document.loadEvents}
       />
     );
   if (document.kind === "audio") {
@@ -117,10 +117,10 @@ export function AttachmentDocumentBody(props: {
         uri={document.uri}
         title={props.name}
         nested={false}
-        onLoadError={document.handleLoadError}
+        {...document.loadEvents}
       />
     ) : (
-      <WorkspaceFileWebPreview uri={document.uri} onLoadError={document.handleLoadError} />
+      <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />
     );
   }
   return (

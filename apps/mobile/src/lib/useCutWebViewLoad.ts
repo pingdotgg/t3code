@@ -10,20 +10,15 @@ const FINISH_DELAY_MS = 1_000;
  * otherwise follows at once.
  */
 export function useCutWebViewLoad(onCut: (url: string) => void) {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // A frame that a finished page adds later ends its progress without a load end too.
   const finished = useRef(false);
   const stop = () => {
-    if (timer.current !== null) clearTimeout(timer.current);
-    timer.current = null;
+    clearTimeout(timer.current);
+    timer.current = undefined;
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the pending timer when the web view goes away
-  useEffect(
-    () => () => {
-      if (timer.current !== null) clearTimeout(timer.current);
-    },
-    [],
-  );
+  useEffect(() => () => clearTimeout(timer.current), []);
   return {
     handleLoadStart: () => {
       stop();
@@ -37,7 +32,7 @@ export function useCutWebViewLoad(onCut: (url: string) => void) {
     },
     /** A page that changes its own address ends a load as well, before its progress has ended. */
     handleLoadEnd: () => {
-      if (timer.current === null) return;
+      if (timer.current === undefined) return;
       stop();
       finished.current = true;
     },

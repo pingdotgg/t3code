@@ -283,8 +283,7 @@ function useZipArchive(input: {
         }),
       );
       abort.signal.throwIfAborted();
-      // A dropped connection can end the body early without an error. An attachment never changes, so
-      // its own size serves where the response names none.
+      // A cut body can end without an error. An attachment never changes, so its own size serves too.
       if (bytes.byteLength < (headerSize ?? sizeBytes))
         throw new ZipFailureError({ failure: NETWORK });
       return openArchive(bytes, abort.signal);
@@ -626,7 +625,8 @@ export function ZipArchiveView(props: {
 }) {
   const { state, unlock, retry, loadAnyway, cancel } = useZipArchive(props);
   useNewSession(props.environmentId, () => {
-    if (state.status === "failed" && state.failure.title === NETWORK.title) retry();
+    const failed = state.status === "failed" && state.failure.title === NETWORK.title;
+    if (failed || state.status === "loading") retry();
   });
   const gt = useGT();
   const messages = useMessages();

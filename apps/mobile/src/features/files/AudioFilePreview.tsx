@@ -1,5 +1,4 @@
 import type { EnvironmentId } from "@t3tools/contracts";
-
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
@@ -28,7 +27,7 @@ export function AudioFilePreview(props: {
   const playback = createAudioPlaybackSession(player, false, setPlaybackRequested);
   const [seekError, setSeekError] = useState(false);
   useNewSession(props.environmentId, () => {
-    if (status.error) props.onRetry();
+    if (status.error || !status.isLoaded) props.onRetry();
   });
   // Video teardown deactivates the shared iOS session, which would stop this player.
   useMediaAudioSessionHold(status.playing);
