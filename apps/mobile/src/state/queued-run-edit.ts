@@ -19,7 +19,10 @@ import {
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  isCompletedComposerModelMention,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import {
   makeQueuedRunEditStore,
   resolveQueuedEditExit,
@@ -172,7 +175,9 @@ export function beginQueuedRunEdit(
   const withoutVoice = withoutVoiceReferences(draftText, edit.context, edit.existingAttachments);
   const originalText = restoreTrailingTokenSpace(withoutVoice, (text) => [
     ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
-    ...collectComposerModelMentions(text).filter((mention) => /\s/u.test(text[mention.end] ?? "")),
+    ...collectComposerModelMentions(text).filter((mention) =>
+      isCompletedComposerModelMention(text, mention),
+    ),
   ]);
   clearComposerDraft(draftKey);
   setComposerDraftText(draftKey, originalText);

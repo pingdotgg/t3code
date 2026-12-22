@@ -1,5 +1,6 @@
 import {
   collectComposerModelMentions,
+  isCompletedComposerModelMention,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
@@ -157,7 +158,7 @@ export function collectComposerModelTokens(
   return collectComposerModelMentions(text).filter(
     (mention) =>
       knownModels.has(mention.source) &&
-      (/\s/u.test(text[mention.end] ?? "") ||
+      (isCompletedComposerModelMention(text, mention) ||
         preserveTrailingFrom.some(
           (token) => token.start === mention.start && token.source === mention.source,
         )),
