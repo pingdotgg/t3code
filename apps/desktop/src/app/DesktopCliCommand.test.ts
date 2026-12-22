@@ -415,6 +415,20 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
       }),
   );
+  it.effect("installs a t3 that Git Bash can find beside the Windows launcher", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const { spawner } = fakePowerShell("");
+      const command = yield* commandIn({ home, platform: "win32" }, spawner);
+      yield* command.install;
+      const bin = path.join(home, ".t3", "bin");
+      expect(yield* fs.exists(path.join(bin, "t3.cmd"))).toBe(true);
+      // Git Bash ignores PATHEXT, so `t3` never resolves to t3.cmd.
+      expect(yield* fs.exists(path.join(bin, "t3"))).toBe(true);
+    }),
+  );
   it.effect.skipIf(!hasPosixShell)(
     "in WSL-only mode keeps the Windows launcher when WSL is off or does not answer",
     () =>
