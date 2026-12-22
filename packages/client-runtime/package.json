@@ -404,6 +404,10 @@
       "types": "./src/state/models.ts",
       "default": "./src/state/models.ts"
     },
+    "./state/new-thread-project": {
+      "types": "./src/state/newThreadProject.ts",
+      "default": "./src/state/newThreadProject.ts"
+    },
     "./state/orchestration": {
       "types": "./src/state/orchestration.ts",
       "default": "./src/state/orchestration.ts"
