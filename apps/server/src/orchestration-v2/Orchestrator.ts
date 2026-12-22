@@ -5983,25 +5983,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemTypes: [],
       });
       const parsedSnoozedUntil = DateTime.make(command.snoozedUntil);
-      if (
-        Option.isNone(parsedSnoozedUntil) ||
-        DateTime.toEpochMillis(parsedSnoozedUntil.value) <= DateTime.toEpochMillis(now)
-      ) {
+      const passed =
+        Option.isSome(parsedSnoozedUntil) &&
+        DateTime.toEpochMillis(parsedSnoozedUntil.value) <= DateTime.toEpochMillis(now);
+      if (Option.isNone(parsedSnoozedUntil) || (passed && command.wakeIfPassed !== true)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Thread ${command.threadId} snooze wake time ${command.snoozedUntil} is not in the future.`,
         });
       }
-      const blocker = yield* snoozeBlocker(command, projection);
-      if (blocker !== null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: `Thread ${command.threadId} ${blocker} and cannot be snoozed.`,
-        });
+      // Decided here: a wake the client sent after a refusal could clear another client's newer snooze.
+      if (!passed) {
+        const blocker = yield* snoozeBlocker(command, projection);
+        if (blocker !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} ${blocker} and cannot be snoozed.`,
+          });
+        }
+        snoozedUntil = parsedSnoozedUntil.value;
       }
-      snoozedUntil = parsedSnoozedUntil.value;
     }
     let groupSnoozedUntil: DateTime.Utc | null = null;
     if (
@@ -6073,6 +6076,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    const wake = (): OrchestrationV2AppThread => {
+      const alreadyAwake = thread.snoozedUntil == null;
+      return {
+        ...thread,
+        snoozedUntil: null,
+        snoozedAt: null,
+        lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
+        updatedAt: alreadyAwake ? thread.updatedAt : now,
+      };
+    };
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6129,6 +6142,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.snooze": {
+          if (snoozedUntil === null) return wake();
           // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.
           return {
             ...thread,
@@ -6138,16 +6152,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
-        case "thread.unsnooze": {
-          const alreadyAwake = thread.snoozedUntil == null;
-          return {
-            ...thread,
-            snoozedUntil: null,
-            snoozedAt: null,
-            lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
-            updatedAt: alreadyAwake ? thread.updatedAt : now,
-          };
-        }
+        case "thread.unsnooze":
+          return wake();
         case "thread.auto-settle.set": {
           const unchanged = command.enabled === (thread.autoSettleDisabledAt == null);
           return {
@@ -6731,7 +6737,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.unsettle":
           return "thread.unsettled" as const;
         case "thread.snooze":
-          return "thread.snoozed" as const;
+          return snoozedUntil === null
+            ? ("thread.unsnoozed" as const)
+            : ("thread.snoozed" as const);
         case "thread.unsnooze":
           return "thread.unsnoozed" as const;
         case "thread.auto-settle.set":

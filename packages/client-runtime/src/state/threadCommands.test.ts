@@ -97,9 +97,6 @@ const SNAPSHOT: OrchestrationV2ShellSnapshot = {
   ],
 };
 
-const wakeTimePassed = (snoozedUntil: string) =>
-  new Error(`Thread ${THREAD_ID} snooze wake time ${snoozedUntil} is not in the future.`);
-
 let randomCalls = 0;
 
 const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (options?: {
@@ -468,39 +465,6 @@ describe("remote thread lifecycle commands", () => {
     }),
   );
 
-  // Undo puts an earlier wake time back, and the user can snooze again before the server answers.
-  it.effect("wakes the thread for a time that has passed before sending a newer snooze", () =>
-    Effect.gen(function* () {
-      const h = yield* makeHarness();
-      const snooze = (snoozedUntil: string, wakeIfPassed: boolean) =>
-        Effect.forkChild(
-          h.commands.snooze.run(h.registry, {
-            environmentId: ENVIRONMENT_ID,
-            input: { threadId: THREAD_ID, snoozedUntil, wakeIfPassed },
-          }),
-          { startImmediately: true },
-        );
-      const passed = "2098-01-01T00:00:00.000Z";
-      const newTime = "2099-01-01T00:00:00.000Z";
-      const undo = yield* snooze(passed, true);
-      const newer = yield* snooze(newTime, false);
-
-      const refused = yield* Queue.take(h.requests);
-      expect(refused.command).toMatchObject({ type: "thread.snooze", snoozedUntil: passed });
-      yield* Deferred.fail(refused.reply, wakeTimePassed(passed));
-      const wake = yield* Queue.take(h.requests);
-      expect(wake.command).toMatchObject({ type: "thread.unsnooze", threadId: THREAD_ID });
-      yield* Deferred.succeed(wake.reply, { sequence: 2 });
-      yield* Fiber.join(undo);
-
-      const last = yield* Queue.take(h.requests);
-      expect(last.command).toMatchObject({ type: "thread.snooze", snoozedUntil: newTime });
-      yield* Deferred.succeed(last.reply, { sequence: 3 });
-      yield* Fiber.join(newer);
-      expect(h.registry.get(h.visibleAtom)?.threads[0]).toMatchObject({ snoozedUntil: FUTURE });
-    }),
-  );
-
   it.effect.each(["resume"])("shows restored placement after %s", (when) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -650,6 +614,27 @@ describe("settle and snooze while the environment is offline", () => {
       yield* Deferred.succeed(request.reply, { sequence: 2 });
       yield* nothingPending(h);
       expect(yield* queued(h)).toEqual([]);
+      yield* expectNothingSent(h);
+    }),
+  );
+
+  // The refusal can arrive after another client's newer snooze, which a wake would clear.
+  it.effect("asks the server to wake a passed snooze and sends no wake after a refusal", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const undo = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.snooze.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: { ...snooze.input, wakeIfPassed: true },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({ type: "thread.snooze", wakeIfPassed: true });
+      yield* Deferred.fail(request.reply, new Error("The wake time is not in the future."));
+      yield* Fiber.join(undo);
       yield* expectNothingSent(h);
     }),
   );

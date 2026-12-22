@@ -2419,6 +2419,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make("runtime-async-question-resnooze"),
       });
       assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedAt, now);
+
+      // Undo puts back an earlier wake time, which can pass on the way here.
+      const passed = {
+        ...snooze,
+        commandId: CommandId.make("runtime-async-question-passed-snooze"),
+        snoozedUntil: DateTime.formatIso(priorSnooze),
+      };
+      assert.equal((yield* orchestrator.dispatch(passed).pipe(Effect.result))._tag, "Failure");
+      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
+      yield* orchestrator.dispatch({
+        ...passed,
+        commandId: CommandId.make("runtime-async-question-undo-snooze"),
+        wakeIfPassed: true,
+      });
+      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.snoozedUntil);
+      yield* orchestrator.dispatch({
+        ...snooze,
+        commandId: CommandId.make("runtime-async-question-snooze-after-undo"),
+      });
       yield* orchestrator.dispatch({
         type: "thread.unsnooze",
         commandId: CommandId.make("runtime-async-question-wake"),
