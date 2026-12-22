@@ -91,6 +91,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -1781,6 +1782,12 @@ it.live(
       };
       const observedAuthAccessSessionIds: Array<AuthSessionId> = [];
       const observedActivityReports: Array<readonly [ClientActivityClientId, AuthSessionId]> = [];
+      let nextProfileReporterId = 0;
+      const activeProfileReporters = new Set<number>();
+      const cleanupOrder: Array<string> = [];
+      const lifecycleSubscribedA = yield* Deferred.make<void>();
+      const activityRemovedA = yield* Deferred.make<AuthSessionId>();
+      const profileReleasedA = yield* Deferred.make<number>();
       const updatedSecretReference = {
         provider: SecretProviderId.make("personal"),
         reference: "op://Private/OpenAI/rotated-key",
@@ -1864,10 +1871,41 @@ it.live(
             answerFileChooser: () => Effect.succeed(false),
             openDownload: () => Effect.succeedNone,
             clearProfile: () => Effect.void,
-            profileReporter: Effect.succeed(() => Effect.void),
+            profileReporter: Effect.acquireRelease(
+              Effect.sync(() => {
+                const id = nextProfileReporterId++;
+                activeProfileReporters.add(id);
+                return id;
+              }),
+              (id) =>
+                Effect.sync(() => {
+                  activeProfileReporters.delete(id);
+                  cleanupOrder.push("profileReporter");
+                }).pipe(Effect.andThen(Deferred.succeed(profileReleasedA, id))),
+            ).pipe(Effect.as(() => Effect.void)),
           }),
         ),
-        ServerLifecycleEvents.layer,
+        Layer.effect(
+          ServerLifecycleEvents.ServerLifecycleEvents,
+          Effect.map(ServerLifecycleEvents.ServerLifecycleEvents, (base) =>
+            ServerLifecycleEvents.ServerLifecycleEvents.of({
+              ...base,
+              stream: Stream.unwrap(
+                Deferred.succeed(lifecycleSubscribedA, undefined).pipe(
+                  Effect.as(
+                    base.stream.pipe(
+                      Stream.ensuring(
+                        Effect.sync(() => {
+                          cleanupOrder.push("rpcStreamClosed");
+                        }),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            }),
+          ),
+        ).pipe(Layer.provide(ServerLifecycleEvents.layer)),
         ResourceTelemetry.layer.pipe(
           Layer.provide(
             Layer.mergeAll(
@@ -1886,6 +1924,15 @@ it.live(
                 Effect.sync(() => {
                   observedActivityReports.push([input.clientId, sessionId]);
                 }).pipe(Effect.andThen(base.reportClientActivity(sessionId, rpcClientId, input))),
+              removeRpcClient: (sessionId, rpcClientId) =>
+                base.removeRpcClient(sessionId, rpcClientId).pipe(
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      cleanupOrder.push(`removeRpcClient:${sessionId}`);
+                    }),
+                  ),
+                  Effect.tap(() => Deferred.succeed(activityRemovedA, sessionId)),
+                ),
             }),
           ),
         ).pipe(
@@ -1924,6 +1971,7 @@ it.live(
       );
       const server = Context.get(context, HttpServer.HttpServer);
       const settingsService = Context.get(context, ServerSettings.ServerSettingsService);
+      const backgroundPolicy = Context.get(context, BackgroundPolicy.BackgroundPolicy);
       const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
 
       const connectClient = (url: string, headers: Readonly<Record<string, string>>) =>
@@ -1940,12 +1988,14 @@ it.live(
           );
         });
 
+      const clientAScope = yield* Scope.make();
+      yield* Effect.addFinalizer((exit) => Scope.close(clientAScope, exit));
       const [clientA, clientB] = yield* Effect.all(
         [
           connectClient(
             `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${CLIENT_CAPABILITIES_QUERY_PARAM}=${SETTINGS_SECRET_REFERENCES_CAPABILITY}`,
             { "x-test-client": "a" },
-          ),
+          ).pipe(Scope.provide(clientAScope)),
           connectClient(
             `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`,
             { "x-test-client": "b", "cf-ray": "test-tunnel-ray" },
@@ -2117,6 +2167,38 @@ it.live(
           [ClientActivityClientId.make("client-b"), sessionB.sessionId],
         ]),
       );
+
+      assert.equal(activeProfileReporters.size, 2);
+      const beforeDisconnect = yield* backgroundPolicy.snapshot;
+      assert.deepEqual(
+        new Set(beforeDisconnect.leases.map((lease) => lease.sessionId)),
+        new Set([sessionA.sessionId, sessionB.sessionId]),
+      );
+
+      yield* Effect.forkIn(
+        Stream.runDrain(clientA[WS_METHODS.subscribeServerLifecycle]({})).pipe(Effect.ignore),
+        clientAScope,
+      );
+      yield* Deferred.await(lifecycleSubscribedA);
+      yield* Scope.close(clientAScope, Exit.void);
+      const [removedSessionId] = yield* Effect.all([
+        Deferred.await(activityRemovedA),
+        Deferred.await(profileReleasedA),
+      ]);
+      assert.equal(removedSessionId, sessionA.sessionId);
+      assert.deepEqual(cleanupOrder, [
+        "rpcStreamClosed",
+        `removeRpcClient:${sessionA.sessionId}`,
+        "profileReporter",
+      ]);
+      assert.equal(activeProfileReporters.size, 1);
+      const afterDisconnect = yield* backgroundPolicy.snapshot;
+      assert.deepEqual(
+        afterDisconnect.leases.map((lease) => lease.sessionId),
+        [sessionB.sessionId],
+      );
+      const settingsBAfterDisconnect = yield* clientB[WS_METHODS.serverGetSettings]({});
+      assert.equal(settingsBAfterDisconnect.cloudSpeechCredentials.openai, SECRET_REDACTED);
     }).pipe(Effect.scoped),
 );
 

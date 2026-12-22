@@ -5451,7 +5451,10 @@ export const makeSingletonWsLayer = <Rpcs extends ServerWsRpc, E, R>(
             // handler context, so per-connection state must be attached per request here.
             onRequest: (effect) => Effect.provideService(effect, CurrentWsConnection, socketState),
           }).pipe(Effect.provide(Context.merge(rpcHandlersContext, connection.middlewareContext)));
-        }),
+        }).pipe(
+          // Keep per-connection finalizers inside the forked server fiber so RpcServer closes before cleanup.
+          Effect.scoped,
+        ),
       );
     }),
   );
