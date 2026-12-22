@@ -669,6 +669,19 @@ function cgroupNumber(text: string, pattern: RegExp): number | null {
   return value === undefined ? null : Number(value);
 }
 
+/** What stopping a cgroup frees: its memory without the cache the kernel reclaims by itself. */
+function cgroupHeldMemory(current: string, stat: string): number {
+  const reclaimable =
+    (cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0) +
+    (cgroupNumber(stat, /^active_file (\d+)$/m) ?? 0) +
+    (cgroupNumber(stat, /^slab_reclaimable (\d+)$/m) ?? 0);
+  // The files are read apart, and cache can shrink by gigabytes in between.
+  return Math.max(
+    cgroupNumber(stat, /^anon (\d+)$/m) ?? 0,
+    (cgroupNumber(current, /^(\d+)$/m) ?? 0) - reclaimable,
+  );
+}
+
 function parseCgroupMemoryLimit(text: string): number {
   const trimmed = text.trim();
   if (trimmed === "" || trimmed === "max") return Infinity;
@@ -1265,14 +1278,17 @@ const make = Effect.fn("makeHostResources")(function* () {
       agents === undefined || (next.memory === "none" && next.cpu === "none")
         ? macAgents
         : yield* Effect.forEach(agents.scopes, (scope) =>
-            readFile(`${root}${scope.path}/memory.current`).pipe(
-              Effect.map((text): HostPressureAgent => {
+            Effect.all([
+              readFile(`${root}${scope.path}/memory.current`),
+              readFile(`${root}${scope.path}/memory.stat`),
+            ]).pipe(
+              Effect.map(([current, stat]): HostPressureAgent => {
                 const usage = cpuUsage.get(scope.path);
                 const before = previousCpu?.usage.get(scope.path);
                 return {
                   threadId: scope.threadId === undefined ? null : ThreadId.make(scope.threadId),
                   agent: scope.agent,
-                  memoryBytes: Number(text.trim()) || 0,
+                  memoryBytes: cgroupHeldMemory(current, stat),
                   cpuCores:
                     elapsedMicros === null ||
                     elapsedMicros <= 0 ||
