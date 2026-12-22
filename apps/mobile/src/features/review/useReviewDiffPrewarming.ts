@@ -2,7 +2,7 @@ import { type M, useLocale, useMessages } from "gt-react-native";
 import { useEffect } from "react";
 
 import { getCachedNativeReviewDiffData } from "./nativeReviewDiffAdapter";
-import { applyReviewDiffMetadata, type ReviewSectionItem } from "./reviewModel";
+import type { ReviewSectionItem } from "./reviewModel";
 import {
   getCachedReviewParsedDiff,
   MAX_CACHED_REVIEW_DIFFS,
@@ -53,11 +53,7 @@ function prewarmReviewDiffSection(input: {
     locale,
     resolve,
   });
-  getCachedNativeReviewDiffData({
-    parsedDiff: applyReviewDiffMetadata(parsedDiff, section, resolve),
-    locale,
-    resolve,
-  });
+  getCachedNativeReviewDiffData({ parsedDiff, locale, resolve });
 }
 
 function getReviewDiffPrewarmSections(input: {
