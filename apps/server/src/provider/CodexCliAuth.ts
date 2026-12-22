@@ -173,6 +173,7 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
       Effect.flatMap((auth) =>
         auth.status === "authenticated" && auth.type === "chatgpt" && auth.email
           ? readAccount.pipe(
+              Effect.timeout("3 seconds"),
               Effect.map(
                 ({ account }) => account?.type === "chatgpt" && account.email === auth.email,
               ),
