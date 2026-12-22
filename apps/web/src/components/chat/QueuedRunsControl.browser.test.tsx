@@ -348,12 +348,11 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await expect.element(page.getByText(/Follow the runbook/)).toBeVisible();
   await expect.element(page.getByRole("link", { name: "Open automation" })).toBeInTheDocument();
 
-  await expect.element(page.getByRole("button", { name: /Release lead/ })).toBeVisible();
-  await page.getByRole("button", { name: "Open thread" }).nth(0).click({ force: true });
+  // The sender's name opens its thread without unfolding the message.
+  await page.getByRole("button", { name: "Release lead" }).click();
   expect(onOpenThread).toHaveBeenCalledExactlyOnceWith("thread:lead", "environment:test");
-  // A sender in a connected linked environment keeps the title it sent and opens there.
-  await expect.element(page.getByRole("button", { name: /Title when sent/ })).toBeVisible();
-  await page.getByRole("button", { name: "Open thread" }).nth(1).click({ force: true });
+  // A linked sender keeps the title it sent; the opener decides how to reach it.
+  await page.getByRole("button", { name: "Title when sent" }).click();
   expect(onOpenThread).toHaveBeenLastCalledWith("thread:linked-lead", "environment:linked");
 
   await expect.element(page.getByText("Sent by AgentVela")).toBeVisible();

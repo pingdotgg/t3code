@@ -1900,6 +1900,8 @@
   "2e995206e087c3fc": "Försök svara när anslutningen eller den väntande inmatningen är löst.",
   "604ec3067171a0d7": "Konversation",
   "d6182a057ea12624": "Överordnad tråd",
+  "73580242b63c12fb": "Forkad från {title}",
+  "8675ad397bb2cf28": "Startad av {title}",
   "f2d8537c33cc55a5": "Steg i arbetsflödeskörningen",
   "ba8337dca3232880": "Öppna körning",
   "30fa4a764d11ae42": "Kunde inte ladda ned {name}",
@@ -1909,6 +1911,8 @@
   "86a59f2432768c7f": "Inmatningsfältet är upptaget; försök igen när det är redo.",
   "ddbd48554168bc6e": "Meddelanden från appar kräver en startad tråd.",
   "881cec6c80bb6477": "Kunde inte skicka appens meddelande.",
+  "54ab11b8c14f1fbf": "Öppna arbetsflödeskörning: {title}",
+  "00fcdba5017ad845": "Källtråd",
   "94d640e2a0d2e849": "Sidochattar kan inte starta sidochattar.",
   "3208297e5c0ed324": "Subagenttrådar kan inte starta sidochattar.",
   "cbf94e4eba3e039f": "Sidochattar är inte redo än. Försök igen om en stund.",
@@ -4357,7 +4361,6 @@
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
   "49414ffb9aed57ab": "Ta bort från kön",
   "762b231598dfacfe": "Skickat av AgentVela",
-  "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
   "b1828b7a938d1fc5": "Spara som snabbsvar",
   "f7a94afb5eade5e7": "Meddelandet är för långt för att sparas som snabbsvar.",
@@ -4631,6 +4634,7 @@
   "70821a606b7a7b4f": "Stoppa hela arbetsflödet",
   "14172f88d51d8511": "Misslyckad",
   "2a61b633ec5035a5": "Inga agenter än",
+  "2025fc2a5f89a7fb": "Öppna tråden {title}",
   "c206140543c3ed2a": "Startar",
   "9c7fbfd113775555": "Körs",
   "2761dfae1e729195": "I kö",
@@ -4655,9 +4659,8 @@
   "9996d9dac573001a": "Öppna på {label}",
   "15a601a94893277f": "Kunde inte öppna den överordnade tråden",
   "5eb43f554a5b7a58": "Den överordnade tråden togs bort",
-  "d1f659af28eca0ed": "Delegerad från {label}. Anslut till den för att öppna den överordnade tråden.",
-  "3b1f3d0fcd1c9fd7": "Delegerad från en länkad miljö. Anslut till den för att öppna den överordnade tråden.",
   "96fc2108d6a798dc": "Öppna den överordnade agenten på {label}",
+  "7ff1ee304a1429ab": "Öppna den överordnade agenten i en länkad miljö",
   "bc5f7c6821578b8f": "Tidigare agenter",
   "8bcded34eb7e7f09": "Kunde inte merga tillbaka",
   "ed2fc31d28c441da": "Kunde inte koppla från agentsessionen",
@@ -4888,6 +4891,19 @@
     }
   ],
   "91aadfc843c600de": "Verifiera Google-konto",
+  "4da66b2dadc99889": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "besvarad av"
+    },
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Öppna chatt",
   "a3048aaa541b7744": "Aktivitet",
   "4a3cbccb2beedeb0": "bild",
@@ -10802,6 +10818,15 @@
     {
       "t": "ScheduledRelativeLabel",
       "i": 1
+    }
+  ],
+  "e81410ff3d09c895": [
+    "Schemalagd av",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
     }
   ],
   "f2a687289f3b3c81": "Leveranser",

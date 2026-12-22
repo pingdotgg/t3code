@@ -37,12 +37,13 @@ function header(title: string, parentTitle?: string) {
         activeThreadTitle={title}
         isServerThread
         activeProject={null}
-        parentThreadLink={
-          parentTitle === undefined
-            ? null
-            : { threadId: ThreadId.make("parent"), title: parentTitle }
+        originTitle={parentTitle ?? null}
+        originDescription={parentTitle === undefined ? null : `Open parent thread: ${parentTitle}`}
+        originThreadEnvironmentId={
+          parentTitle === undefined ? undefined : EnvironmentId.make("environment")
         }
-        onOpenThread={() => {}}
+        originThreadId={parentTitle === undefined ? undefined : ThreadId.make("parent")}
+        onOpenOrigin={() => {}}
         rightPanelOpen={false}
         onNewThreadInProject={() => {}}
       />
@@ -129,7 +130,7 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
 
 it("does not open the current thread's menu when the parent is right-clicked", async () => {
   openMenu.mockClear();
-  await using screen = await render(
+  const childOf = (parentEnvironment: string) => (
     <ChatHeader
       activeThreadEnvironmentId={EnvironmentId.make("environment")}
       activeThreadId={ThreadId.make("thread")}
@@ -137,17 +138,28 @@ it("does not open the current thread's menu when the parent is right-clicked", a
       isServerThread
       activeProject={null}
       activeThreadLinkOrigin={null}
-      parentThreadLink={{ threadId: ThreadId.make("parent"), title: "Parent thread" }}
-      onOpenThread={() => {}}
+      originTitle="Parent thread"
+      originDescription="Open parent thread: Parent thread"
+      originThreadEnvironmentId={EnvironmentId.make(parentEnvironment)}
+      originThreadId={ThreadId.make("parent")}
+      onOpenOrigin={() => {}}
       onNewThreadInProject={() => {}}
       rightPanelOpen={false}
-    />,
+    />
   );
+  await using screen = await render(childOf("environment"));
   await screen
     .getByRole("button", { name: "Open parent thread: Parent thread" })
     .click({ button: "right" });
   expect(openMenu).not.toHaveBeenCalledWith("thread");
   expect(openMenu).toHaveBeenLastCalledWith("parent");
+
+  openMenu.mockClear();
+  await screen.rerender(childOf("another environment"));
+  await screen
+    .getByRole("button", { name: "Open parent thread: Parent thread" })
+    .click({ button: "right" });
+  expect(openMenu).not.toHaveBeenCalled();
 
   await screen
     .getByRole("button", { name: "Thread actions for Child thread" })

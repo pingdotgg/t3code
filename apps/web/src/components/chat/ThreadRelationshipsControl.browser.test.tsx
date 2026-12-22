@@ -727,7 +727,7 @@ it("explains why Merge back is unavailable before the fork completes a run", asy
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
 });
 
-it("shows a delegated-from thread's full title in its tooltip even when its environment is unavailable", async () => {
+it("opens a delegated-from thread read-only when its environment is not connected here", async () => {
   setup();
   const longTitle = "Parent task delegated from another machine that has a long description";
   state.projection = {
@@ -757,11 +757,15 @@ it("shows a delegated-from thread's full title in its tooltip even when its envi
     expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(longTitle),
   );
   expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(
-    "Delegated from a linked environment. Connect to it to open the parent thread.",
+    "Open parent agent on a linked environment",
   );
 
-  await row.click({ force: true });
-  expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+  await row.click();
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe(
+      `/linked/${environmentId}/parent-env/parent-thread`,
+    ),
+  );
 });
 
 it("hides a deleted fork and keeps unloaded and archived forks with their current titles", async () => {

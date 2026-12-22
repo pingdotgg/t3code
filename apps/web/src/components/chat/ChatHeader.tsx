@@ -61,8 +61,14 @@ interface ChatHeaderProps {
   activeThreadLinkOrigin?: string | null | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
-  parentThreadLink: { threadId: ThreadId; title: string } | null;
-  onOpenThread: (threadId: ThreadId) => void;
+  /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
+  originTitle: string | null;
+  /** How it came from there, for the link's tooltip and accessible name. */
+  originDescription: string | null;
+  /** The thread itself, for its menu. Null for an origin that is not a thread. */
+  originThreadEnvironmentId?: EnvironmentId | undefined;
+  originThreadId?: ThreadId | undefined;
+  onOpenOrigin: () => void;
   rightPanelOpen: boolean;
   onNewThreadInProject: () => void;
   onOpenProjectSettings?: (() => void) | undefined;
@@ -86,8 +92,11 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadLinkOrigin,
   isServerThread,
   activeProject,
-  parentThreadLink,
-  onOpenThread,
+  originTitle,
+  originDescription,
+  originThreadEnvironmentId,
+  originThreadId,
+  onOpenOrigin,
   rightPanelOpen,
   onNewThreadInProject,
   onOpenProjectSettings,
@@ -137,7 +146,7 @@ export const ChatHeader = memo(function ChatHeader({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
-    if (!list || !parentThreadLink) return;
+    if (!list || originTitle === null) return;
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
       const width = Array.from(list.children).reduce(
@@ -170,7 +179,7 @@ export const ChatHeader = memo(function ChatHeader({
     // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
     activeThreadTitle,
-    parentThreadLink,
+    originTitle,
     interfaceFont,
     isRenamingTitle,
   ]);
@@ -222,18 +231,22 @@ export const ChatHeader = memo(function ChatHeader({
     canShareWithGuest,
     shortcutLabel: (command) => shortcutLabelForCommand(keybindings, command),
   });
-  const { openMenu: openParentMenu } = useThreadActionMenu({
-    threadRef: parentThreadLink
-      ? scopeThreadRef(activeThreadEnvironmentId, parentThreadLink.threadId)
-      : null,
+  // Its actions reach only threads in this environment.
+  const originThreadRef =
+    originThreadId !== undefined && originThreadEnvironmentId === activeThreadEnvironmentId
+      ? scopeThreadRef(activeThreadEnvironmentId, originThreadId)
+      : null;
+  const { openMenu: openOriginMenu } = useThreadActionMenu({
+    threadRef: originThreadRef,
     projectCwd: null,
     canShareWithGuest,
   });
-  const handleParentContextMenu = (event: ReactMouseEvent) => {
+  const handleOriginContextMenu = (event: ReactMouseEvent) => {
     // The header's own handler opens the current thread's menu.
     event.stopPropagation();
     event.preventDefault();
-    openParentMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
+    if (originThreadRef === null) return;
+    openOriginMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));
   };
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
@@ -330,29 +343,28 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {parentThreadLink ? (
+        {originTitle !== null ? (
           <>
             <WorkspaceBreadcrumbItem>
               <SharedTooltipTrigger
                 render={
                   <button
                     type="button"
-                    aria-label={gt("Open parent thread: {title}", {
-                      title: parentThreadLink.title,
-                    })}
-                    onClick={() => onOpenThread(parentThreadLink.threadId)}
-                    onContextMenu={handleParentContextMenu}
+                    aria-label={originDescription ?? originTitle}
+                    onClick={onOpenOrigin}
+                    onContextMenu={handleOriginContextMenu}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     data-abandons-rename
                   />
                 }
-                label={parentThreadLink.title}
+                label={originDescription ?? originTitle}
               >
                 <WorkspaceBreadcrumbText
                   aria-hidden
+                  dir={textDirection(originTitle)}
                   className={collapseParentTitle ? "w-0" : undefined}
                 >
-                  {parentThreadLink.title}
+                  {originTitle}
                 </WorkspaceBreadcrumbText>
                 {collapseParentTitle ? (
                   <span aria-hidden data-parent-breadcrumb-ellipsis>

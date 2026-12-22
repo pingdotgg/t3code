@@ -1900,6 +1900,8 @@
   "2e995206e087c3fc": "Réessayez de répondre une fois la connexion ou la saisie en attente résolue.",
   "604ec3067171a0d7": "Conversation",
   "d6182a057ea12624": "Fil parent",
+  "73580242b63c12fb": "Fork de {title}",
+  "8675ad397bb2cf28": "Démarré par {title}",
   "f2d8537c33cc55a5": "Étape de l’exécution du workflow",
   "ba8337dca3232880": "Ouvrir l’exécution",
   "30fa4a764d11ae42": "Impossible de télécharger {name}",
@@ -1909,6 +1911,8 @@
   "86a59f2432768c7f": "La zone de saisie est occupée ; réessayez quand elle sera prête.",
   "ddbd48554168bc6e": "Les messages des apps nécessitent un fil démarré.",
   "881cec6c80bb6477": "Impossible d’envoyer le message de l’app.",
+  "54ab11b8c14f1fbf": "Ouvrir l’exécution du workflow : {title}",
+  "00fcdba5017ad845": "Fil source",
   "94d640e2a0d2e849": "Les discussions annexes ne peuvent pas lancer de discussions annexes.",
   "3208297e5c0ed324": "Les fils de sous-agents ne peuvent pas lancer de discussions annexes.",
   "cbf94e4eba3e039f": "Les discussions annexes ne sont pas encore prêtes. Réessayez dans un instant.",
@@ -4357,7 +4361,6 @@
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
   "762b231598dfacfe": "Envoyé par AgentVela",
-  "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "b1828b7a938d1fc5": "Enregistrer comme réponse rapide",
   "f7a94afb5eade5e7": "Ce message est trop long pour une réponse rapide.",
@@ -4631,6 +4634,7 @@
   "70821a606b7a7b4f": "Arrêter tout le workflow",
   "14172f88d51d8511": "Échec",
   "2a61b633ec5035a5": "Pas encore d’agent",
+  "2025fc2a5f89a7fb": "Ouvrir le fil {title}",
   "c206140543c3ed2a": "Démarrage",
   "9c7fbfd113775555": "En cours",
   "2761dfae1e729195": "En file d’attente",
@@ -4655,9 +4659,8 @@
   "9996d9dac573001a": "Ouvrir sur {label}",
   "15a601a94893277f": "Impossible d’ouvrir le fil parent",
   "5eb43f554a5b7a58": "Le fil parent a été supprimé",
-  "d1f659af28eca0ed": "Délégué depuis {label}. Connectez-vous-y pour ouvrir le fil parent.",
-  "3b1f3d0fcd1c9fd7": "Délégué depuis un environnement associé. Connectez-vous-y pour ouvrir le fil parent.",
   "96fc2108d6a798dc": "Ouvrir l’agent parent sur {label}",
+  "7ff1ee304a1429ab": "Ouvrir l’agent parent dans un environnement associé",
   "bc5f7c6821578b8f": "Agents précédents",
   "8bcded34eb7e7f09": "Impossible de fusionner en retour",
   "ed2fc31d28c441da": "Impossible de déconnecter la session de l’agent",
@@ -4888,6 +4891,19 @@
     }
   ],
   "91aadfc843c600de": "Vérifier le compte Google",
+  "4da66b2dadc99889": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "réponse de"
+    },
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Ouvrir la discussion",
   "a3048aaa541b7744": "Activité",
   "4a3cbccb2beedeb0": "image",
@@ -10794,6 +10810,15 @@
     {
       "t": "ScheduledRelativeLabel",
       "i": 1
+    }
+  ],
+  "e81410ff3d09c895": [
+    "Planifiée par",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
     }
   ],
   "f2a687289f3b3c81": "Livraisons",

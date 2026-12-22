@@ -160,8 +160,9 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   return {
     threadTitles: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
-      staleTimeMs: 0,
-      idleTtlMs: 0,
+      // Timeline rows ask one by one and unmount as they scroll away; coming back must not ask again.
+      staleTimeMs: 60_000,
+      idleTtlMs: 60_000,
       // Deleting a thread the shell already left out keeps these ids, so the query would not rerun.
       // A removal can also be an archive, so it only prompts a re-check.
       refreshTrigger: refreshThreadLookup,

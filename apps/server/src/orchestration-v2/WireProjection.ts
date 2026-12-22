@@ -511,7 +511,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       };
     case "dynamic_tool": {
       const { output: rawOutput, ...projected } = item;
-      const output = compactDynamicToolOutput(rawOutput);
+      const output = compactDynamicToolOutput(rawOutput, item.toolName);
       return {
         ...projected,
         input: summarizeDynamicValue(item.input),

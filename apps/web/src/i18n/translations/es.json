@@ -1900,6 +1900,8 @@
   "2e995206e087c3fc": "Prueba a responder cuando se resuelva la conexión o la entrada pendiente.",
   "604ec3067171a0d7": "Conversación",
   "d6182a057ea12624": "Hilo principal",
+  "73580242b63c12fb": "Bifurcado de {title}",
+  "8675ad397bb2cf28": "Iniciado por {title}",
   "f2d8537c33cc55a5": "Paso de la ejecución del flujo de trabajo",
   "ba8337dca3232880": "Abrir ejecución",
   "30fa4a764d11ae42": "No se pudo descargar {name}",
@@ -1909,6 +1911,8 @@
   "86a59f2432768c7f": "El cuadro de mensaje está ocupado; vuelve a intentarlo cuando esté listo.",
   "ddbd48554168bc6e": "Los mensajes de apps necesitan un hilo iniciado.",
   "881cec6c80bb6477": "No se pudo enviar el mensaje de la app.",
+  "54ab11b8c14f1fbf": "Abrir la ejecución del flujo de trabajo: {title}",
+  "00fcdba5017ad845": "Hilo de origen",
   "94d640e2a0d2e849": "Los chats laterales no pueden iniciar chats laterales.",
   "3208297e5c0ed324": "Los hilos de subagentes no pueden iniciar chats laterales.",
   "cbf94e4eba3e039f": "Los chats laterales aún no están listos. Vuelve a intentarlo en un momento.",
@@ -4356,7 +4360,6 @@
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
   "49414ffb9aed57ab": "Quitar de la cola",
   "762b231598dfacfe": "Enviado por AgentVela",
-  "ded43a280aed9f20": "Abrir hilo",
   "7635dd64bbbe10ec": "Abrir automatización",
   "b1828b7a938d1fc5": "Guardar como respuesta rápida",
   "f7a94afb5eade5e7": "El mensaje es demasiado largo para guardarlo como respuesta rápida.",
@@ -4630,6 +4633,7 @@
   "70821a606b7a7b4f": "Detener todo el flujo de trabajo",
   "14172f88d51d8511": "Falló",
   "2a61b633ec5035a5": "Aún no hay agentes",
+  "2025fc2a5f89a7fb": "Abrir el hilo {title}",
   "c206140543c3ed2a": "Iniciando",
   "9c7fbfd113775555": "En ejecución",
   "2761dfae1e729195": "En cola",
@@ -4654,9 +4658,8 @@
   "9996d9dac573001a": "Abrir en {label}",
   "15a601a94893277f": "No se pudo abrir el hilo principal",
   "5eb43f554a5b7a58": "El hilo principal se eliminó",
-  "d1f659af28eca0ed": "Delegado desde {label}. Conéctate para abrir el hilo principal.",
-  "3b1f3d0fcd1c9fd7": "Delegado desde un entorno vinculado. Conéctate a él para abrir el hilo principal.",
   "96fc2108d6a798dc": "Abrir el agente principal en {label}",
+  "7ff1ee304a1429ab": "Abrir el agente principal en un entorno vinculado",
   "bc5f7c6821578b8f": "Agentes anteriores",
   "8bcded34eb7e7f09": "No se pudo fusionar de vuelta",
   "ed2fc31d28c441da": "No se pudo desconectar la sesión del agente",
@@ -4887,6 +4890,19 @@
     }
   ],
   "91aadfc843c600de": "Verificar cuenta de Google",
+  "4da66b2dadc99889": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": "respondido por"
+    },
+    " ",
+    {
+      "i": 2,
+      "k": "_gt_value_2",
+      "v": "v"
+    }
+  ],
   "a2aaca7ff8310186": "Abrir chat",
   "a3048aaa541b7744": "Actividad",
   "4a3cbccb2beedeb0": "imagen",
@@ -10792,6 +10808,15 @@
     {
       "t": "ScheduledRelativeLabel",
       "i": 1
+    }
+  ],
+  "e81410ff3d09c895": [
+    "Programada por",
+    " ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
     }
   ],
   "f2a687289f3b3c81": "Entregas",

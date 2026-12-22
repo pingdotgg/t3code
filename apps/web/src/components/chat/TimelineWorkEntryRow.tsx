@@ -8,9 +8,12 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2TurnItem,
   ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { Link } from "@tanstack/react-router";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -22,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
+  threadActionReference,
   turnItemDetailRevision,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
@@ -48,6 +52,7 @@ import {
   RotateCcwIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useAtomValue } from "@effect/atom-react";
@@ -65,6 +70,7 @@ import { textDirection } from "~/textDirection";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
+import { ThreadNameLink } from "./ThreadNameLink";
 import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
@@ -292,6 +298,19 @@ type WorkEntryRowProps = {
   onContentReady?: (() => void) | undefined;
 };
 
+/** The threads a row names: what a notice is about, who answered, or what a tool call acted on. */
+function rowRelatedThreads(
+  item: OrchestrationV2TurnItem | undefined,
+  environmentId: EnvironmentId,
+): ReadonlyArray<OrchestrationV2ThreadReference> {
+  if (item?.type === "notification") return item.threads ?? [];
+  const reference =
+    item?.type === "user_input_request"
+      ? item.answeredBy
+      : threadActionReference(item, environmentId);
+  return reference ? [reference] : [];
+}
+
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item;
@@ -363,6 +382,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     workEntry.projectedItem?.item.type === "notification"
       ? notificationChildThreadId(workEntry.projectedItem.item.source)
       : undefined;
+  const canOpenThreads = use(SideThreadsOpenContext);
+  const relatedThreads = canOpenThreads
+    ? rowRelatedThreads(workEntry.projectedItem?.item, ctx.activeThreadEnvironmentId)
+    : [];
   const groupView = use(WorkGroupViewCtx);
   const [expanded, setExpanded] = useState(
     () => groupView?.state.expandedEntries.has(workEntry.id) ?? false,
@@ -616,8 +639,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         ? "text-secondary-label"
         : "text-foreground/80";
   const threadLabel = isReasoning ? null : threadReadLabel(previewText, workEntry, threadTarget, m);
+  // Only a notice's summary names its threads; a question can repeat a thread's title by chance.
+  const threadNames =
+    failureItem?.type === "notification"
+      ? splitThreadNames(previewText, relatedThreads)
+      : { parts: [previewText], unnamed: relatedThreads };
+  // Every name in the label is a link, so none may be cut off.
+  const wrapLabel = threadNames.parts.length > 1;
   const commandNotice =
-    failureItem?.type === "notification" && failureItem.summary === previewText
+    !wrapLabel && failureItem?.type === "notification" && failureItem.summary === previewText
       ? commandNotificationLabel(failureItem)
       : undefined;
   const accessiblePreview = [threadLabel?.text ?? previewText, answerPreview]
@@ -626,6 +656,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const accessibleDisplayText = showFailedIndicator
     ? gt("{label}, tool call failed", { label: accessiblePreview })
     : accessiblePreview;
+  const threadLink = (reference: OrchestrationV2ThreadReference) => (
+    <ThreadNameLink
+      key={`${reference.environmentId ?? ""}:${reference.threadId}`}
+      environmentId={ctx.activeThreadEnvironmentId}
+      reference={reference}
+      onOpenThread={ctx.onOpenThread}
+    />
+  );
   const rowToggleProps = canExpandProjectedItem
     ? {
         role: "button" as const,
@@ -648,6 +686,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       onClick={canExpandProjectedItem ? toggleExpanded : undefined}
       toggle={rowToggleProps}
+      wrapLabel={wrapLabel}
       icon={
         <span
           className={iconWrapperClass}
@@ -669,7 +708,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ref={commandNotice ? undefined : labelRef}
               className={cn(
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
-                commandNotice ? "flex" : "truncate",
+                wrapLabel
+                  ? "whitespace-pre-wrap wrap-anywhere"
+                  : commandNotice
+                    ? "flex"
+                    : "truncate",
                 headingClass,
               )}
               dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
@@ -700,7 +743,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   linked
                 />
               ) : (
-                previewText
+                threadNames.parts.map((part) =>
+                  typeof part === "string" ? part : threadLink(part),
+                )
               )}
             </span>
             {answerPreview ? (
@@ -717,6 +762,27 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             {mcpSignIn}
           </p>
         </div>
+      }
+      beside={
+        threadNames.unnamed.length === 0
+          ? undefined
+          : threadNames.unnamed.map((reference) => (
+              <span
+                key={`${reference.environmentId ?? ""}:${reference.threadId}`}
+                className="flex max-w-full min-w-0"
+              >
+                {failureItem?.type === "user_input_request" ? (
+                  <span className="flex min-w-0 gap-1 text-muted-foreground">
+                    <T context="the thread's name follows">
+                      <span className="shrink-0">answered by</span>{" "}
+                      <Var>{threadLink(reference)}</Var>
+                    </T>
+                  </span>
+                ) : (
+                  threadLink(reference)
+                )}
+              </span>
+            ))
       }
       trailing={
         <>

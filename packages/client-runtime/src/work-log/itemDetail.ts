@@ -1,19 +1,77 @@
-import type {
-  AssetResource,
-  OrchestrationV2FileSearchResult,
-  OrchestrationV2TurnItem,
+import {
+  type AssetResource,
+  EnvironmentId,
+  type OrchestrationV2FileSearchResult,
+  type OrchestrationV2ThreadReference,
+  type OrchestrationV2TurnItem,
+  ThreadId,
 } from "@t3tools/contracts";
 import { commandItemOutput } from "@t3tools/shared/commandOutput";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { replaceThreadLinks, threadLinkCandidates } from "@t3tools/shared/threadLinks";
 import {
+  compactDynamicToolOutput,
   mcpToolResultOutput,
+  THREAD_ACTION_TOOLS,
   toolOutputImageBlocks,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
+
+/** The environment `markdown`'s link to `threadId` names, if it names one. */
+function threadLinkEnvironment(
+  markdown: string | undefined,
+  threadId: ThreadId,
+  sourceEnvironmentId: EnvironmentId,
+): EnvironmentId | null {
+  let environmentId: EnvironmentId | null = null;
+  replaceThreadLinks(markdown ?? "", (link) => {
+    if (
+      link.environmentId !== null &&
+      threadLinkCandidates(link, sourceEnvironmentId).some((ref) => ref.threadId === threadId)
+    ) {
+      environmentId ??= link.environmentId;
+    }
+    return undefined;
+  });
+  return environmentId;
+}
+
+/** The other thread a finished tool call wrote to, launched or stopped. */
+export function threadActionReference(
+  item: OrchestrationV2TurnItem | undefined,
+  sourceEnvironmentId: EnvironmentId,
+): OrchestrationV2ThreadReference | null {
+  if (item?.type !== "dynamic_tool" || item.status !== "completed") return null;
+  const tool = resolveT3McpToolId(item.toolName) ?? "";
+  if (!THREAD_ACTION_TOOLS.has(tool)) return null;
+  const output = compactDynamicToolOutput(item.output, item.toolName);
+  if (output?.isError || output?.threadId === undefined) return null;
+  const threadId = ThreadId.make(output.threadId);
+  const input = isRecord(item.input) ? item.input : undefined;
+  const args = isRecord(input?.args) ? input.args : input;
+  const named = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+  // An older server returns no link, and a long input is cut down to a summary without the
+  // environment. Attachments only go to threads here.
+  if (
+    !named &&
+    output.link === undefined &&
+    input?.truncated === true &&
+    tool !== "t3_thread_send_attachments"
+  ) {
+    return null;
+  }
+  const environmentId = named
+    ? EnvironmentId.make(named)
+    : (threadLinkEnvironment(output.link, threadId, sourceEnvironmentId) ?? sourceEnvironmentId);
+  // Attachments sent without a target go to the calling thread itself.
+  if (threadId === item.threadId && environmentId === sourceEnvironmentId) return null;
+  return { threadId, environmentId };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

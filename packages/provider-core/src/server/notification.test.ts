@@ -66,6 +66,7 @@ describe("backgroundWorkNotification", () => {
       source: { kind: "background_task" },
       outcome: "cancelled",
       summary: 'Subagent "Agent B" and command "Sleep 60 seconds" were stopped',
+      threads: [{ threadId: childThreadId, title: "Agent B" }],
     });
     assert.deepInclude(
       backgroundWorkNotification([
@@ -174,10 +175,15 @@ describe("notificationTurnItem", () => {
       task("b", "Write tests", "completed"),
       task("c", "Update docs", "completed"),
     ];
-    assert.deepInclude(notificationTurnItem(userMessage, delivery(["a", "b", "c"]), mixed), {
+    assert.deepInclude(notificationTurnItem(userMessage, delivery(["b", "a", "c"]), mixed), {
       outcome: "failed",
       summary:
         "1 delegated task failed (Review src/math.ts) and 2 finished (Write tests, Update docs)",
+      threads: [
+        { threadId: ThreadId.make("thread:a"), title: "Review src/math.ts" },
+        { threadId: ThreadId.make("thread:b"), title: "Write tests" },
+        { threadId: ThreadId.make("thread:c"), title: "Update docs" },
+      ],
     });
     assert.deepInclude(
       notificationTurnItem(userMessage, delivery(["a", "b"]), [

@@ -38,6 +38,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -49,7 +50,13 @@ function setup() {
 
 function threadInput(threadId: string, branch: string) {
   const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
-  const thread = { id: ref.threadId, environmentId, branch, worktreePath: null };
+  const thread = {
+    id: ref.threadId,
+    environmentId,
+    branch,
+    worktreePath: null,
+    lineage: { parentThreadId: null },
+  };
   return {
     routeThreadKey: scopedThreadKey(ref),
     activeThread: thread as never,
@@ -63,25 +70,19 @@ function threadInput(threadId: string, branch: string) {
 
 type ThreadInput = ReturnType<typeof threadInput>;
 
-it.each([
-  { remote: false, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Open question" },
-  { remote: true, approval: false, link: "Child" },
-  { remote: true, approval: true, link: "Open approval" },
-])("opens the child in its environment ($remote, $link)", async ({ remote, approval, link }) => {
+async function renderWithChild(childEnvironmentId: EnvironmentId, hasPendingApprovals: boolean) {
   setup();
   const parent = threadInput("parent", "main");
-  const childEnvironmentId = remote ? EnvironmentId.make("remote") : environmentId;
   state.childThreadInputs = [
     {
       id: ThreadId.make("child"),
       environmentId: childEnvironmentId,
       title: "Child",
-      hasPendingApprovals: approval,
+      hasPendingApprovals,
       lineage: { sideChat: false },
     } as EnvironmentThreadShell,
   ];
-  await using screen = await render(
+  const screen = await render(
     <RestoreBranchHarness
       thread={parent}
       currentRouteThreadKeyRef={{ current: parent.routeThreadKey }}
@@ -90,11 +91,35 @@ it.each([
     />,
     { router: "/environment:test/parent" },
   );
+  return { screen, parentRef: parent.activeThreadRef };
+}
+
+it.each([
+  { approval: false, link: "Open question" },
+  { approval: false, link: "Child" },
+  { approval: true, link: "Open approval" },
+])("opens a child on another environment in its own thread ($link)", async ({ approval, link }) => {
+  const { screen: rendered } = await renderWithChild(EnvironmentId.make("remote"), approval);
+  await using screen = rendered;
   await screen.getByRole("button", { name: link, exact: true }).click();
+  await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/remote/child"));
+});
+
+it("opens a child of this environment beside the parent, or in its place with the modifier", async () => {
+  const { screen: rendered, parentRef } = await renderWithChild(environmentId, false);
+  await using screen = rendered;
+  const link = screen.getByRole("button", { name: "Open question", exact: true });
+  await link.click();
   await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe(
-      `/${encodeURIComponent(childEnvironmentId)}/child`,
-    ),
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, parentRef).surfaces,
+    ).toMatchObject([{ id: "thread:child" }]),
+  );
+  expect(screen.router?.state.location.pathname).toBe("/environment:test/parent");
+
+  await link.click({ modifiers: ["ControlOrMeta"] });
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/environment%3Atest/child"),
   );
 });
 
