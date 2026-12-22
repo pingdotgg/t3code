@@ -755,7 +755,7 @@ function isOwnedPastedImageUri(uri: string): boolean {
   }
 }
 
-const PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/i;
+const PASTED_FILE_NAME = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}-(.+)$/is;
 
 /** iOS stages a pasted document as `<uuid>-<name>` and a pasted image as `<uuid>.<extension>`. */
 function pastedFileName(uri: string): string | null {

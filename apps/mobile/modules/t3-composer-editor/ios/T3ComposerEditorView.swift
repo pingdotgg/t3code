@@ -366,7 +366,7 @@ private final class ComposerTextView: UITextView {
         let load = { (suggestedName: String?) in
           _ = provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
             // The provider deletes its file when this handler returns.
-            let file = url.flatMap { Self.copyTemporaryFile($0, suggestedName: suggestedName, type: type) }
+            let file = Self.copyTemporaryFile(url, suggestedName: suggestedName, type: type)
             lock.lock()
             files[index] = file
             lock.unlock()
@@ -526,25 +526,30 @@ private final class ComposerTextView: UITextView {
   }
 
   /// JS reads the attachment's name back from `<uuid>-<name>`.
-  private static func copyTemporaryFile(_ source: URL, suggestedName: String?, type: UTType) -> String? {
-    let fileExtension = source.pathExtension.isEmpty
+  /// A failed load or copy still returns the URL, so JS reports the missing file by name.
+  private static func copyTemporaryFile(_ source: URL?, suggestedName: String?, type: UTType) -> String? {
+    let sourceExtension = source?.pathExtension ?? ""
+    let fileExtension = sourceExtension.isEmpty
       ? type.preferredFilenameExtension ?? ""
-      : source.pathExtension
-    var name = (suggestedName ?? source.lastPathComponent).replacingOccurrences(of: "/", with: "-")
+      : sourceExtension
+    var name = (suggestedName ?? source?.lastPathComponent ?? "file").replacingOccurrences(of: "/", with: "-")
     if !fileExtension.isEmpty,
        (name as NSString).pathExtension.lowercased() != fileExtension.lowercased() {
       name += ".\(fileExtension)"
     }
-    do {
-      let destination = try temporaryPasteDirectory()
-        .appendingPathComponent("\(UUID().uuidString)-\(name)")
-      try FileManager.default.copyItem(at: source, to: destination)
-      // Copies keep the source's date, which the stale-file sweep reads.
-      try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
-      return destination.absoluteString
-    } catch {
+    let prefix = "\(UUID().uuidString)-"
+    // Keep the tail, which has the extension, within the 255-byte filename limit.
+    while prefix.utf8.count + name.utf8.count > 255 {
+      name.removeFirst()
+    }
+    guard let destination = try? temporaryPasteDirectory().appendingPathComponent(prefix + name) else {
       return nil
     }
+    if let source, (try? FileManager.default.copyItem(at: source, to: destination)) != nil {
+      // Copies keep the source's date, which the stale-file sweep reads.
+      try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
+    }
+    return destination.absoluteString
   }
 
   private static func temporaryPasteDirectory() throws -> URL {
