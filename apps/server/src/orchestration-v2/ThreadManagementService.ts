@@ -115,9 +115,14 @@ export function withCreationProvenance(
         initialMessage: _initialMessage,
         reviewPullRequest: _reviewPullRequest,
         workflowRun: _workflowRun,
+        worktreeSetup: _worktreeSetup,
         ...rest
       } = command;
       return { ...rest, ...provenance };
+    }
+    case "thread.metadata.update": {
+      const { worktreeSetup: _worktreeSetup, ...rest } = command;
+      return rest;
     }
     case "message.dispatch":
     case "runtime-request.respond":

@@ -1233,13 +1233,41 @@ function worktreeSetupPending(
 ): boolean {
   return (
     projection.thread.worktreePath === null &&
-    projection.runs.some(
-      (run) =>
-        (run.status === "failed" || run.status === "interrupted") &&
-        run.startedAt === null &&
-        run.workspacePreparation?.type === "worktree",
-    )
+    (projection.thread.worktreeSetup != null ||
+      projection.runs.some(
+        (run) =>
+          (run.status === "failed" || run.status === "interrupted") &&
+          run.startedAt === null &&
+          run.workspacePreparation?.type === "worktree",
+      ))
   );
+}
+
+function emptyWorktreeLaunchFailure(
+  thread: Pick<OrchestrationV2AppThread, "worktreePath" | "worktreeSetup">,
+  inMemoryFailure: string | null,
+  workspaceHeld: boolean,
+): string | null {
+  if (thread.worktreePath !== null) return null;
+  if (inMemoryFailure !== null) return inMemoryFailure;
+  if (workspaceHeld) return null;
+  if (thread.worktreeSetup?.status === "failed") return thread.worktreeSetup.detail;
+  if (thread.worktreeSetup?.status === "pending") return "";
+  return null;
+}
+
+function emptyWorktreeLaunchRejectedError(
+  command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+  failure: string,
+) {
+  return new OrchestratorCommandRejectedError({
+    commandId: command.commandId,
+    commandType: command.type,
+    cause:
+      failure === ""
+        ? "This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again."
+        : `This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again. ${failure}`,
+  });
 }
 
 function nextQueuedRun(
@@ -4278,21 +4306,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
   ) {
     yield* awaitLaunchWorktree(command.threadId);
-    const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
+    const thread = yield* findThread(command.threadId);
+    if (thread === null || thread.worktreePath !== null) return;
+    const failure = emptyWorktreeLaunchFailure(
+      thread,
+      yield* worktreeSetupTracker.workspaceFailure(command.threadId),
+      yield* worktreeSetupTracker.workspaceIsHeld(command.threadId),
+    );
     if (failure === null) return;
-    const { thread } = yield* projectionStore
-      .getThreadRecords(command.threadId, [])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
-    if (thread.worktreePath !== null) return;
-    return yield* new OrchestratorCommandRejectedError({
-      commandId: command.commandId,
-      commandType: command.type,
-      cause: `This thread's worktree could not be created, so it will not run in the project's own checkout. Launch a new thread to try again. ${failure}`,
-    });
+    return yield* emptyWorktreeLaunchRejectedError(command, failure);
   });
 
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
@@ -4987,6 +5009,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       branch: command.branch,
       worktreePath: command.worktreePath,
+      ...(command.worktreeSetup === undefined || command.worktreePath !== null
+        ? {}
+        : { worktreeSetup: command.worktreeSetup }),
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       ...(group === undefined ? {} : { group }),
       activeProviderThreadId: null,
@@ -6300,9 +6325,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             projectId: command.projectId,
             worktreePath: command.worktreePath,
+            ...(thread.worktreeSetup != null ? { worktreeSetup: null } : {}),
             ...(workspaceChanged ? { branch: null, branchPullRequest: null, updatedAt: now } : {}),
           };
         case "thread.metadata.update": {
+          const nextWorktreePath =
+            command.worktreePath === undefined ? thread.worktreePath : command.worktreePath;
           const previousRecovery =
             thread.limitRecovery?.runId === command.limitRecovery?.runId &&
             thread.limitRecovery?.resetAt === command.limitRecovery?.resetAt
@@ -6341,6 +6369,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
+            ...(nextWorktreePath !== null
+              ? thread.worktreeSetup != null
+                ? { worktreeSetup: null }
+                : {}
+              : command.worktreeSetup === undefined
+                ? {}
+                : { worktreeSetup: command.worktreeSetup }),
             ...(command.linkedPullRequest === undefined
               ? {}
               : {
@@ -7375,6 +7410,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         sourceProjection.thread.worktreePath,
         sourceProjection.runs,
       ) ||
+        (sourceProjection.thread.worktreePath === null &&
+          sourceProjection.thread.worktreeSetup != null) ||
         (yield* worktreeSetupTracker.workspaceIsHeld(command.sourceThreadId)))
     ) {
       const workspaceStatus =
@@ -9559,14 +9596,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
-      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      (yield* worktreeSetupTracker.workspaceIsHeld(command.threadId))
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately")
     ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Thread ${command.threadId} is still preparing its worktree. Send the message once its worktree is set up.`,
-      });
+      if (yield* worktreeSetupTracker.workspaceIsHeld(command.threadId)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is still preparing its worktree. Send the message once its worktree is set up.`,
+        });
+      }
+      const launchWorktreeFailure = emptyWorktreeLaunchFailure(
+        projection.thread,
+        yield* worktreeSetupTracker.workspaceFailure(command.threadId),
+        false,
+      );
+      if (launchWorktreeFailure !== null) {
+        return yield* emptyWorktreeLaunchRejectedError(command, launchWorktreeFailure);
+      }
     }
     // A steer whose run already ended still keeps its place in the queue.
     const steerFollowUpSource =
