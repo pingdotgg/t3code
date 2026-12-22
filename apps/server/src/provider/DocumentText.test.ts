@@ -49,11 +49,12 @@ describe("DocumentText", () => {
           "xl/worksheets/sheet1.xml": `<worksheet xmlns="${ns}"><sheetData><row r="1">
             <c r="A1"><f>1+2</f><v/></c><c r="B1"><f>A1+1</f></c><c r="C1"><f>1-1</f><v>0</v></c>
             <c r="D1" t="str"><f>IF(C1,1,"")</f><v></v></c><c r="E1" t="str"><f>A1+1</f></c>
+            <c r="F1" t="b"><f>1=1</f><v/></c><c r="G1" t="b"><f>1=2</f><v>0</v></c>
           </row></sheetData></worksheet>`,
         }),
       );
       expect(NodeFS.readFileSync((yield* documents.ensure(sheet))!, "utf8")).toContain(
-        "| 1 | =1+2 | =A1+1 | 0 |  | =A1+1 |",
+        "| 1 | =1+2 | =A1+1 | 0 |  | =A1+1 | =1=1 | FALSE |",
       );
     }).pipe(Effect.provide(layer)),
   );
