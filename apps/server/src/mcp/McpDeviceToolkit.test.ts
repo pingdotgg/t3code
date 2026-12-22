@@ -17,15 +17,19 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { HttpClient, HttpClientResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
+import * as DeviceHost from "../device/DeviceHost.ts";
+import { makeDeviceHubOperations } from "../device/DeviceHubOperations.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -206,25 +210,33 @@ const seedIdleThreadWithBackground = (
 const makeToolkitLayer = <SeedError = never>(
   deviceOverrides: Partial<DeviceService.DeviceService["Service"]>,
   seedExtraThreads: Effect.Effect<void, SeedError, ProjectionStore.ProjectionStoreV2> = Effect.void,
+) =>
+  makeToolkitLayerWith(
+    Layer.effect(
+      DeviceService.DeviceService,
+      Effect.map(DeviceService.DeviceService, (real) =>
+        DeviceService.DeviceService.of({ ...real, ...deviceOverrides }),
+      ),
+    ).pipe(
+      Layer.provide(
+        DeviceService.layer.pipe(
+          Layer.provide(NetService.layer),
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ),
+    ),
+    seedExtraThreads,
+  );
+
+const makeToolkitLayerWith = <E, R, SeedError = never>(
+  layerDevices: Layer.Layer<DeviceService.DeviceService, E, R>,
+  seedExtraThreads: Effect.Effect<void, SeedError, ProjectionStore.ProjectionStoreV2> = Effect.void,
 ) => {
   const layerSupport = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-mcp-device-toolkit-test-",
     name: "mcp-device-toolkit",
     environmentDescriptor: descriptorOf(environmentId, "Device Test"),
   });
-  const layerDevices = Layer.effect(
-    DeviceService.DeviceService,
-    Effect.map(DeviceService.DeviceService, (real) =>
-      DeviceService.DeviceService.of({ ...real, ...deviceOverrides }),
-    ),
-  ).pipe(
-    Layer.provide(
-      DeviceService.layer.pipe(
-        Layer.provide(NetService.layer),
-        Layer.provide(FetchHttpClient.layer),
-      ),
-    ),
-  );
   const layerSeed = Layer.effectDiscard(
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -738,4 +750,71 @@ describe("device targeting across hosts", () => {
       }),
     ),
   );
+});
+
+// regression: #63547 device_open checked only the server-wide agent access setting
+it.effect("device_open works when only the thread's project allows agents to use devices", () => {
+  const http = HttpClient.make((request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        Response.json({ simulators: [{ ...device, hostId: undefined }], emulators: [] }),
+      ),
+    ),
+  );
+  const run = () => Effect.succeed({ code: 0, stdout: "", stderr: "" });
+  const ready: DeviceHost.DeviceHostAgentReady = {
+    nodePath: process.execPath,
+    hub: { origin: "http://hub.test" },
+    devices: {
+      ...makeDeviceHubOperations({
+        hostId: "local",
+        origin: "http://hub.test",
+        http,
+        run,
+        platformAvailable: (platform) => Effect.succeed(platform === "ios"),
+      }),
+      attach: () => Effect.void,
+    },
+    run,
+    helpers: { serveSimAxSettings: null, serveSimCli: null },
+    agentDevice: { baseUrl: "http://agent.test", token: "test", entryPath: "/agent-device" },
+  };
+  const host: DeviceHost.DeviceHost["Service"] = {
+    id: "local",
+    label: "This machine",
+    summary: Effect.succeed(state.hosts[0]!),
+    platformAvailability: (platform) => Effect.succeed({ platform, available: platform === "ios" }),
+    ensureReady: () => Effect.succeed(ready),
+    ensureAgentReady: () => Effect.succeed(ready),
+    current: Effect.succeed(ready),
+    stopAgent: Effect.void,
+    stop: Effect.void,
+  };
+  const layerDevices = Layer.effect(
+    DeviceService.DeviceService,
+    DeviceService.makeWithHosts(
+      new Map([[host.id, host]]),
+      undefined,
+      () => Effect.succeed("/host.json"),
+      undefined,
+      { bind: () => Effect.succeed("/launcher/agent-device"), prune: () => Effect.void },
+    ),
+  );
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({
+      enableDeviceSupport: true,
+      enableAgentDeviceAccess: false,
+      projectSettingsOverrides: { [projectId]: { enableAgentDeviceAccess: true } },
+    });
+    const server = yield* McpServer.McpServer;
+    const opened = yield* server
+      .callTool({ name: "device_open", arguments: { platform: "ios" } })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(opened.isError, JSON.stringify(opened.content)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(makeToolkitLayerWith(layerDevices)));
 });
